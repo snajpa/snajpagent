@@ -4907,7 +4907,7 @@ test_pcm(void)
     assert(snag_pcm_write(&ring, stream + 2u, 4u) == 4u);
     assert(snag_pcm_playout_read(&p, &ring, played, 2u) == 2u && !memcmp(played, stream, 4u));
     assert(snag_pcm_playout_read(&p, &ring, played, 4u) == 4u && !memcmp(played, stream + 2u, 8u));
-    for (unsigned i = 0; i < 8u; ++i) assert(snag_pcm_playout_read(&p, &ring, played, 2u) == 0);
+    assert(snag_pcm_playout_read(&p, &ring, played, 2u) == 0);
     assert(!atomic_load(&p.gaps)); /* could still be delayed EOF */
     assert(snag_pcm_write(&ring, stream + 6u, 2u) == 2u);
     assert(snag_pcm_playout_read(&p, &ring, played, 2u) == 0);
@@ -4929,6 +4929,18 @@ test_pcm(void)
     assert(snag_pcm_playout_read(&p, &ring, played, 2u) == 0);
     snag_pcm_playout_end(&p, &ring);
     assert(snag_pcm_playout_read(&p, &ring, played, 2u) == 0 && atomic_load(&p.gaps) == 1u);
+    /* One sustained shortage raises prefill by its actual size, still with a bounded wait. */
+    assert(snag_pcm_write(&ring, stream, 6u) == 6u);
+    assert(snag_pcm_playout_read(&p, &ring, played, 6u) == 6u);
+    for (unsigned i = 0; i < 5u; ++i) assert(snag_pcm_playout_read(&p, &ring, played, 2u) == 0);
+    assert(snag_pcm_write(&ring, stream + 6u, 8u) == 8u);
+    assert(snag_pcm_playout_read(&p, &ring, played, 2u) == 0);
+    assert(p.target == 16u && atomic_load(&p.gaps) == 2u);
+    assert(snag_pcm_write(&ring, stream + 14u, 8u) == 8u);
+    assert(snag_pcm_playout_read(&p, &ring, played, 16u) == 16u);
+    assert(!memcmp(played, stream + 6u, 32u));
+    snag_pcm_playout_end(&p, &ring);
+    assert(snag_pcm_playout_read(&p, &ring, played, 2u) == 0);
     /* Cancel a prefill, then drain only the new generation's short reply. */
     assert(snag_pcm_write(&ring, stream, 2u) == 2u);
     assert(snag_pcm_playout_read(&p, &ring, played, 2u) == 0);
