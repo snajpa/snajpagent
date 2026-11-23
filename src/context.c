@@ -3082,7 +3082,10 @@ tool_schemas(bool networked,
                            "retains a WAV without playback or capture."))) < 0 ||
         json_array_append_new(tools,
             tool_schema("voice_output", "",
-                "Queue text for the active voice conversation, or read its availability. "
+                "Offer a meaningful update or a decision the user needs to make to the active "
+                "voice conversation, or read its availability. Use sparingly; routine tool "
+                "work, repeated statuses, and voice-originated final replies need no call. "
+                "The voice model may stay silent. "
                 "Acceptance is not proof of playback. Unavailable voice is not activated. "
                 "Read-only turns can inspect availability but cannot send speech.",
                 json_pack("{s:{s:[s,s],s:s}}", "text", "type", "string", "null", "description",

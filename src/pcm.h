@@ -24,8 +24,8 @@ void snag_pcm_discard(struct snag_pcm *);
  * the final write; all other state belongs to the consumer. No extra storage. */
 struct snag_pcm_playout {
     atomic_uint ended, gaps;
-    uint32_t step, target, maximum, waited, clean, seen_flush;
-    bool started, waiting, incident, starved;
+    uint32_t step, target, maximum, waited, missing, clean, seen_flush;
+    bool started, waiting, starved;
 };
 void snag_pcm_playout_init(struct snag_pcm_playout *, uint32_t samples_per_20ms);
 void snag_pcm_playout_end(struct snag_pcm_playout *, const struct snag_pcm *);

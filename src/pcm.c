@@ -108,9 +108,9 @@ snag_pcm_playout_read(
     (void)snag_pcm_read(ring, NULL, 0u);
     if (p->seen_flush != ring->seen_flush) {
         p->seen_flush = ring->seen_flush;
-        p->started = p->incident = p->starved = false;
+        p->started = p->starved = false;
         p->waiting = true;
-        p->waited = 0;
+        p->waited = p->missing = 0;
     }
     uint32_t end = atomic_load_explicit(&p->ended, memory_order_acquire);
     uint32_t written = atomic_load_explicit(&ring->written, memory_order_acquire);
@@ -124,20 +124,25 @@ snag_pcm_playout_read(
                 if (p->target > 3u * p->step) p->target -= p->step;
                 p->clean = 0;
             }
-            p->started = p->incident = p->starved = false;
-        } else if (p->started && !p->waiting) {
-            p->incident = true;
+            p->started = p->starved = false;
+            p->missing = 0;
+        } else if (p->started && (!p->waiting || p->missing)) {
+            uint32_t room = p->maximum - p->missing;
+            p->missing += count < room ? count : room;
         }
         p->waiting = true;
         p->waited = 0;
         return 0;
     }
-    if (p->incident) {
+    if (p->missing) {
         /* New samples prove a gap was mid-stream, not merely delayed EOF.
-         * Count once per gap; never enlarge capture or the allocation. */
-        if (p->target < p->maximum) p->target += p->step;
+         * Learn its duration on the first incident instead of stuttering
+         * through every intermediate prefill setting. */
+        uint32_t extra = p->missing > p->step ? p->missing : p->step;
+        uint32_t room = p->maximum - p->target;
+        p->target += extra < room ? extra : room;
         atomic_fetch_add_explicit(&p->gaps, 1u, memory_order_relaxed);
-        p->incident = false;
+        p->missing = 0;
         p->starved = true;
         p->clean = 0;
     }
@@ -151,7 +156,7 @@ snag_pcm_playout_read(
     uint32_t n = snag_pcm_read(ring, samples, count);
     if (n < count && !finished) {
         p->waiting = true;
-        p->incident = true;
+        p->missing = count - n < p->maximum ? count - n : p->maximum;
     }
     return n;
 }

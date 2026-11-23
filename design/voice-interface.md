@@ -43,15 +43,17 @@ capacity recovery and long-lived context maintenance remain in implementation.
 
 ## Ownership and lifetime
 
-Duplex capture uses SpeexDSP's adaptive echo filter inside the existing device
-owner. Its reference is the actual rendered PCM, including prefill silence.
+Duplex capture uses SpeexDSP's adaptive echo filter and residual echo and noise
+suppressor inside the existing device owner. The reference is the actual
+rendered PCM, including prefill silence.
 Callback sizes adapt to 20 ms frames with a requested 250 ms filter tail for
 device delay and room reflections. Capture and render keep their 24 kHz clock.
 The device owner also owns the filter state; processing adds no device, worker
 or provider connection. Standalone dictation and file playback retain their
 existing sample paths. Assistant activity does not gate the microphone, so
 near-end speech can interrupt a reply. While mute is acknowledged, unmute clears
-partial capture and resets the filter before admitting fresh samples. Native
+partial capture, resets the echo filter, and clears the suppressor's overlap
+before admitting fresh samples. Native
 input clearing also resets Opus encoder lookahead, so previously captured
 samples cannot reappear in the next encoded frame. Autoconf dependency recipes
 supply the filter across portable targets.
@@ -159,8 +161,10 @@ Each service step reads a bounded byte quantum; a consumer can pause before an
 event or after consuming it. Advance the cursor only after consumption. New
 commits remain available on later steps, so a slow voice connection needs neither
 a lifetime scan nor an unbounded parallel queue of model output.
-Live progress packets identify their session, journal sequence, event type and
-fragment byte offset. Each packet is an observation, not a command. A single
+Passive packets identify their session, journal sequence, event type and fragment
+byte offset. Each packet is an observation. Live tool activity and response
+fragments stay in the verified journal for on-demand inspection by the session
+helper. A single
 pending packet applies backpressure. The owner retains one redacted record while
 fragmenting it, so larger descriptions continue without repeated disk reads or
 lost remainder bytes. Existing voice snapshots remain separate from this live
@@ -446,12 +450,12 @@ slash commands; the working model's tools remain available for other tasks.
 Relayed requests distinguish spoken input, derived interpretations and actual
 working-model execution results.
 
-Voice instructions use current state for progress questions and useful updates
-after long silences. Requests for quiet or resumed narration are conversational
-preferences, leaving work and listening running. They use ordinary language,
-with the same distinction from work cancellation and microphone controls as
-other voice requests. These instructions require live conversational evaluation;
-fixture coverage verifies their delivery and the shared routing paths.
+Voice answers progress questions from current state. The working model offers
+meaningful updates through `voice_output`; a correlated result wakes the voice
+model when voice-originated work settles. Routine execution stays quiet. A voice
+model can skip redundant updates and honor requests for quiet while work and
+listening continue. Fixture coverage verifies routing and instructions; the
+model's conversational judgment requires live evaluation.
 
 When it requests an action, carry the finalized source utterance identities and
 transcripts separately from the voice model's interpretation. Preserve their

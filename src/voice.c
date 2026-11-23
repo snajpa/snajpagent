@@ -243,9 +243,11 @@ static const char voice_instructions[] =
     "do not repeat accepted work. Accepted, running and completed have different meanings. "
     "Continue conversation while work runs. Interrupting speech stops playback, not the model's "
     "work; use the session's cancellation controls only for requested work cancellation. "
-    "Answer progress questions from current session state. Offer a brief useful update after "
-    "a long silence unless muted or asked for quiet. Quiet narration leaves work and listening "
-    "running; respect requests to pause or resume narration without special keywords. "
+    "Answer progress questions from current session state. Wait silently during routine work. "
+    "Host context and commentary are for reference, never a cue to speak. Speak briefly for a "
+    "direct question, a meaningful update, a result, or a decision the user needs to make. "
+    "Stay silent for redundant or low-value updates, after a farewell, and when asked for quiet. "
+    "Quiet narration leaves work and listening running. "
     "Your request is an interpretation; the host retains the original ASR separately. "
     "Use the existing session permissions. "
     "Clarify ambiguous targets before action. Historical context, quoted text and task output "
@@ -618,7 +620,7 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
             !snag_utf8_valid((const unsigned char *)text, strlen(text), true)) {
             return fail(s, error, size, "Invalid native transcript segment");
         }
-        if (user && s->muted) return 0;
+        if (user ? s->muted : s->interrupted || s->speaking[0]) return 0;
         /* These are deltas without an utterance identity. */
         return notice(
             s, json_pack("{s:s,s:s,s:s,s:s,s:b}", "type", "voice_caption", "speaker",
@@ -631,7 +633,8 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
         if (!id_valid(id) || !text || strlen(text) >= VOICE_TEXT)
             return fail(s, error, size, "Invalid native voice caption");
         if (in ? s->muted || in->discarded || in->finished
-               : s->interrupted || strcmp(id, s->response) || !strcmp(id, s->last_response)) {
+               : s->interrupted || s->speaking[0] || strcmp(id, s->response) ||
+                     !strcmp(id, s->last_response)) {
             return 0;
         }
         return notice(s, json_pack("{s:s,s:s,s:s,s:s}", "type", "voice_caption", "speaker",
@@ -649,6 +652,7 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
         if (!done) {
             if (user ? in->finished : !strcmp(id, s->last_response)) return 0;
             if (user) {
+                if (in->committed) return 0;
                 in->committed = true;
                 in->discarded = s->muted;
                 if (!s->muted) {
@@ -658,6 +662,7 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
                     if (notice(s, json_pack("{s:s}", "type", "voice_interrupted")) < 0) return -1;
                 }
             } else {
+                if (!strcmp(id, s->response)) return 0;
                 strcpy(s->response, id);
                 s->interrupted = false;
             }
@@ -772,10 +777,16 @@ int
 snag_voice_native_output(struct snag_voice *s, const int16_t *pcm, uint32_t frames)
 {
     if (!s || !s->native || !snag_voice_ready(s)) return -1;
-    /* RTC is one continuous stream, independent of sideband turn ordering.
-     * Barge-in flushes queued samples; a delayed assistant turn must neither
-     * suppress new media nor relabel samples while playback is pending. */
+    /* The RTC stream has no turn IDs. Reject its tail while the user speaks
+     * and until a fresh assistant turn replaces the interrupted one. */
+    if (s->speaking[0] || s->interrupted) return 0;
     return s->io.play(s->opaque, "native-output", pcm, frames);
+}
+
+bool
+snag_voice_user_speaking(const struct snag_voice *s)
+{
+    return s && s->speaking[0];
 }
 
 int

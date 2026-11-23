@@ -845,7 +845,9 @@ snag_app_voice_output(struct app_state *app, const struct snag_response_item *ca
     if (!rc) rc = snag_random_id(id);
     struct snag_buf content = {.max = SNAG_MAX_QUEUED_TEXT};
     if (!rc) {
-        rc = snag_buf_printf(&content, "Model output:\n%s", snag_json_string(safe, "model_text"));
+        rc = snag_buf_printf(&content,
+            "Model update for optional speech. Stay silent if it is redundant or the user "
+            "asked for quiet.\n%s", snag_json_string(safe, "model_text"));
     }
     if (!rc) rc = snag_buf_terminate(&content);
     json_t *message = !rc ? json_pack("{s:s,s:s,s:b}", "id", id, "text", (const char *)content.data,
@@ -1644,8 +1646,11 @@ voice_owner(void *opaque)
             atomic_store(&v->output_ready, true);
         }
         pthread_mutex_lock(&v->mutex);
-        json_t *result = v->result;
-        v->result = NULL;
+        json_t *result = NULL;
+        if (!snag_voice_user_speaking(v->protocol)) {
+            result = v->result;
+            v->result = NULL;
+        }
         pthread_mutex_unlock(&v->mutex);
         pthread_mutex_lock(&v->mutex);
         json_t *context = v->context;
@@ -3604,6 +3609,14 @@ observation_event(void *opaque, const struct snag_session *state, uint64_t seq, 
     int selected = history_origin(&v->history_root, seq, &type, &data, &origin, &origin_seq);
     if (selected <= 0) return selected;
     if (!history_observation(v, seq, type, data, false)) return 0;
+    /* The helper can inspect live work in the journal. Streaming its internal
+     * steps into the audio model invites it to narrate incomplete information. */
+    if (seq >= v->native_restore_before &&
+        snag_string_in(type, "response_output response_output_correction response_completed "
+                             "response_interrupted response_failed tool_started tool_finished "
+                             "process_closed")) {
+        return 0;
+    }
     v->observation_record =
         observation_record(app, seq, type, data, origin, origin_seq, error, size);
     return v->observation_record ? SNAG_JOURNAL_STOP_AFTER : -1;

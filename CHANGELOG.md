@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- Suppress residual speaker echo and room noise before voice recognition. Stop
+  native playback on speech interruption and discard late media from the cut-off
+  reply while the user speaks.
+- Keep routine tool activity out of live voice narration. Offer meaningful
+  updates through `voice_output`, which waits for a speaking user to finish.
+- Adapt voice playback buffering to the size of the first confirmed underrun.
 - Keep rollout Enter as steering even when its prompt snapshot predates the active
   turn. Tab and `/queue` remain explicit future-turn controls.
 - Run armed queued user input after Ctrl-C settles the interrupted turn, while

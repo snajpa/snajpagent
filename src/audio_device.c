@@ -6,6 +6,7 @@
 
 #if SNAJPAGENT_AUDIO_DEVICE
 #include <speex/speex_echo.h>
+#include <speex/speex_preprocess.h>
 
 /* Budget 20 ms frames and a 250 ms filter tail for device delay and reflections. */
 #define SNAG_ECHO_FRAMES 480u
@@ -31,6 +32,7 @@ struct snag_audio_device {
     bool capturing;
     unsigned int channels;
     SpeexEchoState *echo;
+    SpeexPreprocessState *preprocess;
     uint32_t echo_frames;
     int16_t echo_capture[SNAG_ECHO_FRAMES];
     int16_t echo_render[2u * SNAG_ECHO_FRAMES];
@@ -62,6 +64,7 @@ capture_pcm(
             int16_t filtered[SNAG_ECHO_FRAMES];
             owner->echo_frames = 0u;
             speex_echo_cancellation(owner->echo, owner->echo_capture, owner->echo_render, filtered);
+            (void)speex_preprocess_run(owner->preprocess, filtered);
             if (snag_pcm_available(&owner->input) > 48000u - SNAG_ECHO_FRAMES ||
                 snag_pcm_write(&owner->input, filtered, SNAG_ECHO_FRAMES) != SNAG_ECHO_FRAMES) {
                 return -1;
@@ -172,6 +175,7 @@ snag_audio_close(struct snag_audio_device *owner)
     if (!owner) return;
     if (owner->device_ready) ma_device_uninit(&owner->device);
     if (owner->context_ready) ma_context_uninit(&owner->context);
+    if (owner->preprocess) speex_preprocess_state_destroy(owner->preprocess);
     if (owner->echo) speex_echo_state_destroy(owner->echo);
     memset(owner->echo_capture, 0, sizeof(owner->echo_capture));
     if (owner->input_samples) memset(owner->input_samples, 0, 65536u * sizeof(int16_t));
@@ -206,7 +210,11 @@ audio_buffers(bool capture, bool playback, unsigned int channels)
     if (capture && playback) {
         int rate = 24000;
         owner->echo = speex_echo_state_init_mc(SNAG_ECHO_FRAMES, rate / 4, 1, (int)channels);
-        if (!owner->echo || speex_echo_ctl(owner->echo, SPEEX_ECHO_SET_SAMPLING_RATE, &rate) < 0) {
+        owner->preprocess = speex_preprocess_state_init(SNAG_ECHO_FRAMES, rate);
+        if (!owner->echo || !owner->preprocess ||
+            speex_echo_ctl(owner->echo, SPEEX_ECHO_SET_SAMPLING_RATE, &rate) < 0 ||
+            speex_preprocess_ctl(owner->preprocess, SPEEX_PREPROCESS_SET_ECHO_STATE,
+                owner->echo) < 0) {
             goto failed;
         }
     }
@@ -327,6 +335,11 @@ snag_audio_mute(struct snag_audio_device *owner, bool mute)
         memset(owner->echo_capture, 0, sizeof(owner->echo_capture));
         memset(owner->echo_render, 0, sizeof(owner->echo_render));
         speex_echo_state_reset(owner->echo);
+        /* Flush the overlapping analysis/synthesis windows before capture reopens. */
+        int16_t silence[SNAG_ECHO_FRAMES] = {0};
+        (void)speex_preprocess_run(owner->preprocess, silence);
+        memset(silence, 0, sizeof(silence));
+        (void)speex_preprocess_run(owner->preprocess, silence);
     }
     atomic_store(&owner->mute, gate + 1u);
     return 0;
