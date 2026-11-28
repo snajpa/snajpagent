@@ -3635,7 +3635,8 @@ test_voice_diagnostic_priority(void)
 {
     json_t *events = json_array();
     assert(events);
-    json_t *diagnostic = json_pack("{s:s,s:s}", "type", "voice_response", "operation", "diagnostic");
+    json_t *diagnostic = json_pack(
+        "{s:s,s:s}", "type", "voice_response", "operation", "diagnostic");
     assert(diagnostic && json_array_append(events, diagnostic) == 0);
     for (size_t i = 0u; i < 16u; ++i)
         assert(json_array_append_new(events, json_pack("{s:s}", "type", "voice_response")) == 0);
