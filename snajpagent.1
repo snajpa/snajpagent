@@ -3757,11 +3757,15 @@ echo cancellation. Keyboard editing and ordinary submission remain available.
 .PP
 Capture and incoming reply audio stream concurrently through bounded PCM rings.
 The current endpoint uses server-detected speech turns. Reply generation can start
-from committed audio before its separate transcription completes. Delegations
-wait for their matching finalized transcript. Host routing validates and records
+from committed audio before its separate transcription completes.
+Public Realtime handoffs wait for their matching finalized transcript. Native
+client delegation is the handoff boundary even when final ASR follows later.
+Provider-supplied input text is explicitly labelled when final ASR is pending;
+the later transcript enters history without repeating the action.
+Host routing validates and records
 admission directly, without a separate model conversation. Accepted steering and
-queued work are acknowledged separately from completed results. An unavailable
-transcript prevents action admission. Turning voice off leaves accepted work
+queued work are acknowledged separately from completed results. Missing public
+Realtime ASR or missing native delegation source text prevents action admission. Turning voice off leaves accepted work
 under the session's existing controls. Raw microphone PCM is not journalled.
 Provider error records retain validated error codes, categories, available messages
 and reported context/input counts through the same secret-filtered history path.
@@ -3805,6 +3809,9 @@ complete text, channel and delegation identity while the outgoing queue drains. 
 path does not reconstruct UI output from before voice activation.
 Conversation remains available during UI confirmation; the keyboard supplies
 UI responses. Existing session permissions apply.
+Session snapshots identify the configured working model and whether it is enabled.
+Requests addressed to that model must be delegated; quoted or guessed text is
+not evidence that its work ran or returned a result.
 Session inspection includes paged queue identities, read-only flags and current
 text previews of up to 512 bytes. Pages default to 20 entries and support up to
 100; continuation follows the immutable enqueue sequence, so removing earlier

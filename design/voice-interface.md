@@ -266,8 +266,11 @@ The voice model is the conversational interface. The working model performs all
 requested work. State inspections and work admission are host operations, not
 another reasoning-model conversation. General system instructions define that
 split, preserve user corrections and distinguish acceptance from completion.
-A failed request never establishes that the working model or its capabilities
-have disappeared. Silence keeps listening and accepted work running.
+Snapshots explicitly identify the configured working model and whether it is
+enabled. Every request addressed to it must be delegated, even when the voice
+model can guess an answer. Only a host-supplied outcome establishes execution or
+a returned result. A failed request never establishes that the working model or
+its capabilities have disappeared. Silence keeps listening and accepted work running.
 
 Public Realtime exposes only `inspect_session`, `submit_input` and
 `interrupt_turn`. The host rejects other tool names even if a provider emits one.
@@ -277,9 +280,13 @@ Stale targets are refused. Cancellation requires the exact active turn and user
 intent. Existing keyboard controls remain the UI control surface.
 
 Native Codex supplies client delegation instead of local function schemas. The
-host forwards each finalized, source-correlated delegation directly to the active
+host forwards each source-correlated delegation directly to the active
 working-model turn, or queues and arms it when idle. It retains source ASR and the
-voice model's interpretation separately. There is no independent file reader,
+voice model's interpretation separately. Native delegation may precede final ASR;
+its provider-supplied input text is labelled as such when final ASR is pending.
+Waiting for turn.done can deadlock a service awaiting the client result. A later
+final transcript is retained without submitting the same work again. Public
+Realtime still requires final correlated ASR. There is no independent file reader,
 researcher or tool-selecting model behind the voice frontend. Correlated results
 use the original call identity; accepted work remains durable when voice closes.
 Native `delegation.ack_filler` is false, so waiting needs no automatic filler.
@@ -331,8 +338,9 @@ model can skip redundant updates and honor requests for quiet while work and
 listening continue. Fixture coverage verifies routing and instructions; the
 model's conversational judgment requires live evaluation.
 
-When it requests an action, carry the finalized source utterance identities and
-transcripts separately from the voice model's interpretation. Preserve their
+When it requests an action, carry source utterance identities and transcripts
+separately from the voice model's interpretation. Label native delegation input
+explicitly while its final ASR is pending. Preserve their
 order and relation to the current task. Fragmented speech must not silently
 reduce an instruction to its final fragment. Clarify ambiguous intent or targets
 before admission, particularly when speech could mean either a new task or a

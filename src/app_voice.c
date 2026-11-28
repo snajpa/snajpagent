@@ -94,6 +94,16 @@ out:
     return rc;
 }
 
+static int
+working_model_context(const struct app_state *app, json_t *context)
+{
+    return json_object_set_new(context, "working_model",
+        json_pack("{s:b,s:s,s:s,s:s}", "enabled", snag_app_model_enabled(app),
+            "configured_provider", app->session.default_provider,
+            "configured_model", app->session.default_model,
+            "configured_effort", app->session.default_effort));
+}
+
 int
 snag_app_voice_read(struct app_state *app, const struct snag_response_item *call, json_t **result,
     char *error, size_t size)
@@ -116,6 +126,7 @@ snag_app_voice_read(struct app_state *app, const struct snag_response_item *call
     }
     json_t *context = NULL;
     int rc = snag_session_voice_context(&app->session, &context, error, size);
+    if (!rc) rc = working_model_context(app, context);
     if (!rc) rc = voice_queue_view(&app->session, context, after, (size_t)limit);
     struct snag_buf text = {.max = VOICE_MESSAGE};
     if (!rc) rc = snag_json_canonical(context, &text);
@@ -513,6 +524,10 @@ voice_context_snapshot(
     json_t *context = NULL;
     *result = NULL;
     if (snag_session_voice_context(&app->session, &context, error, size) < 0) return -1;
+    if (working_model_context(app, context) < 0) {
+        json_decref(context);
+        return -1;
+    }
     bool pending = !json_is_true(json_object_get(context, "history_complete"));
     *result = voice_redact(v, context, error, size);
     json_decref(context);
@@ -2499,7 +2514,9 @@ snag_app_voice_event(struct app_state *app, const char *type, const json_t *data
     if (!strcmp(type, "turn_started") || !strcmp(type, "future_turn_cancelled") ||
         !strcmp(type, "future_turn_queued") || !strcmp(type, "turn_completed") ||
         !strcmp(type, "turn_completed_silent") || !strcmp(type, "turn_failed") ||
-        !strcmp(type, "turn_interrupted")) {
+        !strcmp(type, "turn_interrupted") || !strcmp(type, "response_started") ||
+        !strcmp(type, "response_completed") || !strcmp(type, "model_selection_changed") ||
+        !strcmp(type, "turn_model_changed") || !strcmp(type, "effort_changed")) {
         v->context_dirty = true;
     }
     for (size_t at = 0; at < SNAG_VOICE_HANDOFFS; ++at) {

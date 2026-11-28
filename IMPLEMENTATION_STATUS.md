@@ -140,7 +140,8 @@ durable outbox are included in the 0.99.8c stable downloads.
 
 Voice supports native Codex subscription calls and public Realtime BYOK.
 The selected provider supplies credentials and defaults. Native media uses
-libdatachannel/libjuice and Opus; coding handoffs wait for finalized transcripts.
+libdatachannel/libjuice and Opus. Native client delegation is its handoff boundary;
+public Realtime handoffs wait for finalized transcripts.
 Voice requests route directly to the working model with no intermediary reasoning
 conversation. Its only tools inspect, submit/steer or cancel working-model work.
 Working output reaches voice as background context; changing status prompts do not.

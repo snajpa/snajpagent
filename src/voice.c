@@ -18,7 +18,7 @@ struct voice_input {
     char id[VOICE_ID + 1u];
     char *text;
     uint64_t order;
-    bool committed, requested, failed, finished, discarded;
+    bool committed, requested, failed, finished, discarded, asr_pending;
 };
 struct voice_call {
     char id[VOICE_ID + 1u];
@@ -244,9 +244,13 @@ snag_voice_ready(const struct snag_voice *s)
 
 static const char voice_instructions[] =
     "You are the voice model, the conversational interface to snajpagent's working model. "
-    "The working model does the work. Your only tools interact with that working model: "
+    "The working model is the task-processing model already in this session, "
+    "not another agent you need to launch. The working model does the work. "
+    "Your only tools interact with that working model: "
     "inspect its state and output, instruct or steer it, or cancel its active work when asked. "
     "Send requested investigations and actions to it; do not perform them yourself. "
+    "Every request addressed to the working model must be delegated, even if you can guess "
+    "an answer. Only a host-supplied outcome establishes that its work ran or returned a result. "
     "Your limited interface does not describe the working model's capabilities. "
     "Preserve the user's full request and corrections. Steer the current task when appropriate "
     "rather than starting it again. Accepted input is not completed work; report actual results. "
@@ -686,13 +690,15 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
             !snag_utf8_valid((const unsigned char *)text, strlen(text), true))
             return fail(s, error, size, "Invalid native voice final transcript");
         if (user) {
-            if (in->finished) return 0;
+            if (in->finished && !in->asr_pending) return 0;
             in->finished = true;
+            in->asr_pending = false;
             if (!strcmp(s->speaking, id)) s->speaking[0] = 0;
             if (in->discarded || !*text) {
                 in->failed = true;
                 return input_settle(s, in, error, size);
             }
+            free(in->text);
             in->text = snag_strdup_checked(text, VOICE_TEXT - 1u);
             if (!in->text) return -1;
         } else {
@@ -776,6 +782,25 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
         if (in->discarded || s->muted) {
             in->finished = true;
             in->failed = true;
+        } else if (!in->finished) {
+            /* Native delegation is the provider's handoff boundary. Some
+             * services defer turn.done until after the client returns a
+             * result, so waiting for final ASR deadlocks both participants. */
+            struct snag_buf source = {.max = VOICE_TEXT};
+            int copied = snag_buf_printf(&source,
+                "[Final ASR pending; native provider delegation input text]\n%s",
+                pending->request);
+            if (!copied) copied = snag_buf_terminate(&source);
+            if (copied < 0) {
+                snag_buf_free(&source);
+                return fail(s, error, size, "Cannot retain native delegation source");
+            }
+            free(in->text);
+            in->text = (char *)source.data;
+            in->finished = true;
+            in->asr_pending = true;
+            in->committed = true;
+            if (!strcmp(s->speaking, input)) s->speaking[0] = '\0';
         }
         return input_settle(s, in, error, size);
     }

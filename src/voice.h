@@ -45,8 +45,8 @@ int snag_voice_event(struct snag_voice *,const json_t *,char *,size_t);
 /* Retain validated transport facts through the same notice/stop path as errors
  * received in the event stream. The session owner filters the public copy. */
 int snag_voice_failure(struct snag_voice *, const struct snag_provider_failure *, char *, size_t);
-/* At most one response at once. Committed audio may be answered before ASR
- * finishes; only a coding handoff waits for its correlated final transcript. */
+/* Public responses correlate to committed audio and its final ASR. Native
+ * client delegation is its own handoff boundary; later ASR remains history. */
 int snag_voice_respond(struct snag_voice *,bool drained,char *,size_t);
 int snag_voice_input(struct snag_voice *,const int16_t *,uint32_t,char *,size_t);
 int snag_voice_mute(struct snag_voice *,bool,char *,size_t);

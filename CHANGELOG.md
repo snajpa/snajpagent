@@ -7,6 +7,9 @@
 - Route voice requests directly to the working model, without an intermediate
   reasoning conversation. Restrict voice tools to working-model inspection,
   submission, steering and cancellation; send incoming work output to voice.
+  Identify the working model in snapshots and distinguish its actual results
+  from requested or guessed text. Native client delegation admits work before
+  a delayed final ASR transcript, preventing a client/provider handoff deadlock.
 - Disable native delegation filler and exclude changing status prompts from
   live voice context. Define silent waiting and the two-model split explicitly.
 - Keep interrupted RTP packets retired and gate assistant turns created during
