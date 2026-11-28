@@ -27,6 +27,9 @@ struct snag_audio_device {
     int16_t *input_samples, *output_samples;
     atomic_uint mute, silenced, fault, delivered;
     atomic_uint capture_base;
+    atomic_bool debug;
+    atomic_uint_fast64_t callbacks, callback_ms, capture_frames;
+    atomic_uint_fast64_t raw_energy, filtered_energy, reference_energy;
     uint32_t capture_clock;
     uint32_t capture_read;
     bool capturing;
@@ -65,6 +68,22 @@ capture_pcm(
             owner->echo_frames = 0u;
             speex_echo_cancellation(owner->echo, owner->echo_capture, owner->echo_render, filtered);
             (void)speex_preprocess_run(owner->preprocess, filtered);
+            if (atomic_load_explicit(&owner->debug, memory_order_relaxed)) {
+                uint64_t raw = 0u, clean = 0u, reference = 0u;
+                for (size_t i = 0u; i < SNAG_ECHO_FRAMES; ++i) {
+                    int64_t a = owner->echo_capture[i], b = filtered[i];
+                    int64_t c = owner->echo_render[i * owner->channels];
+                    raw += (uint64_t)(a * a);
+                    clean += (uint64_t)(b * b);
+                    reference += (uint64_t)(c * c);
+                }
+                atomic_fetch_add_explicit(&owner->capture_frames, SNAG_ECHO_FRAMES,
+                    memory_order_relaxed);
+                atomic_fetch_add_explicit(&owner->raw_energy, raw, memory_order_relaxed);
+                atomic_fetch_add_explicit(&owner->filtered_energy, clean, memory_order_relaxed);
+                atomic_fetch_add_explicit(
+                    &owner->reference_energy, reference, memory_order_relaxed);
+            }
             if (snag_pcm_available(&owner->input) > 48000u - SNAG_ECHO_FRAMES ||
                 snag_pcm_write(&owner->input, filtered, SNAG_ECHO_FRAMES) != SNAG_ECHO_FRAMES) {
                 return -1;
@@ -78,6 +97,10 @@ static void
 callback(ma_device *device, void *output, const void *input, ma_uint32 frames)
 {
     struct snag_audio_device *owner = device->pUserData;
+    if (atomic_load_explicit(&owner->debug, memory_order_relaxed)) {
+        atomic_fetch_add_explicit(&owner->callbacks, 1u, memory_order_relaxed);
+        atomic_store_explicit(&owner->callback_ms, snag_monotonic_ms(), memory_order_relaxed);
+    }
     unsigned int gate = atomic_load_explicit(&owner->mute, memory_order_acquire);
     /* The reference includes exactly what this callback renders, including silence. */
     if (owner->playback && output) {
@@ -197,6 +220,13 @@ audio_buffers(bool capture, bool playback, unsigned int channels)
     atomic_init(&owner->fault, 0u);
     atomic_init(&owner->delivered, 0u);
     atomic_init(&owner->capture_base, 0u);
+    atomic_init(&owner->debug, false);
+    atomic_init(&owner->callbacks, 0u);
+    atomic_init(&owner->callback_ms, 0u);
+    atomic_init(&owner->capture_frames, 0u);
+    atomic_init(&owner->raw_energy, 0u);
+    atomic_init(&owner->filtered_energy, 0u);
+    atomic_init(&owner->reference_energy, 0u);
     snag_pcm_playout_init(&owner->playout, 480u * channels);
     if (capture) {
         owner->input_samples = calloc(65536u, sizeof(int16_t));
@@ -432,6 +462,30 @@ snag_audio_delivered(const struct snag_audio_device *owner)
 {
     return atomic_load(&owner->delivered);
 }
+void
+snag_audio_debug(struct snag_audio_device *owner, bool enabled)
+{
+    if (owner) atomic_store_explicit(&owner->debug, enabled, memory_order_relaxed);
+}
+
+void
+snag_audio_metrics(const struct snag_audio_device *owner, struct snag_audio_metrics *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!owner) return;
+    out->callbacks = atomic_load_explicit(&owner->callbacks, memory_order_relaxed);
+    out->callback_ms = atomic_load_explicit(&owner->callback_ms, memory_order_relaxed);
+    out->capture_frames = atomic_load_explicit(&owner->capture_frames, memory_order_relaxed);
+    out->raw_energy = atomic_load_explicit(&owner->raw_energy, memory_order_relaxed);
+    out->filtered_energy = atomic_load_explicit(&owner->filtered_energy, memory_order_relaxed);
+    out->reference_energy = atomic_load_explicit(&owner->reference_energy, memory_order_relaxed);
+    out->capture_pending = owner->capture ? snag_pcm_available(&owner->input) : 0u;
+    out->playback_pending = snag_audio_pending(owner);
+    out->delivered = snag_audio_delivered(owner);
+    out->gaps = snag_audio_gaps(owner);
+    out->latency_ms = snag_audio_latency_ms(owner);
+    out->fault = snag_audio_fault(owner);
+}
 uint32_t
 snag_audio_latency_ms(const struct snag_audio_device *owner)
 {
@@ -441,6 +495,19 @@ snag_audio_latency_ms(const struct snag_audio_device *owner)
     return rate ? (uint32_t)(frames * 1000u / rate) : 0;
 }
 #else
+void
+snag_audio_debug(struct snag_audio_device *owner, bool enabled)
+{
+    (void)owner;
+    (void)enabled;
+}
+
+void
+snag_audio_metrics(const struct snag_audio_device *owner, struct snag_audio_metrics *out)
+{
+    (void)owner;
+    memset(out, 0, sizeof(*out));
+}
 int
 snag_audio_devices(struct snag_buf *out, char *error, size_t size)
 {

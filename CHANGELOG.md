@@ -4,10 +4,14 @@
 
 ## Unreleased
 
-- Start native voice with current state and latest dialogue excerpts in the
-  provider's startup-history field. Keep the full transcript available to the
-  working model. Avoid streaming the archive into the live context channel,
-  which could starve microphone input and close the connection.
+- Add opt-in `--debug` voice journal diagnostics for media timing, queues and turn
+  boundaries. Each new or resumed owner requires the flag; normal launches keep
+  detailed diagnostics off.
+
+- Restore earlier dialogue and working-model requests/replies when starting
+  native voice, followed by current state. Use the provider's startup-history
+  field; keep archive replay out of the live context channel. Preserve speaker
+  roles, unfinished reply labels and credential filtering.
 - Suppress unsolicited startup speech and captions until fresh user speech
   or new working-model output arrives. Keep capture off during preparation,
   with keyboard input and microphone controls available.

@@ -28,6 +28,7 @@ struct snag_voice_rtc {
     bool receiving,output_started;
     int16_t input[480];
     uint32_t input_count;
+    struct snag_voice_rtc_metrics metrics;
 };
 static uint16_t be16(const unsigned char *p) { return (uint16_t)((uint16_t)p[0]<<8u|p[1]); }
 static void gathering(int id,rtcGatheringState state,void *opaque)
@@ -55,16 +56,40 @@ static void received(int id,const char *message,int size,void *opaque)
     if (off>=end || end-off>OPUS_PACKET || (p[1]&127u)!=111u)return;
     uint16_t seq=be16(p+2u);
     pthread_mutex_lock(&r->mutex);
-    if (!r->output_started) {pthread_mutex_unlock(&r->mutex);return;}
+    ++r->metrics.packets;
+    r->metrics.bytes += end - off;
+    r->metrics.received_ms = snag_monotonic_ms();
+    r->metrics.sequence = seq;
+    r->metrics.timestamp = (uint32_t)be16(p + 4u) << 16u | be16(p + 6u);
+    r->metrics.ssrc = (uint32_t)be16(p + 8u) << 16u | be16(p + 10u);
+    if (!r->output_started) {
+        ++r->metrics.startup_discarded;
+        pthread_mutex_unlock(&r->mutex);
+        return;
+    }
     if (!r->receiving) {r->next=seq;r->receiving=true;r->due=snag_monotonic_ms()+60u;}
     int16_t distance=(int16_t)(seq-r->next);
     if (distance>=0 && distance<(int)RTP_SLOTS) {
         struct rtc_packet *packet=&r->packets[seq%RTP_SLOTS];
+        if (packet->size && packet->seq == seq) ++r->metrics.duplicates;
         packet->seq=seq;packet->size=end-off;memcpy(packet->data,p+off,packet->size);
     } else if (distance>=(int)RTP_SLOTS) {
         /* A stalled consumer cannot grow an unbounded media backlog. */
         atomic_store(&r->failed,true);
+    } else {
+        ++r->metrics.late;
     }
+    pthread_mutex_unlock(&r->mutex);
+}
+void
+snag_voice_rtc_metrics(struct snag_voice_rtc *r, struct snag_voice_rtc_metrics *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!r) return;
+    pthread_mutex_lock(&r->mutex);
+    *out = r->metrics;
+    out->next_sequence = r->next;
+    for (size_t i = 0u; i < RTP_SLOTS; ++i) out->queued += r->packets[i].size != 0u;
     pthread_mutex_unlock(&r->mutex);
 }
 void snag_voice_rtc_close(struct snag_voice_rtc *r)
@@ -185,6 +210,8 @@ int snag_voice_rtc_output(struct snag_voice_rtc *r,int16_t *pcm,uint32_t capacit
         if (present || (later && snag_monotonic_ms()>=r->due)) {
             count=opus_decode(r->decoder,present?p->data:NULL,present?(opus_int32)p->size:0,
                 pcm,(int)(present?capacity:r->frame_size),0);
+            if (!present) ++r->metrics.concealed;
+            if (count > 0) r->metrics.decoded_frames += (uint32_t)count;
             if (present)p->size=0;
             if (count>0)r->frame_size=(uint32_t)count;
             ++r->next;
@@ -198,6 +225,7 @@ int snag_voice_rtc_output(struct snag_voice_rtc *r,int16_t *pcm,uint32_t capacit
 void snag_voice_rtc_flush(struct snag_voice_rtc *r)
 {
     pthread_mutex_lock(&r->mutex);
+    ++r->metrics.flushes;
     /* An interruption discards audio, not the RTP sequence clock. Retire the
      * queued prefix too, so late duplicates cannot replay an old utterance. */
     if (r->receiving) {
@@ -235,6 +263,12 @@ snag_voice_rtc_fixture_packet(struct snag_voice_rtc *r, const void *packet, int 
 }
 #endif /* SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS */
 #else
+void
+snag_voice_rtc_metrics(struct snag_voice_rtc *r, struct snag_voice_rtc_metrics *out)
+{
+    (void)r;
+    memset(out, 0, sizeof(*out));
+}
 int snag_voice_rtc_open(struct snag_voice_rtc **out,char *e,size_t n)
 {
     *out=NULL;

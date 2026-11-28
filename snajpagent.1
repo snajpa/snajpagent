@@ -1273,6 +1273,19 @@ More than six flags is an error.  The runtime command
 sets the same level and saves it for session resume.  See
 .BR DISPLAY .
 .TP
+.B \-\-debug
+Record detailed voice diagnostics in the session journal for this process.
+Includes one-second media samples, queue depths, packet and playback counters,
+callback timing, signal-energy totals, provider turn boundaries and context-send sizes.
+Raw audio, transcript text and credentials are excluded from these diagnostic records.
+Diagnostics are best-effort: a busy voice mailbox drops them before conversation events.
+This flag is independent of display verbosity and is never saved as a resume option.
+Use
+.B snajpagent \-\-debug \-\-resume SESSION_ID
+to enable diagnostics for a resumed owner. Resuming without
+.B \-\-debug
+keeps them off. Attaching to an already-running owner leaves its logging unchanged.
+.TP
 .BR \-\-color [= when ]
 Set color to
 .BR auto ,
@@ -3743,10 +3756,12 @@ public Realtime temporarily withholds the session tool. Conversation and accepte
 work continue. A slow result consumer delays delivery without stopping voice.
 [audio] settings are optional overrides.
 The prompt identifies microphone capture. Starting voice is silent. Native voice
-loads current working state and the latest dialogue excerpts through the provider's
-startup-history field. The full transcript stays in the session; ask the working
-model to inspect older details when needed. Voice waits for fresh speech or new
-working-model output before playing a reply.
+loads the earlier conversation, working requests and retained working-model replies
+through the provider's startup-history field, followed by current working state.
+Unfinished working replies are labelled separately from completed output.
+Voice waits for fresh speech or new working-model output before playing a reply.
+If preparation exceeds the native request capacity, voice stays off and retains
+the session history.
 The microphone stays off while the startup snapshot, connection and devices are
 prepared. /voice unmute requests capture after preparation; /voice mute keeps it
 paused. Keyboard input remains available. /voice off cancels preparation while

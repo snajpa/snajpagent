@@ -3,6 +3,12 @@
 #define SNAJPAGENT_VOICE_RTC_H
 #include "base.h"
 struct snag_voice_rtc;
+struct snag_voice_rtc_metrics {
+    uint64_t packets, bytes, late, duplicates, startup_discarded, concealed, decoded_frames;
+    uint64_t received_ms, flushes;
+    uint32_t timestamp, ssrc, sequence, next_sequence, queued;
+};
+void snag_voice_rtc_metrics(struct snag_voice_rtc *, struct snag_voice_rtc_metrics *);
 int snag_voice_rtc_open(struct snag_voice_rtc **, char *, size_t);
 int snag_voice_rtc_offer(struct snag_voice_rtc *, struct snag_buf *);
 int snag_voice_rtc_answer(struct snag_voice_rtc *, const char *);

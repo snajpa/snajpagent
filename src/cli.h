@@ -27,6 +27,7 @@ struct snag_cli {
     bool with_access_token;
     const char *auth_provider;
     bool resume;
+    bool debug; /* Invocation-local diagnostics; never restored from session options. */
     bool attach;
     bool execute;
     bool list;

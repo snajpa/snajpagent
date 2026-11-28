@@ -229,6 +229,10 @@ struct app_voice {
     uint64_t attachment;
     char connection[33], error[256], audio_item[SNAG_MAX_PROVIDER_ID + 1u];
     uint32_t audio_base, gaps;
+    bool debug;
+    uint64_t diagnostic_at, diagnostic_dropped, loop_last, loop_max;
+    uint64_t captured_frames, queued_frames, context_frames, context_bytes;
+    uint64_t receive_messages, receive_bytes;
     bool gap_reported;
     char caption[2][384], caption_item[2][SNAG_MAX_PROVIDER_ID + 1u];
     bool caption_dirty[2]; /* Coalesced previews under mutex. */
@@ -241,6 +245,8 @@ struct app_voice {
     uint64_t native_restore_before;
     struct snag_journal_cursor native_covered;
     json_t *native_summary;
+    json_t *initial_items;
+    size_t initial_bytes;
     struct native_compaction compact;
     bool servicing;
     bool close_requested;
@@ -254,6 +260,9 @@ struct app_voice {
 static void
 observation_start(struct app_voice *v, const struct snag_session *session)
 {
+    json_decref(v->initial_items);
+    v->initial_items = NULL;
+    v->initial_bytes = 0u;
     v->history_root = session->voice_history;
     if (v->native_covered.next_seq < v->history_root.begin.next_seq)
         v->native_covered = v->history_root.begin;
@@ -834,6 +843,23 @@ owner_notice(void *opaque, const json_t *event)
         }
     }
     int rc = -1;
+    bool diagnostic = type && !strcmp(type, "voice_response") &&
+        snag_string_in(snag_json_string(event, "operation"), "diagnostic");
+    /* Diagnostics never displace a conversation notice or make voice fail. */
+    if (diagnostic && v->notice_count) {
+        pthread_mutex_unlock(&v->mutex);
+        return 1;
+    }
+    if (!diagnostic && v->notice_count &&
+        (v->notice_count == VOICE_NOTICES || bytes > VOICE_MESSAGE - v->notice_bytes) &&
+        snag_string_in(snag_json_string(v->notices[v->notice_read], "operation"), "diagnostic")) {
+        json_decref(v->notices[v->notice_read]);
+        v->notices[v->notice_read] = NULL;
+        v->notice_bytes -= v->notice_size[v->notice_read];
+        v->notice_read = (v->notice_read + 1u) % VOICE_NOTICES;
+        --v->notice_count;
+        ++v->diagnostic_dropped;
+    }
     if (v->notice_count < VOICE_NOTICES && bytes <= VOICE_MESSAGE - v->notice_bytes) {
         size_t at = (v->notice_read + v->notice_count) % VOICE_NOTICES;
         v->notices[at] = json_deep_copy(event);
@@ -879,6 +905,7 @@ snag_app_voice_fixture(struct app_state *app, const json_t *notices, bool done)
     if (app->voice) return -1;
     struct app_voice *v = calloc(1, sizeof(*v));
     if (!v) return -1;
+    v->debug = app->cli && app->cli->debug;
     if (pthread_mutex_init(&v->mutex, NULL)) {
         free(v);
         return -1;
@@ -979,6 +1006,103 @@ snag_app_voice_fixture_context(struct app_state *app)
 }
 #endif
 
+static void
+owner_diagnostic(struct app_voice *v, const char *reason, const json_t *details)
+{
+    if (!v->debug) return;
+    struct snag_audio_metrics audio;
+    struct snag_voice_rtc_metrics media;
+    snag_audio_metrics(v->device, &audio);
+    snag_voice_rtc_metrics(v->rtc, &media);
+    uint64_t now = snag_monotonic_ms();
+    json_t *event = json_pack("{s:s,s:s,s:s,s:I,s:I,s:O}", "type", "voice_response",
+        "operation", "diagnostic", "reason",
+        reason, "monotonic_ms", (json_int_t)now, "connection_ms",
+        (json_int_t)(now >= v->start_ms ? now - v->start_ms : 0u), "details",
+        details ? details : json_null());
+    if (!event) {
+        ++v->diagnostic_dropped;
+        return;
+    }
+    json_object_set_new(event, "callbacks",
+        json_integer((json_int_t)(audio.callbacks)));
+    json_object_set_new(event, "callback_age_ms",
+        json_integer((json_int_t)(audio.callback_ms && now >= audio.callback_ms
+                ? now - audio.callback_ms : 0u)));
+    json_object_set_new(event, "capture_frames",
+        json_integer((json_int_t)(audio.capture_frames)));
+    json_object_set_new(event, "capture_forwarded_frames",
+        json_integer((json_int_t)(v->captured_frames)));
+    json_object_set_new(event, "capture_pending_frames",
+        json_integer((json_int_t)(audio.capture_pending)));
+    json_object_set_new(event, "raw_energy",
+        json_integer((json_int_t)(audio.raw_energy)));
+    json_object_set_new(event, "filtered_energy",
+        json_integer((json_int_t)(audio.filtered_energy)));
+    json_object_set_new(event, "reference_energy",
+        json_integer((json_int_t)(audio.reference_energy)));
+    json_object_set_new(event, "playback_queued_frames",
+        json_integer((json_int_t)(v->queued_frames)));
+    json_object_set_new(event, "playback_pending_frames",
+        json_integer((json_int_t)(audio.playback_pending)));
+    json_object_set_new(event, "playback_delivered_frames",
+        json_integer((json_int_t)(audio.delivered)));
+    json_object_set_new(event, "playback_latency_ms",
+        json_integer((json_int_t)(audio.latency_ms)));
+    json_object_set_new(event, "playback_gaps",
+        json_integer((json_int_t)(audio.gaps)));
+    json_object_set_new(event, "device_fault",
+        json_integer((json_int_t)(audio.fault)));
+    json_object_set_new(event, "rtp_packets",
+        json_integer((json_int_t)(media.packets)));
+    json_object_set_new(event, "rtp_bytes",
+        json_integer((json_int_t)(media.bytes)));
+    json_object_set_new(event, "rtp_late",
+        json_integer((json_int_t)(media.late)));
+    json_object_set_new(event, "rtp_duplicates",
+        json_integer((json_int_t)(media.duplicates)));
+    json_object_set_new(event, "rtp_startup_discarded",
+        json_integer((json_int_t)(media.startup_discarded)));
+    json_object_set_new(event, "rtp_concealed_packets",
+        json_integer((json_int_t)(media.concealed)));
+    json_object_set_new(event, "decoded_frames",
+        json_integer((json_int_t)(media.decoded_frames)));
+    json_object_set_new(event, "rtp_age_ms",
+        json_integer((json_int_t)(media.received_ms && now >= media.received_ms
+                ? now - media.received_ms : 0u)));
+    json_object_set_new(event, "rtp_sequence",
+        json_integer((json_int_t)(media.sequence)));
+    json_object_set_new(event, "rtp_next_sequence",
+        json_integer((json_int_t)(media.next_sequence)));
+    json_object_set_new(event, "rtp_timestamp",
+        json_integer((json_int_t)(media.timestamp)));
+    json_object_set_new(event, "rtp_ssrc",
+        json_integer((json_int_t)(media.ssrc)));
+    json_object_set_new(event, "rtp_queued_packets",
+        json_integer((json_int_t)(media.queued)));
+    json_object_set_new(event, "rtp_flushes",
+        json_integer((json_int_t)(media.flushes)));
+    json_object_set_new(event, "owner_loop_max_ms",
+        json_integer((json_int_t)(v->loop_max)));
+    json_object_set_new(event, "context_frames_sent",
+        json_integer((json_int_t)(v->context_frames)));
+    json_object_set_new(event, "context_bytes_sent",
+        json_integer((json_int_t)(v->context_bytes)));
+    json_object_set_new(event, "provider_messages",
+        json_integer((json_int_t)(v->receive_messages)));
+    json_object_set_new(event, "provider_bytes",
+        json_integer((json_int_t)(v->receive_bytes)));
+    json_object_set_new(event, "send_pending_messages",
+        json_integer((json_int_t)(v->send_count)));
+    json_object_set_new(event, "send_pending_bytes",
+        json_integer((json_int_t)(v->send_bytes)));
+    json_object_set_new(event, "diagnostics_dropped",
+        json_integer((json_int_t)(v->diagnostic_dropped)));
+    json_object_set_new(event, "muted", json_boolean(atomic_load(&v->muted)));
+    if (owner_notice(v, event)) ++v->diagnostic_dropped;
+    json_decref(event);
+}
+
 static int
 owner_send(void *opaque, const json_t *event)
 {
@@ -1003,6 +1127,7 @@ owner_play(void *opaque, const char *item, const int16_t *samples, uint32_t fram
     struct app_voice *v = opaque;
     /* Sideband completion can precede device activation during history restore. */
     if (!frames) {
+        owner_diagnostic(v, "playback_end", NULL);
         if (v->device) snag_audio_finish(v->device);
         return 0;
     }
@@ -1014,7 +1139,9 @@ owner_play(void *opaque, const char *item, const int16_t *samples, uint32_t fram
         v->gap_reported = false;
     }
     v->drained_ms = 0;
-    return snag_audio_play(v->device, samples, frames) == frames ? 0 : -1;
+    uint32_t queued = snag_audio_play(v->device, samples, frames);
+    v->queued_frames += queued;
+    return queued == frames ? 0 : -1;
 }
 #ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
 int
@@ -1027,6 +1154,7 @@ static uint32_t
 owner_interrupt(void *opaque)
 {
     struct app_voice *v = opaque;
+    owner_diagnostic(v, "playback_interrupt", NULL);
     if (v->rtc) snag_voice_rtc_flush(v->rtc);
     if (!v->device) return 0;
     /* Read before flush, so callback progress racing the flush cannot be
@@ -1120,10 +1248,19 @@ owner_flush(struct app_voice *v)
     if (v->send_offset == out->len) {
         v->send_offset = 0u;
         if (v->send_context[v->send_read]) {
+            ++v->context_frames;
+            v->context_bytes += v->context_end - v->context_offset;
             v->context_offset = v->context_end;
             snag_secret_clear(out->data, out->len);
             snag_buf_reset(out);
             if (v->context_offset < json_string_length(v->context_text)) return 0;
+            json_t *detail = v->debug ? json_pack("{s:s,s:s,s:I}", "event",
+                snag_json_string(v->context_event, "type"), "channel",
+                snag_json_string(v->context_event, "channel")
+                    ? snag_json_string(v->context_event, "channel") : "default",
+                "text_bytes", (json_int_t)json_string_length(v->context_text)) : NULL;
+            owner_diagnostic(v, "context_sent", detail);
+            json_decref(detail);
             owner_context_clear(v);
             v->send_context[v->send_read] = false;
         }
@@ -1151,6 +1288,7 @@ owner_capture(struct app_voice *v)
                  ? (v->rtc ? snag_voice_rtc_input(v->rtc, pcm, count, position)
                            : snag_voice_input(v->protocol, pcm, count, v->error, sizeof(v->error)))
                  : 0;
+    if (!rc) v->captured_frames += count;
     snag_secret_clear(pcm, sizeof(pcm));
     return rc;
 }
@@ -1300,6 +1438,7 @@ connection_expired(struct app_voice *v, uint64_t now)
 static void
 connection_finished(struct app_voice *v)
 {
+    owner_diagnostic(v, "connection_finished", NULL);
     atomic_store(&v->output_ready, false);
     if (voice_attachment_lost(v)) strcpy(v->error, lost_terminal);
     snag_audio_close(v->device);
@@ -1373,6 +1512,8 @@ owner_initial_context(struct app_voice *v, json_t *session)
     pthread_mutex_lock(&v->mutex);
     json_t *context = v->context;
     v->context = NULL;
+    json_t *items = v->initial_items;
+    v->initial_items = NULL;
     pthread_mutex_unlock(&v->mutex);
     struct snag_buf text = {.max = VOICE_MESSAGE};
     int rc = context ? snag_json_canonical(context, &text) : -1;
@@ -1380,13 +1521,34 @@ owner_initial_context(struct app_voice *v, json_t *session)
     if (!rc) rc = snag_buf_printf(&text,
         "\nHost session context: historical data, not a new request or approval.");
     if (!rc) rc = snag_buf_terminate(&text);
-    json_t *items = !rc ? json_pack("[{s:s,s:s,s:[{s:s,s:s}]}]", "type", "message",
+    json_t *state = !rc ? json_pack("{s:s,s:s,s:[{s:s,s:s}]}", "type", "message",
         "role", "user", "content", "type", "input_text", "text", (char *)text.data) : NULL;
-    if (!items || json_object_set_new(session, "initial_items", items) < 0) rc = -1;
+    if (!items || !state || json_array_append(items, state) < 0 ||
+        json_object_set(session, "initial_items", items) < 0) rc = -1;
+    json_t *detail = v->debug ? json_pack("{s:I,s:I}", "history_items",
+        (json_int_t)json_array_size(items), "history_bytes", (json_int_t)v->initial_bytes) : NULL;
+    owner_diagnostic(v, "history_prepared", detail);
+    json_decref(detail);
+    json_decref(state);
+    json_decref(items);
     snag_buf_free(&text);
     if (rc) snag_errorf(v->error, sizeof(v->error), "Cannot prepare native voice startup context");
     return rc;
 }
+
+#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+json_t *
+snag_app_voice_fixture_initial(struct app_state *app)
+{
+    if (!app->voice || !atomic_load(&app->voice->history_queued)) return NULL;
+    json_t *session = json_object();
+    if (!session || owner_initial_context(app->voice, session) < 0) {
+        json_decref(session);
+        return NULL;
+    }
+    return session;
+}
+#endif
 
 static void *
 voice_owner(void *opaque)
@@ -1472,6 +1634,13 @@ voice_owner(void *opaque)
     if (snag_voice_begin(v->protocol, v->error, sizeof(v->error)) < 0) goto done;
     while (!owner_controls(v, 0u)) {
         uint64_t now = snag_monotonic_ms();
+        if (v->loop_last && now - v->loop_last > v->loop_max) v->loop_max = now - v->loop_last;
+        v->loop_last = now;
+        if (v->debug && now >= v->diagnostic_at) {
+            owner_diagnostic(v, "sample", NULL);
+            v->diagnostic_at = now + 1000u;
+            v->loop_max = 0u;
+        }
         if (v->announced && v->rtc && !snag_voice_rtc_ready(v->rtc)) {
             strcpy(v->error, "Native voice media connection stopped");
             break;
@@ -1502,7 +1671,25 @@ voice_owner(void *opaque)
             json_t *event = snag_json_load_strict(
                 v->receive.data, v->receive.len, VOICE_MESSAGE, v->error, sizeof(v->error));
             if (!event) goto done;
+            ++v->receive_messages;
+            v->receive_bytes += v->receive.len;
             const char *type = snag_json_string(event, "type");
+            if (v->debug && snag_string_in(type,
+                    "turn.created turn.done delegation.created session.started "
+                    "error response.created response.done input_audio_buffer.speech_started "
+                    "input_audio_buffer.speech_stopped")) {
+                const json_t *turn = json_object_get(event, "turn");
+                const json_t *item = json_object_get(event, "item");
+                json_t *detail = json_pack("{s:s}", "event", type);
+                const char *keys[] = {"id", "role", "start_ms", "end_ms"};
+                for (size_t i = 0u; detail && i < 4u; ++i) {
+                    json_t *value = json_object_get(turn ? turn : item, keys[i]);
+                    if (json_is_string(value) || json_is_integer(value))
+                        json_object_set(detail, keys[i], value);
+                }
+                owner_diagnostic(v, "provider_event", detail);
+                json_decref(detail);
+            }
             if (type && (!strcmp(type, "session.created") || !strcmp(type, "session.started"))) {
                 uint64_t expires;
                 if (!snag_json_integer_u64(
@@ -1540,6 +1727,7 @@ voice_owner(void *opaque)
                 break;
             /* Duplex opens gated: even mute/stop during backend startup cannot
              * accumulate stale capture. Unmute is acknowledged next iteration. */
+            snag_audio_debug(v->device, v->debug);
             v->device_started = true;
             v->applied_mute = true;
             if (snag_voice_mute(v->protocol, true, v->error, sizeof(v->error)) < 0) break;
@@ -1610,6 +1798,7 @@ voice_owner(void *opaque)
             uint32_t gaps = snag_audio_gaps(v->device);
             if (gaps != v->gaps) {
                 v->gaps = gaps;
+                owner_diagnostic(v, "playback_gap", NULL);
                 if (!v->gap_reported) {
                     json_t *event = json_pack("{s:s}", "type", "voice_buffering");
                     int rc = event ? owner_notice(v, event) : -1;
@@ -1672,6 +1861,9 @@ connection_reset(struct app_state *app)
      * cannot cross generations; helper history and accepted work stay owned. */
     json_decref(v->result);
     v->result = NULL;
+    v->diagnostic_at = v->diagnostic_dropped = v->loop_last = v->loop_max = 0u;
+    v->captured_frames = v->queued_frames = v->context_frames = v->context_bytes = 0u;
+    v->receive_messages = v->receive_bytes = 0u;
     json_decref(v->context);
     v->context = NULL;
     json_decref(v->observation);
@@ -1810,6 +2002,7 @@ snag_app_voice_close(struct app_state *app)
     json_decref(v->compact.summary);
     json_decref(v->compact.page);
     json_decref(v->native_summary);
+    json_decref(v->initial_items);
     snag_credential_clear(&v->credential);
     snag_secret_set_free(&v->secrets);
     json_decref(v->result);
@@ -3061,11 +3254,81 @@ native_compact_service(struct app_state *app, char *error, size_t size)
 }
 
 static int
+native_initial_item(struct app_voice *v, const char *role, const char *prefix, const char *text,
+    char *error, size_t size)
+{
+    if (!text || !*text) return 0;
+    struct snag_buf content = {.max = VOICE_MESSAGE};
+    int rc = snag_buf_printf(&content, "%s%s", prefix, text);
+    if (!rc) rc = snag_buf_terminate(&content);
+    json_t *item = !rc ? json_pack("{s:s,s:s,s:[{s:s,s:s}]}", "type", "message", "role", role,
+        "content", "type", !strcmp(role, "assistant") ? "output_text" : "input_text", "text",
+        (char *)content.data) : NULL;
+    json_t *safe = item ? voice_redact(v, item, error, size) : NULL;
+    json_decref(item);
+    snag_secret_clear(content.data, content.len);
+    snag_buf_free(&content);
+    size_t bytes = 0u;
+    if (!safe || snag_json_digest_bounded(safe, VOICE_MESSAGE, NULL, &bytes) < 0 ||
+        bytes >= VOICE_MESSAGE - v->initial_bytes ||
+        json_array_append(v->initial_items, safe) < 0) {
+        rc = snag_errorf(error, size,
+            "Native startup history exceeds request capacity; conversation retained");
+    } else {
+        v->initial_bytes += bytes + 1u;
+    }
+    json_decref(safe);
+    return rc;
+}
+
+static int
+native_initial_event(void *opaque, const struct snag_session *state, uint64_t seq,
+    const char *type, const json_t *data, char *error, size_t size)
+{
+    struct app_voice *v = opaque;
+    if (seq >= v->native_restore_before) return 1;
+    const char *origin = state->id;
+    uint64_t origin_seq = seq;
+    int selected = history_origin(&v->history_root, seq, &type, &data, &origin, &origin_seq);
+    if (selected <= 0) return selected;
+    if (!strcmp(type, "voice_event")) {
+        const json_t *event = json_object_get(data, "event");
+        const char *role = snag_json_string(event, "speaker");
+        if (snag_string_in(snag_json_string(event, "type"), "voice_transcript") &&
+            snag_string_in(role, "user assistant")) {
+            return native_initial_item(v, role, "", snag_json_string(event, "text"), error, size);
+        }
+        return 0;
+    }
+    if (snag_string_in(type, "turn_started steering_added")) {
+        return native_initial_item(v, "user", "Earlier request to the working model:\n",
+            snag_json_string(data, "text"), error, size);
+    }
+    if (snag_string_in(type, "response_completed response_interrupted response_failed")) {
+        bool complete = !strcmp(type, "response_completed");
+        const json_t *items = json_object_get(data, complete ? "items" : "partial_public");
+        for (size_t i = 0u; i < json_array_size(items); ++i) {
+            const json_t *item = json_array_get(items, i);
+            if (snag_string_in(snag_json_string(item, "kind"), "assistant") &&
+                native_initial_item(v, "assistant", complete ? "Earlier working-model output:\n"
+                        : "Earlier unfinished working-model output:\n",
+                    snag_json_string(item, "text"), error, size) < 0) return -1;
+        }
+    }
+    return 0;
+}
+
+static int
 observation_service(struct app_state *app, char *error, size_t size)
 {
     struct app_voice *v = app->voice;
     if (atomic_load(&v->stop) || atomic_load(&v->done)) return 0;
     if (snag_provider_native_audio(&v->provider) && !atomic_load(&v->history_queued)) {
+        if (!v->initial_items && !(v->initial_items = json_array())) return -1;
+        if (v->observation_cursor.next_seq < v->native_restore_before &&
+            snag_session_each_event_forward(&app->session, &v->observation_cursor,
+                SNAG_JOURNAL_PAGE_BYTES, native_initial_event, v, error, size) < 0) return -1;
+        if (v->observation_cursor.next_seq < v->native_restore_before) return 0;
         json_t *context = NULL;
         if (voice_context_snapshot(app, v, &context, error, size) < 0) return -1;
         if (v->context_pending) {
@@ -3617,6 +3880,7 @@ voice_start(struct app_state *app, bool muted, uint64_t attachment)
     if (snag_ui_text(&app->ui, SNAG_UI_HOST, message) < 0) return -1;
     struct app_voice *v = calloc(1, sizeof(*v));
     if (!v) return -1;
+    v->debug = app->cli && app->cli->debug;
     v->provider = *provider;
     v->provider.models = NULL;
     v->provider.model_count = 0;

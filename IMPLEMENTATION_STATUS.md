@@ -145,9 +145,10 @@ public Realtime handoffs wait for finalized transcripts.
 Voice requests route directly to the working model with no intermediary reasoning
 conversation. Its only tools inspect, submit/steer or cancel working-model work.
 Working output reaches voice as background context; changing status prompts do not.
-Native startup preloads current state and latest dialogue excerpts through
-`initial_items`. The verified full transcript stays in the session for working-model
-inspection; startup avoids sending it through the live context stream.
+Native startup preloads earlier dialogue and working-model requests/replies through
+`initial_items`, followed by current state. The source transcript stays in the session;
+startup avoids sending old messages through the live context stream. Interrupted
+and failed replies retain their unfinished status.
 Native transcript turns no longer flush or end the continuous media stream or
 delay working-model feedback. Focused media and full transport tests cover the
 host boundary; a generated duplex check covers provider-controlled interruption.
@@ -354,3 +355,7 @@ Documentation ownership: [README](README.md) introduces use;
 [snajpagent(1)](snajpagent.1) defines syntax, settings and defaults;
 [design](design/architecture.md) records invariants;
 [CHANGELOG](CHANGELOG.md) records history.
+
+Voice diagnostics are opt-in per owner launch with `--debug`, including resume.
+The journal receives media counters and selected turn/context boundaries; normal
+launches keep these diagnostic records off. Acoustic attribution remains unproven.

@@ -3,6 +3,13 @@
 #define SNAJPAGENT_AUDIO_DEVICE_H
 #include "base.h"
 struct snag_audio_device;
+struct snag_audio_metrics {
+    uint64_t callbacks, callback_ms, capture_frames, raw_energy, filtered_energy, reference_energy;
+    uint32_t capture_pending, playback_pending, delivered, gaps, latency_ms;
+    int fault;
+};
+void snag_audio_metrics(const struct snag_audio_device *, struct snag_audio_metrics *);
+void snag_audio_debug(struct snag_audio_device *, bool);
 /* Device owner alone calls lifecycle and ring APIs. Callbacks move/filter samples.
  * 24 kHz native s16; capture mono, playback mono or stereo. No capture on open
  * unless capture=true. Duplex voice opens with forwarding muted; its owner

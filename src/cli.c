@@ -213,6 +213,7 @@ parse_options(
         {"--client", 'c', true, NULL, NULL},
         {"--last", 0, false, NULL, &cli->last},
         {"--resume", 0, false, NULL, &cli->resume},
+        {"--debug", 0, false, NULL, &cli->debug},
         {"--attach", 'A', false, NULL, &cli->attach},
         {"--no-listen", 0, false, NULL, &cli->irc_no_listen},
         {"--no-client", 0, false, NULL, &cli->irc_no_client},
@@ -516,6 +517,7 @@ snag_cli_usage(int fd)
         "  -v                           exact detail level: repeat 1 through 6 times\n"
         "                               1 tools; 2 previews; 3 full tools;\n"
         "                               4 debug; 5 protocol; 6 wire (default 0)\n"
+        "      --debug                 detailed voice journal diagnostics for this launch\n"
         "      --resume [ID|--last]      attach if running; resume if stored\n"
         "  -e                           one-shot execution (prompt/stdin, or saved work on "
         "resume)\n"

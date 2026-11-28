@@ -207,13 +207,15 @@ observations describe state; they do not become developer policy or fresh user
 requests. Updating voice context leaves the working model's in-flight request,
 cached prefix and progress intact. Discussing work does not implicitly steer it.
 
-Native startup uses the verified journal's existing state projection. The
-snapshot contains current work state, latest dialogue excerpts and any adopted
-capacity-recovery summary. The engine completes the projection and applies the
-current credential filter before the connection owner creates the native call.
-The owner supplies that snapshot as an `initial_items` message. Capture waits for
-call acceptance, media readiness and device preparation. Cancellation remains
-serviceable throughout preparation.
+Native startup reads historical dialogue and working requests/replies through
+the verified forward cursor in the existing scan quantum. Final voice transcripts
+keep their speaker roles. Working-model replies identify their source; interrupted
+or failed replies identify their unfinished status. The current-state snapshot
+and any adopted capacity-recovery summary follow those messages in `initial_items`.
+The engine applies the current credential filter before call creation. The existing
+native request budget bounds preparation; failure retains the source history and
+leaves capture off. Capture waits for call acceptance, media readiness and device
+preparation. Cancellation remains serviceable throughout preparation.
 
 The full journal stays available to the working model for inspection. Old records
 never enter the live native context stream on reopen: that stream consumes model
@@ -574,3 +576,14 @@ ASR; capacity refusal; playback interruption; failed coding; mute/off; and termi
 detach/reattach. Verify no lost source instructions, duplicate work, incorrect
 result attribution, microphone restart on attachment or claims of unheard speech.
 Use the existing synthetic device fixtures, then qualify the corrected Mac build.
+
+### Opt-in diagnostics
+
+`--debug` enables detailed voice journal events for the current owner process.
+It applies on a fresh launch or resume and is not persisted in resume options.
+An attachment leaves the running owner's choice unchanged. The voice owner samples
+media counters once per second and records selected provider, playback and context
+boundaries. Samples carry connection identity and monotonic timing. They contain
+counters, energy totals and selected event identifiers, never raw audio or transcript
+text. A busy notice mailbox drops diagnostics before affecting conversation delivery;
+the next admitted diagnostic includes the cumulative drop count.
