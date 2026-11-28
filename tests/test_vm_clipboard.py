@@ -209,7 +209,8 @@ class ClipboardTests(unittest.TestCase):
         text = 'copy ' + 'é界' * 60000
         _, child = self.open_text(text, wrappers=wrappers)
         child.write(b'v$y')
-        child.until(b'\x1b]52;c;')
+        # Complete the large Unicode selection before measuring backpressure.
+        child.until(b'\x1b]52;c;', timeout=15)
         # Stop draining the destination PTY while its output queue fills. Input
         # and workspace persistence must still progress during the open OSC.
         time.sleep(.1)
