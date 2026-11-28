@@ -1177,7 +1177,7 @@ static int
 owner_mute(struct app_voice *v)
 {
     if (!snag_voice_ready(v->protocol)) return 0;
-    bool mute = atomic_load(&v->muted);
+    bool mute = atomic_load(&v->muted) || (v->rtc && !v->device_started);
     /* A complete mute/unmute pair between iterations still clears old input. */
     if (atomic_exchange(&v->mute_pending, false)) mute = true;
     if (mute == v->applied_mute) return 0;

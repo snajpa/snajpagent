@@ -208,6 +208,11 @@ requests. Updating voice context leaves the working model's in-flight request,
 cached prefix and progress intact. Discussing work does not implicitly steer it.
 
 Native restoration uses the verified session journal and its public formatter. Its source boundary is captured for each physical connection.
+Historical context appends omit the output channel, using native thinking context
+rather than commentary. A new protocol instance suppresses unsolicited assistant
+captions and media until fresh user speech or a new working-model result arrives.
+That result clears stale queued media and waits for its fresh assistant turn.
+Native input remains muted during restoration and device preparation.
 Consuming a bootstrap mailbox wakes the engine to prepare the next fragment.
 Outbound capacity controls that handoff, and the transport uses a short refill
 wait while startup history is pending. Capture stays gated until every initial

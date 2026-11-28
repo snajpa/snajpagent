@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Start voice silently. Restore saved conversation text as background context,
+  and suppress unsolicited startup speech and captions until fresh user speech
+  or new working-model output arrives.
+
 - Speed up voice history restoration on resumed sessions. Keep capture off until
   saved history and current state have been written, with keyboard input and
   microphone controls available during preparation.
