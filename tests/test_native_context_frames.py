@@ -93,6 +93,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     continue
                 event = json.loads(data)
                 if event.get("type") == "session.context.append":
+                    # Native commentary is an output stream. Historical context
+                    # uses the default thinking stream, with no channel member.
+                    assert "channel" not in event, (
+                        "startup context was routed to a speech channel", event.get("channel"))
                     self.server.messages.append(event)
                     text = event["content"][0]["text"]
                     assert len(text.encode()) <= 500, (
@@ -206,7 +210,7 @@ def run(binary, history_records=0):
             assert len(server.messages) > 1, server.messages
             text = "".join(event["content"][0]["text"] for event in server.messages)
             assert "Host session context:" in text and "historical data" in text, text
-            assert all(event["channel"] == "commentary" for event in server.messages)
+            assert all("channel" not in event for event in server.messages)
             if history_records:
                 completed = [item["seq"] for item in server.history if item.get("complete")]
                 assert len(completed) == history_records, len(completed)

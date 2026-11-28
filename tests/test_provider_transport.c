@@ -7518,6 +7518,11 @@ test_native_voice_caption_mirrors(void)
             char error[256];
             assert(snag_voice_begin(v, error, sizeof(error)) == 0);
             const char *role = who ? "assistant" : "user";
+            if (who) {
+                assert(voice_deliver(v,
+                    json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn", "id",
+                        "fresh-request", "role", "user", "transcript", "Start")) == 0);
+            }
             const char *stream = who ? "output_transcript.added" : "input_transcript.added";
             /* Either feed may arrive first. Turn snapshots/deltas may mirror
              * the same words, but may not replace or double the caption stream. */
@@ -7644,6 +7649,9 @@ test_native_voice_transcript_events(void)
     json_decref(snag_voice_native_session(v));
     assert(snag_voice_begin(v, error, sizeof(error)) == 0);
     /* Public deltas stay item-scoped; native creation text is a replacement snapshot. */
+    assert(voice_deliver(v,
+        json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn", "id",
+            "fresh-request", "role", "user", "transcript", "Start")) == 0);
     assert(json_array_append_new(
                f.notices, json_pack("{s:s,s:s,s:s,s:s}", "type", "voice_caption", "speaker", "user",
                               "item_id", "public-1", "text", "public")) == 0);
@@ -7683,13 +7691,34 @@ test_native_voice_playback(void)
     for (uint32_t i = 0; i < 24u; ++i) pcm[i] = (int16_t)i - 12;
     assert(snag_voice_native_output(v, pcm, 24u) < 0);
     assert(snag_voice_begin(v, error, sizeof(error)) == 0);
-    /* RTC has no turn ID and can precede sideband assistant metadata. */
+    /* Startup audio, captions and assistant metadata cannot read saved history. */
+    assert(snag_voice_native_output(v, pcm, 24u) == 0 && !f.frames);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.created", "turn",
+        "id", "startup", "role", "assistant", "transcript", "Old conversation")) == 0);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "output_transcript.added", "item",
+        "text", "Old conversation")) == 0);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "startup", "role", "assistant", "transcript", "Old conversation")) == 0);
+    assert(snag_voice_native_output(v, pcm, 24u) == 0 && !f.frames && !f.ends);
+    assert(!json_array_size(f.notices));
+    assert(snag_voice_mute(v, true, error, sizeof(error)) == 0);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "muted-startup", "role", "user", "transcript", "Old request")) == 0);
+    assert(snag_voice_native_output(v, pcm, 24u) == 0 && !f.frames);
+    assert(snag_voice_mute(v, false, error, sizeof(error)) == 0);
+    /* A new working-model result permits its fresh assistant reply. */
+    assert(snag_voice_output(v, "Fresh result", error, sizeof(error)) == 0);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
+        "startup", "role", "assistant")) == 0);
+    assert(snag_voice_native_output(v, pcm, 24u) == 0 && !f.frames);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
+        "old-audio", "role", "assistant")) == 0);
     assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 24u);
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
                                 "old-audio", "role", "assistant")) == 0);
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
                                 "user-1", "role", "user")) == 0 &&
-           f.interrupts == 1u);
+           f.interrupts == 2u);
     /* Delayed media and repeated metadata for the interrupted turn cannot reopen playback. */
     assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 24u);
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
@@ -7710,7 +7739,7 @@ test_native_voice_playback(void)
     assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 72u);
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
                                 "user-2", "role", "user")) == 0 &&
-           f.interrupts == 2u);
+           f.interrupts == 3u);
     assert(snag_voice_mute(v, true, error, sizeof(error)) == 0);
     assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 72u);
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
@@ -7848,7 +7877,7 @@ test_native_voice_protocol(void)
     json_t *context = json_pack("{s:s}", "active_turn_id", "fixture");
     assert(snag_voice_context(v, context, error, sizeof(error)) == 0);
     json_decref(context);
-    assert(!strcmp(snag_json_string(voice_last(f.sent), "channel"), "commentary"));
+    assert(!json_object_get(voice_last(f.sent), "channel"));
     json_t *created = json_pack(
         "{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id", "native-input", "role", "user");
     assert(voice_deliver(v, created) == 0 && f.interrupts == 1u);
