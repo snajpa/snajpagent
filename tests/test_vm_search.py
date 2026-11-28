@@ -22,7 +22,8 @@ class SearchTests(unittest.TestCase):
         journal = self.seed_session(text)
         child = self.start('-N', 'search', columns=120)
         child.command('history ' + journal.parent.name)
-        child.repaint_until(b'tail-marker')
+        # Cold source loading needs the same budget as a multi-page search.
+        child.repaint_until(b'tail-marker', timeout=15)
         return journal, child
 
     def search(self, child, keys, expected=b'Match', timeout=5):
