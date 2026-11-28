@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Let voice retrieve earlier spoken conversation and working-model requests and
+  replies through read-only history tools. Native lookups return directly from the
+  host without queuing new work; older pages and long records remain retrievable.
 - Add opt-in `--debug` voice journal diagnostics for media timing, queues and turn
   boundaries. Each new or resumed owner requires the flag; normal launches keep
   detailed diagnostics off.

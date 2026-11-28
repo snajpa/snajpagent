@@ -34,11 +34,25 @@ interface_tool(const char *name, const char *description, json_t *properties, js
         "required", required, "additionalProperties", 0);
 }
 
+static json_t *
+history_tool(const char *name, const char *description)
+{
+    return interface_tool(name, description,
+        json_pack("{s:{s:s,s:i},s:{s:s,s:i,s:i},s:{s:s,s:i},s:{s:s,s:i}}",
+            "before_seq", "type", "integer", "minimum", 1,
+            "limit", "type", "integer", "minimum", 1, "maximum", 50,
+            "event_seq", "type", "integer", "minimum", 1,
+            "offset", "type", "integer", "minimum", 0), json_array());
+}
+
+static int voice_history_read(struct app_state *, const struct snag_response_item *, json_t **,
+    char *, size_t);
+
 /* The voice interface controls the working model; it has no independent executor. */
 json_t *
 snag_app_voice_tools(void)
 {
-    return json_pack("[o,o,o]",
+    return json_pack("[o,o,o,o,o]",
         interface_tool("inspect_session",
             "Inspect the working model's task, latest output and queue. Queue text is a "
             "preview; use queue_next_after_seq for another page. Inspection never starts work.",
@@ -52,6 +66,18 @@ snag_app_voice_tools(void)
             "not completion; wait for actual output instead of repeating the submission.",
             json_pack("{s:{s:s},s:{s:s}}", "target", "type", "string", "text", "type", "string"),
             json_pack("[s,s]", "target", "text")),
+        history_tool("read_voice_history",
+            "Read earlier user ASR and generated voice replies in this session, newest first. "
+            "Use next_before_seq to page backward, including empty incomplete pages. "
+            "Records contain JSON text; continue a clipped record with event_seq=seq and "
+            "offset=next_offset. Defaults: newest page, limit 20. "
+            "Never starts working-model work."),
+        history_tool("read_working_history",
+            "Read earlier working-model requests, steering and public replies in this session, "
+            "newest first, with turn IDs and completed/interrupted/failed labels. "
+            "Use next_before_seq for older pages. Continue a clipped record with event_seq=seq "
+            "and offset=next_offset. Defaults: newest page, limit 20. "
+            "Inspection never starts work."),
         interface_tool("interrupt_turn",
             "Cancel the specified active working-model turn when the user requests it. "
             "Interrupting spoken playback alone never cancels work.",
@@ -110,6 +136,8 @@ snag_app_voice_read(struct app_state *app, const struct snag_response_item *call
 {
     if (!app || !call || !call->name || !result) return -1;
     *result = NULL;
+    if (snag_string_in(call->name, "read_voice_history read_working_history"))
+        return voice_history_read(app, call, result, error, size);
     if (strcmp(call->name, "inspect_session")) {
         *result = snag_tool_result_terminal(false,
             "Voice tools only interact with the working model. Send it the requested work.");
@@ -527,6 +555,151 @@ static json_t *
 voice_redact(struct app_voice *v, const json_t *value, char *error, size_t size)
 {
     return voice_redact_bounded(v, value, VOICE_MESSAGE, error, size);
+}
+
+/* History retrieval is a cold read: one verified journal quantum, bounded output,
+ * and explicit continuation for both older events and long individual records. */
+struct voice_history_read {
+    struct app_state *app;
+    json_t *records;
+    uint64_t event_seq, offset;
+    size_t limit, bytes;
+    bool working;
+};
+
+static int
+voice_history_record(void *opaque, const struct snag_session *state, uint64_t seq,
+    const char *type, const json_t *data, char *error, size_t size)
+{
+    struct voice_history_read *read = opaque;
+    struct app_voice *v = read->app->voice;
+    if (snag_app_context_cancelled(read->app))
+        return snag_fail(error, size, ECANCELED, "Voice history scan cancelled");
+    if (json_array_size(read->records) == read->limit) return 1;
+    if (read->event_seq && seq != read->event_seq) return 1;
+    (void)state;
+    const char *origin = read->app->session.id;
+    uint64_t origin_seq = seq;
+    if (!strcmp(type, "voice_transfer_record")) {
+        int selected = history_origin(&v->history_root, seq, &type, &data, &origin, &origin_seq);
+        if (selected <= 0) return selected;
+    }
+    json_t *view = NULL;
+    if (!read->working && !strcmp(type, "voice_event")) {
+        const json_t *event = json_object_get(data, "event");
+        if (!snag_string_in(snag_json_string(event, "type"), "voice_transcript")) return 0;
+        view = json_pack("{s:s,s:s,s:s}", "speaker", snag_json_string(event, "speaker"),
+            "text", snag_json_string(event, "text"), "attribution",
+            snag_string_in(snag_json_string(event, "speaker"), "user")
+                ? "ASR, not independently verified" : "generated reply, not proof of playback");
+    } else if (read->working && snag_string_in(type, "turn_started steering_added")) {
+        view = json_pack("{s:s,s:s,s:s}", "turn_id", snag_json_string(data, "turn_id"),
+            "speaker", "user", "text", snag_json_string(data, "text"));
+    } else if (read->working &&
+        snag_string_in(type, "response_completed response_interrupted response_failed")) {
+        const json_t *items = json_object_get(data,
+            !strcmp(type, "response_completed") ? "items" : "partial_public");
+        json_t *output = json_array();
+        if (!output) return -1;
+        for (size_t i = 0u; i < json_array_size(items); ++i) {
+            const json_t *item = json_array_get(items, i);
+            if (!snag_string_in(snag_json_string(item, "kind"), "assistant")) continue;
+            const char *phase = snag_json_string(item, "phase");
+            if (json_array_append_new(output, json_pack("{s:s,s:s}", "phase", phase ? phase : "",
+                    "text", snag_json_string(item, "text"))) < 0) {
+                json_decref(output);
+                return -1;
+            }
+        }
+        view = json_pack("{s:s,s:s,s:o}", "turn_id", snag_json_string(data, "turn_id"),
+            "speaker", "assistant", "output", output);
+    } else {
+        return 0;
+    }
+    json_t *safe = view ? voice_redact_bounded(v, view, SNAG_MAX_EVENT_LINE, error, size) : NULL;
+    json_decref(view);
+    char *text = safe ? json_dumps(safe, JSON_COMPACT | JSON_SORT_KEYS) : NULL;
+    json_decref(safe);
+    if (!text) return -1;
+    size_t length = strlen(text), offset = (size_t)read->offset;
+    int rc = -1;
+    if (read->offset > length ||
+        (offset < length && ((unsigned char)text[offset] & 0xc0u) == 0x80u)) {
+        snag_errorf(error, size, "History offset must be a UTF-8 boundary within the record");
+        goto out;
+    }
+    size_t take = length - offset;
+    if (take > 4096u) take = 4096u;
+    while (offset + take < length &&
+        ((unsigned char)text[offset + take] & 0xc0u) == 0x80u) --take;
+    json_t *entry = json_pack("{s:I,s:s,s:s,s:I,s:s%,s:I,s:I,s:I}", "seq", (json_int_t)seq,
+        "event_type", type, "source_session_id", origin, "source_seq", (json_int_t)origin_seq,
+        "record_json", text + offset, take, "offset", (json_int_t)offset,
+        "next_offset", (json_int_t)(offset + take < length ? offset + take : 0u),
+        "total_bytes", (json_int_t)length);
+    size_t bytes = 0u;
+    if (entry && snag_json_digest_bounded(entry, 65536u, NULL, &bytes) == 0) {
+        /* Leave room for the page envelope within the native result budget. */
+        if (bytes > 65536u - read->bytes) rc = 1;
+        else if (json_array_append(read->records, entry) == 0) {
+            read->bytes += bytes;
+            rc = 0;
+        }
+    }
+    json_decref(entry);
+out:
+    snag_secret_clear(text, length);
+    free(text);
+    return rc;
+}
+
+static int
+voice_history_read(struct app_state *app, const struct snag_response_item *call, json_t **result,
+    char *error, size_t size)
+{
+    uint64_t before, limit, event_seq, offset, next = 0u;
+    if (!app->voice) {
+        *result = snag_tool_result_terminal(false, "Voice history requires an active interface");
+        return *result ? 0 : -1;
+    }
+    if (!snag_json_arg_keys(call->arguments, "",
+            "before_seq limit event_seq offset", error, size) ||
+        !snag_json_arg_uint(call->arguments, "before_seq", 0u, 1u, INT64_MAX,
+            &before, error, size) ||
+        !snag_json_arg_uint(call->arguments, "limit", 20u, 1u, 50u, &limit, error, size) ||
+        !snag_json_arg_uint(call->arguments, "event_seq", 0u, 1u, INT64_MAX - 1u,
+            &event_seq, error, size) ||
+        !snag_json_arg_uint(call->arguments, "offset", 0u, 0u, INT64_MAX, &offset, error, size)) {
+        *result = snag_tool_result_terminal(false, error);
+        return *result ? 0 : -1;
+    }
+    if ((offset && !event_seq) || (event_seq && before)) {
+        *result = snag_tool_result_terminal(false,
+            "Use event_seq and offset for one record, or before_seq for an older page");
+        return *result ? 0 : -1;
+    }
+    struct voice_history_read read = {.app = app, .records = json_array(),
+        .event_seq = event_seq, .offset = offset, .limit = event_seq ? 1u : (size_t)limit,
+        .working = !strcmp(call->name, "read_working_history")};
+    int rc = read.records ? snag_session_each_event_reverse(&app->session,
+        event_seq ? event_seq + 1u : before, SNAG_JOURNAL_PAGE_BYTES,
+        voice_history_record, &read, &next, error, size) : -1;
+    json_t *page = !rc ? json_pack("{s:s,s:s,s:I,s:b,s:I,s:O}", "kind", call->name,
+        "order", "newest-first", "as_of_seq", (json_int_t)(app->session.next_seq - 1u),
+        "scan_complete", !next, "next_before_seq", (json_int_t)next,
+        "records", read.records) : NULL;
+    if (event_seq && !json_array_size(read.records)) {
+        snag_errorf(error, size, "No matching history record at event_seq");
+        rc = -1;
+    }
+    char *text = !rc && page ? json_dumps(page, JSON_COMPACT) : NULL;
+    *result = snag_tool_result_terminal(text != NULL, text ? text :
+        (error[0] ? error : "Cannot read voice history"));
+    if (text) snag_secret_clear(text, strlen(text));
+    free(text);
+    json_decref(page);
+    json_decref(read.records);
+    return *result ? 0 : -1;
 }
 
 static int
@@ -3569,7 +3742,11 @@ snag_app_voice_service(struct app_state *app)
             }
             if (!tool || !*tool) tool = "submit_input";
             json_t *arguments = NULL;
-            if (!strcmp(tool, "inspect_session")) {
+            if (snag_string_in(tool,
+                    "inspect_session read_voice_history read_working_history") &&
+                json_is_object(json_object_get(event, "tool_arguments"))) {
+                arguments = json_incref(json_object_get(event, "tool_arguments"));
+            } else if (!strcmp(tool, "inspect_session")) {
                 arguments = json_object();
                 const char *keys[] = {"queue_after_seq", "queue_limit"};
                 for (size_t i = 0u; arguments && i < 2u; ++i) {
@@ -3595,9 +3772,8 @@ snag_app_voice_service(struct app_state *app)
             }
             json_t *accepted = NULL;
             int admitted;
-            if (!strcmp(tool, "inspect_session")) {
-                struct snag_response_item call = {
-                    .name = "inspect_session", .arguments = arguments};
+            if (strcmp(tool, "submit_input") && strcmp(tool, "interrupt_turn")) {
+                struct snag_response_item call = {.name = (char *)tool, .arguments = arguments};
                 admitted = snag_app_voice_read(app, &call, &accepted, error, sizeof(error));
             } else if (!strcmp(tool, "interrupt_turn")) {
                 admitted = snag_app_voice_interrupt(

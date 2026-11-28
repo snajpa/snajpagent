@@ -283,16 +283,27 @@ model can guess an answer. Only a host-supplied outcome establishes execution or
 a returned result. A failed request never establishes that the working model or
 its capabilities have disappeared. Silence keeps listening and accepted work running.
 
-Public Realtime exposes only `inspect_session`, `submit_input` and
-`interrupt_turn`. The host rejects other tool names even if a provider emits one.
+Public Realtime exposes `inspect_session`, `read_voice_history`,
+`read_working_history`, `submit_input` and `interrupt_turn`. The history readers
+scan the verified current journal and adopted history without starting or steering
+work. Voice records preserve ASR/generated attribution; working records retain
+request, steering and public output with completed/interrupted/failed event labels.
+A page scans one existing journal quantum, returns up to 50 records (20 by default)
+and stays within a 64 KiB record budget. Each record supplies up to 4 KiB of UTF-8
+JSON text; `event_seq` and `offset` continue long records after redaction.
+`next_before_seq` continues older pages, including empty incomplete scans.
+These bounds limit one read, not the retained conversation. Provider-only payloads,
+IRC private queries and unrelated events are excluded. The host rejects other tool names even if a provider emits one.
 `inspect_session` returns the working task, response state and paged queue IDs.
 `submit_input` targets an exact active turn for steering or `queue` for new work.
 Stale targets are refused. Cancellation requires the exact active turn and user
 intent. Existing keyboard controls remain the UI control surface.
 
 Native Codex supplies client delegation instead of local function schemas. The
-host forwards each source-correlated delegation directly to the active
-working-model turn, or queues and arms it when idle. It retains source ASR and the
+host routes an exact JSON `{ "tool": "read_voice_history", "arguments": {} }`
+(or `read_working_history` / `inspect_session`) envelope to its read-only handler.
+Other named JSON tools are refused. Ordinary source-correlated work delegation
+goes to the active working-model turn, or queues and arms it when idle. It retains source ASR and the
 voice model's interpretation separately. Native delegation may precede final ASR;
 its provider-supplied input text is labelled as such when final ASR is pending.
 Waiting for turn.done can deadlock a service awaiting the client result. A later

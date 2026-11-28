@@ -143,7 +143,13 @@ The selected provider supplies credentials and defaults. Native media uses
 libdatachannel/libjuice and Opus. Native client delegation is its handoff boundary;
 public Realtime handoffs wait for finalized transcripts.
 Voice requests route directly to the working model with no intermediary reasoning
-conversation. Its only tools inspect, submit/steer or cancel working-model work.
+conversation. Its tools inspect, submit/steer or cancel working-model work and
+read earlier voice/working conversation. History reads use verified journal pages,
+source labels, credential filtering and explicit continuation for long records.
+Native structured delegations dispatch these reads directly; no working request
+or intermediary model is created. Local fixtures cover long UTF-8 text, earlier
+working output and read-only routing. Live model tool selection remains a separate
+provider behavior from the tested host dispatch.
 Working output reaches voice as background context; changing status prompts do not.
 Native startup preloads earlier dialogue and working-model requests/replies inside
 one labelled `initial_items` context document, preserving roles and current state.

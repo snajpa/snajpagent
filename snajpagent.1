@@ -3742,14 +3742,28 @@ Conversation continues while accepted coding requests are queued or running.
 Ask for work status or quieter narration in ordinary speech. Narration preferences
 apply to spoken updates; work cancellation and microphone mute have separate controls.
 The voice model is the conversational interface; the working model carries out
-requested work. Its only tools inspect working-model state, submit or steer work,
-and request cancellation of an exact active turn. File access, commands and other
-work belong to the working model. Stale turn targets are refused.
-Native client delegations go directly to the session owner: while a turn is
-active they steer that turn; otherwise they queue and arm a new task. Public
-Realtime exposes inspect_session, submit_input and interrupt_turn. No intermediate
-reasoning-model request interprets those operations. Original transcripts and the
-voice model's interpretation are retained separately.
+requested work. Its tools inspect working-model state, read earlier voice and
+working-model conversation, submit or steer work, and request cancellation of an
+exact active turn. File access, commands and other work belong to the working
+model. Stale turn targets are refused.
+Public Realtime exposes inspect_session, read_voice_history, read_working_history,
+submit_input and interrupt_turn. Native voice requests the same read-only operations
+through structured client delegations. The session owner answers these reads
+without queuing work, steering an active turn or invoking another model.
+Ordinary native work delegations steer the active turn or queue and arm a new task.
+Original transcripts and the voice model's interpretation are retained separately.
+.PP
+When earlier context is missing, voice can retrieve it before answering.
+read_voice_history returns user ASR and generated voice replies;
+read_working_history returns working requests, steering and public assistant
+output, including unfinished replies. Records retain source session and sequence
+identities and redact credentials. These tools read only the current session and
+its adopted voice history, not arbitrary files or other sessions.
+Pages are newest-first, with a default of 20 and maximum of 50 records.
+next_before_seq continues backward, including after an empty incomplete page.
+Long records expose next_offset; event_seq and offset retrieve the next UTF-8
+fragment of that record. Lookup preserves original text without a lifetime-history
+limit. ASR remains a transcription, and generated text does not confirm playback.
 Each result keeps its original request identity. The live connection tracks up to eight outstanding
 handoffs. At capacity, native voice reports that a new handoff was not submitted;
 public Realtime temporarily withholds the session tool. Conversation and accepted
