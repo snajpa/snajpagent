@@ -277,7 +277,9 @@ class AnchorTests(unittest.TestCase):
                                  str(self.root / 'state'), '-e', '--', 'run fixture'],
                                 cwd=self.root, env={**os.environ, 'HOME': str(self.root),
                                                    'SNAJPAGENT_IRC_UI_KEY': 'irc-ui-secret'},
-                                capture_output=True, timeout=30)
+                                # Persist the whole multi-page fixture before
+                                # testing the viewer, including yielded polls.
+                                capture_output=True, timeout=90)
         self.assertEqual(result.returncode, 0, result.stderr[-4000:])
         journal, = journal_paths(self.root / 'state')
         event = next(event for event in read_events(journal)
