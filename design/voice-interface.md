@@ -78,9 +78,9 @@ context before opening the connection. Cancellation or attachment loss interrupt
 this wait; closing joins the worker before retaining final credential protection
 and notices. Credential storage stays private to the current activation.
 
-Native sideband turn completion can precede device activation during initial
-history restoration. Finishing an empty playback stream succeeds without opening
-devices; actual PCM still requires an open playback device.
+Native sideband turn completion describes the transcript, independently of device
+activation or remaining media. It never finishes playback. Actual PCM requires an
+open playback device; explicit stop and transport failure still discard output.
 
 Track requested voice mode separately from connection/device readiness. Report
 listening, muted, reconnecting and suspended states accurately. A recoverable
@@ -396,12 +396,14 @@ The models choose spoken output under the existing user instructions. Let the
 user interrupt speech immediately and continue their sentence. Preserve the
 ordinary transcript for details. Distinguish planned, running, failed and
 completed operations explicitly.
-Generated speech is not evidence that playback reached the user. Native
-interruption retires the observed RTP sequence prefix, including queued packets,
-so a late duplicate cannot reestablish it. An assistant turn created while user
-speech is unfinished cannot release the interruption gate after ASR completion.
-Only a fresh assistant turn after that boundary reopens media. A late old-turn
-completion cannot publish audio end for the current turn.
+Generated speech is not evidence that playback reached the user. Native media is
+a continuous RTP stream with provider-controlled duplex timing. Transcript turns
+can arrive before or after their audio and can contain recognition errors. They
+do not flush, finish or gate playback, or delay new working-model feedback.
+The startup guard waits for fresh user input or working-model output. Explicit
+media cancellation retires the observed RTP sequence prefix, including queued
+packets, so late duplicates cannot replay it. Public Realtime retains its
+separate VAD interruption and item-correlated truncation path.
 
 Distinguish user speech and voice-model replies with interface-owned labels in
 conversation output and retained history. Preserve exact written text alongside

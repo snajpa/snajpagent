@@ -19,12 +19,11 @@
   a delayed final ASR transcript, preventing a client/provider handoff deadlock.
 - Disable native delegation filler and exclude changing status prompts from
   live voice context. Define silent waiting and the two-model split explicitly.
-- Keep interrupted RTP packets retired and gate assistant turns created during
-  user speech, preventing late media from reopening a discarded reply.
-
-- Suppress residual speaker echo and room noise before voice recognition. Stop
-  native playback on speech interruption and discard late media from the cut-off
-  reply while the user speaks.
+- Keep native media independent of transcript message boundaries. Late or false
+  user-turn announcements no longer cut off queued speech, and completed text
+  no longer ends audio that is still arriving. Keep the silent-startup guard and
+  public Realtime interruption controls. Explicit cancellation retires queued RTP.
+- Suppress residual speaker echo and room noise before voice recognition.
 - Keep routine tool activity out of live voice narration. Offer meaningful
   updates through `voice_output`, which waits for a speaking user to finish.
 - Adapt voice playback buffering to the size of the first confirmed underrun.

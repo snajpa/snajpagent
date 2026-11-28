@@ -3718,12 +3718,10 @@ voice control traffic without TLS; use HTTPS or a secure tunnel outside a
 trusted network.
 Native voice resolves credentials at startup and uses the same credential for
 call setup and attachment. A configured gateway key needs no separate login.
-Native audio playback runs independently of caption timing; interrupting a reply
-clears queued speech and retires received media sequence numbers. Late duplicate
-packets cannot restart that discarded prefix. Assistant metadata received while
-the user is still speaking keeps playback gated until a fresh reply follows.
-Displayed generated text can include words cut off by an interruption; it is not
-a transcript of confirmed playback.
+Native audio playback follows the provider's continuous media stream independently
+of caption timing. Transcript announcements never cut off or restart queued
+speech. Explicit stop discards pending output and retires received media sequence
+numbers. Displayed generated text can include words that were not played.
 Native ASR and generated captions update as transcript segments arrive, with a
 separate preview for each speaker. Finalized transcripts retain their utterance
 identities; partial captions do not submit coding work.
@@ -3842,9 +3840,10 @@ the initial value. Storage and microphone chunk size remain fixed. An audio-end
 marker releases short replies and tails immediately. Prefill waiting is bounded
 at 200 ms after the first queued sample; prolonged provider or network stalls can
 still produce silence. Received captions do not prove the corresponding sound
-was heard. Speech interruption clears queued playback. Native voice also drops
-late media from the interrupted reply as the next turn starts. Public Realtime
-reports a conservative played position to the provider.
+was heard. Native voice plays a continuous media stream whose speech timing is
+controlled by the provider. Transcript message boundaries neither clear queued
+playback nor mark audio completion. Public Realtime speech interruption clears
+queued playback and reports a conservative played position to the provider.
 Native media waits up to 60 ms for a missing packet to arrive out of order.
 After that deadline, a known burst of lost packets is concealed together;
 each missing packet does not add another wait.

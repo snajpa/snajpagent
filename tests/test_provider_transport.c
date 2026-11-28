@@ -7598,7 +7598,7 @@ test_native_voice_transcript_events(void)
                                     "id", "assistant-turn-1", "role", "assistant", "transcript",
                                     "Hello there.")) == 0);
     }
-    assert(voice_notice_count(&f, "voice_transcript") == 2u && f.ends == 1u);
+    assert(voice_notice_count(&f, "voice_transcript") == 2u && f.ends == 0u);
     voice_preview(&f, " Next", " Next response.");
     /* A repeated creation snapshot cannot resurrect a completed turn. */
     size_t before = json_array_size(f.notices);
@@ -7674,6 +7674,49 @@ test_native_voice_transcript_events(void)
 }
 
 static void
+test_native_media_transcript_boundaries(void)
+{
+    struct voice_fixture f = {
+        .sent = json_array(), .notices = json_array(), .audio_item = "native-output"};
+    struct snag_voice_io io = {voice_send, voice_notice, voice_play, voice_interrupt};
+    struct snag_voice *v =
+        voice_fixture_new(&io, &f, "gpt-live-1-codex", "gpt-4o-transcribe", "cove");
+    assert(v);
+    json_decref(snag_voice_native_session(v));
+    char error[256];
+    int16_t pcm[24];
+    for (uint32_t i = 0u; i < 24u; ++i) pcm[i] = (int16_t)i - 12;
+    assert(snag_voice_begin(v, error, sizeof(error)) == 0);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "fresh-input", "role", "user", "transcript", "Are you steering the agent?")) == 0);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn",
+        "id", "first-message", "role", "assistant")) == 0);
+    assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 24u);
+    /* Transcript completion is not an RTP/device EOF. Its remaining audio can
+     * arrive after the transcript and before the next message's metadata. */
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "first-message", "role", "assistant", "transcript", "I am steering it.")) == 0);
+    assert(f.ends == 0u);
+    assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 48u);
+    /* Native turn.created is transcript metadata, not a playout interrupt.
+     * In particular, a false input attribution must not flush the speaker. */
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn",
+        "id", "false-input", "role", "user")) == 0);
+    assert(f.interrupts == 0u && voice_notice_count(&f, "voice_interrupted") == 0u);
+    assert(!snag_voice_user_speaking(v));
+    assert(snag_voice_output(v, "A later working result.", error, sizeof(error)) == 0);
+    assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 72u);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn",
+        "id", "next-message", "role", "assistant")) == 0);
+    assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 96u);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "false-input", "role", "user", "transcript", "I am steering it")) == 0);
+    assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 120u);
+    assert(f.ends == 0u && f.interrupts == 0u);
+    voice_end(v, &f);
+}
+
+static void
 test_native_voice_playback(void)
 {
     struct voice_fixture f = {
@@ -7706,45 +7749,27 @@ test_native_voice_playback(void)
         "id", "muted-startup", "role", "user", "transcript", "Old request")) == 0);
     assert(snag_voice_native_output(v, pcm, 24u) == 0 && !f.frames);
     assert(snag_voice_mute(v, false, error, sizeof(error)) == 0);
-    /* A new working-model result permits its fresh assistant reply. */
+    /* Fresh working output opens the stream immediately, not at a later text
+     * announcement. Only the startup backlog is explicitly discarded. */
     assert(snag_voice_output(v, "Fresh result", error, sizeof(error)) == 0);
+    assert(f.interrupts == 1u);
+    assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 24u);
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
         "startup", "role", "assistant")) == 0);
-    assert(snag_voice_native_output(v, pcm, 24u) == 0 && !f.frames);
-    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
-        "old-audio", "role", "assistant")) == 0);
-    assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 24u);
-    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
-                                "old-audio", "role", "assistant")) == 0);
-    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
-                                "user-1", "role", "user")) == 0 &&
-           f.interrupts == 2u);
-    /* Delayed media and repeated metadata for the interrupted turn cannot reopen playback. */
-    assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 24u);
-    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
-                                "old-audio", "role", "assistant")) == 0);
-    /* A different assistant turn can arrive while the user is speaking;
-     * that metadata must not reopen interrupted media after user completion. */
-    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
-                                "premature-audio", "role", "assistant")) == 0);
-    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn", "id",
-                                "user-1", "role", "user", "transcript", "wait")) == 0);
-    assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 24u);
-    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
-                                "audio-1", "role", "assistant")) == 0);
     assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 48u);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
+        "fresh-output", "role", "assistant")) == 0);
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn", "id",
-                                "audio-1", "role", "assistant", "transcript", "Hello.")) == 0);
-    assert(f.ends == 1u);
-    assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 72u);
-    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
-                                "user-2", "role", "user")) == 0 &&
-           f.interrupts == 3u);
+        "fresh-output", "role", "assistant", "transcript", "Fresh result")) == 0);
+    assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 72u && !f.ends);
+    /* Microphone mute does not mute the separate speaker stream. */
     assert(snag_voice_mute(v, true, error, sizeof(error)) == 0);
-    assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 72u);
-    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
-                                "audio-2", "role", "assistant")) == 0);
     assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 96u);
+    assert(snag_voice_mute(v, false, error, sizeof(error)) == 0);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
+        "fresh-user", "role", "user")) == 0);
+    assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 120u);
+    assert(f.interrupts == 1u && !f.ends);
     voice_end(v, &f);
 }
 
@@ -7880,7 +7905,7 @@ test_native_voice_protocol(void)
     assert(!json_object_get(voice_last(f.sent), "channel"));
     json_t *created = json_pack(
         "{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id", "native-input", "role", "user");
-    assert(voice_deliver(v, created) == 0 && f.interrupts == 1u);
+    assert(voice_deliver(v, created) == 0 && f.interrupts == 0u);
     json_t *delegation =
         json_pack("{s:s,s:{s:s,s:s,s:s,s:s,s:[{s:s,s:s}]}}", "type", "delegation.created", "item",
             "id", "native-call", "type", "delegation", "target", "client", "user_bidi_turn_id",
@@ -10859,6 +10884,7 @@ main(int argc, char **argv)
     }
 #if SNAJPAGENT_AUDIO_DEVICE
     if (argc == 2 && !strcmp(argv[1], "--voice-media")) {
+        test_native_media_transcript_boundaries();
         test_native_media_loss_burst();
         test_native_voice_caption_mirrors();
         test_native_voice_transcript_events();
@@ -10907,6 +10933,7 @@ main(int argc, char **argv)
     test_audio_provider_selection();
     test_native_voice_protocol();
     test_native_voice_concurrency();
+    test_native_media_transcript_boundaries();
     test_native_voice_playback();
     test_native_voice_credential_snapshot();
     test_native_voice_transport();

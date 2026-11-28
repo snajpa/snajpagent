@@ -148,6 +148,10 @@ Working output reaches voice as background context; changing status prompts do n
 Native startup preloads current state and latest dialogue excerpts through
 `initial_items`. The verified full transcript stays in the session for working-model
 inspection; startup avoids sending it through the live context stream.
+Native transcript turns no longer flush or end the continuous media stream or
+delay working-model feedback. Focused media and full transport tests cover the
+host boundary; a generated duplex check covers provider-controlled interruption.
+The reported assistant speech appearing as user ASR remains unresolved.
 
 Context-capacity recovery survives new-input handoff and replay, reducing further
 complete prefixes after repeated rejection. Prefix measurement is incremental;

@@ -566,7 +566,6 @@ voice_feedback(struct snag_voice *s, const char *call, const char *result, bool 
     if (s->native) {
         if (!s->native_output_expected) {
             s->io.interrupt(s->opaque);
-            s->interrupted = true;
             s->native_output_expected = true;
         }
         json_t *event =
@@ -643,8 +642,7 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
             !snag_utf8_valid((const unsigned char *)text, strlen(text), true)) {
             return fail(s, error, size, "Invalid native transcript segment");
         }
-        if (user ? s->muted
-                 : !s->native_output_expected || s->interrupted || s->speaking[0]) return 0;
+        if (user ? s->muted : !s->native_output_expected) return 0;
         if (user && *text) s->native_output_expected = true;
         /* These are deltas without an utterance identity. */
         return notice(
@@ -658,7 +656,7 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
         if (!id_valid(id) || !text || strlen(text) >= VOICE_TEXT)
             return fail(s, error, size, "Invalid native voice caption");
         if (in ? s->muted || in->discarded || in->finished
-               : s->interrupted || s->speaking[0] || strcmp(id, s->response) ||
+               : !s->native_output_expected || strcmp(id, s->response) ||
                      !strcmp(id, s->last_response)) {
             return 0;
         }
@@ -687,16 +685,10 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
                 if (!s->muted) {
                     s->native_output_expected = true;
                     strcpy(s->speaking, id);
-                    s->interrupted = true;
-                    s->io.interrupt(s->opaque);
-                    if (notice(s, json_pack("{s:s}", "type", "voice_interrupted")) < 0) return -1;
                 }
             } else {
                 if (!strcmp(id, s->response)) return 0;
                 strcpy(s->response, id);
-                /* A turn created over unfinished user speech cannot reopen
-                 * its interrupted media when the user's final ASR arrives. */
-                s->interrupted = s->speaking[0] != '\0';
             }
             if (!text || !*text || (user && s->muted)) return 0;
             if (strlen(text) >= VOICE_TEXT)
@@ -722,9 +714,6 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
             if (!in->text) return -1;
         } else {
             if (!strcmp(id, s->last_response)) return 0;
-            if ((!s->response[0] || !strcmp(id, s->response)) &&
-                !s->interrupted && !s->speaking[0] &&
-                s->io.play(s->opaque, "native-output", NULL, 0u) < 0) return -1;
         }
         if (notice(s, json_pack("{s:s,s:s,s:s,s:s,s:b}", "type", "voice_transcript", "speaker",
                           role, "item_id", id, "text", text, "stream", true)) < 0) {
@@ -833,16 +822,19 @@ int
 snag_voice_native_output(struct snag_voice *s, const int16_t *pcm, uint32_t frames)
 {
     if (!s || !s->native || !snag_voice_ready(s)) return -1;
-    /* The RTC stream has no turn IDs. Reject its tail while the user speaks
-     * and until a fresh assistant turn replaces the interrupted one. */
-    if (!s->native_output_expected || s->speaking[0] || s->interrupted) return 0;
+    /* Native transcript turns are not audio boundaries. The continuous RTP
+     * stream has no turn IDs; the provider owns its duplex speech timing.
+     * Late or falsely attributed text must not flush, end or gate this stream. */
+    if (!s->native_output_expected) return 0;
     return s->io.play(s->opaque, "native-output", pcm, frames);
 }
 
 bool
 snag_voice_user_speaking(const struct snag_voice *s)
 {
-    return s && s->speaking[0];
+    /* Native transcript completion can lag until after a client result.
+     * Only public Realtime supplies the VAD boundary used to defer feedback. */
+    return s && !s->native && s->speaking[0];
 }
 
 int
