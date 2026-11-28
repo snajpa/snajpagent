@@ -219,6 +219,12 @@ native request budget bounds preparation; failure retains the source history and
 leaves capture off. Capture waits for call acceptance, media readiness and device
 preparation. Cancellation remains serviceable throughout preparation.
 
+The native startup fixture checks the complete history through HTTP and
+backpressured TLS 1.3, with diagnostics enabled and disabled. The TLS cases require
+a Python runtime with TLS 1.3 and OpenSSL; they report a skip when unavailable.
+Development installs also need the large-provider-upload check against the final
+executable, because source-level dependency checks do not verify its linked curl.
+
 The full journal stays available to the working model for inspection. Old records
 never enter the live native context stream on reopen: that stream consumes model
 time and can starve fresh input when used for archive replay. The live observer

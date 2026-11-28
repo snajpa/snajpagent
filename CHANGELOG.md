@@ -13,6 +13,9 @@
   follow-up WebSocket attachment failed with HTTP 404. Report sideband failures
   separately from call creation and public Realtime connection failures.
 
+- Exercise large native startup uploads through TLS 1.3 with backpressure and
+  session tickets, with and without diagnostics, and verify every restored record.
+
 - Restore earlier dialogue and working-model requests/replies when starting
   native voice, followed by current state. Use the provider's startup-history
   field; keep archive replay out of the live context channel. Preserve speaker

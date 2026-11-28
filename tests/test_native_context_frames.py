@@ -10,7 +10,9 @@ import os
 import pty
 import select
 import signal
+import shutil
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -118,7 +120,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
 
 
-def run(binary, history_records=0, debug=False, root=None, reject_attach=False):
+def run(binary, history_records=0, debug=False, root=None, reject_attach=False, tls=False):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.messages = []
     server.context_buffer = ""
@@ -134,13 +136,34 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False):
     with directory_owner as directory:
         root = Path(directory).resolve()
         root.chmod(0o700)
+        padding = " TLS body padding." * 16 if tls else ""
+        tunnel = None
+        host = f"http://127.0.0.1:{server.server_port}"
+        if tls:
+            from test_provider_upload import SlowTunnel
+
+            cert, private = root / "cert.pem", root / "private.pem"
+            openssl = root / "openssl.cnf"
+            openssl.write_text(
+                "[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ext\n"
+                "[dn]\nCN=localhost\n[ext]\nsubjectAltName=DNS:localhost\n")
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                            "-keyout", str(private), "-out", str(cert), "-days", "1",
+                            "-config", str(openssl)], check=True, capture_output=True)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_3
+            context.load_cert_chain(cert, private)
+            context.num_tickets = 2
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+            tunnel = SlowTunnel(("127.0.0.1", server.server_port))
+            host = f"https://localhost:{tunnel.port}"
         key = root / "key"
         key.write_text("native-context-fixture-key\n")
         key.chmod(0o600)
         config = root / "config.ini"
         config.write_text(
             "[provider fixture]\nauth=api_key\n"
-            f"base_url=http://127.0.0.1:{server.server_port}/backend-api/codex\n"
+            f"base_url={host}/backend-api/codex\n"
             f"api_key={key}\n[agent]\nprovider=fixture\nmodel=fixture-model\n"
             "[audio]\ncapture_device=absent-context-test-device\n"
             "playback_device=absent-context-test-device\n")
@@ -157,7 +180,7 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False):
             for index in range(history_records):
                 text = ("synthetic-voice-history-end native-context-fixture-key"
                         if index == history_records - 1 else
-                        f"Synthetic historical voice turn {index}.")
+                        f"Synthetic historical voice turn {index}.{padding}")
                 append_event(journal, "voice_event", {
                     "connection_id": "a" * 32, "provider": "fixture", "model": "fixture-model",
                     "event": {"type": "voice_transcript", "speaker": "user" if index % 2 else "assistant",
@@ -176,11 +199,16 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False):
         if pid == 0:
             os.chdir(root)
             env = dict(os.environ, PAGER="", TERM="xterm")
+            if tls:
+                env.update(SSL_CERT_FILE=str(cert), NO_PROXY="localhost,127.0.0.1",
+                           no_proxy="localhost,127.0.0.1")
             for name in ("SNAJPAGENT_TEST_OPENAI_BASE", "SNAJPAGENT_DOTDIR"):
                 env.pop(name, None)
             os.execve(binary, [binary, "--dotdir", str(root / "state"), "--config", str(config),
                                "--no-listen", "--no-client", *(["--debug"] if debug else []), *resume], env)
         worker.start()
+        if tunnel:
+            tunnel.thread.start()
         output = bytearray()
 
         def collect(seconds, needle=None):
@@ -265,7 +293,7 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False):
                         "input_text" if index % 2 else "output_text")
                     expected = ("synthetic-voice-history-end <redacted:secret>"
                                 if index == history_records - 1 else
-                                f"Synthetic historical voice turn {index}.")
+                                f"Synthetic historical voice turn {index}.{padding}")
                     assert item["content"][0]["text"] == expected
                 assert "fixture_padding" not in restored and "background " not in restored
                 assert "native-context-fixture-key" not in restored
@@ -274,13 +302,14 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False):
                     "synthetic-voice-history-end <redacted:secret>"), context
                 assert "native-context-fixture-key" not in text, text
                 assert context["recent_generated_reply"] == (
-                    f"Synthetic historical voice turn {history_records - 2}."), context
+                    f"Synthetic historical voice turn {history_records - 2}.{padding}"), context
                 saved = read_events(journal.parent / "journal.bin")
                 retained = [row for row in saved if row["type"] == "voice_event" and
                             row["data"].get("connection_id") == "a" * 32]
                 assert len(retained) == history_records, len(retained)
             print(f"PASS: native startup snapshot with {history_records} retained records, "
-                  f"debug={debug}, no live archive replay, in {time.monotonic() - started:.3f}s")
+                  f"debug={debug}, tls={tls}, no live archive replay, "
+                  f"in {time.monotonic() - started:.3f}s")
         finally:
             try:
                 os.write(terminal, b"/voice off\r/exit\r")
@@ -293,6 +322,8 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False):
                 os.waitpid(pid, 0)
             os.close(terminal)
             server.stop.set()
+            if tunnel:
+                tunnel.close()
             server.shutdown()
             server.server_close()
             worker.join()
@@ -309,3 +340,8 @@ if __name__ == "__main__":
     run(binary, 1600, debug=True)
     run(binary, reject_attach=True)
     run(binary, debug=True, reject_attach=True)
+    if ssl.HAS_TLSv1_3 and shutil.which("openssl"):
+        run(binary, 1600, tls=True)
+        run(binary, 1600, debug=True, tls=True)
+    else:
+        print("SKIP: native TLS upload cases require TLS 1.3 and openssl")

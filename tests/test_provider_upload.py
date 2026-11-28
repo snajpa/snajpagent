@@ -57,7 +57,6 @@ class SlowTunnel:
         self.stop = threading.Event()
         self.clients = []
         self.thread = threading.Thread(target=self.run, daemon=True)
-        self.thread.start()
 
     def run(self):
         while not self.stop.is_set():
@@ -122,6 +121,7 @@ def check(binary):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         tunnel = SlowTunnel(('127.0.0.1', server.server_port))
+        tunnel.thread.start()
         config = root / 'config.ini'
         config.write_text('[agent]\nmodel=fixture\nread_agents_md=false\nmax_turn_retries=0\n'
                           f'[provider fixture]\nbase_url=https://localhost:{tunnel.port}/v1\n'
