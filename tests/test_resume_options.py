@@ -14,6 +14,9 @@ import tempfile
 import threading
 from pathlib import Path
 
+# The imported view fixture consumes its executable argument during import.
+ARGUMENTS = sys.argv[1:]
+
 import tmux_terminal as harness
 from store_history import create_legacy, journal_paths, read_events
 from test_remote_terminal import RemoteProcess
@@ -202,7 +205,8 @@ def check_network(binary, previous=None):
             finish(first)
             # Keeping --config here isolates the legacy IRC bug; later resumes
             # omit it too, including for sessions created by an older executable.
-            resumed = start(["--resume", sid, "--config", str(config)], b"session id")
+            # The terminal can wrap the header label; match the saved identity.
+            resumed = start(["--resume", sid, "--config", str(config)], sid[:8].encode())
             topology(original)
             resumed.until(b"resumeop@", 10)
             finish(resumed)
@@ -590,10 +594,10 @@ def check_display_preferences(binary):
 
 
 if __name__ == "__main__":
-    binary = Path(sys.argv[1] if len(sys.argv) > 1 else "./snajpagent").resolve()
+    binary = Path(ARGUMENTS[0] if ARGUMENTS else "./snajpagent").resolve()
     check_model_none(binary)
     check(binary)
-    check_network(binary, Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None)
+    check_network(binary, Path(ARGUMENTS[1]).resolve() if len(ARGUMENTS) > 1 else None)
     check_hosted_rename_resume(binary)
     check_hosted_peer_reuse(binary)
     check_display_preferences(binary)
