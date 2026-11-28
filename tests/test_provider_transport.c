@@ -3679,9 +3679,16 @@ test_voice_native_initial_history(void)
     }
     assert(initial);
     const json_t *items = json_object_get(initial, "initial_items");
-    assert(json_array_size(items) == 3u);
-    const json_t *request = json_array_get(items, 0u);
-    const json_t *reply = json_array_get(items, 1u);
+    assert(json_array_size(items) == 1u);
+    const char *text = snag_json_string(json_array_get(json_object_get(
+        json_array_get(items, 0u), "content"), 0u), "text");
+    const char *suffix = strstr(text, "\nHost session context:");
+    assert(suffix);
+    json_t *context = json_loadb(text, (size_t)(suffix - text), 0u, NULL);
+    const json_t *history = json_object_get(context, "conversation_history");
+    assert(json_array_size(history) == 2u);
+    const json_t *request = json_array_get(history, 0u);
+    const json_t *reply = json_array_get(history, 1u);
     assert(!strcmp(snag_json_string(request, "role"), "user"));
     assert(!strcmp(snag_json_string(reply, "role"), "assistant"));
     assert(!strcmp(snag_json_string(json_array_get(json_object_get(request, "content"), 0u),
@@ -3692,6 +3699,7 @@ test_voice_native_initial_history(void)
                                 "Earlier result <redacted:secret>"));
     assert(!snag_app_voice_fixture_capture_ready(&app));
     assert(!snag_app_voice_fixture_observation(&app));
+    json_decref(context);
     json_decref(initial);
     snag_app_voice_close(&app);
     snag_ui_free(&app.ui);

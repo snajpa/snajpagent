@@ -211,7 +211,9 @@ Native startup reads historical dialogue and working requests/replies through
 the verified forward cursor in the existing scan quantum. Final voice transcripts
 keep their speaker roles. Working-model replies identify their source; interrupted
 or failed replies identify their unfinished status. The current-state snapshot
-and any adopted capacity-recovery summary follow those messages in `initial_items`.
+contains those messages in `conversation_history` and any adopted capacity-recovery
+summary. The complete document occupies one `initial_items` entry: large separate
+item lists can return call-creation success followed by sideband HTTP 404.
 The engine applies the current credential filter before call creation. The existing
 native request budget bounds preparation; failure retains the source history and
 leaves capture off. Capture waits for call acceptance, media readiness and device

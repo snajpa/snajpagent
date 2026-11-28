@@ -2449,8 +2449,9 @@ voice_connect(const struct snag_provider_config *provider, const struct snag_cre
                 const char *hint = local_gateway ? ", a local subscription gateway requires "
                                                    "the /backend-api/codex base"
                                                  : "";
-                snag_errorf(error, size, "Realtime connection failed (HTTP %ld, %s)%s", status,
-                    curl_easy_strerror(message->data.result), hint);
+                snag_errorf(error, size, "%s (HTTP %ld, %s)%s",
+                    call ? "Native voice sideband attachment failed" : "Realtime connection failed",
+                    status, curl_easy_strerror(message->data.result), hint);
                 if (!status && voice_transport_retryable(message->data.result)) {
                     rc = SNAG_PROVIDER_VOICE_RETRY;
                 }

@@ -66,6 +66,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         assert self.path.startswith("/backend-api/codex/realtime/calls?")
         request = json.loads(exact(self.rfile, int(self.headers["Content-Length"])))
         self.server.initial = request["session"].get("initial_items", [])
+        self.server.calls += 1
         self.send_response(201)
         self.send_header("Content-Type", "application/sdp")
         self.send_header("Content-Length", str(len(ANSWER)))
@@ -77,6 +78,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             assert self.path == "/backend-api/codex/rtc_fixture", self.path
+            self.server.attaches += 1
+            if self.server.reject_attach:
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                self.wfile.flush()
+                self.server.received.set()
+                return
             key = self.headers["Sec-WebSocket-Key"]
             accept = base64.b64encode(hashlib.sha1(
                 (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
@@ -109,11 +118,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
 
 
-def run(binary, history_records=0, debug=False, root=None):
+def run(binary, history_records=0, debug=False, root=None, reject_attach=False):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.messages = []
     server.context_buffer = ""
     server.initial = []
+    server.calls = server.attaches = 0
+    server.reject_attach = reject_attach
     server.errors = []
     server.stop = threading.Event()
     server.received = threading.Event()
@@ -200,7 +211,21 @@ def run(binary, history_records=0, debug=False, root=None):
                 return
             assert server.received.is_set(), (server.errors, output[-1200:])
             assert not server.errors, server.errors
-            assert len(server.initial) == history_records + 1, len(server.initial)
+            if reject_attach:
+                reason = b"Native voice sideband attachment failed (HTTP 404"
+                collect(4, reason)
+                assert reason in output, output[-1200:]
+                collect(1, b"unexpected-retry-marker")
+                assert server.calls == server.attaches == 1, (server.calls, server.attaches)
+                saved = read_events(journal_paths(root / "state")[0])
+                stopped = [row["data"]["event"] for row in saved if row["type"] == "voice_event"
+                           and row["data"]["event"].get("type") == "voice_stopped"]
+                assert any(reason.decode() in row["reason"] for row in stopped), stopped
+                print(f"PASS: 201 then sideband 404 reported without replacement, debug={debug}")
+                return
+            # A real native call accepted 339 separate items with 201, then its
+            # sideband returned 404. The same history in one item connected.
+            assert len(server.initial) == 1, len(server.initial)
             initial = server.initial[-1]
             assert initial["type"] == "message" and initial["role"] == "user", initial
             text = initial["content"][0]["text"]
@@ -209,6 +234,8 @@ def run(binary, history_records=0, debug=False, root=None):
             assert text.endswith(suffix), text
             context = json.loads(text[:-len(suffix)])
             assert context["kind"] == "session_context" and context["history_complete"], context
+            history = context["conversation_history"]
+            assert len(history) == history_records, len(history)
             # Let the live owner drain after attachment. Old dialogue belongs in
             # durable storage, never in a stream that competes with microphone input.
             collect(.3, b"unexpected-bootstrap-wait-marker")
@@ -231,7 +258,7 @@ def run(binary, history_records=0, debug=False, root=None):
                 restored = json.dumps(server.initial)
                 assert "Synthetic historical voice turn 0." in restored, (
                     "native startup omitted the earlier conversation", server.initial)
-                for index, item in enumerate(server.initial[:-1]):
+                for index, item in enumerate(history):
                     assert item["type"] == "message"
                     assert item["role"] == ("user" if index % 2 else "assistant")
                     assert item["content"][0]["type"] == (
@@ -280,3 +307,5 @@ if __name__ == "__main__":
         run(binary, debug=True, root=directory)
     run(binary, 1600)
     run(binary, 1600, debug=True)
+    run(binary, reject_attach=True)
+    run(binary, debug=True, reject_attach=True)

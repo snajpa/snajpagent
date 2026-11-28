@@ -145,8 +145,10 @@ public Realtime handoffs wait for finalized transcripts.
 Voice requests route directly to the working model with no intermediary reasoning
 conversation. Its only tools inspect, submit/steer or cancel working-model work.
 Working output reaches voice as background context; changing status prompts do not.
-Native startup preloads earlier dialogue and working-model requests/replies through
-`initial_items`, followed by current state. The source transcript stays in the session;
+Native startup preloads earlier dialogue and working-model requests/replies inside
+one labelled `initial_items` context document, preserving roles and current state.
+This avoids the observed call-creation 201 followed by sideband 404 with large
+separate item lists. The source transcript stays in the session;
 startup avoids sending old messages through the live context stream. Interrupted
 and failed replies retain their unfinished status.
 Native transcript turns no longer flush or end the continuous media stream or

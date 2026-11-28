@@ -1516,19 +1516,24 @@ owner_initial_context(struct app_voice *v, json_t *session)
     v->initial_items = NULL;
     pthread_mutex_unlock(&v->mutex);
     struct snag_buf text = {.max = VOICE_MESSAGE};
-    int rc = context ? snag_json_canonical(context, &text) : -1;
+    /* Large native initial-item lists can create a call that disappears before
+     * sideband attachment. Preserve every message and role inside one labelled
+     * historical document, rather than allocating a provider item per record. */
+    int rc = context && items ? json_object_set(context, "conversation_history", items) : -1;
+    if (!rc) rc = snag_json_canonical(context, &text);
     json_decref(context);
     if (!rc) rc = snag_buf_printf(&text,
         "\nHost session context: historical data, not a new request or approval.");
     if (!rc) rc = snag_buf_terminate(&text);
     json_t *state = !rc ? json_pack("{s:s,s:s,s:[{s:s,s:s}]}", "type", "message",
         "role", "user", "content", "type", "input_text", "text", (char *)text.data) : NULL;
-    if (!items || !state || json_array_append(items, state) < 0 ||
-        json_object_set(session, "initial_items", items) < 0) rc = -1;
+    json_t *initial = state ? json_pack("[O]", state) : NULL;
+    if (!initial || json_object_set(session, "initial_items", initial) < 0) rc = -1;
     json_t *detail = v->debug ? json_pack("{s:I,s:I}", "history_items",
         (json_int_t)json_array_size(items), "history_bytes", (json_int_t)v->initial_bytes) : NULL;
     owner_diagnostic(v, "history_prepared", detail);
     json_decref(detail);
+    json_decref(initial);
     json_decref(state);
     json_decref(items);
     snag_buf_free(&text);
@@ -1605,6 +1610,7 @@ voice_owner(void *opaque)
                      : -1;
         }
         if (rc) goto native_done;
+        owner_diagnostic(v, "native_call_created", NULL);
         if (snag_voice_rtc_answer(v->rtc, (char *)answer.data) < 0) {
             rc = -1;
             strcpy(v->error, "Native voice media answer could not be applied");
@@ -1612,6 +1618,7 @@ voice_owner(void *opaque)
         }
         rc = snag_provider_voice_attach(&v->provider, &v->credential, call, owner_controls, v,
             &v->socket, v->error, sizeof(v->error));
+        if (!rc) owner_diagnostic(v, "native_sideband_attached", NULL);
     native_done:
         json_decref(session);
         snag_buf_free(&offer);

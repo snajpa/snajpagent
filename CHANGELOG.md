@@ -8,6 +8,11 @@
   boundaries. Each new or resumed owner requires the flag; normal launches keep
   detailed diagnostics off.
 
+- Keep native startup history in one labelled context document, preserving every
+  message and speaker label. Large separate item lists could create a call whose
+  follow-up WebSocket attachment failed with HTTP 404. Report sideband failures
+  separately from call creation and public Realtime connection failures.
+
 - Restore earlier dialogue and working-model requests/replies when starting
   native voice, followed by current state. Use the provider's startup-history
   field; keep archive replay out of the live context channel. Preserve speaker
