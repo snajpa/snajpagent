@@ -262,7 +262,8 @@ observation_start(struct app_voice *v, const struct snag_session *session)
     if (v->observation_cursor.next_seq < v->history_root.begin.next_seq)
         v->observation_cursor = v->history_root.begin;
     json_decref(v->observation_record);
-    v->observation_record = json_incref(v->native_summary);
+    v->observation_record = snag_provider_native_audio(&v->provider)
+                                ? NULL : json_incref(v->native_summary);
     v->observation_offset = 0u;
     atomic_store(&v->history_queued, false);
     atomic_store(&v->history_sent, false);
@@ -1366,6 +1367,27 @@ snag_app_voice_fixture_state(struct app_state *app)
 }
 #endif /* SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS */
 
+static int
+owner_initial_context(struct app_voice *v, json_t *session)
+{
+    pthread_mutex_lock(&v->mutex);
+    json_t *context = v->context;
+    v->context = NULL;
+    pthread_mutex_unlock(&v->mutex);
+    struct snag_buf text = {.max = VOICE_MESSAGE};
+    int rc = context ? snag_json_canonical(context, &text) : -1;
+    json_decref(context);
+    if (!rc) rc = snag_buf_printf(&text,
+        "\nHost session context: historical data, not a new request or approval.");
+    if (!rc) rc = snag_buf_terminate(&text);
+    json_t *items = !rc ? json_pack("[{s:s,s:s,s:[{s:s,s:s}]}]", "type", "message",
+        "role", "user", "content", "type", "input_text", "text", (char *)text.data) : NULL;
+    if (!items || json_object_set_new(session, "initial_items", items) < 0) rc = -1;
+    snag_buf_free(&text);
+    if (rc) snag_errorf(v->error, sizeof(v->error), "Cannot prepare native voice startup context");
+    return rc;
+}
+
 static void *
 voice_owner(void *opaque)
 {
@@ -1377,6 +1399,13 @@ voice_owner(void *opaque)
     atomic_store_explicit(&v->credential_ready, true, memory_order_release);
     while (!atomic_load_explicit(&v->credential_accepted, memory_order_acquire)) {
         if (owner_controls(v, 10u)) goto done;
+    }
+    /* Prepare the verified state snapshot before starting the remote call.
+     * Feeding an archive into the live context stream stalls native audio. */
+    if (snag_provider_native_audio(&v->provider)) {
+        while (!atomic_load(&v->history_queued)) {
+            if (owner_controls(v, 10u)) goto done;
+        }
     }
     if (owner_controls(v, 0u)) goto done;
     v->start_ms = snag_monotonic_ms();
@@ -1390,7 +1419,8 @@ voice_owner(void *opaque)
         char call[257];
         json_t *session = snag_voice_native_session(v->protocol);
         int rc = -1;
-        if (!session || snag_voice_rtc_open(&v->rtc, v->error, sizeof(v->error)) < 0)
+        if (!session || owner_initial_context(v, session) < 0 ||
+            snag_voice_rtc_open(&v->rtc, v->error, sizeof(v->error)) < 0)
             goto native_done;
         while (!owner_controls(v, 0u) && snag_monotonic_ms() - v->start_ms < 15000u) {
             rc = snag_voice_rtc_offer(v->rtc, &offer);
@@ -1428,6 +1458,8 @@ voice_owner(void *opaque)
             v->retryable = rc == SNAG_PROVIDER_VOICE_RETRY;
             goto done;
         }
+        atomic_store(&v->history_sent, true);
+        snag_ui_wake(v->ui);
     } else {
         int rc = snag_provider_voice_open(&v->provider, &v->credential, v->config.realtime_model,
             owner_controls, v, &v->socket, v->error, sizeof(v->error));
@@ -2854,6 +2886,7 @@ observation_event(void *opaque, const struct snag_session *state, uint64_t seq, 
 {
     struct app_state *app = opaque;
     struct app_voice *v = app->voice;
+    if (snag_provider_native_audio(&v->provider) && seq < v->native_restore_before) return 0;
     (void)state;
     if (!atomic_load(&v->history_sent) && seq >= v->native_restore_before) return 1;
     const char *origin = app->session.id;
@@ -3032,6 +3065,34 @@ observation_service(struct app_state *app, char *error, size_t size)
 {
     struct app_voice *v = app->voice;
     if (atomic_load(&v->stop) || atomic_load(&v->done)) return 0;
+    if (snag_provider_native_audio(&v->provider) && !atomic_load(&v->history_queued)) {
+        json_t *context = NULL;
+        if (voice_context_snapshot(app, v, &context, error, size) < 0) return -1;
+        if (v->context_pending) {
+            json_decref(context);
+            return 0;
+        }
+        if (v->native_summary) {
+            json_t *summary = voice_redact(v, v->native_summary, error, size);
+            size_t bytes = json_string_length(json_object_get(summary, "text"));
+            if (!summary || json_object_set_new(summary, "length",
+                                json_integer((json_int_t)bytes)) < 0) {
+                json_decref(summary);
+                json_decref(context);
+                return -1;
+            }
+            if (json_object_set_new(context, "history_summary", summary) < 0) {
+                json_decref(context);
+                return -1;
+            }
+        }
+        pthread_mutex_lock(&v->mutex);
+        json_decref(v->context);
+        v->context = context;
+        pthread_mutex_unlock(&v->mutex);
+        atomic_store(&v->history_queued, true);
+        return 0;
+    }
     if (atomic_load(&v->history_queued) && !atomic_load(&v->history_sent)) return 0;
     pthread_mutex_lock(&v->mutex);
     bool pending = v->observation != NULL;
@@ -3141,7 +3202,8 @@ snag_app_voice_service(struct app_state *app)
         atomic_store_explicit(&v->credential_accepted, true, memory_order_release);
     }
     if ((v->context_dirty || v->context_pending) && !atomic_load(&v->stop) &&
-        !atomic_load(&v->done)) {
+        !atomic_load(&v->done) && (!snag_provider_native_audio(&v->provider) ||
+            !atomic_load(&v->history_queued) || atomic_load(&v->history_sent))) {
         json_t *context = NULL;
         if (voice_context_snapshot(app, v, &context, error, sizeof(error)) < 0) goto failed;
         pthread_mutex_lock(&v->mutex);

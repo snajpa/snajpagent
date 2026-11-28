@@ -207,34 +207,27 @@ observations describe state; they do not become developer policy or fresh user
 requests. Updating voice context leaves the working model's in-flight request,
 cached prefix and progress intact. Discussing work does not implicitly steer it.
 
-Native restoration uses the verified session journal and its public formatter. Its source boundary is captured for each physical connection.
-Historical context appends omit the output channel, using native thinking context
-rather than commentary. A new protocol instance suppresses unsolicited assistant
-captions and media until fresh user speech or a new working-model result arrives.
-That result clears stale queued media and waits for its fresh assistant turn.
-Native input remains muted during restoration and device preparation.
-Consuming a bootstrap mailbox wakes the engine to prepare the next fragment.
-Outbound capacity controls that handoff, and the transport uses a short refill
-wait while startup history is pending. Capture stays gated until every initial
-history fragment and the fresh-state snapshot have been written.
-Prior public
-speech, interface actions and outcomes are historical observations; active native
-speech already belongs to the current provider conversation. The existing bounded
-observation stream carries the archive in order. A fresh, complete state snapshot
-follows the initial history. Device activation waits for the initial cursor and
-queued transport writes to finish, while cancellation and
-working-model progress remain serviceable. Later working output follows through
-the same cursor. Shared attachment still requires separate implementation. This
-boundary supplies neither a model-capacity estimate nor a proactive retention
-policy. Socket-write completion is a local ordering
-barrier, not evidence of remote context adoption across native media channels.
+Native startup uses the verified journal's existing state projection. The
+snapshot contains current work state, latest dialogue excerpts and any adopted
+capacity-recovery summary. The engine completes the projection and applies the
+current credential filter before the connection owner creates the native call.
+The owner supplies that snapshot as an `initial_items` message. Capture waits for
+call acceptance, media readiness and device preparation. Cancellation remains
+serviceable throughout preparation.
 
-The native observer follows an ordered, bounded journal cursor. Each public
-observation identifies its source session, sequence and event type. Current
-registered secrets are filtered before quoting the record; originals remain
-unchanged. Live native speech already belongs to that conversation, so its own
-current transcripts are not recursively fed back as new input. Saved records are
-restored after reconnect without replaying audio or executable actions.
+The full journal stays available to the working model for inspection. Old records
+never enter the live native context stream on reopen: that stream consumes model
+time and can starve fresh input when used for archive replay. The live observer
+retains its verified forward cursor and skips records before the connection's
+startup boundary. New work output continues through the existing bounded mailbox.
+A completed socket write establishes local delivery only; it does not establish
+remote model adoption.
+
+A new protocol instance suppresses unsolicited assistant captions and media until
+fresh user speech or a new working-model result arrives. A new result clears
+stale queued media and waits for its fresh assistant turn. Native input remains
+muted during preparation. Current native speech already belongs to the provider
+conversation and is not recursively forwarded as a new observation.
 
 Native capacity recovery uses a verified public-history prefix and its own
 coverage cursor. After a classified capacity rejection, capture stays off while maintenance
@@ -249,16 +242,16 @@ A rejected summary request reduces its actual sent source bytes and uses the
 existing interruptible retry pacing.
 
 The owner retains the original journal and previous summary until a complete,
-smaller summary is durably recorded. Renewal then sends that summary, the
-unsummarized tail and a fresh state snapshot under a new connection identity.
+smaller summary is durably recorded. Renewal supplies that summary and a fresh
+state snapshot as startup history under a new connection identity.
 Coverage advances only across successfully summarized records. Canonical queue
 identities and unfinished work remain with their current owner. Cancellation
 retains received maintenance output without adopting an incomplete summary.
 Public maintenance output uses the existing journal record bound for retention;
 the smaller live-message bound still applies to summary adoption and delivery.
 The durable adoption records the verified cursor's next sequence, byte offset
-and preceding-record hash. The replacement observer starts there, sends the
-summary once and then follows its ordinary bounded tail restoration. Maintenance
+and preceding-record hash. The replacement includes the summary once in its
+initial snapshot and observes new records after its startup boundary. Maintenance
 receipts remain in the journal without recursively entering later summaries.
 Saved summaries are filtered against the current registered credentials before
 restoration or reuse by another recovery; filtering leaves the stored original

@@ -145,6 +145,9 @@ public Realtime handoffs wait for finalized transcripts.
 Voice requests route directly to the working model with no intermediary reasoning
 conversation. Its only tools inspect, submit/steer or cancel working-model work.
 Working output reaches voice as background context; changing status prompts do not.
+Native startup preloads current state and latest dialogue excerpts through
+`initial_items`. The verified full transcript stays in the session for working-model
+inspection; startup avoids sending it through the live context stream.
 
 Context-capacity recovery survives new-input handoff and replay, reducing further
 complete prefixes after repeated rejection. Prefix measurement is incremental;

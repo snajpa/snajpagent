@@ -2201,10 +2201,11 @@ snag_provider_voice_call(const struct snag_config *config,
     int rc = -1;
     if (failure) memset(failure, 0, sizeof(*failure));
     if (!snag_provider_native_audio(provider) || !sdp || !json_is_object(session)) return -1;
+    /* Initial state shares the native voice-message staging budget. */
     provider_ctx_init(&ctx,
         &(struct snag_provider_connection){
             config, provider, credential, NULL, pump, opaque, NULL, 0, NULL, NULL, NULL, NULL},
-        65536u, 65536u);
+        2u * 1024u * 1024u, 65536u);
     /* The caller resolves credentials before starting voice. Keep that same
      * snapshot for the call and WebSocket attachment. The session owner protects
      * this credential before permitting the connection to send context. */

@@ -4,13 +4,13 @@
 
 ## Unreleased
 
-- Start voice silently. Restore saved conversation text as background context,
-  and suppress unsolicited startup speech and captions until fresh user speech
-  or new working-model output arrives.
-
-- Speed up voice history restoration on resumed sessions. Keep capture off until
-  saved history and current state have been written, with keyboard input and
-  microphone controls available during preparation.
+- Start native voice with current state and latest dialogue excerpts in the
+  provider's startup-history field. Keep the full transcript available to the
+  working model. Avoid streaming the archive into the live context channel,
+  which could starve microphone input and close the connection.
+- Suppress unsolicited startup speech and captions until fresh user speech
+  or new working-model output arrives. Keep capture off during preparation,
+  with keyboard input and microphone controls available.
 - Route voice requests directly to the working model, without an intermediate
   reasoning conversation. Restrict voice tools to working-model inspection,
   submission, steering and cancellation; send incoming work output to voice.

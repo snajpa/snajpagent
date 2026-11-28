@@ -3744,18 +3744,16 @@ handoffs. At capacity, native voice reports that a new handoff was not submitted
 public Realtime temporarily withholds the session tool. Conversation and accepted
 work continue. A slow result consumer delays delivery without stopping voice.
 [audio] settings are optional overrides.
-The prompt identifies microphone capture. Starting voice is silent: saved
-conversation text supplies background context. Voice waits for fresh speech or
-new working-model output before playing a reply. Before capture starts, voice restores
-prior public working history, speech and interface outcomes from the saved session
-as identified historical observations. The microphone stays off until the initial
-history and fresh-state transport writes finish. Reply completion during this wait
-leaves device activation pending. During the temporary "restoring history; mic off"
-stage, capture waits for preparation to finish. /voice unmute requests capture
-after preparation; /voice mute keeps it paused. Restoration proceeds automatically,
-with keyboard input still available.
-/voice off cancels it while coding work continues. Saved actions and audio
-are not replayed. Current speech already belongs to the live provider conversation.
+The prompt identifies microphone capture. Starting voice is silent. Native voice
+loads current working state and the latest dialogue excerpts through the provider's
+startup-history field. The full transcript stays in the session; ask the working
+model to inspect older details when needed. Voice waits for fresh speech or new
+working-model output before playing a reply.
+The microphone stays off while the startup snapshot, connection and devices are
+prepared. /voice unmute requests capture after preparation; /voice mute keeps it
+paused. Keyboard input remains available. /voice off cancels preparation while
+coding work continues. Saved actions and audio are not replayed. Current speech
+already belongs to the live provider conversation.
 Microphone audio goes to the provider's media servers and replies
 are synthesized speech. Use a headset to limit speaker feedback alongside software
 echo cancellation. Keyboard editing and ordinary submission remain available.
@@ -3792,8 +3790,8 @@ changes are retained in history without being forwarded to voice.
 Native capacity recovery keeps the microphone off while maintenance settles. It summarizes the verified public history in bounded pages through a
 fixed sequence boundary, carrying the summary between tool-free requests.
 The complete summary must be smaller and saved before replacing any live history.
-The replacement connection receives that summary, the unsummarized tail and
-fresh session state. Original records and accepted coding work remain available;
+The replacement connection receives that summary and fresh session state in its
+startup history. Original records and accepted coding work remain available;
 summary work does not replay speech or admit historical actions.
 Saved summaries pass through the current credential filter before restoration
 or reuse by another recovery.
