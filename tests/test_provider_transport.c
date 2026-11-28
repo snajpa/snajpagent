@@ -3630,6 +3630,75 @@ voice_fixture_working_outcome(struct app_state *app, unsigned int number, const 
                NULL, error, sizeof(error)) == 0);
 }
 
+static void
+test_voice_diagnostic_priority(void)
+{
+    json_t *events = json_array();
+    assert(events);
+    json_t *diagnostic = json_pack("{s:s,s:s}", "type", "voice_response", "operation", "diagnostic");
+    assert(diagnostic && json_array_append(events, diagnostic) == 0);
+    for (size_t i = 0u; i < 16u; ++i)
+        assert(json_array_append_new(events, json_pack("{s:s}", "type", "voice_response")) == 0);
+    json_t *result = snag_app_voice_fixture_captions(events);
+    assert(result); /* The diagnostic yields its slot to the final conversation notice. */
+    json_decref(result);
+    assert(json_array_remove(events, 0u) == 0);
+    assert(json_array_append(events, diagnostic) == 0);
+    result = snag_app_voice_fixture_captions(events);
+    assert(!result); /* A diagnostic behind a full mailbox is dropped, not admitted. */
+    json_decref(diagnostic);
+    json_decref(events);
+}
+
+static void
+test_voice_native_initial_history(void)
+{
+    char path[4096], error[256];
+    const char *tmp = getenv("TMPDIR");
+    struct snag_config config;
+    struct app_state app = {.config = &config};
+    snag_config_init(&config);
+    snag_store_init(&app.store);
+    snag_session_init(&app.session);
+    assert(snprintf(path, sizeof(path), "%s/snajpagent-native-initial-XXXXXX",
+               tmp ? tmp : "/tmp") > 0 && mkdtemp(path));
+    assert(snag_ui_init(&app.ui) == 0);
+    assert(snag_store_open(&app.store, path, error, sizeof(error)) == 0);
+    assert(snag_session_create(&app.store, &app.session, path, config.providers[0].name, "fixture",
+               "medium", error, sizeof(error)) == 0);
+    voice_fixture_working_outcome(&app, 1u, "Earlier result transport-secret");
+    strcpy(config.providers[0].base_url, "http://127.0.0.1/backend-api/codex");
+    assert(snag_secret_source_parse(&config.providers[0].api_key, "\"transport-secret\"",
+               NULL, error, sizeof(error)) == 0);
+    assert(snag_app_voice_fixture(&app, NULL, false) == 0);
+    json_t *initial = NULL;
+    for (unsigned int i = 0u; i < 16u && !initial; ++i) {
+        assert(snag_app_voice_service(&app) == 0 && app.voice);
+        initial = snag_app_voice_fixture_initial(&app);
+    }
+    assert(initial);
+    const json_t *items = json_object_get(initial, "initial_items");
+    assert(json_array_size(items) == 3u);
+    const json_t *request = json_array_get(items, 0u);
+    const json_t *reply = json_array_get(items, 1u);
+    assert(!strcmp(snag_json_string(request, "role"), "user"));
+    assert(!strcmp(snag_json_string(reply, "role"), "assistant"));
+    assert(!strcmp(snag_json_string(json_array_get(json_object_get(request, "content"), 0u),
+                       "text"), "Earlier request to the working model:\n"
+                                "working input <redacted:secret>"));
+    assert(!strcmp(snag_json_string(json_array_get(json_object_get(reply, "content"), 0u),
+                       "text"), "Earlier unfinished working-model output:\n"
+                                "Earlier result <redacted:secret>"));
+    assert(!snag_app_voice_fixture_capture_ready(&app));
+    assert(!snag_app_voice_fixture_observation(&app));
+    json_decref(initial);
+    snag_app_voice_close(&app);
+    snag_ui_free(&app.ui);
+    snag_session_close(&app.session);
+    snag_store_close(&app.store);
+    snag_config_free(&config);
+}
+
 struct native_capacity_records {
     json_t *adopted;
     size_t largest_output;
@@ -10896,6 +10965,8 @@ main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--voice-direct")) {
         test_voice_direct_working_model();
         test_voice_live_work_observation();
+        test_voice_native_initial_history();
+        test_voice_diagnostic_priority();
         puts("test_provider_transport direct voice: ok");
         return 0;
     }
@@ -10967,6 +11038,8 @@ main(int argc, char **argv)
     test_voice_transcript_labels();
     test_voice_observation_cursor();
     test_voice_live_work_observation();
+    test_voice_native_initial_history();
+    test_voice_diagnostic_priority();
     for (enum model_fixture mode = MODEL_VOICE_NATIVE_SUMMARY; mode < MODEL_VOICE_NATIVE_HANDOFF;
         ++mode)
         test_voice_native_capacity(mode);

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Exercise silent native startup context through the real interactive voice owner."""
 import base64
+from contextlib import nullcontext
 import hashlib
 import http.server
 import json
@@ -108,7 +109,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
 
 
-def run(binary, history_records=0):
+def run(binary, history_records=0, debug=False, root=None):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.messages = []
     server.context_buffer = ""
@@ -117,7 +118,9 @@ def run(binary, history_records=0):
     server.stop = threading.Event()
     server.received = threading.Event()
     worker = threading.Thread(target=server.serve_forever)
-    with tempfile.TemporaryDirectory(prefix="snajpagent-native-context-") as directory:
+    directory_owner = (tempfile.TemporaryDirectory(prefix="snajpagent-native-context-")
+                       if root is None else nullcontext(root))
+    with directory_owner as directory:
         root = Path(directory).resolve()
         root.chmod(0o700)
         key = root / "key"
@@ -130,7 +133,11 @@ def run(binary, history_records=0):
             f"api_key={key}\n[agent]\nprovider=fixture\nmodel=fixture-model\n"
             "[audio]\ncapture_device=absent-context-test-device\n"
             "playback_device=absent-context-test-device\n")
-        resume = []
+        from store_history import journal_paths, read_events
+
+        existing = journal_paths(root / "state")
+        previous_seq = max((row["seq"] for row in read_events(existing[0])), default=0) if existing else 0
+        resume = ["--resume", existing[0].parent.name] if existing else []
         if history_records:
             from store_history import create_legacy
             from test_session_listing import append_event
@@ -161,7 +168,7 @@ def run(binary, history_records=0):
             for name in ("SNAJPAGENT_TEST_OPENAI_BASE", "SNAJPAGENT_DOTDIR"):
                 env.pop(name, None)
             os.execve(binary, [binary, "--dotdir", str(root / "state"), "--config", str(config),
-                               "--no-listen", "--no-client", *resume], env)
+                               "--no-listen", "--no-client", *(["--debug"] if debug else []), *resume], env)
         worker.start()
         output = bytearray()
 
@@ -193,8 +200,8 @@ def run(binary, history_records=0):
                 return
             assert server.received.is_set(), (server.errors, output[-1200:])
             assert not server.errors, server.errors
-            assert len(server.initial) == 1, "startup snapshot missing from initial_items"
-            initial = server.initial[0]
+            assert len(server.initial) == history_records + 1, len(server.initial)
+            initial = server.initial[-1]
             assert initial["type"] == "message" and initial["role"] == "user", initial
             text = initial["content"][0]["text"]
             assert initial["content"][0]["type"] == "input_text", initial
@@ -206,8 +213,35 @@ def run(binary, history_records=0):
             # durable storage, never in a stream that competes with microphone input.
             collect(.3, b"unexpected-bootstrap-wait-marker")
             assert not server.messages, "archive replay entered the live context stream"
+            saved = read_events(journal_paths(root / "state")[0])
+            diagnostics = [row["data"]["event"] for row in saved
+                           if row["seq"] > previous_seq and row["type"] == "voice_event" and
+                           row["data"].get("event", {}).get("operation") == "diagnostic"]
+            assert bool(diagnostics) == debug, (debug, diagnostics)
+            assert all("--debug" not in row["data"]["args"] for row in saved
+                       if row["type"] == "session_options")
+            if debug:
+                assert any(row["reason"] == "history_prepared" for row in diagnostics)
+                for row in diagnostics:
+                    assert isinstance(row["monotonic_ms"], int), row
+                    assert "capture_pending_frames" in row and "rtp_packets" in row, row
+                assert "native-context-fixture-key" not in json.dumps(diagnostics)
             if history_records:
-                from store_history import read_events
+
+                restored = json.dumps(server.initial)
+                assert "Synthetic historical voice turn 0." in restored, (
+                    "native startup omitted the earlier conversation", server.initial)
+                for index, item in enumerate(server.initial[:-1]):
+                    assert item["type"] == "message"
+                    assert item["role"] == ("user" if index % 2 else "assistant")
+                    assert item["content"][0]["type"] == (
+                        "input_text" if index % 2 else "output_text")
+                    expected = ("synthetic-voice-history-end <redacted:secret>"
+                                if index == history_records - 1 else
+                                f"Synthetic historical voice turn {index}.")
+                    assert item["content"][0]["text"] == expected
+                assert "fixture_padding" not in restored and "background " not in restored
+                assert "native-context-fixture-key" not in restored
 
                 assert context["recent_asr"] == (
                     "synthetic-voice-history-end <redacted:secret>"), context
@@ -219,7 +253,7 @@ def run(binary, history_records=0):
                             row["data"].get("connection_id") == "a" * 32]
                 assert len(retained) == history_records, len(retained)
             print(f"PASS: native startup snapshot with {history_records} retained records, "
-                  f"no live archive replay, in {time.monotonic() - started:.3f}s")
+                  f"debug={debug}, no live archive replay, in {time.monotonic() - started:.3f}s")
         finally:
             try:
                 os.write(terminal, b"/voice off\r/exit\r")
@@ -240,4 +274,9 @@ def run(binary, history_records=0):
 if __name__ == "__main__":
     binary = str(Path(sys.argv[1]).resolve())
     run(binary)
+    with tempfile.TemporaryDirectory(prefix="snajpagent-debug-resume-") as directory:
+        run(binary, debug=True, root=directory)
+        run(binary, root=directory)
+        run(binary, debug=True, root=directory)
     run(binary, 1600)
+    run(binary, 1600, debug=True)
