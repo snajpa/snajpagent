@@ -76,6 +76,8 @@ class QueryViewTests(QueryFixture):
         self.assertEqual(self.command('/model host-model')['outcome'], 'ok')
         _, result = self.send('rollout', 'new input after none')
         self.assertEqual(result['status'], 'committed', result)
+        # A committed input can still be waiting to start its model turn.
+        self.wait(lambda: 'new input after none' in json.dumps(self.seen))
         self.wait_idle()
         wire = str(self.seen)
         self.assertIn('new input after none', wire)
