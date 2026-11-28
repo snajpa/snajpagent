@@ -10860,6 +10860,8 @@ main(int argc, char **argv)
 #if SNAJPAGENT_AUDIO_DEVICE
     if (argc == 2 && !strcmp(argv[1], "--voice-media")) {
         test_native_media_loss_burst();
+        test_native_voice_caption_mirrors();
+        test_native_voice_transcript_events();
         test_native_voice_playback();
         puts("test_provider_transport voice media: ok");
         return 0;
