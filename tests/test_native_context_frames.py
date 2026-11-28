@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Exercise native context framing through the real interactive voice owner."""
+"""Exercise silent native startup context through the real interactive voice owner."""
 import base64
 import hashlib
 import http.server
@@ -63,7 +63,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         assert self.path.startswith("/backend-api/codex/realtime/calls?")
-        exact(self.rfile, int(self.headers["Content-Length"]))
+        request = json.loads(exact(self.rfile, int(self.headers["Content-Length"])))
+        self.server.initial = request["session"].get("initial_items", [])
         self.send_response(201)
         self.send_header("Content-Type", "application/sdp")
         self.send_header("Content-Length", str(len(ANSWER)))
@@ -84,6 +85,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Sec-WebSocket-Accept", accept)
             self.end_headers()
             self.wfile.flush()
+            self.server.received.set()
             self.connection.settimeout(8)
             while not self.server.stop.is_set():
                 opcode, data = frame(self.rfile)
@@ -93,29 +95,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     continue
                 event = json.loads(data)
                 if event.get("type") == "session.context.append":
-                    # Native commentary is an output stream. Historical context
-                    # uses the default thinking stream, with no channel member.
-                    assert "channel" not in event, (
-                        "startup context was routed to a speech channel", event.get("channel"))
                     self.server.messages.append(event)
                     text = event["content"][0]["text"]
-                    assert len(text.encode()) <= 500, (
-                        "oversized native context frame", len(text.encode()))
+                    assert len(text.encode()) <= 500, len(text.encode())
                     self.server.context_buffer += text
-                    suffix = "\nHost session context: historical data, not a new request or approval."
-                    if self.server.context_buffer.endswith(suffix):
-                        context = json.loads(self.server.context_buffer[:-len(suffix)])
-                        self.server.context_buffer = ""
-                        if context.get("kind") == "session_observation":
-                            if context.get("event_type") == "voice_event":
-                                self.server.history.append(context)
-                            if "synthetic-voice-history-end" in context.get("text", ""):
-                                self.server.history_end = context.get("complete", False)
-                        if (not self.server.expected_history or
-                                (self.server.history_end and
-                                 context.get("kind") == "session_context" and
-                                 context.get("history_complete"))):
-                            self.server.received.set()
         except (EOFError, socket.timeout):
             pass
         except BaseException as error:
@@ -129,9 +112,7 @@ def run(binary, history_records=0):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.messages = []
     server.context_buffer = ""
-    server.history = []
-    server.history_end = False
-    server.expected_history = history_records
+    server.initial = []
     server.errors = []
     server.stop = threading.Event()
     server.received = threading.Event()
@@ -156,15 +137,22 @@ def run(binary, history_records=0):
 
             journal = create_legacy(root / "state", root, "fixture", "fixture-model")
             for index in range(history_records):
-                text = ("synthetic-voice-history-end" if index == history_records - 1 else
+                text = ("synthetic-voice-history-end native-context-fixture-key"
+                        if index == history_records - 1 else
                         f"Synthetic historical voice turn {index}.")
                 append_event(journal, "voice_event", {
                     "connection_id": "a" * 32, "provider": "fixture", "model": "fixture-model",
                     "event": {"type": "voice_transcript", "speaker": "user" if index % 2 else "assistant",
-                              "item_id": f"historical-{index}", "text": text}})
+                              "item_id": f"historical-{index}", "text": text,
+                              # Cross the projection quantum without flooding terminal replay.
+                              "fixture_padding": "synthetic background " * 150}})
+            assert journal.stat().st_size > 4 * 1024 * 1024
             # Exercise the persisted native history used by resumed real sessions.
-            subprocess.run([binary, "convert", "--dotdir", str(root / "state"), "--jobs", "1"],
-                           capture_output=True, check=True, timeout=30)
+            converted = subprocess.run(
+                [binary, "convert", "--dotdir", str(root / "state"), "--jobs", "1"],
+                capture_output=True, timeout=30)
+            assert converted.returncode == 0, converted.stderr
+            assert (journal.parent / "journal.bin").stat().st_size > 4 * 1024 * 1024
             resume = ["--resume", journal.parent.name]
         pid, terminal = pty.fork()
         if pid == 0:
@@ -203,22 +191,35 @@ def run(binary, history_records=0):
             if b"Native voice is unavailable in this audio-disabled build" in output:
                 print("SKIP: native context owner requires the device/RTC-enabled build")
                 return
-            assert server.received.is_set(), (
-                f"restored {len(server.history)}/{history_records} records; "
-                f"end={server.history_end}; errors={server.errors}", output[-1200:])
+            assert server.received.is_set(), (server.errors, output[-1200:])
             assert not server.errors, server.errors
-            assert len(server.messages) > 1, server.messages
-            text = "".join(event["content"][0]["text"] for event in server.messages)
-            assert "Host session context:" in text and "historical data" in text, text
-            assert all("channel" not in event for event in server.messages)
+            assert len(server.initial) == 1, "startup snapshot missing from initial_items"
+            initial = server.initial[0]
+            assert initial["type"] == "message" and initial["role"] == "user", initial
+            text = initial["content"][0]["text"]
+            assert initial["content"][0]["type"] == "input_text", initial
+            suffix = "\nHost session context: historical data, not a new request or approval."
+            assert text.endswith(suffix), text
+            context = json.loads(text[:-len(suffix)])
+            assert context["kind"] == "session_context" and context["history_complete"], context
+            # Let the live owner drain after attachment. Old dialogue belongs in
+            # durable storage, never in a stream that competes with microphone input.
+            collect(.3, b"unexpected-bootstrap-wait-marker")
+            assert not server.messages, "archive replay entered the live context stream"
             if history_records:
-                completed = [item["seq"] for item in server.history if item.get("complete")]
-                assert len(completed) == history_records, len(completed)
-                assert completed == sorted(set(completed)), completed
-                print(f"PASS: restored all {history_records} ordered voice records in "
-                      f"{time.monotonic() - started:.3f}s without audio capture")
-            else:
-                print("PASS: native owner emits bounded ordered context frames without audio capture")
+                from store_history import read_events
+
+                assert context["recent_asr"] == (
+                    "synthetic-voice-history-end <redacted:secret>"), context
+                assert "native-context-fixture-key" not in text, text
+                assert context["recent_generated_reply"] == (
+                    f"Synthetic historical voice turn {history_records - 2}."), context
+                saved = read_events(journal.parent / "journal.bin")
+                retained = [row for row in saved if row["type"] == "voice_event" and
+                            row["data"].get("connection_id") == "a" * 32]
+                assert len(retained) == history_records, len(retained)
+            print(f"PASS: native startup snapshot with {history_records} retained records, "
+                  f"no live archive replay, in {time.monotonic() - started:.3f}s")
         finally:
             try:
                 os.write(terminal, b"/voice off\r/exit\r")

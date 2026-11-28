@@ -8990,7 +8990,7 @@ test_voice_observe(void)
             const json_t *event = voice_last(f.sent);
             assert(!strcmp(snag_json_string(event, "type"),
                 native ? "session.context.append" : "conversation.item.create"));
-            if (native) assert(!strcmp(snag_json_string(event, "channel"), "commentary"));
+            if (native) assert(!json_object_get(event, "channel"));
         }
         assert(json_array_size(f.sent) == sent + 2u && !voice_notice_count(&f, "voice_handoff"));
         assert(snag_voice_respond(voice, true, error, sizeof(error)) == 0);
