@@ -3952,7 +3952,12 @@ test_voice_live_work_observation(void)
                error, sizeof(error)) == 0);
     assert(snag_app_voice_fixture(&app, NULL, false) == 0);
     assert(snag_app_voice_service(&app) == 0);
-    json_decref(snag_app_voice_fixture_context(&app));
+    json_t *initial = snag_app_voice_fixture_context(&app);
+    assert(initial);
+    assert(json_is_object(json_object_get(initial, "working_model")));
+    assert(!strcmp(snag_json_string(json_object_get(initial, "working_model"),
+                       "configured_model"), "fixture"));
+    json_decref(initial);
     voice_fixture_working_outcome(&app, 1u, "Routine working commentary");
     bool started = false, settled = false, output = false;
     for (unsigned int i = 0; i < 128u && !settled; ++i) {
@@ -3975,6 +3980,21 @@ test_voice_live_work_observation(void)
         assert(snag_app_voice_service(&app) == 0);
         assert(!snag_app_voice_fixture_observation(&app));
     }
+    json_t *selection = json_pack("{s:s,s:s,s:s,s:s,s:s,s:s}",
+        "old_provider", app.session.default_provider, "old_model", app.session.default_model,
+        "old_effort", app.session.default_effort, "new_provider", app.session.default_provider,
+        "new_model", "none", "new_effort", app.session.default_effort);
+    assert(selection && snag_session_commit(&app.session, "model_selection_changed",
+               json_incref(selection), NULL, error, sizeof(error)) == 0);
+    snag_app_voice_event(&app, "model_selection_changed", selection);
+    json_decref(selection);
+    assert(snag_app_voice_service(&app) == 0);
+    json_t *changed = snag_app_voice_fixture_context(&app);
+    assert(changed);
+    const json_t *binding = json_object_get(changed, "working_model");
+    assert(json_is_false(json_object_get(binding, "enabled")));
+    assert(!strcmp(snag_json_string(binding, "configured_model"), "none"));
+    json_decref(changed);
     snag_app_voice_close(&app);
     snag_ui_free(&app.ui);
     snag_session_close(&app.session);
@@ -4307,6 +4327,10 @@ test_voice_queue_inspection(void)
         assert(snag_app_voice_read(&app, &call, &result, error, sizeof(error)) == 0);
         assert(!strcmp(snag_json_string(result, "status"), "succeeded"));
         json_t *view = json_loads(snag_json_string(result, "model_text"), 0, NULL);
+        const json_t *working = json_object_get(view, "working_model");
+        assert(json_is_true(json_object_get(working, "enabled")));
+        assert(!strcmp(snag_json_string(working, "configured_model"), "fixture"));
+        assert(!strcmp(snag_json_string(working, "configured_provider"), "default"));
         json_t *entries = json_object_get(view, "queue");
         assert(view && json_array_size(entries) == 1u);
         const json_t *entry = json_array_get(entries, 0u);
@@ -7269,6 +7293,8 @@ voice_orientation(const json_t *session, bool native)
     assert(strstr(instructions, native ? "Delegate to the client" :
         "Use the working-model interaction tools"));
     assert(strstr(instructions, "The working model does the work"));
+    assert(strstr(instructions, "Every request addressed to the working model must be delegated"));
+    assert(strstr(instructions, "Only a host-supplied outcome"));
     assert(strstr(instructions, "Report an unchanged waiting or failure state at most once"));
     assert(strstr(instructions, "Do not finish the user's"));
     assert(strstr(instructions, "Use the existing session permissions"));
@@ -7831,7 +7857,13 @@ test_native_voice_protocol(void)
             "id", "native-call", "type", "delegation", "target", "client", "user_bidi_turn_id",
             "native-input", "content", "type", "input_text", "text", "inspect the worktree");
     assert(voice_deliver(v, json_incref(delegation)) == 0);
-    assert(voice_notice_count(&f, "voice_handoff") == 0u); /* Wait for final user transcript. */
+    /* Native delegation already supplies its input transcript. Waiting for
+     * turn.done can deadlock a service waiting for the client's result. */
+    assert(voice_notice_count(&f, "voice_handoff") == 1u);
+    assert(!snag_voice_user_speaking(v));
+    const json_t *native_source = voice_last(f.notices);
+    assert(strstr(snag_json_string(native_source, "transcript"), "Final ASR pending"));
+    assert(strstr(snag_json_string(native_source, "transcript"), "inspect the worktree"));
     assert(voice_deliver(v,
                json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn", "id", "native-input",
                    "role", "user", "transcript", "please inspect the worktree")) == 0);
@@ -7932,14 +7964,15 @@ test_native_voice_concurrency(void)
             assert(voice_deliver(v, native_delegation(ids[i], ids[i])) == 0);
         }
         if (delayed) {
-            assert(voice_notice_count(&f, "voice_handoff") == 0u);
+            assert(voice_notice_count(&f, "voice_handoff") == SNAG_VOICE_HANDOFFS);
             for (size_t i = SNAG_VOICE_HANDOFFS; i-- > 0u;) {
                 assert(
                     voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
                                          "id", ids[i], "role", "user", "transcript", ids[i])) == 0);
                 json_t *handoff = voice_last(f.notices);
-                assert(!strcmp(snag_json_string(handoff, "call_id"), ids[i]));
-                assert(!strcmp(snag_json_string(handoff, "transcript"), ids[i]));
+                assert(!strcmp(snag_json_string(handoff, "type"), "voice_transcript"));
+                assert(!strcmp(snag_json_string(handoff, "item_id"), ids[i]));
+                assert(!strcmp(snag_json_string(handoff, "text"), ids[i]));
             }
         }
         assert(voice_notice_count(&f, "voice_handoff") == SNAG_VOICE_HANDOFFS);
@@ -10785,6 +10818,11 @@ test_output_commit_survives_presentation_failure(void)
 int
 main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--voice-native-handoff")) {
+        test_native_voice_protocol();
+        puts("test_provider_transport native handoff: ok");
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--voice-control")) {
         test_voice_control_plane();
         puts("test_provider_transport voice control: ok");
