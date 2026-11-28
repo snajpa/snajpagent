@@ -3719,20 +3719,26 @@ trusted network.
 Native voice resolves credentials at startup and uses the same credential for
 call setup and attachment. A configured gateway key needs no separate login.
 Native audio playback runs independently of caption timing; interrupting a reply
-clears queued speech while keeping the connection ready for the next reply.
+clears queued speech and retires received media sequence numbers. Late duplicate
+packets cannot restart that discarded prefix. Assistant metadata received while
+the user is still speaking keeps playback gated until a fresh reply follows.
+Displayed generated text can include words cut off by an interruption; it is not
+a transcript of confirmed playback.
 Native ASR and generated captions update as transcript segments arrive, with a
 separate preview for each speaker. Finalized transcripts retain their utterance
 identities; partial captions do not submit coding work.
 Conversation continues while accepted coding requests are queued or running.
 Ask for work status or quieter narration in ordinary speech. Narration preferences
 apply to spoken updates; work cancellation and microphone mute have separate controls.
-The session interface can read files, inspect current work, steer an exact active
-turn, queue a separate task, request turn cancellation, select a cached model,
-or change voice capture mode. Stale turn targets are refused without changing
-another turn. File changes and command execution run through the coding agent.
-Executable tasks can be described directly, including work outside the CLI's
-slash-command help. Relayed requests preserve the original transcript and mark
-the voice interface's interpretation separately from working-model results.
+The voice model is the conversational interface; the working model carries out
+requested work. Its only tools inspect working-model state, submit or steer work,
+and request cancellation of an exact active turn. File access, commands and other
+work belong to the working model. Stale turn targets are refused.
+Native client delegations go directly to the session owner: while a turn is
+active they steer that turn; otherwise they queue and arm a new task. Public
+Realtime exposes inspect_session, submit_input and interrupt_turn. No intermediate
+reasoning-model request interprets those operations. Original transcripts and the
+voice model's interpretation are retained separately.
 Each result keeps its original request identity. The live connection tracks up to eight outstanding
 handoffs. At capacity, native voice reports that a new handoff was not submitted;
 public Realtime temporarily withholds the session tool. Conversation and accepted
@@ -3752,25 +3758,11 @@ echo cancellation. Keyboard editing and ordinary submission remain available.
 Capture and incoming reply audio stream concurrently through bounded PCM rings.
 The current endpoint uses server-detected speech turns. Reply generation can start
 from committed audio before its separate transcription completes. Delegations
-wait for their matching finalized transcript. The interface uses separate text
-requests with the selected session provider and model, the session working
-directory, and existing effective instruction paths. These requests add ordinary
-provider usage and run independently of media and the coding request. The session
-owner validates tool actions and records their outcomes. Queued work and accepted
-steering are acknowledged separately from completed coding results. An unavailable
-transcript prevents action admission. Final transcripts and provider-reported usage are retained
-separately from coding token counts; raw microphone PCM is not journalled.
-Settled interface text requests also record provider/model identity, reported
-cached tokens when available, retries, and elapsed, response-ready and first-text
-times. Missing observations remain unknown. These client timings include
-authentication, transport and retries; they do not isolate provider prefill time.
-The records are available through session history. Turning voice off records the
-settlement of an outstanding interface request and marks its response as discarded.
-Received public output and pending handoff identities remain in history; shutdown
-executes no returned tool calls and leaves accepted coding work under the existing
-session controls. Interface text requests use their own stable prompt-cache and
-transport-affinity identity, separate from working-model requests. Connection
-renewal retains the outstanding helper request.
+wait for their matching finalized transcript. Host routing validates and records
+admission directly, without a separate model conversation. Accepted steering and
+queued work are acknowledged separately from completed results. An unavailable
+transcript prevents action admission. Turning voice off leaves accepted work
+under the session's existing controls. Raw microphone PCM is not journalled.
 Provider error records retain validated error codes, categories, available messages
 and reported context/input counts through the same secret-filtered history path.
 Validated native call HTTP rejections also retain status and accepted Retry-After
@@ -3781,40 +3773,14 @@ with the pacing described below. Classified capacity rejections reduce history
 before replacement. Other errors stop voice for review before
 restarting with /voice on.
 .PP
-While voice remains enabled, the text interface retains its ordered dialogue and
-tool outcomes across spoken handoffs. Its command/help prefix stays in place,
-and each ordinary request receives a fresh session-state snapshot, including
-requests that continue after a tool action.
-Public history and returned replies filter registered secrets, including
-credentials reflected in provider output. This protection follows credentials
-used by interface requests when a credential file changes during voice use,
-including tokens refreshed inside the HTTP transport and responses retained
-during shutdown.
-History filtering precedes JSON quoting and excerpting, including for old records
-whose text predates a configured secret. Saved records stay unchanged.
-Before its first delegation, the text interface reads working inputs, public
-output and outcomes from session history. It appends newly recorded working
-events before subsequent ordinary requests. This catches up in bounded steps
-while coding work continues; each observation identifies its session and source
-sequence. Pending audio delivery does not hold up this text-history catch-up.
-Both native voice observations and text history include command lifecycle,
-goal wording/lock/cancellation changes and model-selection changes.
-Recorded native voice transcripts and deferred spoken outcomes are also appended
-before ordinary text-interface requests, with their source speaker and identities.
-When the provider reports exhausted input, or request serialization reaches its
-staging limit, the interface summarizes older context and retries the pending
-request. If that prefix reduction is insufficient, recovery includes the active
-dialogue as well. Summary requests declare no action tools. A rejected summary input is
-retried in smaller source fragments with interruptible pacing. Summary adoption
-is recorded before replacing the live history; a failed summary leaves the
-source history available. These requests add provider usage separately from
-coding totals. Turning voice off releases the live text history. The next
-text-interface connection restores prior public voice dialogue and actual
-outcomes from the saved session as historical observations before handling new
-input. This also applies after session reopen. Saved actions and audio are not replayed.
+Working-model output and results arrive as ordered background observations,
+including during active work. The voice model can relay meaningful new information
+or answer a status question. An unchanged waiting or failure state should be
+reported once, followed by silence until new information or a direct question.
+Native delegation acknowledgement filler is disabled. Logical status-prompt
+changes are retained in history without being forwarded to voice.
 .PP
-Native capacity recovery keeps the microphone off while existing helper work
-settles. It summarizes the verified public history in bounded pages through a
+Native capacity recovery keeps the microphone off while maintenance settles. It summarizes the verified public history in bounded pages through a
 fixed sequence boundary, carrying the summary between tool-free requests.
 The complete summary must be smaller and saved before replacing any live history.
 The replacement connection receives that summary, the unsummarized tail and
@@ -3829,38 +3795,22 @@ A refused, empty, executable, oversized or nonreducing summary
 stops voice with its history intact. Byte staging limits provide no model-window
 estimate.
 .PP
-Read-only access uses get_cwd, list_files, read_file and grep with the same path
-rules as coding tools. Spoken model selection uses the existing cached catalog;
-catalog refresh remains a foreground session operation. Interface request failures
-leave the voice connection active. Oversized spoken results are marked excerpts;
-the saved session retains the full result. Voice has no separate memory directory
-or documentation configuration.
-Initial instructions include the same command and keyboard reference as /help.
-The voice interface can enter slash commands and explicit replies to UI prompts
-through the same input queue as the keyboard. The typed draft is preserved.
-An acknowledgement reports admission; the command's normal output reports its
-result or asks for confirmation. While voice is on, acknowledged host/help text,
-errors, warnings and logical prompt changes enter its public history. UI-local
-command feedback follows the same session-owner history path. Registered secrets
-are filtered; terminal frames and clock/spinner redraws are not copied. Both voice
-histories consume the retained observations, including after reconnection.
+Voice tools operate the working model. Keyboard slash commands continue to
+control the session, model selection and voice capture. Registered secrets are
+filtered from context and returned results. Oversized spoken results are marked
+excerpts; the session retains the full result.
 Native context updates, spoken output and delegation replies are sent in ordered
 UTF-8-safe chunks of at most 500 bytes per append. Long updates retain their
 complete text, channel and delegation identity while the outgoing queue drains. This
 path does not reconstruct UI output from before voice activation.
-Voice remains serviceable while a confirmation is open. Existing permissions
-still apply, including keyboard-only consent where explicitly required.
-A full input queue refuses admission. Input
-from an ended attachment is rejected, including queued input not yet dispatched.
-The voice interface can read older dialogue, controls and results with the same
-paged session-history tool used by the model. History inspection keeps existing
-work running and admits no new task.
+Conversation remains available during UI confirmation; the keyboard supplies
+UI responses. Existing session permissions apply.
 Session inspection includes paged queue identities, read-only flags and current
 text previews of up to 512 bytes. Pages default to 20 entries and support up to
 100; continuation follows the immutable enqueue sequence, so removing earlier
 entries preserves the cursor. Each page reflects current queue state. Clipped
 previews are marked, and inspection leaves queue arming and execution unchanged.
-While voice is enabled, new model output, tool outcomes and control changes are
+While voice is enabled, working-model output, results and control changes are
 forwarded in journal order as background context. Larger records continue in
 bounded fragments. These observations do not start model work or request speech.
 Textual host context, including initial and refreshed snapshots, is filtered for
@@ -3918,10 +3868,10 @@ the complete error body. Context-capacity rejections first reduce the retained
 history; policy rejections stop voice. Accepted Retry-After hints delay replacement;
 /voice off cancels that wait.
 The microphone stays off during replacement
-authentication and history restoration. Requested mute state, the interface helper
-and accepted coding work survive; old audio and native call results are discarded
-from the transport. Late helper outcomes keep their original source and reach the
-new connection as historical context. Voice-off also cancels a pending renewal.
+authentication and history restoration. Requested mute state, pending working-model
+handoffs and accepted coding work survive; old audio and native call results are discarded
+from the transport. Late working-model outcomes keep their original source and
+reach the new connection as historical context. Voice-off also cancels a pending renewal.
 Device loss, overflow, authentication failure, unclassified HTTP or policy rejection, TLS
 failures, WebSocket close frames, protocol-integrity errors and other unclassified
 connection failures stop voice. Review the diagnostic and restart explicitly with

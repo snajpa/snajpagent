@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+- Route voice requests directly to the working model, without an intermediate
+  reasoning conversation. Restrict voice tools to working-model inspection,
+  submission, steering and cancellation; send incoming work output to voice.
+- Disable native delegation filler and exclude changing status prompts from
+  live voice context. Define silent waiting and the two-model split explicitly.
+- Keep interrupted RTP packets retired and gate assistant turns created during
+  user speech, preventing late media from reopening a discarded reply.
+
 - Suppress residual speaker echo and room noise before voice recognition. Stop
   native playback on speech interruption and discard late media from the cut-off
   reply while the user speaks.

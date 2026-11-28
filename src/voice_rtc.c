@@ -198,7 +198,18 @@ int snag_voice_rtc_output(struct snag_voice_rtc *r,int16_t *pcm,uint32_t capacit
 void snag_voice_rtc_flush(struct snag_voice_rtc *r)
 {
     pthread_mutex_lock(&r->mutex);
-    memset(r->packets,0,sizeof(r->packets));r->receiving=false;
+    /* An interruption discards audio, not the RTP sequence clock. Retire the
+     * queued prefix too, so late duplicates cannot replay an old utterance. */
+    if (r->receiving) {
+        for (size_t i = 0u; i < RTP_SLOTS; ++i) {
+            const struct rtc_packet *packet = &r->packets[i];
+            if (packet->size && (int16_t)(packet->seq - r->next) >= 0) {
+                r->next = (uint16_t)(packet->seq + 1u);
+            }
+        }
+    }
+    memset(r->packets,0,sizeof(r->packets));
+    r->due = snag_monotonic_ms() + 60u;
     opus_decoder_ctl(r->decoder,OPUS_RESET_STATE);
     pthread_mutex_unlock(&r->mutex);
 }

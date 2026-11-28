@@ -248,7 +248,8 @@ int snag_app_voice_read(
     struct app_state *, const struct snag_response_item *, json_t **, char *, size_t);
 int snag_app_voice_ui_input(
     struct app_state *, const struct snag_response_item *, json_t **, char *, size_t);
-/* One independent provider request; only the session owner takes its graph.
+/* Native history maintenance uses the working model with no action tools.
+ * Only the session owner takes its graph.
  * take: 0 pending, 1 settled with provider outcome, -1 invalid host state.
  * Optional metrics are owned by the caller; the worker never journals them. */
 int snag_app_voice_request_start(struct app_state *, const json_t *, char *, size_t);

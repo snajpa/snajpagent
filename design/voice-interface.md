@@ -27,17 +27,17 @@ text from the shared command catalog and formatter. The remaining sections
 specify the broader session interface, live progress and
 connection recovery; these are not yet all implemented.
 
-Delegations use shared read-only file schemas, an independent provider-request
-owner, and session-owner helpers for queue admission, exact-turn steering and
-cancellation. Steering reuses its durable identity after reopen, refuses changed
-source text and respects deferred boundaries. Interface requests, tool outcomes
-and replies retain their source correlation in the session. The main agent's
+Voice delegations reach the working model through the existing host admission
+path, with no intermediary reasoning conversation. The voice model has only
+working-model interaction capabilities: inspect state/output, submit or steer
+work, and request exact-turn cancellation. It does not independently read files,
+execute commands, or operate the UI. The existing working-model
 `voice_output` tool queries readiness or queues speech through the existing
 output mailbox. Native speech uses speakable session context; public Realtime
 uses a host-labelled message and its normal response scheduler. Queue and
 protocol-preparation records make no playback claim. Advertised expiry and validated
 temporary provider-service errors renew the physical connection while retaining
-the logical helper. DNS/connect/timeout failures before an HTTP response and
+the logical voice conversation. DNS/connect/timeout failures before an HTTP response and
 abrupt WebSocket EOF also renew. Remaining transport-cause classification, native
 capacity recovery and long-lived context maintenance remain in implementation.
 
@@ -98,11 +98,11 @@ uses the configured-secret filter. These observations supply recovery facts with
 admitting actions. The protocol adapter distinguishes a validated temporary
 service error from policy, capacity and malformed-error failures. Recovery consumes
 that typed outcome, never the diagnostic wording. A fresh physical connection
-keeps the logical helper and its accepted work; its pending records retain their
+keeps the logical voice conversation and its accepted work; its pending records retain their
 original source, while old native call results and audio stay out of the new
 connection. Replacement reuses the connection worker and provider retry pacing;
-off cancels both backoff and credential waits. Existing helper slots cover queued
-notices and unfinished delegations across replacements. A full helper acknowledges
+off cancels both backoff and credential waits. Existing handoff slots cover queued
+notices and unfinished delegations across replacements. A full handoff mailbox acknowledges
 new requests as unsubmitted. Once an old delegation settles, its obsolete native
 call is retired; accepted coding work remains in the canonical queue. The new
 connection observes late outcomes as source-labelled history. The transport also
@@ -164,7 +164,7 @@ a lifetime scan nor an unbounded parallel queue of model output.
 Passive packets identify their session, journal sequence, event type and fragment
 byte offset. Each packet is an observation. Live tool activity and response
 fragments stay in the verified journal for on-demand inspection by the session
-helper. A single
+voice conversation. A single
 pending packet applies backpressure. The owner retains one redacted record while
 fragmenting it, so larger descriptions continue without repeated disk reads or
 lost remainder bytes. Existing voice snapshots remain separate from this live
@@ -182,7 +182,7 @@ retain their existing framing.
 Initial and refreshed textual context snapshots use the same configured-secret
 filter as recorded voice events. Filtering operates on an outbound copy; the
 working session's prompt, queue contents and authority records stay unchanged.
-Native observations, helper history and `read_session_history` share structured
+Native observations, voice history and `read_session_history` share structured
 public-data projection. It omits provider continuation and filters credentials
 before quoting JSON or clipping an excerpt. The coding tool supplies configuration
 and its current credential; voice supplies its retained credential protection.
@@ -203,37 +203,12 @@ close and rebuilds incrementally after reopen. It is neither checkpoint state
 nor a second authority. Live dialogue restoration on reopen is separate from
 this latest-state projection.
 
-Keep the stable instruction/help prefix and append new context to the history.
-Choose batched compaction versus a sliding window from measured prefill latency,
-cache reuse and conversational behavior on the selected provider. Establish the
-actual model capacity; byte staging limits and another model's window are different
-quantities. Preserve active work, corrections, recent referents and unresolved
-requests through compaction, with older detail recoverable from the session.
-Updating the voice history leaves the working model's in-flight request, cached
-prefix and useful progress intact. Discussing work does not implicitly steer it.
-The interface request has a distinct, stable cache identity derived from the
-session/provider/model identity. Both its prompt-cache key and transport affinity
-header use that identity. It does not reuse or mutate the working model's cache
-identity merely because both conversations select the same model.
+Keep the voice model's stable instructions separate from historical data. Host
+observations describe state; they do not become developer policy or fresh user
+requests. Updating voice context leaves the working model's in-flight request,
+cached prefix and progress intact. Discussing work does not implicitly steer it.
 
-The live text interface now retains public dialogue and tool results across
-delegations, with the orientation/help prefix kept verbatim. Each ordinary
-request appends a fresh, secret-filtered state snapshot; this includes tool
-continuations. Provider-private continuation stays within its current delegation.
-Public assistant output is recorded separately from the eventual spoken reply.
-Public history copies and returned replies pass through the existing secret
-filter. Public protocol identities must survive filtering unchanged; a response
-whose identity contains a configured secret fails before action dispatch.
-Turning voice off releases the in-memory text history. A later text-interface
-connection restores prior public voice transcripts, interface requests, outputs
-and outcomes from the journal as identified historical observations. It captures
-the activation sequence boundary before admitting new dialogue, so live interface
-items are appended once and saved actions remain historical context. Provider-private
-continuation is not restored after voice-off; physical renewal retains the running
-helper's continuation. Full per-turn context maintenance remains open.
-
-Native restoration uses the same verified journal and public formatter as
-text restoration. Its source boundary is captured for each physical connection.
+Native restoration uses the verified session journal and its public formatter. Its source boundary is captured for each physical connection.
 Prior public
 speech, interface actions and outcomes are historical observations; active native
 speech already belongs to the current provider conversation. The existing bounded
@@ -246,71 +221,16 @@ boundary supplies neither a model-capacity estimate nor a proactive retention
 policy. Socket-write completion is a local ordering
 barrier, not evidence of remote context adoption across native media channels.
 
-The text interface reads working inputs, public output, outcomes and controls
-from the verified journal before its first delegation. Before each ordinary
-request, it catches up to a captured sequence boundary, retaining the same
-forward cursor across requests. Each quoted observation carries its session,
-sequence and event type. Provider-private continuation is omitted by the shared
-history formatter; registered secrets are filtered on the outbound copy.
-At completed-request ownership transfer, add the credential actually used by that
-request to the existing voice filter before consuming its public graph. Keep prior
-registered values protected even if a credential source changes again. The same
-rule applies when closing voice retains a discarded response; credential values
-remain private.
-The HTTP transport transfers its existing protection snapshot with the completed
-request, including credentials acquired during setup or a 401 refresh. The request
-worker owns that snapshot until the session owner merges it into the voice filter.
-Public copies use the merged protection; private provider continuation stays intact.
-The same ordered cursor restores public voice records preceding the activation
-boundary, including after session reopen. Restoration neither dispatches their
-tools nor sends their old audio, and needs no separate history store.
-Native transcripts and deferred spoken outcomes continue through this cursor
-during the live connection. Their speaker and source fields remain in the quoted
-record. Live interface requests/outputs already have their ordinary conversation
-entries, so only their archived records are restored through this path.
-Working-event selection is shared with the native observer. It includes control
-requests, starts and finishes, goal wording/lock/cancellation changes, and both
-default-selection and active-turn model changes. Control finish records mark the
-end of an attempt; its success/error output requires separate observation.
-A separate cursor keeps pending audio packets from stalling text history. Each
-owner step reads the existing 4 MiB quantum plus one atomic record. Reaching the
-request byte bound schedules the existing compactor before reading more history. Work and
-voice cancellation remain serviceable between steps. Newer events remain in
-the journal for the following request.
+The native observer follows an ordered, bounded journal cursor. Each public
+observation identifies its source session, sequence and event type. Current
+registered secrets are filtered before quoting the record; originals remain
+unchanged. Live native speech already belongs to that conversation, so its own
+current transcripts are not recursively fed back as new input. Saved records are
+restored after reconnect without replaying audio or executable actions.
 
-Capacity recovery reuses the existing request worker and the working compactor's
-tool-free summary-request builder. An actual provider capacity rejection or the
-existing request-serialization bound triggers recovery; no guessed token window
-is used. The owner summarizes an older prefix while keeping the current
-delegation's unsummarized tail, or summarizes the whole available dialogue when
-there is no older prefix. If the reduced prefix still leaves the request too
-large, the next recovery includes the active tail. The instruction/help item
-remains outside the summary.
-Whole-dialogue recovery continues with a correlated host marker rather than
-resubmitting the original speech as a new user message. Failed seeded delegations
-leave a recorded failure marker with any previously accepted queue identity, so
-their source does not silently become a new pending request on a later handoff.
-Source JSON is streamed to summary requests in UTF-8-aligned fragments with item
-positions and byte offsets. The initial 4 MiB quantum is a staging bound, not
-model capacity. Capacity rejection halves the actual source bytes sent, with
-the existing interruptible retry delay. Consecutive normal capacity rejections
-are paced too; retry counts govern delay, not a lifetime quota.
-
-Original live entries remain until all fragments have contributed to a smaller
-summary and the owner has recorded `interface_compacted`. Empty, actionable or
-non-reducing summary responses fail that delegation while leaving history and
-the voice connection available. Summary requests have separate
-`interface_compaction_settled` observations and never dispatch their returned
-tool calls. The pending handoff and its accepted queue identity survive recovery;
-summary work changes neither the coding request nor the working-model cache key.
-This reactive recovery does not select a proactive retention policy: measured
-provider latency/cache behavior and broader continuity acceptance remain required.
-
-Native capacity recovery uses a verified public-history prefix, with its own
-coverage cursor. The text helper's `source_as_of_seq` describes its observation
-time; its summary may leave an active tail and cannot serve as this cursor.
-After a classified capacity rejection, capture stays off while existing helper
-work settles. The same request worker summarizes canonical public records in
+Native capacity recovery uses a verified public-history prefix and its own
+coverage cursor. After a classified capacity rejection, capture stays off while maintenance
+settles. The working model summarizes canonical public records in
 bounded pages through a fixed sequence boundary. Maintenance has no fabricated
 utterance or handoff. Tool-free requests retain source identities and carry the
 summary across pages; native byte staging establishes no token-window estimate.
@@ -318,7 +238,7 @@ The existing compaction state stages one reader quantum plus an atomic record,
 with ordered UTF-8 fragments carrying the source sequence and event type. The
 selected summary provider/model/effort stays fixed for the maintenance operation.
 A rejected summary request reduces its actual sent source bytes and uses the
-same interruptible retry pacing as text-interface compaction.
+existing interruptible retry pacing.
 
 The owner retains the original journal and previous summary until a complete,
 smaller summary is durably recorded. Renewal then sends that summary, the
@@ -340,89 +260,43 @@ retention failures leave the originals available and stop voice with a diagnosti
 Provider-window estimates, proactive retention and full per-turn continuity
 remain separate work.
 
-Settled interface requests return their reported usage and observed timing to the
-session owner. Before acting on the response, that owner records an
-`interface_request_settled` voice event with the delegation identity, provider/model/effort,
-outcome, usage, retry count and elapsed milliseconds. Response-ready and first-text
-timings are nullable when those events were not observed; unknown token counts
-remain unknown, including absent cache counts. Timing begins before authentication
-and includes transport and retries. These are client-observed durations, not a
-measurement of the provider's internal prefill time. Tool-only responses need not
-have a first-text observation. The records remain separate from coding-token totals
-and are available through the existing history reader. Closing voice cancels and
-joins an outstanding interface request, then records its actual settlement with a
-`discarded_on_voice_stop` disposition. A response that already completed keeps its
-completed provider status; closing neither dispatches its tool calls nor adopts a
-returned summary. Retain received public output and mark unfinished handoffs with
-their original call and accepted queue identities. Accepted coding work remains
-under the existing session controls. Capacity and retention policy still require
-measurements on the selected provider.
+## Two-model control boundary
 
-Voice uses the current session's environment, working directory and effective
-instructions automatically. It requires no additional memory configuration and
-creates no separate documentation tree, memory file or index. Its conversation
-and request bookkeeping belong inside the session; existing project files stay
-the common source of long-term context.
+The voice model is the conversational interface. The working model performs all
+requested work. State inspections and work admission are host operations, not
+another reasoning-model conversation. General system instructions define that
+split, preserve user corrections and distinguish acceptance from completion.
+A failed request never establishes that the working model or its capabilities
+have disappeared. Silence keeps listening and accepted work running.
 
-Offer general read-only file tools and the same UI commands available to the user.
-Dispatch slash commands through the existing catalog and session-owner control
-path, with ordinary permissions, confirmations and actual results. The voice
-thread never becomes another journal or execution owner. File and documentation
-work reaches the model through ordinary input admission. The `ui_input` capability
-admits UI commands and explicit replies through the shared keyboard-input path.
-Acknowledged semantic UI text joins retained conversation context while voice is
-on. The session owner retains host/help/error/warning output and logical prompt
-transitions as secret-filtered `voice_response` records with operation
-`ui_observation`. UI-local feedback returns through its existing input action,
-without another queue or journal writer. Both voice histories read these records
-through their existing verified cursors, including after reconnection. Existing
-working-output and transcript records remain their canonical sources.
+Public Realtime exposes only `inspect_session`, `submit_input` and
+`interrupt_turn`. The host rejects other tool names even if a provider emits one.
+`inspect_session` returns the working task, response state and paged queue IDs.
+`submit_input` targets an exact active turn for steering or `queue` for new work.
+Stale targets are refused. Cancellation requires the exact active turn and user
+intent. Existing keyboard controls remain the UI control surface.
 
-Observations describe owner-acknowledged output, not successful action admission
-or remote context adoption. Clock/spinner repainting does not create repeated
-history. Retaining UI output preserves the working request, queue identities and
-cache affinity. A retention error stops voice with a diagnostic rather than
-failing an otherwise successful UI command. Output from before voice activation
-is not reconstructed by this path. Confirmation loops service the same voice
-owner; their existing permissions still apply. Input provenance prevents a helper
-from satisfying an explicit keyboard-only consent challenge with observed text.
+Native Codex supplies client delegation instead of local function schemas. The
+host forwards each finalized, source-correlated delegation directly to the active
+working-model turn, or queues and arms it when idle. It retains source ASR and the
+voice model's interpretation separately. There is no independent file reader,
+researcher or tool-selecting model behind the voice frontend. Correlated results
+use the original call identity; accepted work remains durable when voice closes.
+Native `delegation.ack_filler` is false, so waiting needs no automatic filler.
 
-Voice UI input enters the presentation owner's existing action queue. That owner
-applies immediate UI commands and routes the remaining input to the ordinary
-session dispatcher, including its current confirmation state. Admission preserves
-the typed draft, checks the originating attachment and reports queue acceptance
-separately from execution. A full queue or lost attachment refuses admission.
-Avoid recursively executing a UI command from inside voice service: commands can
-stop voice, transfer the terminal or wait for subsequent confirmation input.
+Working-model text and results reach voice in journal order as passive context.
+Routine prompt/spinner/token-estimate changes remain in the local history but do
+not enter voice context. Instructions ask the voice model to relay meaningful new
+information and report an unchanged waiting or failure state at most once, then
+wait silently until new information or a direct question. They also preserve the
+user's sentence boundaries and a consistent voice/persona. These instructions
+constrain model behavior; fixture checks do not establish acoustic/model judgment.
 
-The model chooses which files to consult and how to use the available controls.
-The interface also has `read_session_history`, using the working model's existing
-schema and verified paged reader. Older utterances, controls and results remain
-retrievable by journal sequence without submitting a coding task. History is
-context rather than fresh approval; provider-only continuation payloads stay out
-of the displayed history.
-`inspect_session` also pages the current queue by immutable enqueue sequence,
-returning exact IDs, read-only flags and bounded text previews. Removed earlier
-entries do not shift this cursor. Queue edits retain their identity and are
-reported as current text; clipped previews are marked. Inspection never arms or
-starts queued work.
-Tool descriptions explain their real operations and outcomes. Do not encode a
-particular documentation path, language, phrase vocabulary or conversation
-script. The presence of readable files, effective instructions and useful tools
-should make the workflow discoverable without a special documentation prompt.
-An environment with no project notes still supports conversation and controls.
-
-The native Codex client protocol carries text delegation and context messages;
-its session setup does not declare local function schemas. Handle that delegation
-with a restricted interface-model request using the session's selected provider,
-model and effective instructions. Keep its provider I/O independent of the audio
-loop and coding request. Its tool calls return to the existing session owner for
-validation and execution. This adds a reasoning conversation behind the native
-audio frontend, not a second filesystem writer. Retain its context in the session
-and expose actual typed tools; do not invent a text command language for speech.
-Public Realtime's function calls can use the same host capability implementations.
-The transport adapter must preserve the original transcript and distinguish an
-interface-model reply, a committed control and a completed coding result.
+Provider usage and nullable client timing are retained for native history
+maintenance, which declares no action tools. Closing voice cancels and joins that
+maintenance without executing returned actions or adopting a partial summary.
+Public history and received output retain current secret filtering. Maintenance
+never replays old work or audio.
 
 ## Spoken input and task control
 
@@ -443,10 +317,10 @@ Identified-only providers retain their existing preview path. Final transcripts,
 muting and barge-in retain their normal completion/clearing behavior.
 
 The voice conversation can discuss a task without submitting each utterance.
-The native voice model delegates session actions to the client; public Realtime
-uses `ask_agent`. The interface helper uses `submit_input` for executable work,
-including shell commands, SSH, builds and file changes. CLI help describes UI
-slash commands; the working model's tools remain available for other tasks.
+The native voice model delegates working-model requests to the client; public
+Realtime uses its explicit working-model interaction tools. The host routes these
+requests directly through the session owner. The working model retains its full
+toolset and performs requested work under the existing permissions.
 Relayed requests distinguish spoken input, derived interpretations and actual
 working-model execution results.
 
@@ -513,7 +387,12 @@ The models choose spoken output under the existing user instructions. Let the
 user interrupt speech immediately and continue their sentence. Preserve the
 ordinary transcript for details. Distinguish planned, running, failed and
 completed operations explicitly.
-Generated speech is not evidence that playback reached the user.
+Generated speech is not evidence that playback reached the user. Native
+interruption retires the observed RTP sequence prefix, including queued packets,
+so a late duplicate cannot reestablish it. An assistant turn created while user
+speech is unfinished cannot release the interruption gate after ASR completion.
+Only a fresh assistant turn after that boundary reopens media. A late old-turn
+completion cannot publish audio end for the current turn.
 
 Distinguish user speech and voice-model replies with interface-owned labels in
 conversation output and retained history. Preserve exact written text alongside
@@ -537,8 +416,9 @@ executing actions.
 
 ## Shared attachment transition
 
-Shell attachment, typed session switching and voice-requested switching use the
-same attachment operation. Voice invokes the existing session command. Keep the
+Shell attachment and typed session switching use the same attachment operation.
+Voice-originated switching requests go through the working model; voice has no
+separate UI command tool. Keep the
 source usable until the destination acknowledges attachment; a failed switch
 preserves the original target and conversation. Source-session work continues.
 The terminal client queues input already readable in the same poll as destination
@@ -562,14 +442,14 @@ and destination context to the voice history. Pending actions, output and late
 speech retain their origin, so switching cannot execute old work in the new target.
 Actual detach, terminal loss and suspension stop capture and playback; ordinary
 reattachment requires explicit activation. The shared dispatcher schedules source
-preparation and returns to its caller, so a voice helper requesting the switch can
-finish before preparation waits for helper quiescence.
+preparation and returns to its caller, so the working model handling a voice-originated switch can
+finish before preparation waits for handoff quiescence.
 
 Source preparation has an internal pause/resume operation in the existing voice
 owner. Preparation waits for interface requests and compaction to settle while
 accepted coding work continues at the source. It joins the media owner, retains
 final source notices and acknowledges the paused state through the journal and
-visible UI. The public helper history and requested mute state remain in place.
+visible UI. The public voice history and requested mute state remain in place.
 Rollback checks the destination ID and original live attachment, then uses normal
 connection renewal and history activation. Mute changes made while paused apply
 to that renewal; explicit off uses the normal durable stop and prevents revival.
@@ -592,7 +472,7 @@ public projection and retained source protections. Pages carry source/destinatio
 IDs, original sequence/type/data and completion status. The cursor binds progress
 to this preparation; source appends stay outside it. Successful rollback, explicit
 off or a later preparation invalidates the old export. Original ASR and acknowledged
-UI records come from the journal even when the helper cache has not seen them.
+UI records come from the journal even when the voice observer has not seen them.
 The reader uses the existing byte quantum plus complete atomic records, without
 clipping historical text. Provider checkpoint state and private continuations are
 omitted. Corruption or protection failure discards the page without advancing its
@@ -620,7 +500,7 @@ attachment cannot inherit that activation permission.
 
 The destination uses its own audio/provider configuration and resolves its own
 credentials. Only the requested on/muted/off state and public conversation follow
-the terminal. Source credentials, configuration objects, helper continuation state
+the terminal. Source credentials, configuration objects, voice conversation state
 and authority are never installed in the destination. Validate destination
 configuration before READY; a preparation failure resumes the source through its
 existing rollback path. A later provider or device failure follows ordinary voice
