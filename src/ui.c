@@ -4375,6 +4375,12 @@ snag_ui_wake_fd(const struct snag_ui *ui)
 }
 
 void
+snag_ui_wake(const struct snag_ui *ui)
+{
+    if (ui && ui->runtime) snag_wakeup_send(ui->runtime->actions.wake[1]);
+}
+
+void
 snag_ui_signal(struct snag_ui *ui)
 {
     if (ui) {

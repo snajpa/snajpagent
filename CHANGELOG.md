@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Speed up voice history restoration on resumed sessions. Keep capture off until
+  saved history and current state have been written, with keyboard input and
+  microphone controls available during preparation.
 - Route voice requests directly to the working model, without an intermediate
   reasoning conversation. Restrict voice tools to working-model inspection,
   submission, steering and cancellation; send incoming work output to voice.

@@ -208,6 +208,10 @@ requests. Updating voice context leaves the working model's in-flight request,
 cached prefix and progress intact. Discussing work does not implicitly steer it.
 
 Native restoration uses the verified session journal and its public formatter. Its source boundary is captured for each physical connection.
+Consuming a bootstrap mailbox wakes the engine to prepare the next fragment.
+Outbound capacity controls that handoff, and the transport uses a short refill
+wait while startup history is pending. Capture stays gated until every initial
+history fragment and the fresh-state snapshot have been written.
 Prior public
 speech, interface actions and outcomes are historical observations; active native
 speech already belongs to the current provider conversation. The existing bounded

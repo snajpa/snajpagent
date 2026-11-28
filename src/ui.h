@@ -200,6 +200,8 @@ int snag_ui_history_open(struct snag_ui *ui, const char *dotdir, const char *ses
 int snag_ui_history_add(struct snag_ui *ui, const char *text);
 bool snag_ui_history_warning(struct snag_ui *ui);
 snag_wake_fd snag_ui_wake_fd(const struct snag_ui *ui);
+/* Resume engine service without submitting input or requesting exit. */
+void snag_ui_wake(const struct snag_ui *ui);
 void snag_ui_signal(struct snag_ui *ui);
 
 #endif

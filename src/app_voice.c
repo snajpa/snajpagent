@@ -482,10 +482,12 @@ voice_capture_ready(const struct app_voice *v)
 static void
 observation_flushed(struct app_voice *v)
 {
-    if (v->send_count || !atomic_load(&v->history_queued)) return;
+    if (atomic_load(&v->history_sent) || v->send_count || !atomic_load(&v->history_queued)) return;
     pthread_mutex_lock(&v->mutex);
-    if (!v->observation && !v->context) atomic_store(&v->history_sent, true);
+    bool complete = !v->observation && !v->context;
+    if (complete) atomic_store(&v->history_sent, true);
     pthread_mutex_unlock(&v->mutex);
+    if (complete) snag_ui_wake(v->ui);
 }
 
 static json_t *
@@ -1518,9 +1520,10 @@ voice_owner(void *opaque)
             v->result = NULL;
         }
         pthread_mutex_unlock(&v->mutex);
+        bool restoring = !atomic_load(&v->history_sent);
         pthread_mutex_lock(&v->mutex);
-        json_t *context = v->context;
-        v->context = NULL;
+        json_t *context = restoring && v->send_count ? NULL : v->context;
+        if (context) v->context = NULL;
         pthread_mutex_unlock(&v->mutex);
         if (context) {
             int rc = snag_voice_context(v->protocol, context, v->error, sizeof(v->error));
@@ -1529,10 +1532,11 @@ voice_owner(void *opaque)
                 json_decref(result);
                 break;
             }
+            if (restoring) snag_ui_wake(v->ui);
         }
         pthread_mutex_lock(&v->mutex);
-        json_t *observation = v->observation;
-        v->observation = NULL;
+        json_t *observation = restoring && v->send_count ? NULL : v->observation;
+        if (observation) v->observation = NULL;
         pthread_mutex_unlock(&v->mutex);
         if (observation) {
             int rc = snag_voice_observe(v->protocol, observation, v->error, sizeof(v->error));
@@ -1541,6 +1545,9 @@ voice_owner(void *opaque)
                 json_decref(result);
                 break;
             }
+            /* Refill the consumed bootstrap mailbox promptly instead of
+             * paying one idle-UI polling interval per history fragment. */
+            if (restoring) snag_ui_wake(v->ui);
         }
         if (result) {
             int rc;
@@ -1602,7 +1609,11 @@ voice_owner(void *opaque)
         }
         if (owner_flush(v) < 0) break;
         observation_flushed(v);
-        if (snag_provider_voice_wait(v->socket, v->send_count != 0u, 10u) < 0) break;
+        /* The producer was just woken for bootstrap refill; capture remains
+         * gated until those writes finish. Normal live operation retains its
+         * existing wait and backpressure behavior. */
+        unsigned int wait_ms = atomic_load(&v->history_sent) ? 10u : 1u;
+        if (snag_provider_voice_wait(v->socket, v->send_count != 0u, wait_ms) < 0) break;
     }
     goto done;
 failed:
