@@ -204,7 +204,9 @@ class DependencyTests(unittest.TestCase):
                 body = provider.function_body(sequence, 'cross-page-call', 'exec_command', {
                     'cmd': ("python3 -c \"import sys; sys.stdout.write("
                             f"'preview-start\\nirc-ui-secret\\n' + 'x' * {output_bytes})\""),
-                    'yield_time_ms': 10000, 'max_output_tokens': 100})
+                    # This fixture needs the exec completion beyond the full
+                    # output page, not an earlier still-running invocation.
+                    'yield_time_ms': 60000, 'max_output_tokens': 100})
             else:
                 jobs = frontend.harness.unsettled_commands(request)
                 if jobs:
@@ -227,7 +229,7 @@ class DependencyTests(unittest.TestCase):
                                  str(self.root / 'state'), *resume, '-e', '--', 'run the fixture tool'],
                                 cwd=self.root, env={**os.environ, 'HOME': str(self.root),
                                                    'SNAJPAGENT_IRC_UI_KEY': 'irc-ui-secret'},
-                                capture_output=True, timeout=30)
+                                capture_output=True, timeout=90)
         self.assertEqual(result.returncode, 0, result.stderr[-4000:])
         journal, = journal_paths(self.root / 'state')
         if convert:
@@ -243,6 +245,10 @@ class DependencyTests(unittest.TestCase):
         events = read_events(journal)
         start = next(event for event in events if event['type'] == 'tool_started')
         finish = next(event for event in events if event['type'] == 'tool_finished')
+        result = finish['data']['result']
+        self.assertEqual(result['status'], 'succeeded')
+        self.assertEqual(result['exit_code'], 0)
+        self.assertGreater(result['output_ref']['stdout_end'], output_bytes)
         between = sum(len(json.dumps(event).encode()) + 1 for event in events
                       if start['seq'] <= event['seq'] <= finish['seq'])
         self.assertGreater(between, output_bytes)
