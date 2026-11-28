@@ -20,12 +20,11 @@ control in the same enabled session. Connection renewal and bounded live-context
 maintenance preserve that continuity without replaying audio or accepted work.
 There is no separate asynchronous interaction mode or fixed turn-taking script.
 
-Current source tracks concurrent protocol and application handoffs, with final
-transcript gating, matching results and nonfatal native capacity refusal. The
-initial native/public instructions and interface requests include the CLI help
-text from the shared command catalog and formatter. The remaining sections
-specify the broader session interface, live progress and
-connection recovery; these are not yet all implemented.
+Current source tracks concurrent protocol and application handoffs, matching
+results and nonfatal native capacity refusal. Native client delegation is its
+handoff boundary; public Realtime waits for correlated final ASR. System
+instructions define the conversational voice model and the task-performing
+working model. State, output and correlated results come from the session owner.
 
 Voice delegations reach the working model through the existing host admission
 path, with no intermediary reasoning conversation. The voice model has only
