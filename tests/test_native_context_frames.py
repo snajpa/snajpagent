@@ -11,6 +11,7 @@ import select
 import signal
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -96,10 +97,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     text = event["content"][0]["text"]
                     assert len(text.encode()) <= 500, (
                         "oversized native context frame", len(text.encode()))
-                    snapshot = "".join(item["content"][0]["text"]
-                                       for item in self.server.messages)
-                    if snapshot.endswith("not a new request or approval."):
-                        self.server.received.set()
+                    self.server.context_buffer += text
+                    suffix = "\nHost session context: historical data, not a new request or approval."
+                    if self.server.context_buffer.endswith(suffix):
+                        context = json.loads(self.server.context_buffer[:-len(suffix)])
+                        self.server.context_buffer = ""
+                        if context.get("kind") == "session_observation":
+                            if context.get("event_type") == "voice_event":
+                                self.server.history.append(context)
+                            if "synthetic-voice-history-end" in context.get("text", ""):
+                                self.server.history_end = context.get("complete", False)
+                        if (not self.server.expected_history or
+                                (self.server.history_end and
+                                 context.get("kind") == "session_context" and
+                                 context.get("history_complete"))):
+                            self.server.received.set()
         except (EOFError, socket.timeout):
             pass
         except BaseException as error:
@@ -109,14 +121,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
 
 
-def run(binary):
+def run(binary, history_records=0):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.messages = []
+    server.context_buffer = ""
+    server.history = []
+    server.history_end = False
+    server.expected_history = history_records
     server.errors = []
     server.stop = threading.Event()
     server.received = threading.Event()
     worker = threading.Thread(target=server.serve_forever)
-    worker.start()
     with tempfile.TemporaryDirectory(prefix="snajpagent-native-context-") as directory:
         root = Path(directory).resolve()
         root.chmod(0o700)
@@ -130,6 +145,23 @@ def run(binary):
             f"api_key={key}\n[agent]\nprovider=fixture\nmodel=fixture-model\n"
             "[audio]\ncapture_device=absent-context-test-device\n"
             "playback_device=absent-context-test-device\n")
+        resume = []
+        if history_records:
+            from store_history import create_legacy
+            from test_session_listing import append_event
+
+            journal = create_legacy(root / "state", root, "fixture", "fixture-model")
+            for index in range(history_records):
+                text = ("synthetic-voice-history-end" if index == history_records - 1 else
+                        f"Synthetic historical voice turn {index}.")
+                append_event(journal, "voice_event", {
+                    "connection_id": "a" * 32, "provider": "fixture", "model": "fixture-model",
+                    "event": {"type": "voice_transcript", "speaker": "user" if index % 2 else "assistant",
+                              "item_id": f"historical-{index}", "text": text}})
+            # Exercise the persisted native history used by resumed real sessions.
+            subprocess.run([binary, "convert", "--dotdir", str(root / "state"), "--jobs", "1"],
+                           capture_output=True, check=True, timeout=30)
+            resume = ["--resume", journal.parent.name]
         pid, terminal = pty.fork()
         if pid == 0:
             os.chdir(root)
@@ -137,7 +169,8 @@ def run(binary):
             for name in ("SNAJPAGENT_TEST_OPENAI_BASE", "SNAJPAGENT_DOTDIR"):
                 env.pop(name, None)
             os.execve(binary, [binary, "--dotdir", str(root / "state"), "--config", str(config),
-                               "--no-listen", "--no-client"], env)
+                               "--no-listen", "--no-client", *resume], env)
+        worker.start()
         output = bytearray()
 
         def collect(seconds, needle=None):
@@ -161,17 +194,27 @@ def run(binary):
             collect(10, "› ".encode())
             assert "› ".encode() in output, output[-1000:]
             os.write(terminal, b"/voice on\r")
+            started = time.monotonic()
             collect(12)
             if b"Native voice is unavailable in this audio-disabled build" in output:
                 print("SKIP: native context owner requires the device/RTC-enabled build")
                 return
-            assert server.received.is_set(), output[-2000:]
+            assert server.received.is_set(), (
+                f"restored {len(server.history)}/{history_records} records; "
+                f"end={server.history_end}; errors={server.errors}", output[-1200:])
             assert not server.errors, server.errors
             assert len(server.messages) > 1, server.messages
             text = "".join(event["content"][0]["text"] for event in server.messages)
             assert "Host session context:" in text and "historical data" in text, text
             assert all(event["channel"] == "commentary" for event in server.messages)
-            print("PASS: native owner emits bounded ordered context frames without audio capture")
+            if history_records:
+                completed = [item["seq"] for item in server.history if item.get("complete")]
+                assert len(completed) == history_records, len(completed)
+                assert completed == sorted(set(completed)), completed
+                print(f"PASS: restored all {history_records} ordered voice records in "
+                      f"{time.monotonic() - started:.3f}s without audio capture")
+            else:
+                print("PASS: native owner emits bounded ordered context frames without audio capture")
         finally:
             try:
                 os.write(terminal, b"/voice off\r/exit\r")
@@ -190,4 +233,6 @@ def run(binary):
 
 
 if __name__ == "__main__":
-    run(str(Path(sys.argv[1]).resolve()))
+    binary = str(Path(sys.argv[1]).resolve())
+    run(binary)
+    run(binary, 1600)
