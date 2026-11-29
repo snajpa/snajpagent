@@ -1101,6 +1101,16 @@ bool
 snag_voice_background_ready(struct snag_voice *s, uint32_t pending_frames, uint64_t now)
 {
     if (!snag_voice_ready(s) || snag_voice_user_speaking(s)) return false;
+    /* Local quiet can precede the provider's handoff or final transcript. Keep
+     * background appends out of that open exchange; correlated results use the
+     * separate local-speech gate and can release a provider waiting for them. */
+    if (s->native) {
+        for (size_t i = 0u; i < VOICE_INPUTS; ++i) {
+            const struct voice_input *in = &s->inputs[i];
+            if (in->id[0] && !in->discarded && !in->failed &&
+                (!in->finished || in->asr_pending)) return false;
+        }
+    }
     if (!s->native || !s->native_output_expected ||
         (!s->response[0] && !s->last_response[0])) return true;
     if (s->responding) return false;

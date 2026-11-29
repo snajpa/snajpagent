@@ -190,15 +190,18 @@ do not create an observation. The voice owner combines pending state and working
 updates into one logical background message. The window's entry identities remain
 host-side, and repeated voice transcripts and tool-operation arguments are absent.
 
-Native background context and unsolicited speech wait for the active generated
-turn and its audio tail. Decoded output activity is tracked independently of
-caption completion. After generation ends, the owner snapshots queued/device
-latency and waits that duration plus 100 ms on its monotonic clock. Late activity
+Native background context and unsolicited speech wait for identified native
+inputs to settle, the active generated turn and its audio tail. Local quiet alone
+does not release a provider input awaiting final ASR, including after delegation.
+Discarded and failed inputs do not hold background updates. Decoded output
+activity is tracked independently of caption completion. Once input and generation
+settle, the owner snapshots queued/device latency and waits that duration plus
+100 ms on its monotonic clock. Late activity
 restarts the deadline; a shrinking queue cannot shorten it, and silent RTP need
 not keep arriving. This changes scheduling, not PCM playback or input sensitivity.
-Correlated delegation results bypass the background-generation wait
-because the provider can await them before ending its turn. Local user speech
-still defers all working-model results.
+Correlated delegation results bypass the background input/generation wait because
+the provider can await them before ending its turn or finalizing ASR. Local user
+speech still defers all working-model results.
 
 The 8 KiB host window is a bounded working view, not a claim that old provider
 appends are deleted. The required 32k total voice-context budget must preserve

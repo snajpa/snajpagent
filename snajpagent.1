@@ -3758,8 +3758,9 @@ Ask for work status or quieter narration in ordinary speech. Narration preferenc
 apply to spoken updates; work cancellation and microphone mute have separate controls.
 Native working updates accumulate in a recent 8 KiB window while voice is speaking.
 Unchanged state and internal provider cycles produce no new context delivery.
-The next background batch waits for the current generated turn to finish and for
-a quiet interval covering queued audio, device latency and another 100 ms.
+The next background batch waits for open native input transcripts and the current
+generated turn to finish, followed by a quiet interval covering queued audio,
+device latency and another 100 ms.
 Late output activity restarts that interval; silent media need not keep arriving.
 Working progress and answers have separate labels. Older pending updates and
 oversized messages may be excerpted; complete records remain available in history.

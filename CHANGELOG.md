@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Defer native background updates while an identified input awaits completion,
+  including the quiet interval before its first answer. Correlated work results
+  remain serviceable when final transcription depends on them.
 - Preserve identified partial native transcripts at handoff without waiting for
   final ASR or repeating accepted work when the final transcript arrives.
 - Filter registered secrets from outbound voice tool replies and work results,
