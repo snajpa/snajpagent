@@ -152,6 +152,15 @@ use the existing working model, without an intermediary reasoning conversation.
 A synthetic live test delegated once, waited silently and relayed the returned
 history result. Public Realtime retains its typed read-only tools.
 Working output reaches voice as background context; changing status prompts do not.
+Native live updates now use the explicit developer channel and quoted historical
+labels. A hardware-free live probe produced speech with the omitted channel and
+stayed silent with the developer channel. A follow-up spoken question used the
+updated facts. The native live projection sends public messages and state text,
+leaving response counters and per-token envelopes in the complete journal.
+The reported false bookkeeping transcript has not been reproduced synthetically.
+Voice steering now echoes once in the rollout with its actual text and a saved
+label. Instructions delegate work addressed directly to voice and omit routine
+acknowledgements, action promises and waiting chatter.
 Native startup supplies the fixed contract as a developer item and a labelled
 8 KiB recent-history preview as user data. Full records remain in the journal.
 Live probes reproduced failed recall from large initial histories despite successful
@@ -164,11 +173,20 @@ quiet noise and clicks and releases the hold through residual noise. Physical
 acoustic conditions remain unqualified. Live diagnostics also show playback
 underruns independent of host interruption; this detector does not repair those. Audio-clock timestamps clear
 finalized caption previews after ASR corrections without erasing later text.
-Native uplink now sends silence between locally detected speech intervals, with
-a fixed 100 ms look-back and 700 ms release. Permanent tests cover speech-shaped
-quiet residue, exact soft-onset/tail preservation, fragmented capture and mute
-clearing. The repeated false user acknowledgements have not been reproduced in
+Caption rows follow the latest words at terminal width, including narrow and
+wide-character displays. Native uplink waits for 100 ms of confirmed speech and
+sends silence between speech intervals, with a 180 ms look-back and 700 ms release.
+The SpeexDSP patch supplies a residual echo estimate during initial adaptation.
+The integrated cold-echo regression fails the original dependency and gate;
+the patched filter and confirmed gate pass while preserving early near-end speech.
+Permanent tests also cover exact soft-onset/tail preservation, fragmented capture
+and mute clearing. The repeated false user acknowledgements have not been reproduced in
 the synthetic provider probes; physical behavior remains unqualified.
+Working-model speech now waits for confirmed local user speech to end; delayed
+native transcript completion cannot latch that wait. True native response pause
+and audible-position truncation remain unimplemented. The live service rejects
+public cancellation, and text-based control probes did not qualify the requested
+pause/listen/react-or-continue behavior.
 Normal and temporary-service WebSocket closes now use existing reconnection.
 Wire tests cover all accepted close classes and retained fatal framing/policy
 failures. The historical generic error discarded its close code, so its exact

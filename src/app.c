@@ -1427,9 +1427,12 @@ snag_app_voice_submit(struct app_state *app, const json_t *source, const char *t
             snag_app_steering_added_data(target, id, (const char *)prompt.data), error, size);
         app->ui.input_received_ms = received;
     }
-    snag_buf_free(&prompt);
-    if (rc < 0) return -1;
+    if (rc < 0) {
+        snag_buf_free(&prompt);
+        return -1;
+    }
     if (lookup.conflict) {
+        snag_buf_free(&prompt);
         *result = snag_tool_result_terminal(false,
             "Voice input identity already has different accepted steering; nothing changed.");
         return *result ? 0 : -1;
@@ -1437,7 +1440,14 @@ snag_app_voice_submit(struct app_state *app, const json_t *source, const char *t
     if (!lookup.found && !app->session.steering_deferred && !app->session.active_compact_id[0]) {
         app->steering_requested = true;
     }
-    const char *text = lookup.found ? "Steering was already accepted."
+    /* Echo the committed input once, independently of hidden tool rows. The
+     * existing draft and its receipt time do not belong to this voice input. */
+    bool display_failed = !lookup.found &&
+        snag_ui_submitted(&app->ui, "Voice steer saved › ", (const char *)prompt.data, false) < 0;
+    snag_buf_free(&prompt);
+    const char *text = display_failed
+                           ? "Steering was saved, but its rollout echo could not be displayed."
+                       : lookup.found ? "Steering was already accepted."
                        : app->steering_requested
                            ? "Steering accepted for the active turn."
                            : "Steering saved for the next permitted boundary.";

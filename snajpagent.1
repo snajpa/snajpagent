@@ -3736,16 +3736,23 @@ of caption timing. A local speech detector interrupts queued playback after
 100 ms of qualifying echo-cancelled speech above a -44 dBFS RMS floor.
 It does not wait for provider transcription or a word count. Quiet residue and
 brief clicks do not qualify. Playback stays suppressed until 700 ms without
-qualifying speech; capture and working-model work continue.
-Native input uses that detector to send silence between speech intervals, keeping
-quiet residual audio out of the provider input. A fixed 100 ms look-back preserves
-speech onset, and the 700 ms release preserves soft endings. This adds 100 ms to
-outbound audio; local playback interruption still follows live capture.
+qualifying speech; capture and working-model work continue. Working-model spoken
+results wait for that local speech hold to end. The native transport currently
+has no qualified response-cancel or played-position truncation operation. Local
+suppression does not pause remote generation; words generated during the hold
+may remain unheard.
+Native input uses the same 100 ms speech confirmation before opening the uplink.
+It sends silence between speech intervals, keeping quiet residual audio out of
+the provider input. A fixed 180 ms look-back preserves onset through confirmation;
+the 700 ms release preserves soft endings. This adds 180 ms to outbound audio;
+local playback interruption still follows live capture.
 Mute clears the retained input. Explicit stop discards pending output and retires
 received media sequence numbers. Generated text can include words not played.
 Native ASR and generated captions update as transcript segments arrive, with a
-separate preview for each speaker. Finalized transcripts retain their utterance
-identities; partial captions do not submit coding work.
+separate preview for each speaker. A preview follows the newest words within the
+terminal width, with an ellipsis when earlier text is outside the visible row.
+The complete transcript remains in session history. Finalized transcripts retain
+their utterance identities; partial captions do not submit coding work.
 Conversation continues while accepted coding requests are queued or running.
 Ask for work status or quieter narration in ordinary speech. Narration preferences
 apply to spoken updates; work cancellation and microphone mute have separate controls.
@@ -3753,7 +3760,10 @@ The voice model is the conversational interface; the working model carries out
 requested work. Its tools inspect working-model state, read earlier voice and
 working-model conversation, submit or steer work, and request cancellation of an
 exact active turn. File access, commands and other work belong to the working
-model. Stale turn targets are refused.
+model, including requests addressed directly to the voice interface. Ordinary
+conversation and answers from supplied context can remain with voice. Instructions
+call for silent delegation and useful answers without routine thanks, promises
+to check, or waiting announcements. Stale turn targets are refused.
 Public Realtime exposes inspect_session, read_voice_history, read_working_history,
 submit_input and interrupt_turn. The session owner answers these reads without
 queuing work, steering an active turn or invoking another model. Native voice
@@ -3807,8 +3817,11 @@ client delegation is the handoff boundary even when final ASR follows later.
 Provider-supplied input text is explicitly labelled when final ASR is pending;
 the later transcript enters history without repeating the action.
 Host routing validates and records
-admission directly, without a separate model conversation. Accepted steering and
-queued work are acknowledged separately from completed results. Missing public
+admission directly, without a separate model conversation. Newly accepted voice
+steering appears in the rollout as "Voice steer saved", including its source text
+and the voice model's interpretation. Duplicate delivery does not repeat the echo.
+Saved steering is distinct from delivery to the working model or completed work.
+Queued work is also acknowledged separately from completed results. Missing public
 Realtime ASR or missing native delegation source text prevents action admission. Turning voice off leaves accepted work
 under the session's existing controls. Raw microphone PCM is not journalled.
 Provider error records retain validated error codes, categories, available messages
@@ -3862,8 +3875,12 @@ text previews of up to 512 bytes. Pages default to 20 entries and support up to
 entries preserves the cursor. Each page reflects current queue state. Clipped
 previews are marked, and inspection leaves queue arming and execution unchanged.
 While voice is enabled, working-model output, results and control changes are
-forwarded in journal order as background context. Larger records continue in
-bounded fragments. These observations do not start model work or request speech.
+forwarded in journal order as background context. Native background updates use
+the explicit developer channel with quoted historical-data labels. Completed or
+unfinished public messages replace per-token journal envelopes in this feed;
+internal response counters and transport identities stay in the journal.
+Larger messages continue in bounded fragments. These observations do not start
+model work or request speech.
 Textual host context, including initial and refreshed snapshots, is filtered for
 configured secrets before delivery to the voice provider.
 Context snapshots identify the current session-state sequence separately from
@@ -3893,8 +3910,9 @@ each missing packet does not add another wait.
 Once capture is active, queued context or result messages do not pause native
 microphone forwarding: its media transport is separate from the control socket.
 Duplex capture uses rendered audio as the echo reference and suppresses residual
-echo and background noise before forwarding microphone audio. The microphone
-remains available during replies. Headphones can help when the room or devices
+echo and background noise before forwarding microphone audio. Residual echo
+suppression uses the current echo estimate while the filter is still learning.
+The microphone remains available during replies. Headphones can help when the room or devices
 allow speaker audio to reach speech recognition.
 .TP
 .B /voice mute, /voice unmute

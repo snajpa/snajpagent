@@ -3328,6 +3328,57 @@ observation_record(struct app_state *app, uint64_t seq, const char *type, const 
 }
 
 static int
+native_observation(struct app_state *app, uint64_t seq, const char *type, const json_t *data,
+    char *error, size_t size)
+{
+    /* Completed response items include the full public message. Per-token
+     * journal envelopes repeat bookkeeping and can contaminate native ASR. */
+    if (snag_string_in(type,
+            "response_output response_output_correction input_received")) return 0;
+    struct snag_buf text = {.max = SNAG_MAX_EVENT_LINE};
+    int rc = snag_buf_printf(&text, "Working-model update: ");
+    for (const char *p = type; !rc && *p; ++p) {
+        char c = *p == '_' ? ' ' : *p;
+        rc = snag_buf_append(&text, &c, 1u);
+    }
+    if (!rc) rc = snag_buf_printf(&text, ".\n");
+    if (snag_string_in(type, "response_completed response_failed response_interrupted")) {
+        bool complete = !strcmp(type, "response_completed");
+        const json_t *items = json_object_get(data, complete ? "items" : "partial_public");
+        for (size_t i = 0u; !rc && i < json_array_size(items); ++i) {
+            const json_t *item = json_array_get(items, i);
+            const char *body = snag_json_string(item, "text");
+            if (snag_string_in(snag_json_string(item, "kind"), "assistant") && body && *body) {
+                rc = snag_buf_printf(&text, "%s:\n%s\n", complete ? "Working-model output"
+                    : "Working-model output (unfinished)", body);
+            }
+        }
+    }
+    if (!strcmp(type, "voice_event")) data = json_object_get(data, "event");
+    const char *fields[] = {"speaker", "presentation", "text", "prompt", "message", "reason",
+        "new_provider", "new_model", "new_effort"};
+    for (size_t i = 0u; !rc && i < sizeof(fields) / sizeof(*fields); ++i) {
+        const char *value = snag_json_string(data, fields[i]);
+        if (value && *value) rc = snag_buf_printf(&text, "%s: %s\n", fields[i], value);
+    }
+    if (!rc) rc = snag_buf_terminate(&text);
+    json_t *record = !rc ? json_pack("{s:s,s:I,s:s,s:s}", "kind", "working_model_observation",
+        "seq", (json_int_t)seq, "event_type", type, "text", (char *)text.data) : NULL;
+    json_t *safe = record ? voice_redact_bounded(app->voice, record, SNAG_MAX_EVENT_LINE,
+        error, size) : NULL;
+    json_decref(record);
+    snag_secret_clear(text.data, text.len);
+    snag_buf_free(&text);
+    if (!safe || json_object_set_new(safe, "length", json_integer(
+            (json_int_t)json_string_length(json_object_get(safe, "text")))) < 0) {
+        json_decref(safe);
+        return -1;
+    }
+    app->voice->observation_record = safe;
+    return SNAG_JOURNAL_STOP_AFTER;
+}
+
+static int
 observation_event(void *opaque, const struct snag_session *state, uint64_t seq, const char *type,
     const json_t *data, char *error, size_t size)
 {
@@ -3347,6 +3398,8 @@ observation_event(void *opaque, const struct snag_session *state, uint64_t seq, 
         snag_string_in(type, "tool_started tool_finished process_closed")) {
         return 0;
     }
+    if (snag_provider_native_audio(&v->provider))
+        return native_observation(app, seq, type, data, error, size);
     v->observation_record =
         observation_record(app, seq, type, data, origin, origin_seq, error, size);
     return v->observation_record ? SNAG_JOURNAL_STOP_AFTER : -1;

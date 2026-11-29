@@ -8,6 +8,7 @@ let
   speex = (autotoolsLibrary sourcePkgs.speexdsp [
     "--disable-examples" "--disable-sse" "--disable-neon"
   ] []).overrideAttrs (old: {
+    patches = (old.patches or []) ++ [ ./speexdsp-cold-residual.patch ];
     # The Windows source patch changes Makefile.am; regenerate its outputs.
     nativeBuildInputs = (old.nativeBuildInputs or []) ++ [ pkgs.autoreconfHook ];
     postConfigure = (old.postConfigure or "") + ''

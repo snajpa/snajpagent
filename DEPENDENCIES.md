@@ -198,8 +198,12 @@ changes. Miniaudio is compiled once in
 `src/miniaudio.c` from its dependency header. The low-level device callback
 moves native PCM and applies SpeexDSP 1.2.1 echo cancellation to duplex capture;
 engine, resource manager, node graph and file decoders are disabled. SpeexDSP
-uses BSD redistribution terms. `AEC_CFLAGS`/`AEC_LIBS` select nonstandard paths;
-the default uses `speexdsp` and `libfvad` pkg-config metadata. Native interruption
+uses BSD redistribution terms. Apply `nix/speexdsp-cold-residual.patch` to SpeexDSP
+1.2.1 before building it: the patch supplies residual echo suppression with the
+current estimate during initial filter adaptation. Both portable voice recipes
+apply it. Native builds must use the patched library for the same cold-start
+behavior. `AEC_CFLAGS`/`AEC_LIBS` select nonstandard paths; the default uses
+`speexdsp` and `libfvad` pkg-config metadata. Native interruption
 uses libfvad's WebRTC activity classifier, pinned at commit
 `532ab666c20d3cfda38bca63abbb0f152706c369`, with SpeexDSP resampling.
 Its BSD license and patent grant are retained in `COPYING.FVAD`. Portable recipes

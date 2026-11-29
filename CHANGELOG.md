@@ -4,8 +4,14 @@
 
 ## Unreleased
 
-- Gate native voice input between detected speech intervals, preserving onset
-  with a 100 ms look-back and soft endings with the existing release interval.
+- Suppress residual echo while the filter learns; confirm native speech before
+  opening input, with a 180 ms onset buffer and the existing soft-ending release.
+- Keep background native context on its explicit developer channel. Send public
+  working messages and state without streaming raw journal bookkeeping.
+- Follow newest caption words at terminal width and show saved voice steering
+  once in the rollout. Delegate work addressed to voice and omit routine filler.
+- Defer working-model speech while native local input is active. Native remote
+  generation still has no qualified pause or audible-position truncation control.
 - Reconnect voice after normal or temporary-service WebSocket closure. Report
   close codes and specific framing errors; keep policy and protocol failures fatal.
 

@@ -1,0 +1,23 @@
+--- a/libspeexdsp/mdf.c
++++ b/libspeexdsp/mdf.c
+@@ -1173,16 +1173,10 @@
+    /* FIXME: MC conversion required */
+       for (i=0;i<st->frame_size;i++)
+          st->last_y[i] = st->last_y[st->frame_size+i];
+-   if (st->adapted)
+-   {
+-      /* If the filter is adapted, take the filtered echo */
+-      for (i=0;i<st->frame_size;i++)
+-         st->last_y[st->frame_size+i] = in[i]-out[i];
+-   } else {
+-      /* If filter isn't adapted yet, all we can do is take the far end signal directly */
+-      /* moved earlier: for (i=0;i<N;i++)
+-      st->last_y[i] = st->x[i];*/
+-   }
++   /* Feed the current echo estimate to residual suppression during initial
++      adaptation too; an all-zero estimate otherwise admits the first echo. */
++   for (i=0;i<st->frame_size;i++)
++      st->last_y[st->frame_size+i] = in[i]-out[i];
+ 
+ }
+ 

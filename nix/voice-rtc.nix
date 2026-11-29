@@ -50,6 +50,7 @@ let
     ];
   });
   speex = target.speexdsp.overrideAttrs (old: {
+    patches = (old.patches or []) ++ [ ./speexdsp-cold-residual.patch ];
     configureFlags = (old.configureFlags or []) ++ [
       "--disable-examples" "--disable-sse" "--disable-neon"
     ];

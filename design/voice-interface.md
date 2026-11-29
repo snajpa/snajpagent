@@ -44,7 +44,9 @@ capacity recovery and long-lived context maintenance remain in implementation.
 
 Duplex capture uses SpeexDSP's adaptive echo filter and residual echo and noise
 suppressor inside the existing device owner. The reference is the actual
-rendered PCM, including prefill silence.
+rendered PCM, including prefill silence. The SpeexDSP source patch supplies the
+current echo estimate to residual suppression during cold adaptation, rather than
+leaving that estimate zero until the filter declares itself adapted.
 Callback sizes adapt to 20 ms frames with a requested 250 ms filter tail for
 device delay and room reflections. Capture and render keep their 24 kHz clock.
 The device owner also owns the filter state; processing adds no device, worker
@@ -71,11 +73,11 @@ The voice owner continues capture, playback, speech interruption and transcript
 processing while coding is idle, queued, running or awaiting a tool. The session
 owner admits its tool requests and remains the sole journal and execution owner.
 
-Native capture also gates the outgoing PCM using the local classifier. The first
-qualifying frame opens input; playback interruption still requires sustained
-speech. A fixed 2,400-sample look-back preserves onset, and 700 ms without
+Native capture also gates the outgoing PCM using the local classifier. Five
+consecutive qualifying frames open input and interrupt playback. A fixed
+4,320-sample look-back preserves onset during confirmation, and 700 ms without
 qualifying speech closes input. The uplink sends zero PCM while closed, preserving
-its sample count and RTP clock. This adds 100 ms of input delay without delaying
+its sample count and RTP clock. This adds 180 ms of input delay without delaying
 local interruption. Mute and destruction clear the look-back. Provider transcript
 text cannot reopen the gate. Physical noise and echo qualification remains open.
 
@@ -165,7 +167,7 @@ and contributes no file contents to voice history.
 
 Maintain an ordered voice conversation history. Before each voice-model turn,
 append new dialogue, model output and current session observations through an
-identified cursor. Stream model output while work runs. State observations carry
+identified cursor. Deliver public response messages while work runs. State observations carry
 their session, request identity and freshness; an accepted operation retains its
 identity through completion, interruption or refusal.
 
@@ -197,9 +199,13 @@ retain their existing framing.
 Initial and refreshed textual context snapshots use the same configured-secret
 filter as recorded voice events. Filtering operates on an outbound copy; the
 working session's prompt, queue contents and authority records stay unchanged.
-Native observations, voice history and `read_session_history` share structured
-public-data projection. It omits provider continuation and filters credentials
-before quoting JSON or clipping an excerpt. The coding tool supplies configuration
+Native live observations select public response messages, requests and state text.
+They omit per-token response envelopes and machine bookkeeping. The explicit
+`developer` channel carries quoted historical data; an omitted channel can produce
+speech. Completed, interrupted and failed response messages retain their labels.
+Full structured records remain available through journal inspection. Historical
+projection omits provider continuation and filters credentials before quoting JSON
+or clipping an excerpt. The coding tool supplies configuration
 and its current credential; voice supplies its retained credential protection.
 This also covers old records whose text predates a configured secret. A protected
 member name fails projection rather than becoming a renamed record. Source
@@ -264,13 +270,22 @@ waiting for provider ASR. Low-energy residue and brief clicks do not qualify.
 The owner continues draining RTP without playback until 700 ms without qualifying
 speech. Transcripts cannot trigger or prolong the hold. Microphone mute resets
 the detector; interruption leaves capture and working-model work running.
-The provider still owns semantic speech recognition and reply generation.
+Working-model speech waits behind the same local hold, independently of delayed
+transcript finalization. The provider still owns semantic speech recognition and
+reply generation. The native service rejects public Realtime `response.cancel`;
+its accepted input pause/resume controls do not establish output cancellation.
+Text-feedback and developer-channel pause probes have not qualified reliable
+pause/listen/react-or-continue behavior or truncation at the audible position.
+Local playback suppression therefore remains distinct from pausing generation.
 
 Native partial and final transcripts carry audio-clock timestamps. The owner
 tracks those timestamps within its existing bounded caption preview. A final
 retires covered text independently of ASR spelling corrections and preserves
 later utterances. Late mirrored partials cannot resurrect a completed preview.
-These live timestamps are consumed before durable transcript encoding.
+These live timestamps are consumed before durable transcript encoding. Caption
+rows show a display-cell-bounded suffix so new words remain visible at the current
+terminal width. The speaker label remains where it fits; narrow rows prioritize
+the latest words. UTF-8 boundaries and the typed draft are preserved.
 
 A new protocol instance suppresses unsolicited assistant captions and media until
 fresh user speech or a new working-model result arrives. A new result clears
@@ -317,8 +332,9 @@ requested work. State inspections and work admission are host operations, not
 another reasoning-model conversation. General system instructions define that
 split, preserve user corrections and distinguish acceptance from completion.
 Snapshots explicitly identify the configured working model and whether it is
-enabled. Every request addressed to it must be delegated, even when the voice
-model can guess an answer. Only a host-supplied outcome establishes execution or
+enabled. Work and action requests must be delegated even when addressed directly
+to voice. Ordinary conversation and answers available in supplied context can stay
+with voice. Delegation is silent; a promise to act does not count as a handoff. Only a host-supplied outcome establishes execution or
 a returned result. A failed request never establishes that the working model or
 its capabilities have disappeared. Silence keeps listening and accepted work running.
 
@@ -355,13 +371,19 @@ Realtime still requires final correlated ASR. There is no independent file reade
 researcher or tool-selecting model behind the voice frontend. Correlated results
 use the original call identity; accepted work remains durable when voice closes.
 Native `delegation.ack_filler` is false, so waiting needs no automatic filler.
+Newly committed voice steering uses the existing submitted-input rollout path,
+labelled "Voice steer saved". It retains source text and derived interpretation,
+preserves the typed draft, and echoes neither duplicates nor refused requests.
+The saved label establishes durable admission, not model delivery or execution.
 
 Working-model text and results reach voice in journal order as passive context.
 Routine prompt/spinner/token-estimate changes remain in the local history but do
 not enter voice context. Instructions ask the voice model to relay meaningful new
 information and report an unchanged waiting or failure state at most once, then
 wait silently until new information or a direct question. They also preserve the
-user's sentence boundaries and a consistent voice/persona. These instructions
+user's sentence boundaries and a consistent voice/persona. Routine thanks,
+acknowledgements, promises to check and waiting announcements are explicitly
+excluded; useful answers, new results and necessary clarifications remain. These instructions
 constrain model behavior; fixture checks do not establish acoustic/model judgment.
 
 Provider usage and nullable client timing are retained for native history

@@ -1133,16 +1133,37 @@ caption_line(struct snag_buf *out, const char *label, const char *text, unsigned
     struct snag_buf safe;
     snag_buf_init(&safe, 4u * sizeof(line));
     int rc = snag_term_append_safe(&safe, line, strlen(line));
-    size_t len = 0, width = 0;
-    while (!rc && len < safe.len) {
+    size_t width = 0u;
+    for (size_t pos = 0u; !rc && pos < safe.len;) {
         uint32_t cp;
-        size_t bytes = snag_utf8_decode(safe.data + len, safe.len - len, &cp);
+        size_t bytes = snag_utf8_decode(safe.data + pos, safe.len - pos, &cp);
         int w = snag_char_width(cp);
-        if (!bytes || w < 0 || width + (size_t)w >= columns) break;
+        if (!bytes || w < 0) { rc = -1; break; }
         width += (size_t)w;
-        len += bytes;
+        pos += bytes;
     }
-    if (!rc) rc = snag_buf_append(out, safe.data, len);
+    size_t start = 0u;
+    size_t budget = columns ? columns - 1u : 0u;
+    if (!rc && width > budget) {
+        /* The transport preview can be wider than the terminal. Follow its
+         * newest words immediately, reserving the final cell against wrap. */
+        size_t label_len = strlen(label);
+        size_t prefix = budget > label_len + 1u ? label_len : 0u;
+        start = label_len;
+        width -= label_len;
+        if (prefix) rc = snag_buf_append(out, safe.data, prefix);
+        if (!rc && budget) rc = snag_buf_append(out, "…", 3u);
+        budget = budget ? budget - prefix - 1u : 0u;
+        while (start < safe.len) {
+            uint32_t cp;
+            size_t bytes = snag_utf8_decode(safe.data + start, safe.len - start, &cp);
+            int w = snag_char_width(cp);
+            if (width <= budget && (start == label_len || w > 0)) break;
+            width -= (size_t)w;
+            start += bytes;
+        }
+    }
+    if (!rc) rc = snag_buf_append(out, safe.data + start, safe.len - start);
     if (!rc) rc = snag_buf_append(out, "\r\n", 2u);
     snag_buf_free(&safe);
     return rc;
