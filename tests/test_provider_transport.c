@@ -8375,6 +8375,103 @@ test_voice_result_secrets(void)
 }
 
 static void
+test_native_voice_partial_source(void)
+{
+    for (unsigned int mode = 0u; mode < 4u; ++mode) {
+        struct voice_fixture f = {.sent = json_array(), .notices = json_array()};
+        char error[256];
+        struct snag_voice_io io = {voice_send, voice_notice, voice_play, voice_interrupt};
+        struct snag_voice *v = voice_fixture_new(&io, &f, "fixture", "asr", "voice");
+        assert(v);
+        json_decref(snag_voice_native_session(v));
+        assert(snag_voice_begin(v, error, sizeof(error)) == 0);
+        /* Idless segments and another open input must not donate old text to
+         * this handoff. Initial transcript and deltas have an explicit turn ID. */
+        assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.created",
+            "turn", "id", "other-turn", "role", "user", "transcript", "Unrelated old input")) == 0);
+        assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.created",
+            "turn", "id", "current-turn", "role", "user", "transcript",
+            "How are we doing with the job")) == 0);
+        assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "input_transcript.added",
+            "item", "text", "unattributed later words")) == 0);
+        assert(voice_deliver(v, json_pack("{s:s,s:s,s:s}", "type", "turn.delta",
+            "turn_id", "current-turn", "delta", " we discussed?")) == 0);
+        /* Repeated creation is not another copy of the beginning. */
+        assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.created",
+            "turn", "id", "current-turn", "role", "user", "transcript",
+            "How are we doing with the job")) == 0);
+        if (mode == 1u) {
+            assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done",
+                "turn", "id", "current-turn", "role", "user", "transcript",
+                "Corrected complete question about the project.")) == 0);
+        } else if (mode == 2u) {
+            assert(snag_voice_mute(v, true, error, sizeof(error)) == 0);
+            assert(snag_voice_mute(v, false, error, sizeof(error)) == 0);
+        } else if (mode == 3u) {
+            char *large = malloc(131073u);
+            assert(large);
+            memset(large, 'x', 131072u);
+            large[131072u] = '\0';
+            assert(voice_deliver(v, json_pack("{s:s,s:s,s:s}", "type", "turn.delta",
+                "turn_id", "current-turn", "delta", large)) == 0);
+            assert(voice_deliver(v, json_pack("{s:s,s:s,s:s}", "type", "turn.delta",
+                "turn_id", "current-turn", "delta", large)) < 0);
+            free(large);
+            assert(voice_notice_count(&f, "voice_handoff") == 0u);
+            voice_end(v, &f);
+            continue;
+        }
+        json_t *delegation = json_pack("{s:s,s:{s:s,s:s,s:s,s:[{s:s,s:s}]}}", "type",
+            "delegation.created", "item", "id", "current-call", "target", "client",
+            "user_bidi_turn_id", "current-turn", "content", "type", "input_text", "text",
+            "That was the end of the message");
+        assert(delegation && voice_deliver(v, json_incref(delegation)) == 0);
+        if (mode == 2u) {
+            assert(voice_notice_count(&f, "voice_handoff") == 0u);
+        } else {
+            assert(voice_notice_count(&f, "voice_handoff") == 1u);
+            const json_t *handoff = voice_last(f.notices);
+            const char *source = snag_json_string(handoff, "transcript");
+            assert(!strcmp(snag_json_string(handoff, "request"),
+                "That was the end of the message"));
+            if (mode == 1u) {
+                assert(!strcmp(source, "Corrected complete question about the project."));
+            } else {
+                assert(strstr(source, "How are we doing with the job we discussed?"));
+                assert(strstr(source, "Final ASR pending") &&
+                    strstr(source, "possibly incomplete"));
+                assert(strstr(source, "That was the end of the message"));
+                assert(!strstr(source, "Unrelated old input") && !strstr(source, "unattributed"));
+                const char *first = strstr(source, "How are we");
+                assert(first && !strstr(first + 1u, "How are we"));
+            }
+            struct snag_buf prompt = {.max = SNAG_MAX_QUEUED_TEXT};
+            json_t *provenance = json_pack("{s:s,s:s,s:s,s:s,s:s,s:s,s:s,s:s}", "connection_id",
+                "0123456789abcdef0123456789abcdef", "provider", "fixture", "model", "voice",
+                "input_id", "current-turn", "response_id", "current-turn", "call_id",
+                "current-call", "transcript", source, "request",
+                snag_json_string(handoff, "request"));
+            assert(provenance && snag_session_voice_prompt(provenance, &prompt,
+                error, sizeof(error)) == 0);
+            assert(strstr((char *)prompt.data, mode == 1u ? "Corrected complete question" :
+                "How are we doing with the job we discussed?"));
+            json_decref(provenance);
+            snag_buf_free(&prompt);
+            assert(snag_voice_result(v, "current-call", "The job is complete.",
+                error, sizeof(error)) == 0);
+            assert(voice_deliver(v, json_incref(delegation)) == 0);
+            assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done",
+                "turn", "id", "current-turn", "role", "user", "transcript",
+                "How are we doing with the job we discussed? "
+                "That was the end of the message")) == 0);
+            assert(voice_notice_count(&f, "voice_handoff") == 1u);
+        }
+        json_decref(delegation);
+        voice_end(v, &f);
+    }
+}
+
+static void
 test_native_voice_protocol(void)
 {
     struct voice_fixture f = {.sent = json_array(), .notices = json_array()};
@@ -11582,6 +11679,11 @@ main(int argc, char **argv)
         puts("test_provider_transport voice result secrets: ok");
         return 0;
     }
+    if (argc == 2 && !strcmp(argv[1], "--voice-partial-source")) {
+        test_native_voice_partial_source();
+        puts("test_provider_transport partial native source: ok");
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--voice-direct")) {
         test_voice_concurrent_results();
         test_voice_direct_working_model();
@@ -11673,6 +11775,7 @@ main(int argc, char **argv)
     test_voice_native_initial_history();
     test_voice_history_tools();
     test_native_voice_history_routing();
+    test_native_voice_partial_source();
     test_voice_diagnostic_priority();
     test_voice_context_recovery();
     test_voice_read_tools();
