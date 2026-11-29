@@ -66,7 +66,7 @@ struct snag_voice {
     Fvad *native_vad;
     SpeexResamplerState *native_resampler;
     int16_t native_vad_pcm[160];
-    int16_t native_lookback[4320]; /* 100 ms onset look-back plus 80 ms confirmation. */
+    int16_t native_lookback[SNAG_VOICE_INPUT_DELAY_FRAMES];
     uint32_t native_vad_count, native_lookback_at;
 #endif
     int audio_index;
@@ -1007,7 +1007,7 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
 
 int
 snag_voice_native_capture(
-    struct snag_voice *s, const int16_t *pcm, int16_t *filtered, uint32_t frames)
+    struct snag_voice *s, const int16_t *pcm, int16_t *filtered, uint32_t frames, bool echo_active)
 {
     if (!s || !s->native || !snag_voice_ready(s) || (!pcm && frames)) return -1;
     if (s->muted) {
@@ -1034,7 +1034,8 @@ snag_voice_native_capture(
                 int64_t sample = s->native_vad_pcm[i];
                 energy += (uint64_t)(sample * sample);
             }
-            /* Confirm speech before forwarding it or interrupting playback.
+            /* Confirm speech before admitting echo-contaminated input or
+             * interrupting playback. Idle microphone input stays intact.
              * A single residual echo or click must not open a long input tail.
              * The look-back retains onset while confirmation is pending. */
             if (active && energy / 160u >= 100u * 100u) {
@@ -1058,8 +1059,8 @@ snag_voice_native_capture(
         for (spx_uint32_t i = 0u; i < input; ++i) {
             int16_t old = s->native_lookback[s->native_lookback_at];
             s->native_lookback[s->native_lookback_at] = pcm[i];
-            s->native_lookback_at = (s->native_lookback_at + 1u) % 4320u;
-            if (filtered) filtered[i] = s->native_input_open ? old : 0;
+            s->native_lookback_at = (s->native_lookback_at + 1u) % SNAG_VOICE_INPUT_DELAY_FRAMES;
+            if (filtered) filtered[i] = !echo_active || s->native_input_open ? old : 0;
         }
         pcm += input;
         if (filtered) filtered += input;
@@ -1067,6 +1068,7 @@ snag_voice_native_capture(
     }
     return 0;
 #else
+    (void)echo_active;
     return -1;
 #endif
 }

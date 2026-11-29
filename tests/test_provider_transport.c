@@ -7932,10 +7932,10 @@ test_native_voice_capture_gate_case(double speech_level)
      * capture must reject a brief voiced burst and preserve onset/tail samples
      * on the fixed 180 ms timeline, including the 100 ms confirmation interval. */
     for (size_t at = 0u; at < 72000u; at += 120u) {
-        assert(snag_voice_native_capture(v, input + at, output + at, 120u) == 0);
+        assert(snag_voice_native_capture(v, input + at, output + at, 120u, true) == 0);
         int16_t alias[120];
         memcpy(alias, input + at, sizeof(alias));
-        assert(snag_voice_native_capture(inplace, alias, alias, 120u) == 0);
+        assert(snag_voice_native_capture(inplace, alias, alias, 120u, true) == 0);
         assert(!memcmp(alias, output + at, sizeof(alias)));
         if (at == 24000u) {
             assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "input_transcript.added",
@@ -7947,14 +7947,14 @@ test_native_voice_capture_gate_case(double speech_level)
     for (size_t i = 12000u; i < 27360u; ++i) assert(output[i + 4320u] == input[i]);
     for (size_t i = 50000u; i < 72000u; ++i) assert(output[i] == 0);
     /* A mute clears retained look-back samples, including speech not yet sent. */
-    assert(snag_voice_native_capture(v, input + 15000u, output, 2400u) == 0);
+    assert(snag_voice_native_capture(v, input + 15000u, output, 2400u, true) == 0);
     assert(snag_voice_mute(v, true, error, sizeof(error)) == 0);
-    assert(snag_voice_native_capture(v, input + 15000u, output, 480u) == 0);
+    assert(snag_voice_native_capture(v, input + 15000u, output, 480u, true) == 0);
     for (size_t i = 0u; i < 480u; ++i) assert(output[i] == 0);
     assert(snag_voice_mute(v, false, error, sizeof(error)) == 0);
     memset(input, 0, sizeof(input));
     for (size_t i = 0u; i < 20u; ++i) {
-        assert(snag_voice_native_capture(v, input, output, 480u) == 0);
+        assert(snag_voice_native_capture(v, input, output, 480u, true) == 0);
         for (size_t j = 0u; j < 480u; ++j) assert(output[j] == 0);
     }
     snag_voice_free(v);
@@ -7989,7 +7989,7 @@ test_native_voice_barge_in(void)
     unsigned int interrupts = f.interrupts;
     /* Neither low residual noise nor provider words can interrupt playback. */
     for (size_t i = 0u; i < 50u; ++i)
-        assert(snag_voice_native_capture(v, noise, NULL, 480u) == 0);
+        assert(snag_voice_native_capture(v, noise, NULL, 480u, true) == 0);
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "input_transcript.added",
         "item", "text", " Mm hmm")) == 0);
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
@@ -7998,9 +7998,9 @@ test_native_voice_barge_in(void)
     /* A loud click is too brief, even with an unfinished ASR preview. */
     memset(speech, 0, sizeof(speech));
     speech[0] = 20000;
-    assert(snag_voice_native_capture(v, speech, NULL, 480u) == 0);
+    assert(snag_voice_native_capture(v, speech, NULL, 480u, true) == 0);
     for (size_t i = 0u; i < 40u; ++i)
-        assert(snag_voice_native_capture(v, noise, NULL, 480u) == 0);
+        assert(snag_voice_native_capture(v, noise, NULL, 480u, true) == 0);
     assert(f.interrupts == interrupts);
     /* Local voiced audio stops output within 240 ms, before any ASR word.
      * Fragmented capture must behave like complete 20 ms chunks. */
@@ -8012,7 +8012,7 @@ test_native_voice_barge_in(void)
                 2000.0 * sin(2.0 * 3.141592653589793 * 479.0 * t));
         }
         for (size_t i = 0u; i < 4u; ++i)
-            assert(snag_voice_native_capture(v, speech + i * 120u, NULL, 120u) == 0);
+            assert(snag_voice_native_capture(v, speech + i * 120u, NULL, 120u, true) == 0);
     }
     assert(f.interrupts == interrupts + 1u);
     assert(snag_voice_user_speaking(v)); /* Defer working-model speech during local input. */
@@ -8026,21 +8026,21 @@ test_native_voice_barge_in(void)
     assert(f.interrupts == interrupts + 1u && snag_voice_user_speaking(v));
     /* Quiet residue cannot latch the hold; allow one resampler frame of tail. */
     for (size_t i = 0u; i < 34u; ++i)
-        assert(snag_voice_native_capture(v, noise, NULL, 480u) == 0);
+        assert(snag_voice_native_capture(v, noise, NULL, 480u, true) == 0);
     assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 24u);
     for (size_t i = 0u; i < 4u; ++i)
-        assert(snag_voice_native_capture(v, noise, NULL, 480u) == 0);
+        assert(snag_voice_native_capture(v, noise, NULL, 480u, true) == 0);
     assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 48u);
     assert(!snag_voice_user_speaking(v));
     /* Mute clears local detection and keeps the separate output stream open. */
     assert(snag_voice_mute(v, true, error, sizeof(error)) == 0);
     for (size_t i = 0u; i < 20u; ++i)
-        assert(snag_voice_native_capture(v, speech, NULL, 480u) == 0);
+        assert(snag_voice_native_capture(v, speech, NULL, 480u, true) == 0);
     assert(f.interrupts == interrupts + 1u);
     assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 72u);
     assert(snag_voice_mute(v, false, error, sizeof(error)) == 0);
     for (size_t i = 0u; i < 40u; ++i)
-        assert(snag_voice_native_capture(v, noise, NULL, 480u) == 0);
+        assert(snag_voice_native_capture(v, noise, NULL, 480u, true) == 0);
     assert(f.interrupts == interrupts + 1u);
     voice_end(v, &f);
 }
@@ -9077,7 +9077,8 @@ test_native_voice_cold_echo(void)
             assert(snag_audio_fault(device) == 0);
             for (size_t i = 0u; i < 480u; ++i) history[(frame + i) % 8192u] = rendered[i];
             assert(snag_audio_capture(device, captured, 480u, NULL) == 480u);
-            assert(snag_voice_native_capture(v, captured, uplink, 480u) == 0);
+            assert(snag_voice_native_capture(v, captured, uplink, 480u,
+                snag_audio_echo_active(device, 480u + SNAG_VOICE_INPUT_DELAY_FRAMES)) == 0);
             for (size_t i = 0u; i < 480u; ++i) uplink_power += (double)uplink[i] * uplink[i];
             if (f.interrupts != interrupts && first_interrupt == UINT32_MAX)
                 first_interrupt = frame;

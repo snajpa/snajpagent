@@ -3741,11 +3741,14 @@ results wait for that local speech hold to end. The native transport currently
 has no qualified response-cancel or played-position truncation operation. Local
 suppression does not pause remote generation; words generated during the hold
 may remain unheard.
-Native input uses the same 100 ms speech confirmation before opening the uplink.
-It sends silence between speech intervals, keeping quiet residual audio out of
-the provider input. A fixed 180 ms look-back preserves onset through confirmation;
-the 700 ms release preserves soft endings. This adds 180 ms to outbound audio;
-local playback interruption still follows live capture.
+Native input preserves quiet speech while the speaker is idle. Echo-cancelled
+microphone audio reaches the provider without waiting for local interruption
+confirmation. During rendered speaker audio and its 250 ms echo-filter tail,
+the uplink uses the same 100 ms speech confirmation to suppress residual echo.
+A fixed 180 ms look-back preserves onset through confirmation; the 700 ms release
+preserves soft endings. This adds 180 ms to outbound audio; local playback
+interruption still follows live capture. The provider owns speech recognition
+and turn completion, including at levels below the local interruption threshold.
 Mute clears the retained input. Explicit stop discards pending output and retires
 received media sequence numbers. Generated text can include words not played.
 Native ASR and generated captions update as transcript segments arrive, with a

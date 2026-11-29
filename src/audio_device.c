@@ -26,12 +26,12 @@ struct snag_audio_device {
     struct snag_pcm_playout playout;
     int16_t *input_samples, *output_samples;
     atomic_uint mute, silenced, fault, delivered;
-    atomic_uint capture_base;
+    atomic_uint_fast64_t capture_base, echo_until;
     atomic_bool debug;
     atomic_uint_fast64_t callbacks, callback_ms, capture_frames;
     atomic_uint_fast64_t raw_energy, filtered_energy, reference_energy;
-    uint32_t capture_clock;
-    uint32_t capture_read;
+    uint64_t capture_clock;
+    uint64_t capture_read;
     bool capturing;
     unsigned int channels;
     SpeexEchoState *echo;
@@ -114,9 +114,23 @@ callback(ma_device *device, void *output, const void *input, ma_uint32 frames)
                              : snag_pcm_read(&owner->output, output, count);
             atomic_fetch_add_explicit(&owner->delivered, n / owner->channels, memory_order_relaxed);
         }
+        if (owner->capture && count) {
+            const int16_t *samples = output;
+            uint64_t energy = 0u;
+            for (uint32_t i = 0u; i < count; ++i) {
+                int64_t sample = samples[i];
+                energy += (uint64_t)(sample * sample);
+            }
+            /* Codec silence is quiet. Only an actually rendered reference can
+             * require echo protection, including the configured 250 ms tail. */
+            if (energy / count >= 32u * 32u) {
+                atomic_store_explicit(&owner->echo_until,
+                    owner->capture_clock + frames + 6000u, memory_order_release);
+            }
+        }
     }
     if (!owner->capture) return;
-    uint32_t position = owner->capture_clock;
+    uint64_t position = owner->capture_clock;
     owner->capture_clock += frames;
     if (gate & 1u) {
         owner->capturing = false;
@@ -220,6 +234,7 @@ audio_buffers(bool capture, bool playback, unsigned int channels)
     atomic_init(&owner->fault, 0u);
     atomic_init(&owner->delivered, 0u);
     atomic_init(&owner->capture_base, 0u);
+    atomic_init(&owner->echo_until, 0u);
     atomic_init(&owner->debug, false);
     atomic_init(&owner->callbacks, 0u);
     atomic_init(&owner->callback_ms, 0u);
@@ -313,12 +328,25 @@ snag_audio_capture(
     uint32_t count = snag_pcm_read(&owner->input, samples, frames);
     if (count) {
         if (position) {
-            *position = atomic_load_explicit(&owner->capture_base, memory_order_relaxed) +
-                        owner->capture_read;
+            *position = (uint32_t)(
+                atomic_load_explicit(&owner->capture_base, memory_order_relaxed) +
+                owner->capture_read);
         }
         owner->capture_read += count;
     }
     return count;
+}
+
+bool
+snag_audio_echo_active(const struct snag_audio_device *owner, uint32_t lookback_frames)
+{
+    if (!owner || !owner->capture || !owner->playback) return false;
+    uint64_t end = atomic_load_explicit(&owner->capture_base, memory_order_relaxed) +
+        owner->capture_read;
+    uint64_t start = end >= lookback_frames ? end - lookback_frames : 0u;
+    /* Capture can trail a callback. A newer reference conservatively keeps the
+     * older capture protected; sample positions, not wall time, expire the tail. */
+    return start < atomic_load_explicit(&owner->echo_until, memory_order_acquire);
 }
 uint32_t
 snag_audio_play(struct snag_audio_device *owner, const int16_t *samples, uint32_t frames)
@@ -405,6 +433,7 @@ snag_audio_fixture_capture(void)
     atomic_init(&owner.fault, 0u);
     atomic_init(&owner.delivered, 0u);
     atomic_init(&owner.capture_base, 0u);
+    atomic_init(&owner.echo_until, 0u);
     if (snag_pcm_init(&owner.input, ring, 1024u) < 0) return -1;
     for (size_t i = 0; i < 480u; ++i) input[i] = (int16_t)i;
     callback(&owner.device, NULL, input, 480u);
@@ -540,6 +569,13 @@ snag_audio_capture(struct snag_audio_device *d, int16_t *p, uint32_t n, uint32_t
     (void)n;
     (void)position;
     return 0u;
+}
+bool
+snag_audio_echo_active(const struct snag_audio_device *d, uint32_t lookback_frames)
+{
+    (void)d;
+    (void)lookback_frames;
+    return false;
 }
 uint32_t
 snag_audio_play(struct snag_audio_device *d, const int16_t *p, uint32_t n)

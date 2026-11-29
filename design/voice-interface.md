@@ -74,14 +74,19 @@ The voice owner continues capture, playback, speech interruption and transcript
 processing while coding is idle, queued, running or awaiting a tool. The session
 owner admits its tool requests and remains the sole journal and execution owner.
 
-Native capture also gates the outgoing PCM using the local classifier. WebRTC
-VAD mode 2 and a -50 dBFS RMS floor retain quiet speech after echo cancellation.
-Five consecutive qualifying frames open input and interrupt playback. A fixed
-4,320-sample look-back preserves onset during confirmation, and 700 ms without
-qualifying speech closes input. The uplink sends zero PCM while closed, preserving
-its sample count and RTP clock. This adds 180 ms of input delay without delaying
-local interruption. Mute and destruction clear the look-back. Provider transcript
-text cannot reopen the gate. Physical noise and echo qualification remains open.
+Native capture applies the local speech gate only when rendered speaker audio
+can contaminate its input. The callback records render activity above codec
+silence and the 250 ms echo-filter tail on its capture sample clock. The owner
+includes the 4,320-sample onset buffer when checking that interval. A queued but
+unrendered answer cannot close idle microphone input. Wider internal capture
+positions preserve this interval across the public 32-bit sample-position wrap.
+During an echo interval, WebRTC VAD mode 2 and the existing -50 dBFS RMS floor
+require five consecutive qualifying frames before opening input. Otherwise the
+echo-cancelled microphone samples pass unchanged, including soft beginnings and
+short questions below the interruption threshold. The fixed look-back adds
+180 ms to all input, preserving sample count and RTP timing across transitions.
+Local interruption still follows live capture; its 700 ms release and mute/reset
+behavior are unchanged. Physical noise and echo qualification remains open.
 
 The connection owner loads or refreshes credentials while the session owner keeps
 servicing input and coding work. It publishes the completed credential and waits
@@ -287,9 +292,9 @@ A completed socket write establishes local delivery only; it does not establish
 remote model adoption.
 
 Confirmed local speech has playback priority. Native capture classifies the
-echo-cancelled signal locally with libfvad in its most noise-restrictive mode.
+echo-cancelled signal locally with libfvad in aggressive mode 2.
 SpeexDSP resamples 24 kHz PCM to the detector's 8 kHz input. Five consecutive
-20 ms speech frames above a -44 dBFS RMS floor interrupt queued output, without
+20 ms speech frames above a -50 dBFS RMS floor interrupt queued output, without
 waiting for provider ASR. Low-energy residue and brief clicks do not qualify.
 The owner continues draining RTP without playback until 700 ms without qualifying
 speech. Transcripts cannot trigger or prolong the hold. Microphone mute resets

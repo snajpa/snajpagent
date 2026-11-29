@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Preserve quiet native questions while the speaker is idle. Limit the local
+  microphone speech gate to rendered-audio echo intervals instead of clipping
+  soft beginnings or suppressing whole questions below the interruption floor.
 - Defer native background updates while an identified input awaits completion,
   including the quiet interval before its first answer. Correlated work results
   remain serviceable when final transcription depends on them.

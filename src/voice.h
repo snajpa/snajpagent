@@ -36,8 +36,11 @@ int snag_voice_begin(struct snag_voice *,char *,size_t);
 /* Select native call semantics before begin; caller owns the returned session. */
 json_t *snag_voice_native_session(struct snag_voice *);
 int snag_voice_native_output(struct snag_voice *,const int16_t *,uint32_t);
-/* Optional output may alias input; filtered native uplink has a fixed 180 ms look-back. */
-int snag_voice_native_capture(struct snag_voice *, const int16_t *, int16_t *, uint32_t);
+/* Fixed 180 ms onset retention; optional output may alias input. The speech
+ * gate protects an active render reference, not quiet input during listening. */
+#define SNAG_VOICE_INPUT_DELAY_FRAMES 4320u
+int snag_voice_native_capture(
+    struct snag_voice *, const int16_t *, int16_t *, uint32_t, bool echo_active);
 /* Confirmed native speech or public VAD; delegation results wait only for this. */
 bool snag_voice_user_speaking(const struct snag_voice *);
 /* Owner-only scheduling check; now is monotonic milliseconds. */

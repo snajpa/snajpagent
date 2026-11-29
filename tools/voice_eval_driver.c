@@ -204,7 +204,7 @@ conversation(struct evaluation *e, const char *name, FILE *input, FILE *near)
                 source = input;
             }
             if (source && read_pcm(source, pcm) < 0) goto done;
-            if (snag_voice_native_capture(e->voice, pcm, pcm, 480u) < 0 ||
+            if (snag_voice_native_capture(e->voice, pcm, pcm, 480u, false) < 0 ||
                 snag_voice_rtc_input(e->rtc, pcm, 480u, position) < 0) goto done;
             position += 480u;
             next_audio += 20u;

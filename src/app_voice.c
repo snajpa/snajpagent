@@ -1310,7 +1310,9 @@ owner_capture(struct app_voice *v)
     int16_t pcm[480];
     uint32_t position = 0u;
     uint32_t count = snag_audio_capture(v->device, pcm, 480u, &position);
-    if (count && v->rtc && snag_voice_native_capture(v->protocol, pcm, pcm, count) < 0) {
+    bool echo = count && v->rtc &&
+        snag_audio_echo_active(v->device, count + SNAG_VOICE_INPUT_DELAY_FRAMES);
+    if (count && v->rtc && snag_voice_native_capture(v->protocol, pcm, pcm, count, echo) < 0) {
         snag_secret_clear(pcm, sizeof(pcm));
         return -1;
     }
