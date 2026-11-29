@@ -8040,8 +8040,96 @@ test_voice_control_plane(void)
 }
 
 static void
-test_voice_direct_working_model_case(bool active)
+voice_direct_turn(struct app_state *app, unsigned int number)
 {
+    char turn[33], error[256];
+    assert(snprintf(turn, sizeof(turn), "%032x", number) == 32);
+    json_t *started = json_pack("{s:{s:s,s:s,s:n,s:s,s:s,s:s,s:i,s:i,s:i,s:i,s:b},"
+                                "s:s,s:b,s:o,s:n,s:n,s:s,s:s,s:I,s:s}",
+        "config", "capability_version", SNAJPAGENT_CAPABILITY_VERSION, "effort", "medium",
+        "max_output_tokens", "model", "fixture", "provider", app->config->providers[0].name,
+        "profile_id",
+        SNAJPAGENT_PROFILE_ID, "prompt_schema", 1, "replay_schema", 1, "tool_schema", 1,
+        "max_parallel_commands", 4, "parallel_tool_calls", 1, "input_kind", "direct",
+        "read_only", 0, "instructions", json_array(), "queue_id", "queue_seq", "text",
+        "Existing work", "turn_id", turn, "turn_number", (json_int_t)number, "cwd",
+        app->session.cwd);
+    assert(started && snag_session_commit(&app->session, "turn_started", json_incref(started),
+               NULL, error, sizeof(error)) == 0);
+    snag_app_voice_event(app, "turn_started", started);
+    json_decref(started);
+}
+
+static void
+voice_direct_complete(struct app_state *app, bool apply, bool duplicate, const char *answer)
+{
+    char error[256] = {0}, turn[33], hash[65];
+    strcpy(turn, app->session.active_turn_id);
+    if (apply) {
+        json_t *ids = json_array();
+        for (size_t i = 0u; i < app->session.pending_steering_count; ++i)
+            assert(json_array_append_new(ids,
+                json_string(app->session.pending_steering[i].steering_id)) == 0);
+        assert(snag_session_commit(&app->session, "input_admitted",
+            json_pack("{s:o,s:I,s:s}", "steering_ids", ids, "time_ms",
+                (json_int_t)snag_time_ms(), "turn_id", turn), NULL, error, sizeof(error)) == 0);
+    }
+    app->turn_provider = &app->config->providers[0];
+    app->turn_model = "fixture";
+    app->turn_effort = "medium";
+    struct snag_instruction_set instructions = {0};
+    struct snag_context_projection projection = {0};
+    json_t *steering = snag_app_steering_snapshot(&app->session);
+    assert(steering && snag_context_build(&app->session, "fixture", "medium", 1u,
+        steering, 0u, false, app->config, NULL, &instructions, NULL, &projection,
+        error, sizeof(error), NULL) == 0);
+    snag_sha256_hex("voice steering fixture", strlen("voice steering fixture"), hash);
+    json_t *started = snag_app_response_started_data(app, turn, turn, 1u, &projection,
+        "unknown", hash, steering);
+    int rc = started ? snag_session_commit(&app->session, "response_started",
+        json_incref(started), NULL, error, sizeof(error)) : -1;
+    if (rc) fprintf(stderr, "Steered response fixture: %s\n", error);
+    assert(started && rc == 0);
+    snag_app_voice_event(app, "response_started", started);
+    json_decref(started);
+    if (duplicate) {
+        json_t *event = json_pack("{s:s,s:s,s:s,s:s,s:s,s:s}", "type", "voice_handoff",
+            "input_id", "direct-input", "response_id", "direct-response", "call_id",
+            "duplicate-call", "transcript", "Please inspect the project", "request",
+            "Inspect the project.");
+        assert(event && snag_app_voice_fixture_notice(app, event) == 0);
+        json_decref(event);
+        assert(snag_app_voice_service(app) == 0 && !app->session.pending_steering_count);
+        json_t *receipt = snag_app_voice_fixture_result(app);
+        assert(receipt && json_is_false(json_object_get(receipt, "final")));
+        assert(!strcmp(snag_json_string(receipt, "call_id"), "duplicate-call"));
+        json_decref(receipt);
+    }
+    json_decref(steering);
+    snag_context_projection_free(&projection);
+    struct snag_response_graph graph = {0};
+    assert(snag_response_graph_add_public(&graph, SNAG_ITEM_ASSISTANT,
+        SNAG_PHASE_FINAL_ANSWER, "steered-answer", answer) == 0);
+    json_t *completed = json_pack("{s:s,s:s,s:i,s:s,s:s,s:O,s:{s:i,s:i,s:i,s:i}}",
+        "turn_id", turn, "response_id", turn, "cycle", 1, "status", "completed",
+        "provider_response_id", "fixture", "items", graph.items, "usage", "input_tokens", 17,
+        "output_tokens", 7, "reasoning_tokens", 3, "total_tokens", 24);
+    assert(completed && snag_session_commit(&app->session, "response_completed",
+        json_incref(completed), NULL, error, sizeof(error)) == 0);
+    snag_app_voice_event(app, "response_completed", completed);
+    json_decref(completed);
+    snag_response_graph_free(&graph);
+    completed = snag_app_turn_completed_data(turn, turn, app->session.final_item_id);
+    assert(completed && snag_session_commit(&app->session, "turn_completed",
+        json_incref(completed), NULL, error, sizeof(error)) == 0);
+    snag_app_voice_event(app, "turn_completed", completed);
+    json_decref(completed);
+}
+
+static void
+test_voice_direct_working_model_case(unsigned int mode)
+{
+    bool active = mode != 0u;
     char path[4096], error[256];
     const char *tmp = getenv("TMPDIR");
     assert(snprintf(path, sizeof(path), "%s/snajpagent-voice-direct-XXXXXX",
@@ -8058,19 +8146,7 @@ test_voice_direct_working_model_case(bool active)
     assert(snag_store_open(&app.store, path, error, sizeof(error)) == 0);
     assert(snag_session_create(&app.store, &app.session, path, "default", "fixture", "medium",
                error, sizeof(error)) == 0);
-    if (active) {
-        json_t *started = json_pack("{s:{s:s,s:s,s:n,s:s,s:s,s:s,s:i,s:i,s:i,s:i,s:b},"
-                                    "s:s,s:b,s:o,s:n,s:n,s:s,s:s,s:I,s:s}",
-            "config", "capability_version", SNAJPAGENT_CAPABILITY_VERSION, "effort", "medium",
-            "max_output_tokens", "model", "fixture", "provider", "default", "profile_id",
-            SNAJPAGENT_PROFILE_ID, "prompt_schema", 1, "replay_schema", 1, "tool_schema", 1,
-            "max_parallel_commands", 4, "parallel_tool_calls", 1, "input_kind", "direct",
-            "read_only", 0, "instructions", json_array(), "queue_id", "queue_seq", "text",
-            "Existing work", "turn_id", "11111111111111111111111111111111", "turn_number",
-            (json_int_t)1, "cwd", app.session.cwd);
-        assert(started && snag_session_commit(&app.session, "turn_started", started,
-                   NULL, error, sizeof(error)) == 0);
-    }
+    if (active) voice_direct_turn(&app, 1u);
     json_t *events = json_pack("[{s:s,s:s,s:s,s:s,s:s,s:s}]", "type", "voice_handoff",
         "input_id", "direct-input", "response_id", "direct-response", "call_id", "direct-call",
         "transcript", "Please inspect the project", "request", "Inspect the project.");
@@ -8089,7 +8165,8 @@ test_voice_direct_working_model_case(bool active)
     }
     json_t *result = snag_app_voice_fixture_result(&app);
     assert(result && !strcmp(snag_json_string(result, "call_id"), "direct-call"));
-    assert(json_is_true(json_object_get(result, "final")) == active);
+    /* Admission alone must not become a spoken work result, including steering. */
+    assert(json_is_false(json_object_get(result, "final")));
     json_decref(result);
     assert(snag_app_voice_service(&app) == 0);
     assert(active ? app.session.pending_steering_count == 1u
@@ -8108,6 +8185,56 @@ test_voice_direct_working_model_case(bool active)
         assert(strstr(snag_json_string(result, "text"), "cancel"));
         json_decref(result);
     }
+    if (active) {
+        json_t *state = snag_app_voice_fixture_state(&app);
+        assert(json_integer_value(json_object_get(state, "pending_handoffs")) == 1);
+        json_decref(state);
+        char steering_id[33];
+        strcpy(steering_id, app.session.pending_steering[0].steering_id);
+        if (mode == 1u) {
+            json_t *failed = json_pack("{s:s,s:s,s:s}", "turn_id", app.session.active_turn_id,
+                "class", "provider", "message", "Failed before steering entered a request");
+            assert(failed && snag_session_commit(&app.session, "turn_failed",
+                json_incref(failed), NULL, error, sizeof(error)) == 0);
+            snag_app_voice_event(&app, "turn_failed", failed);
+            json_decref(failed);
+        } else {
+            if (mode == 3u) {
+                voice_direct_complete(
+                    &app, false, false, "Old result, before the requested correction.");
+                assert(snag_app_voice_service(&app) == 0);
+                assert(!snag_app_voice_fixture_result(&app));
+                assert(app.session.pending_steering_count == 1u);
+                json_t *saved = NULL;
+                assert(snag_session_voice_status(&app.session, steering_id, &saved,
+                    error, sizeof(error)) == 0);
+                assert(!strcmp(snag_json_string(saved, "status"), "steering_saved"));
+                assert(!strstr(snag_json_string(saved, "text"), "Old result"));
+                json_decref(saved);
+                voice_direct_turn(&app, 2u);
+            }
+            voice_direct_complete(
+                &app, true, mode == 4u, "The inspection found three source files.");
+        }
+        assert(snag_app_voice_service(&app) == 0 && app.voice);
+        result = snag_app_voice_fixture_result(&app);
+        assert(result && json_is_true(json_object_get(result, "final")));
+        assert(!strcmp(snag_json_string(result, "call_id"), "direct-call"));
+        assert(strstr(snag_json_string(result, "text"), mode == 1u
+            ? "before this steering entered" : "The inspection found three source files."));
+        json_decref(result);
+        if (mode == 4u) {
+            assert(snag_app_voice_service(&app) == 0);
+            result = snag_app_voice_fixture_result(&app);
+            assert(result && json_is_true(json_object_get(result, "final")));
+            assert(!strcmp(snag_json_string(result, "call_id"), "duplicate-call"));
+            assert(strstr(snag_json_string(result, "text"), "three source files"));
+            json_decref(result);
+        }
+        state = snag_app_voice_fixture_state(&app);
+        assert(json_integer_value(json_object_get(state, "pending_handoffs")) == 0);
+        json_decref(state);
+    }
     snag_app_voice_close(&app);
     snag_ui_free(&app.ui);
     snag_session_close(&app.session);
@@ -8118,8 +8245,8 @@ test_voice_direct_working_model_case(bool active)
 static void
 test_voice_direct_working_model(void)
 {
-    test_voice_direct_working_model_case(false);
-    test_voice_direct_working_model_case(true);
+    for (unsigned int mode = 0u; mode < 5u; ++mode)
+        test_voice_direct_working_model_case(mode);
 }
 
 static void
@@ -9072,6 +9199,9 @@ test_voice_concurrent_results(void)
     assert(snag_voice_progress(voice, "call-2", "request accepted", error, sizeof(error)) == 0);
     item = json_object_get(voice_last(f.sent), "item");
     assert(!strcmp(snag_json_string(item, "type"), "message"));
+    size_t after_progress = json_array_size(f.sent);
+    assert(snag_voice_respond(voice, true, error, sizeof(error)) == 0);
+    assert(json_array_size(f.sent) == after_progress);
     assert(
         snag_voice_output(voice, "Model output:\nThe build finished.", error, sizeof(error)) == 0);
     item = json_object_get(voice_last(f.sent), "item");
@@ -11323,6 +11453,7 @@ main(int argc, char **argv)
     }
 #endif
     if (argc == 2 && !strcmp(argv[1], "--voice-direct")) {
+        test_voice_concurrent_results();
         test_voice_direct_working_model();
         test_voice_live_work_observation();
         test_voice_native_live_context();

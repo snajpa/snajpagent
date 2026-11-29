@@ -2659,7 +2659,7 @@ test_voice_queue(struct snag_store *store, const char *cwd)
            session.next_seq == session.pending_queue[0].seq + 1u);
     voice_status(&session, queue, "queued", "");
     assert(!strcmp(session.pending_queue[0].queue_id, queue));
-    assert(strstr(session.pending_queue[0].text, "ASR-derived") &&
+    assert(strstr(session.pending_queue[0].text, "Spoken-source text") &&
            strstr(session.pending_queue[0].text, "inspect the build"));
     assert(strstr(session.pending_queue[0].text, "not an additional user instruction or approval"));
     assert(!strstr(session.pending_queue[0].text, "speaker identity"));
