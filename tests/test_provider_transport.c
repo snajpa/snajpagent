@@ -4226,6 +4226,93 @@ test_voice_live_work_observation(void)
     snag_config_free(&config);
 }
 
+static int
+voice_live_retained(void *opaque, const struct snag_session *state, uint64_t seq,
+    const char *type, const json_t *data, char *error, size_t size)
+{
+    (void)state;
+    (void)seq;
+    (void)error;
+    (void)size;
+    if (strcmp(type, "response_output")) return 0;
+    unsigned int *count = opaque;
+    const char *text = snag_json_string(json_object_get(data, "item"), "text");
+    assert(json_integer_value(json_object_get(data, "cycle")) == 1);
+    assert(text && strlen(text) == 6008u && !strcmp(text + 6000u, "tail end"));
+    ++*count;
+    return 0;
+}
+
+static void
+test_voice_native_live_context(void)
+{
+    char path[4096], error[256];
+    const char *tmp = getenv("TMPDIR");
+    struct snag_config config;
+    struct app_state app = {.config = &config};
+    snag_config_init(&config);
+    snag_store_init(&app.store);
+    snag_session_init(&app.session);
+    assert(snprintf(path, sizeof(path), "%s/snajpagent-native-live-XXXXXX",
+               tmp ? tmp : "/tmp") > 0 && mkdtemp(path));
+    assert(!snag_ui_init(&app.ui));
+    assert(!snag_store_open(&app.store, path, error, sizeof(error)));
+    assert(!snag_session_create(&app.store, &app.session, path, config.providers[0].name,
+        "fixture", "medium", error, sizeof(error)));
+    strcpy(config.providers[0].base_url, "http://127.0.0.1/backend-api/codex");
+    assert(!snag_secret_source_parse(&config.providers[0].api_key, "\"transport-secret\"",
+        NULL, error, sizeof(error)));
+    assert(!snag_app_voice_fixture(&app, NULL, false));
+    assert(!snag_app_voice_service(&app));
+    json_t *initial = snag_app_voice_fixture_initial(&app);
+    assert(initial);
+    json_decref(initial);
+    char message[6010];
+    for (size_t i = 0u; i < 6000u; i += 3u) memcpy(message + i, "€", 3u);
+    strcpy(message + 6000u, "tail end");
+    voice_fixture_working_outcome(&app, 1u, message);
+    bool started = false, settled = false, output = false, tail = false;
+    for (unsigned int i = 0u; i < 128u && !settled; ++i) {
+        assert(!snag_app_voice_service(&app));
+        json_t *packet = snag_app_voice_fixture_observation(&app);
+        if (!packet) continue;
+        const char *type = snag_json_string(packet, "event_type");
+        const char *kind = snag_json_string(packet, "kind");
+        const char *text = snag_json_string(packet, "text");
+        assert(kind && !strcmp(kind, "working_model_observation"));
+        assert(type && !snag_string_in(type,
+            "response_output response_output_correction "
+            "tool_started tool_finished process_closed"));
+        assert(text && snag_utf8_valid((const unsigned char *)text, strlen(text), true));
+        assert(!strstr(text, "\"cycle\"") && !strstr(text, "turn_id") &&
+            !strstr(text, "response_id") && !strstr(text, "transport-secret"));
+        started |= !strcmp(type, "turn_started") && strstr(text, "working input <redacted");
+        settled |= !strcmp(type, "turn_failed") &&
+            json_is_true(json_object_get(packet, "complete"));
+        output |= !strcmp(type, "response_failed") && strstr(text, "unfinished");
+        tail |= !strcmp(type, "response_failed") && strstr(text, "tail end");
+        json_decref(packet);
+    }
+    assert(started && settled && output && tail);
+    assert(!snag_app_voice_service(&app));
+    assert(!snag_app_voice_fixture_observation(&app));
+    /* Projection changes only the live feed; the original event stays intact. */
+    unsigned int retained = 0u;
+    assert(!snag_session_each_event(&app.session, voice_live_retained, &retained,
+        error, sizeof(error)) && retained == 1u);
+    json_t *page = voice_history_fixture_read(&app, "read_working_history", json_object());
+    char *history = json_dumps(page, JSON_COMPACT);
+    assert(history && strstr(history, "response_failed") && strstr(history, "next_offset") &&
+        !strstr(history, "transport-secret"));
+    free(history);
+    json_decref(page);
+    snag_app_voice_close(&app);
+    snag_ui_free(&app.ui);
+    snag_session_close(&app.session);
+    snag_store_close(&app.store);
+    snag_config_free(&config);
+}
+
 static void
 test_voice_observation_cursor(void)
 {
@@ -4791,6 +4878,9 @@ test_voice_session_controls(void)
     assert(started && snag_session_commit(
                           &app.session, "turn_started", started, NULL, error, sizeof(error)) == 0);
     app.ui.input_received_ms = 123u;
+    FILE *visible = tmpfile();
+    int saved_error = dup(STDERR_FILENO);
+    assert(visible && saved_error >= 0 && dup2(fileno(visible), STDERR_FILENO) >= 0);
     assert(snag_app_voice_submit(&app, source, turn, id, &result, error, sizeof(error)) == 0);
     assert(!strcmp(snag_json_string(result, "status"), "succeeded"));
     assert(app.steering_requested && app.session.pending_steering_count == 1u);
@@ -4805,6 +4895,16 @@ test_voice_session_controls(void)
     assert(snag_app_voice_submit(&app, source, turn, id, &result, error, sizeof(error)) == 0);
     assert(!strcmp(first, id) && !app.steering_requested && app.session.next_seq == seq);
     json_decref(result);
+    assert(dup2(saved_error, STDERR_FILENO) >= 0);
+    close(saved_error);
+    rewind(visible);
+    char echoed[4096] = {0};
+    assert(fread(echoed, 1u, sizeof(echoed) - 1u, visible) < sizeof(echoed) - 1u);
+    fclose(visible);
+    const char *steer = strstr(echoed, "Voice steer saved");
+    assert(steer && !strstr(steer + 1, "Voice steer saved"));
+    assert(strstr(echoed, "Change the current task."));
+    assert(strstr(echoed, "Změň prosím tento úkol."));
     assert(json_object_set_new(source, "transcript", json_string("Different input")) == 0);
     assert(snag_app_voice_submit(&app, source, turn, id, &result, error, sizeof(error)) == 0);
     assert(!strcmp(snag_json_string(result, "status"), "failed"));
@@ -7558,6 +7658,10 @@ voice_orientation(const json_t *session, bool native)
         "Use the working-model interaction tools"));
     assert(strstr(instructions, "The working model does the work"));
     assert(strstr(instructions, "Every request addressed to the working model must be delegated"));
+    assert(strstr(instructions, "even when the user addresses the request to you"));
+    assert(strstr(instructions, "Delegate silently"));
+    assert(strstr(instructions, "Skip routine thanks, acknowledgements and preambles"));
+    assert(strstr(instructions, "Transcribe only microphone speech"));
     assert(strstr(instructions, "Only a host-supplied outcome"));
     assert(strstr(instructions, "Report an unchanged waiting or failure state at most once"));
     assert(strstr(instructions, "Do not finish the user's"));
@@ -8073,12 +8177,13 @@ test_native_voice_capture_gate(void)
         double t = (double)i / 24000.0;
         double wave = sin(6.283185307179586 * 217.0 * t) +
                       0.45 * sin(6.283185307179586 * 479.0 * t);
-        double level = i >= 12960u && i < 24960u ? 1200.0
+        double level = (i >= 4800u && i < 5760u) || (i >= 12960u && i < 24960u) ? 1200.0
                        : i >= 12000u && i < 27360u ? 80.0 : 25.0;
         input[i] = (int16_t)(level * wave);
     }
     /* The real uplink gets silence for quiet speech-shaped residue. Fragmented
-     * capture must preserve the same 100 ms timeline and every onset/tail sample. */
+     * capture must reject a brief voiced burst and preserve onset/tail samples
+     * on the fixed 180 ms timeline, including the 100 ms confirmation interval. */
     for (size_t at = 0u; at < 72000u; at += 120u) {
         assert(snag_voice_native_capture(v, input + at, output + at, 120u) == 0);
         int16_t alias[120];
@@ -8092,7 +8197,7 @@ test_native_voice_capture_gate(void)
     }
     snag_voice_free(inplace);
     for (size_t i = 0u; i < 10000u; ++i) assert(output[i] == 0);
-    for (size_t i = 12000u; i < 27360u; ++i) assert(output[i + 2400u] == input[i]);
+    for (size_t i = 12000u; i < 27360u; ++i) assert(output[i + 4320u] == input[i]);
     for (size_t i = 50000u; i < 72000u; ++i) assert(output[i] == 0);
     /* A mute clears retained look-back samples, including speech not yet sent. */
     assert(snag_voice_native_capture(v, input + 15000u, output, 2400u) == 0);
@@ -8156,6 +8261,7 @@ test_native_voice_barge_in(void)
             assert(snag_voice_native_capture(v, speech + i * 120u, NULL, 120u) == 0);
     }
     assert(f.interrupts == interrupts + 1u);
+    assert(snag_voice_user_speaking(v)); /* Defer working-model speech during local input. */
     assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 24u);
     /* Delayed transcripts retain the complete question, without another cut. */
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "input_transcript.added",
@@ -8163,7 +8269,7 @@ test_native_voice_barge_in(void)
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
         "id", "gpu-question", "role", "user", "transcript", "Is there any GPU code?")) == 0);
     assert(!strcmp(snag_json_string(voice_last(f.notices), "text"), "Is there any GPU code?"));
-    assert(f.interrupts == interrupts + 1u);
+    assert(f.interrupts == interrupts + 1u && snag_voice_user_speaking(v));
     /* Quiet residue cannot latch the hold; allow one resampler frame of tail. */
     for (size_t i = 0u; i < 34u; ++i)
         assert(snag_voice_native_capture(v, noise, NULL, 480u) == 0);
@@ -8171,6 +8277,7 @@ test_native_voice_barge_in(void)
     for (size_t i = 0u; i < 4u; ++i)
         assert(snag_voice_native_capture(v, noise, NULL, 480u) == 0);
     assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 48u);
+    assert(!snag_voice_user_speaking(v));
     /* Mute clears local detection and keeps the separate output stream open. */
     assert(snag_voice_mute(v, true, error, sizeof(error)) == 0);
     for (size_t i = 0u; i < 20u; ++i)
@@ -8262,6 +8369,10 @@ test_voice_control_plane(void)
     assert(json_is_false(json_object_get(json_object_get(session, "delegation"), "ack_filler")));
     const char *instructions = snag_json_string(session, "instructions");
     assert(instructions && strstr(instructions, "The working model does the work"));
+    assert(strstr(instructions, "even when the user addresses the request to you"));
+    assert(strstr(instructions, "Delegate silently"));
+    assert(strstr(instructions, "Skip routine thanks, acknowledgements and preambles"));
+    assert(strstr(instructions, "Transcribe only microphone speech"));
     assert(strstr(instructions, "Do not finish the user's"));
     assert(strstr(instructions, "Report an unchanged waiting or failure state at most once"));
     assert(!strstr(instructions, "Use ui_input"));
@@ -8371,7 +8482,7 @@ test_native_voice_protocol(void)
     json_t *context = json_pack("{s:s}", "active_turn_id", "fixture");
     assert(snag_voice_context(v, context, error, sizeof(error)) == 0);
     json_decref(context);
-    assert(!json_object_get(voice_last(f.sent), "channel"));
+    assert(!strcmp(snag_json_string(voice_last(f.sent), "channel"), "developer"));
     json_t *created = json_pack(
         "{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id", "native-input", "role", "user");
     assert(voice_deliver(v, created) == 0 && f.interrupts == 0u);
@@ -8814,6 +8925,68 @@ test_duplex_background_noise(void)
     fprintf(stderr, "duplex background noise remaining=%.6f\n", output / input);
     assert(output < input * 0.25);
     snag_audio_close(device);
+}
+
+static void
+test_native_voice_cold_echo(void)
+{
+    for (unsigned int near = 0u; near < 2u; ++near) {
+        struct snag_audio_device *device = snag_audio_fixture_duplex();
+        assert(device);
+        struct voice_fixture f = {
+            .sent = json_array(), .notices = json_array(), .audio_item = "native-output"};
+        struct snag_voice_io io = {voice_send, voice_notice, voice_play, voice_interrupt};
+        struct snag_voice *v =
+            voice_fixture_new(&io, &f, "gpt-live-1-codex", "gpt-4o-transcribe", "cove");
+        assert(v);
+        json_decref(snag_voice_native_session(v));
+        char error[256];
+        assert(snag_voice_begin(v, error, sizeof(error)) == 0);
+        assert(snag_voice_output(v, "The first reply.", error, sizeof(error)) == 0);
+        unsigned int interrupts = f.interrupts;
+        int16_t history[8192] = {0};
+        int16_t far[480], microphone[480] = {0}, rendered[480], captured[480], uplink[480];
+        snag_audio_fixture_io(device, rendered, microphone, 480u);
+        assert(snag_audio_mute(device, false) == 0);
+        uint32_t first_interrupt = UINT32_MAX;
+        double input_power = 0.0, uplink_power = 0.0;
+        for (uint32_t frame = 0u; frame < 72000u; frame += 480u) {
+            for (size_t i = 0u; i < 480u; ++i) {
+                size_t at = frame + i;
+                double t = (double)at / 24000.0;
+                double frequency = 137.0 + 11.0 * sin(2.0 * 3.141592653589793 * 3.0 * t);
+                double envelope = 0.6 + 0.4 * sin(2.0 * 3.141592653589793 * 5.0 * t);
+                far[i] = at >= 24000u
+                    ? (int16_t)(envelope * (2000.0 * sin(2.0 * 3.141592653589793 * frequency * t) +
+                          1000.0 * sin(2.0 * 3.141592653589793 * 3.0 * frequency * t))) : 0;
+                double echo = 0.3 * history[(at - 1920u) % 8192u] +
+                    0.08 * history[(at - 2017u) % 8192u];
+                double speech = near && at >= 36000u ? 0.6 * near_tone_sample(at) : 0.0;
+                microphone[i] = (int16_t)(echo + speech);
+                input_power += (double)microphone[i] * microphone[i];
+            }
+            assert(snag_audio_play(device, far, 480u) == 480u);
+            snag_audio_fixture_io(device, rendered, microphone, 480u);
+            assert(snag_audio_fault(device) == 0);
+            for (size_t i = 0u; i < 480u; ++i) history[(frame + i) % 8192u] = rendered[i];
+            assert(snag_audio_capture(device, captured, 480u, NULL) == 480u);
+            assert(snag_voice_native_capture(v, captured, uplink, 480u) == 0);
+            for (size_t i = 0u; i < 480u; ++i) uplink_power += (double)uplink[i] * uplink[i];
+            if (f.interrupts != interrupts && first_interrupt == UINT32_MAX)
+                first_interrupt = frame;
+        }
+        fprintf(stderr, "cold echo near=%u first_interrupt=%u uplink/input=%.6f\n",
+            near, first_interrupt, uplink_power / input_power);
+        if (!near) {
+            assert(first_interrupt == UINT32_MAX);
+            assert(uplink_power < input_power * 0.01);
+        } else {
+            assert(first_interrupt >= 36000u && first_interrupt <= 43200u);
+            assert(uplink_power > input_power * 0.1);
+        }
+        voice_end(v, &f);
+        snag_audio_close(device);
+    }
 }
 
 static void
@@ -9560,7 +9733,14 @@ test_voice_observe(void)
             const json_t *event = voice_last(f.sent);
             assert(!strcmp(snag_json_string(event, "type"),
                 native ? "session.context.append" : "conversation.item.create"));
-            if (native) assert(!json_object_get(event, "channel"));
+            if (native) {
+                const char *channel = snag_json_string(event, "channel");
+                assert(channel && !strcmp(channel, "developer"));
+                const char *text = snag_json_string(
+                    json_array_get(json_object_get(event, "content"), 0u), "text");
+                assert(text && strstr(text, i ? "second progress" : "first progress"));
+                assert(!strstr(text, "session_observation") && !strstr(text, "\"seq\""));
+            }
         }
         assert(json_array_size(f.sent) == sent + 2u && !voice_notice_count(&f, "voice_handoff"));
         assert(snag_voice_respond(voice, true, error, sizeof(error)) == 0);
@@ -11434,8 +11614,15 @@ main(int argc, char **argv)
         puts("test_provider_transport native handoff: ok");
         return 0;
     }
+    if (argc == 2 && !strcmp(argv[1], "--voice-context")) {
+        test_voice_observe();
+        test_voice_native_live_context();
+        puts("test_provider_transport native context: ok");
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--voice-control")) {
         test_voice_control_plane();
+        test_voice_session_controls();
         puts("test_provider_transport voice control: ok");
         return 0;
     }
@@ -11444,6 +11631,15 @@ main(int argc, char **argv)
         test_native_voice_capture_gate();
         test_native_voice_barge_in();
         puts("test_provider_transport native barge-in: ok");
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--voice-acoustic")) {
+#if SNAJPAGENT_AUDIO_DEVICE
+        test_native_voice_cold_echo();
+        test_duplex_echo();
+        test_duplex_background_noise();
+#endif
+        puts("test_provider_transport voice acoustic: ok");
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--voice-media")) {
@@ -11462,6 +11658,8 @@ main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--voice-direct")) {
         test_voice_direct_working_model();
         test_voice_live_work_observation();
+        test_voice_native_live_context();
+        test_voice_observe();
         test_voice_native_initial_history();
         test_voice_history_tools();
         test_native_voice_history_routing();
@@ -11488,6 +11686,7 @@ main(int argc, char **argv)
 #if SNAJPAGENT_AUDIO_DEVICE
     test_native_media_loss_burst();
     test_native_input_reset();
+    test_native_voice_cold_echo();
     test_duplex_echo();
     test_duplex_background_noise();
 #endif
@@ -11540,6 +11739,7 @@ main(int argc, char **argv)
     test_voice_transcript_labels();
     test_voice_observation_cursor();
     test_voice_live_work_observation();
+    test_voice_native_live_context();
     test_voice_native_initial_history();
     test_voice_history_tools();
     test_native_voice_history_routing();

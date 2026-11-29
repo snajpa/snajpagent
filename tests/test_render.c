@@ -1992,6 +1992,46 @@ test_dictation_editor(void)
     assert(!strstr((char *)term.painted_prompt.data, "\033[2J"));
     assert(snag_term_caption(&term, 0u, "\xff") < 0);
     assert(!strcmp(term.caption[0], "spoken partial"));
+    /* Follow new words at the terminal width, not only when the larger
+     * transport preview fills. Keep labels and the draft outside the viewport. */
+    term.columns = 40u;
+    assert(snag_term_caption(&term, 0u,
+               "first second third fourth fifth sixth seventh eighth ninth latest") == 0);
+    assert(snag_buf_terminate(&term.painted_prompt) == 0);
+    if (!strstr((char *)term.painted_prompt.data, "ninth latest\r\n"))
+        dprintf(saved_out, "caption viewport lost newest words: %s\n", term.painted_prompt.data);
+    assert(strstr((char *)term.painted_prompt.data, "ninth latest\r\n"));
+    assert(strstr((char *)term.painted_prompt.data, "You [voice, partial]: "));
+    assert(!strstr((char *)term.painted_prompt.data, "first second"));
+    assert(snag_term_caption(&term, 0u,
+               "first second third fourth fifth sixth seventh eighth ninth latest NEXT") == 0);
+    assert(snag_buf_terminate(&term.painted_prompt) == 0);
+    assert(strstr((char *)term.painted_prompt.data, "latest NEXT\r\n"));
+    for (unsigned int columns = 6u; columns <= 32u; columns += 26u) {
+        term.columns = columns;
+        assert(snag_term_caption(&term, 0u, "old words before the final words 最後 é") == 0);
+        assert(snag_term_caption(&term, 1u, "old reply words before the final words 最後 é") == 0);
+        assert(snag_buf_terminate(&term.painted_prompt) == 0);
+        const char *line = (const char *)term.painted_prompt.data;
+        for (unsigned int speaker = 0u; speaker < 2u; ++speaker) {
+            const char *end = strstr(line, "\r\n");
+            assert(end && end - line >= 3 && !memcmp(end - 3, "é", 3u));
+            size_t width = 0u;
+            while (line < end) {
+                uint32_t cp;
+                size_t bytes = snag_utf8_decode((const unsigned char *)line, end - line, &cp);
+                assert(bytes && snag_char_width(cp) >= 0);
+                width += (size_t)snag_char_width(cp);
+                line += bytes;
+            }
+            assert(width < columns);
+            line = end + 2;
+        }
+    }
+    assert(term.cursor == 12u && term.draft.len == 17u);
+    term.columns = 160u;
+    assert(snag_term_caption(&term, 0u, "spoken partial") == 0);
+    assert(snag_term_caption(&term, 1u, "reply") == 0);
     assert(snag_term_restore_draft(&term, "first\nsecond") == 0);
     assert(term.rendered_rows >= 4u);
     term.input_pos = 0;
