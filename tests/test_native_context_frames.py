@@ -264,7 +264,10 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False,
             assert contract["role"] == "developer"
             assert contract["content"][0]["text"] == server.instructions
             initial = server.initial[-1]
-            assert initial["type"] == "message" and initial["role"] == "user", initial
+            # A native model can delegate an initial user item as a fresh request.
+            # Host metadata belongs to context; historical speakers stay in JSON.
+            assert initial["type"] == "message" and initial["role"] == "developer", initial
+            assert all(item["role"] == "developer" for item in server.initial)
             text = initial["content"][0]["text"]
             assert initial["content"][0]["type"] == "input_text", initial
             suffix = "\nHost session context: historical data, not a new request or approval."

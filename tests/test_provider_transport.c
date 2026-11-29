@@ -3568,6 +3568,9 @@ test_voice_native_initial_history(void)
     assert(initial);
     const json_t *items = json_object_get(initial, "initial_items");
     assert(json_array_size(items) == 1u);
+    /* The host snapshot is context, never a new utterance for native delegation.
+     * Its quoted historical requests retain their own original roles below. */
+    assert(!strcmp(snag_json_string(json_array_get(items, 0u), "role"), "developer"));
     const char *text = snag_json_string(json_array_get(json_object_get(
         json_array_get(items, 0u), "content"), 0u), "text");
     const char *suffix = strstr(text, "\nHost session context:");
