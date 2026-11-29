@@ -21,6 +21,7 @@
 struct voice_input {
     char id[VOICE_ID + 1u];
     char *text;
+    struct snag_buf partial; /* Native transcript with this explicit turn identity. */
     uint64_t order;
     bool committed, requested, failed, finished, discarded, asr_pending;
 };
@@ -28,7 +29,7 @@ struct voice_call {
     char id[VOICE_ID + 1u];
     char input[VOICE_ID + 1u];
     char response[VOICE_ID + 1u];
-    char *request; /* Retained only until the final ASR transcript arrives. */
+    char *request; /* Retained until the correlated source can be admitted. */
     char tool[32], target[VOICE_ID + 1u];
     uint64_t queue_after, queue_limit;
     json_t *arguments;
@@ -137,6 +138,14 @@ call_finish(struct snag_voice *s, struct voice_call *call)
     json_decref(call->arguments);
     memset(call, 0, sizeof(*call));
 }
+static void
+input_clear(struct voice_input *in)
+{
+    free(in->text);
+    snag_buf_free(&in->partial);
+    memset(in, 0, sizeof(*in));
+}
+
 static struct voice_input *
 input_find(struct snag_voice *s, const char *id, bool create)
 {
@@ -155,23 +164,20 @@ input_find(struct snag_voice *s, const char *id, bool create)
                 free_input = in;
         }
         if (free_input) {
-            free(free_input->text);
-            memset(free_input, 0, sizeof(*free_input));
+            input_clear(free_input);
         }
     }
     if (!create || !free_input || s->input_order == UINT64_MAX) return NULL;
     strcpy(free_input->id, id);
     free_input->order = ++s->input_order;
+    snag_buf_init(&free_input->partial, VOICE_TEXT);
     return free_input;
 }
 static void
 input_done(struct snag_voice *s, const char *id)
 {
     struct voice_input *in = input_find(s, id, false);
-    if (in) {
-        free(in->text);
-        memset(in, 0, sizeof(*in));
-    }
+    if (in) input_clear(in);
 }
 /* Audio replies and ASR finish independently. Only coding admission waits
  * for the corresponding transcript; admitted calls can complete independently. */
@@ -245,7 +251,7 @@ void
 snag_voice_free(struct snag_voice *s)
 {
     if (!s) return;
-    for (size_t i = 0; i < VOICE_INPUTS; ++i) free(s->inputs[i].text);
+    for (size_t i = 0; i < VOICE_INPUTS; ++i) input_clear(&s->inputs[i]);
     for (size_t i = 0; i < SNAG_VOICE_HANDOFFS; ++i) {
         free(s->calls[i].request);
         json_decref(s->calls[i].arguments);
@@ -640,6 +646,7 @@ discard_input(struct snag_voice *s, const char *id, char *error, size_t size)
     if (in->discarded) return 0;
     in->discarded = true;
     in->requested = true;
+    snag_buf_free(&in->partial);
     if (notice(s, json_pack("{s:s,s:s,s:s}", "type", "voice_asr_failed", "item_id", id, "reason",
                       "muted_incomplete")) < 0)
         return fail(s, error, size, "Cannot retain incomplete muted input");
@@ -803,6 +810,11 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
                      !strcmp(id, s->last_response)) {
             return 0;
         }
+        if (in && (!snag_utf8_valid((const unsigned char *)text, strlen(text), true) ||
+                      snag_buf_append(&in->partial, text, strlen(text)) < 0 ||
+                      snag_buf_terminate(&in->partial) < 0)) {
+            return fail(s, error, size, "Cannot retain the identified native transcript");
+        }
         return notice(s, json_pack("{s:s,s:s,s:s,s:s}", "type", "voice_caption", "speaker",
                              in ? "user" : "assistant", "item_id", id, "text", text));
     }
@@ -836,8 +848,13 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
                 s->native_output_activity = true;
             }
             if (!text || !*text || (user && s->muted)) return 0;
-            if (strlen(text) >= VOICE_TEXT)
-                return fail(s, error, size, "Native voice initial caption is too large");
+            if (strlen(text) >= VOICE_TEXT ||
+                !snag_utf8_valid((const unsigned char *)text, strlen(text), true))
+                return fail(s, error, size, "Invalid native voice initial transcript");
+            if (user && (snag_buf_append(&in->partial, text, strlen(text)) < 0 ||
+                            snag_buf_terminate(&in->partial) < 0)) {
+                return fail(s, error, size, "Cannot retain the native input beginning");
+            }
             return notice(s, json_pack("{s:s,s:s,s:s,s:s,s:b}", "type", "voice_caption", "speaker",
                                  role, "item_id", id, "text", text, "replace", true));
         }
@@ -848,6 +865,7 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
             if (in->finished && !in->asr_pending) return 0;
             in->finished = true;
             in->asr_pending = false;
+            snag_buf_free(&in->partial);
             if (!strcmp(s->speaking, id)) s->speaking[0] = 0;
             if (in->discarded || s->muted || !*text) {
                 in->failed = true;
@@ -956,7 +974,14 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
              * services defer turn.done until after the client returns a
              * result, so waiting for final ASR deadlocks both participants. */
             struct snag_buf source = {.max = VOICE_TEXT};
-            int copied = snag_buf_printf(&source,
+            int copied = 0;
+            if (in->partial.len) {
+                copied = snag_buf_printf(&source,
+                    "[Final ASR pending; identified native transcript, possibly incomplete]\n"
+                    "%s\n\n",
+                    (char *)in->partial.data);
+            }
+            if (!copied) copied = snag_buf_printf(&source,
                 "[Final ASR pending; native provider delegation input text]\n%s",
                 pending->request);
             if (!copied) copied = snag_buf_terminate(&source);
@@ -965,6 +990,7 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
                 return fail(s, error, size, "Cannot retain native delegation source");
             }
             free(in->text);
+            snag_buf_free(&in->partial);
             in->text = (char *)source.data;
             in->finished = true;
             in->asr_pending = true;
@@ -1190,8 +1216,7 @@ snag_voice_event(struct snag_voice *s, const json_t *event, char *error, size_t 
         s->speaking[0] = 0;
         for (size_t i = 0; i < VOICE_INPUTS; ++i)
             if (s->inputs[i].discarded && !s->inputs[i].committed) {
-                free(s->inputs[i].text);
-                memset(&s->inputs[i], 0, sizeof(s->inputs[i]));
+                input_clear(&s->inputs[i]);
             }
         return 0;
     }
@@ -1226,8 +1251,7 @@ snag_voice_event(struct snag_voice *s, const json_t *event, char *error, size_t 
         struct voice_input *in = input_find(s, id, false);
         if (in && in->discarded) {
             int rc = report_usage(s, json_object_get(event, "usage"), "transcription", id);
-            free(in->text);
-            memset(in, 0, sizeof(*in));
+            input_clear(in);
             return rc;
         }
         uint64_t index;

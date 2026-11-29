@@ -175,6 +175,11 @@ text before excerpting; store snapshot edges protect partial secret spans.
 Native and public fixtures cover escaped credentials and queue, snapshot and spoken
 result boundaries while preserving originals. No real secrets or live providers
 were used for this test.
+Native handoffs now preserve identified partial source from turn creation and
+turn deltas alongside delegation text. Final ASR takes precedence; its later
+arrival does not re-admit work. Causal regressions cover lost beginnings, unrelated
+input exclusion, duplicate creation, mute and source overflow. Idless ASR remains
+caption-only, so this does not fully resolve incomplete provider delegations.
 Active steering now uses a nonfinal admission update and retains its call until
 the incorporating working turn settles. Correlation follows the steering ID across
 normal turn completion; preceding output is excluded. Failure before incorporation

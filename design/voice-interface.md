@@ -428,9 +428,19 @@ optional item IDs do not establish one. Coalesce previews per speaker, preserve
 interleaving, and retire matching text when `turn.done` supplies the final
 transcript. Text matching is a presentation heuristic; a mismatched final leaves
 the preview intact. Final records retain the provider's utterance IDs.
-Partial captions are presentation data; they neither submit work nor substitute
-for a finalized source utterance. Microphone mute suppresses input previews while
-generated speech remains visible. Public Realtime keeps its item-scoped deltas.
+Partial captions never submit work. Native `turn.created` transcripts and
+`turn.delta` text with an explicit input identity also enter that input's bounded
+source buffer. At delegation, any retained source accompanies the provider's
+request as separately labelled, possibly incomplete ASR. A finalized transcript
+takes precedence; later finalization never re-admits work. Duplicate turn creation,
+muted input and unrelated turn IDs cannot donate text to the handoff. Source
+overflow stops the protocol without silently clipping an action request.
+Idless `input_transcript.added` segments remain presentation-only: their timestamp
+alone does not establish an unambiguous utterance boundary. This preserves known
+beginnings but does not guarantee complete source when the provider delegates only
+a suffix and supplies the intervening ASR without a turn identity. Microphone mute
+suppresses input previews while generated speech remains visible. Public Realtime
+keeps its finalized-source admission rule.
 
 Native per-speaker transcript segments own the live caption preview once that
 feed is observed. Identified turn snapshots/deltas may mirror the same words;

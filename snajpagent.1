@@ -3827,8 +3827,12 @@ The current endpoint uses server-detected speech turns. Reply generation can sta
 from committed audio before its separate transcription completes.
 Public Realtime handoffs wait for their matching finalized transcript. Native
 client delegation is the handoff boundary even when final ASR follows later.
-Provider-supplied input text is explicitly labelled when final ASR is pending;
-the later transcript enters history without repeating the action.
+When final ASR is pending, retained native transcript text with the same turn ID
+accompanies the provider's delegation text, with each source explicitly labelled.
+Partial source is marked possibly incomplete. A later finalized transcript enters
+history without repeating the action. Incremental ASR without a turn ID remains
+caption-only; complete request recovery is not guaranteed when delegation omits
+words that are available only in that stream.
 Host routing validates and records
 admission directly, without a separate model conversation. Newly accepted voice
 steering appears in the rollout as "Voice steer saved", including its source text
