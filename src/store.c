@@ -6494,9 +6494,10 @@ snag_session_voice_queue(struct snag_session *session, const json_t *source,
 }
 
 struct voice_status_lookup {
-    const char *queue, *status;
+    const char *request, *status;
     char turn[SNAG_ID_HEX_LEN + 1u];
     char *text;
+    bool steering, applied;
 };
 
 static int
@@ -6510,10 +6511,32 @@ voice_status_event(void *opaque, const struct snag_session *state, uint64_t seq,
     struct voice_status_lookup *s = opaque;
     const char *queue = snag_json_string(data, "queue_id"),
                *turn = snag_json_string(data, "turn_id");
-    if (!strcmp(type, "future_turn_queued") && queue && !strcmp(queue, s->queue) &&
+    if (!strcmp(type, "future_turn_queued") && queue && !strcmp(queue, s->request) &&
         json_object_get(data, "voice"))
         s->status = "queued";
+    const char *steering = snag_json_string(data, "steering_id");
+    if (!strcmp(type, "steering_added") && steering && !strcmp(steering, s->request)) {
+        if (!snag_strcpy(s->turn, sizeof(s->turn), turn)) return -1;
+        s->status = "steering_saved";
+        s->steering = true;
+    }
     if (!s->status) return 0;
+    if (s->steering && !strcmp(type, "response_started")) {
+        const json_t *ids = json_object_get(data, "steering_ids");
+        for (size_t i = 0u; i < json_array_size(ids); ++i) {
+            const char *id = json_string_value(json_array_get(ids, i));
+            if (id && !strcmp(id, s->request)) {
+                if (!snag_strcpy(s->turn, sizeof(s->turn), turn)) return -1;
+                s->applied = true;
+                s->status = "running";
+            }
+        }
+    }
+    if (s->steering && !s->applied) {
+        if (snag_string_in(type, "turn_failed turn_interrupted"))
+            s->status = "steering_not_delivered";
+        return 0;
+    }
     if (!strcmp(type, "future_turn_cancelled")) {
         const json_t *ids = json_object_get(data, "queue_ids");
         if (!json_is_array(ids))
@@ -6522,9 +6545,9 @@ voice_status_event(void *opaque, const struct snag_session *state, uint64_t seq,
             const char *id = json_string_value(json_array_get(ids, i));
             if (!id || !snag_hex_is_lower(id, SNAG_ID_HEX_LEN))
                 return snag_errorf(error, size, "Invalid voice queue cancellation identity");
-            if (!strcmp(id, s->queue)) s->status = "cancelled";
+            if (!strcmp(id, s->request)) s->status = "cancelled";
         }
-    } else if (!strcmp(type, "turn_started") && queue && !strcmp(queue, s->queue)) {
+    } else if (!strcmp(type, "turn_started") && queue && !strcmp(queue, s->request)) {
         if (!snag_strcpy(s->turn, sizeof(s->turn), turn)) return -1;
         s->status = "running";
     } else if (turn && s->turn[0] && !strcmp(turn, s->turn)) {
@@ -6536,6 +6559,8 @@ voice_status_event(void *opaque, const struct snag_session *state, uint64_t seq,
                            *text = snag_json_string(item, "text");
                 if (!kind || (strcmp(kind, "assistant") && strcmp(kind, "refusal")) || !text)
                     continue;
+                if (s->steering && !strcmp(kind, "assistant") &&
+                    !snag_string_in(snag_json_string(item, "phase"), "final_answer")) continue;
                 if (strlen(text) >= SNAG_MAX_QUEUED_TEXT)
                     text = "Coding result exceeds the voice message limit; inspect the coding "
                            "session.";
@@ -6560,7 +6585,11 @@ static json_t *
 voice_status_result(const struct voice_status_lookup *s)
 {
     const char *text = "Coding request is queued.";
-    if (!strcmp(s->status, "running"))
+    if (!strcmp(s->status, "steering_saved"))
+        text = "Steering is saved and waiting for the working model.";
+    else if (!strcmp(s->status, "steering_not_delivered"))
+        text = "The working turn ended before this steering entered a model request.";
+    else if (!strcmp(s->status, "running"))
         text = "Coding turn is running under the existing session owner.";
     else if (!strcmp(s->status, "cancelled"))
         text = "Coding request cancelled before execution.";
@@ -6577,11 +6606,11 @@ voice_status_result(const struct voice_status_lookup *s)
 
 int
 snag_session_voice_status(
-    struct snag_session *session, const char *queue, json_t **result, char *error, size_t size)
+    struct snag_session *session, const char *request, json_t **result, char *error, size_t size)
 {
-    if (!session || !queue || !result || !snag_hex_is_lower(queue, SNAG_ID_HEX_LEN)) return -1;
+    if (!session || !request || !result || !snag_hex_is_lower(request, SNAG_ID_HEX_LEN)) return -1;
     *result = NULL;
-    struct voice_status_lookup s = {.queue = queue};
+    struct voice_status_lookup s = {.request = request};
     int rc = snag_session_each_event(session, voice_status_event, &s, error, size);
     if (!rc && !s.status)
         rc = snag_errorf(error, size, "Voice handoff is not in the session journal");
@@ -6657,7 +6686,7 @@ voice_context_event(void *opaque, const struct snag_session *state, uint64_t seq
             return snag_errorf(error, size, "Invalid voice queue identity");
         free(s->handoff.text);
         memset(&s->handoff, 0, sizeof(s->handoff));
-        s->handoff.queue = s->queue;
+        s->handoff.request = s->queue;
     } else if (!strcmp(type, "voice_event")) {
         const json_t *event = json_object_get(data, "event");
         const char *kind = snag_json_string(event, "type");

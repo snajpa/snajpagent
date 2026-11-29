@@ -381,10 +381,20 @@ final transcript is retained without submitting the same work again. Public
 Realtime still requires final correlated ASR. There is no independent file reader,
 researcher or tool-selecting model behind the voice frontend. Correlated results
 use the original call identity; accepted work remains durable when voice closes.
-Native `delegation.ack_filler` is false. Queued-work acknowledgements use
-`session.context.append` on the developer channel, which keeps the pending
-delegation open and silent. Completed results use `delegation.context.append`
-on the speakable channel with their original call identity.
+Native `delegation.ack_filler` is false. Queue and steering admission use
+`session.context.append` on the developer channel while the delegation remains
+pending. Public Realtime retains these progress messages without scheduling a
+response. Completed results use the original call identity; native delivery uses
+`delegation.context.append` on the speakable channel. A live commentary-channel
+receipt produced an acknowledgement, so commentary is not a silent completion path.
+
+Steering correlation follows the canonical steering ID into the model request
+that includes it. Normal completion can carry an unadmitted correction into the
+next working turn; the voice call remains pending across that boundary. Terminal
+results come from the incorporating turn's final answer or failure. Failure or
+cancellation before incorporation reports that the steering never entered a
+request. Results preceding the steering cannot become its outcome. The existing
+eight-call bound and connection-retirement rules still apply.
 Newly committed voice steering uses the existing submitted-input rollout path,
 labelled "Voice steer saved". It retains source text and derived interpretation,
 preserves the typed draft, and echoes neither duplicates nor refused requests.

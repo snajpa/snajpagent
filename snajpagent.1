@@ -3854,8 +3854,13 @@ reported once, followed by silence until new information or a direct question.
 The instructions require silent listening through interruptions and preservation
 of the complete request when delegating. Verbal backchannels and routine
 acknowledgements are excluded.
-Native queued-work acknowledgements use silent background context; completed
-results remain speakable. Native delegation acknowledgement filler is disabled.
+Queue and steering acceptance are silent progress updates. Their calls remain
+pending until an actual outcome is available. Steering results follow the model
+request that includes the correction, including when it carries into the next
+working turn. Earlier results are excluded. Failure before delivery is reported
+separately. Native progress uses the developer background channel; public Realtime
+retains progress without scheduling speech. Completed results remain speakable.
+Native delegation acknowledgement filler is disabled.
 Logical status-prompt
 changes are retained in history without being forwarded to voice.
 .PP

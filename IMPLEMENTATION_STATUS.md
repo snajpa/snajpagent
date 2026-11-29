@@ -168,6 +168,17 @@ quiet tail covering queued/device latency; correlated results remain
 serviceable to avoid a native result/turn-completion deadlock. The host window
 does not establish provider-side eviction or exact accounting within the required
 32k voice context. Those capacity guarantees remain open.
+Active steering now uses a nonfinal admission update and retains its call until
+the incorporating working turn settles. Correlation follows the steering ID across
+normal turn completion; preceding output is excluded. Failure before incorporation
+has a distinct result. Public Realtime progress no longer schedules a response.
+Causal fixtures cover the old speakable admission and public progress trigger,
+plus applied, failed and deferred steering. A native commentary receipt still
+produced acknowledgement speech in a synthetic probe; that alternative was rejected.
+A second probe exercised actual application admission, journal-based outcome lookup
+and owner framing: acceptance stayed silent for eight seconds, then the correlated
+result and a follow-up answer arrived. The follow-up overlapped result audio; this
+qualifies result ordering, not uninterrupted playback or native generation pause.
 Voice steering now echoes once in the rollout with its actual text and a saved
 label. Instructions delegate work addressed directly to voice and omit routine
 acknowledgements, action promises and waiting chatter.

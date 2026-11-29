@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Keep steering acceptance silent until its working-model outcome, preserving
+  correlation across deferred delivery. Public progress updates no longer schedule
+  spoken replies.
 - Recover voice capacity by renewing from retained recent dialogue and current
   working state. Remove independent summary requests and stop repeated rejection
   of an unchanged startup context.

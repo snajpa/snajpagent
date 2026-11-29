@@ -726,7 +726,9 @@ voice_feedback(struct snag_voice *s, const char *call, const char *result, bool 
         }
         call_finish(s, pending);
     }
-    s->result_ready = true;
+    /* Admission updates leave the call pending and do not request a spoken
+     * response. Final results and standalone working output can request one. */
+    if (final || !call) s->result_ready = true;
     return 0;
 }
 
