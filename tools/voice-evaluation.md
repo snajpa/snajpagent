@@ -1,0 +1,101 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+
+# Evaluate native voice behavior
+
+Run this suite before a release or substantial voice change when live-provider
+calls are authorized. It opens four native voice calls, using the configured
+provider and synthetic speech. It writes audio to an in-memory sink and opens
+no microphone, speaker or existing session journal.
+
+## Prepare
+
+Build with device/RTC support and the same dependencies as the candidate:
+
+```sh
+make build/voice-eval-driver
+```
+
+The driver links the product's protocol, capture gate and RTC implementation.
+It is development tooling, separate from the installed executable. A build with
+`WITH_AUDIO_DEVICE=0` cannot run native media evaluation.
+
+Generate speech fixtures without network access or device playback:
+
+```sh
+python3 tools/voice_eval.py prepare build/voice-eval-fixtures
+```
+
+Preparation requires installed `ffmpeg` and either macOS `say` or Linux
+`espeak-ng`. It installs nothing. Keep the generated fixtures and their manifest
+for matched comparisons: synthesized audio can differ across machines and
+voices. The manifest records exact sentence text, PCM hashes and sizes. Input
+is 24 kHz mono signed 16-bit little-endian PCM. Use only synthetic, nonprivate
+speech. Generated audio stays in the local build directory.
+
+## Run with explicit opt-in
+
+Supply the ordinary configuration file and credential-state directory. For a
+standard local configuration:
+
+```sh
+python3 tools/voice_eval.py run --allow-live \
+    --config "$HOME/.snajpagent/config.ini" \
+    --state-root "$HOME/.snajpagent" \
+    --fixtures build/voice-eval-fixtures \
+    --output build/voice-eval-run-1
+```
+
+`--provider NAME` selects a named configured provider instead of the audio
+configuration's provider. The suite currently requires the native voice route;
+a public Realtime provider is an explicit unsupported run, never a passing skip.
+Stored login refresh follows ordinary authentication behavior. No provider keys,
+SDP, complete configuration or real conversation history enter the report.
+
+`make voiceeval VOICE_EVAL_ARGS='--allow-live ...'` builds the driver and runs the
+same command. Neither the default build nor `make check`, `make releasecheck`
+or help starts live calls. Offline evaluator regressions run in `make check`.
+
+Each case creates at most one call. There are no automatic retries or repeats.
+Conversation observation lasts 12 seconds for silence and 35 seconds for each
+spoken case. The runner gives each driver 80 seconds including connection setup,
+then requests termination, waits up to five seconds and kills/reaps that child
+if needed. The driver also enforces its own deadline and closes owned media and
+transport. These limits bound local call duration, not a dollar amount or the
+provider's remote billing lifecycle. Ctrl-C cancels the current case and records
+an incomplete run. `--case silence|recall|delegation|barge` runs only one case.
+
+## Review evidence
+
+The output directory must be new. The runner creates it with private permissions
+and retains `report.json`, selected JSONL protocol facts and stderr for each case.
+The report includes driver and fixture hashes, configured model/voice, scenario
+failures, transcripts and known qualification gaps. The driver waits up to three
+seconds for a close acknowledgement and retains any returned final usage. An
+unacknowledged close stays explicit; it does not establish remote billing completion.
+Existing results are never overwritten. A setup error, timeout, incomplete transcript or provider rejection
+fails the affected case. A previous assistant answer cannot satisfy the later
+handoff-result assertions.
+
+| Case | Required behavior |
+| --- | --- |
+| Silence | Zero input PCM and a background update produce no user transcript, assistant response, delegation or active decoded audio. |
+| Recall | The spoken session question gets one direct answer containing both new context facts, without delegation. |
+| Delegation | The request to inspect project files reaches one host handoff. Voice stays silent until the host returns its synthetic result, then reports the returned battery fact. |
+| Barge | A second spoken request interrupts local output within 500 ms, survives ASR and delegates the complete action once. Only the interrupted answer and the returned-fact answer are allowed; intervening acknowledgements fail. Counters distinguish decoded output from output admitted during local speech. |
+
+The host waits at least three seconds before returning a canned working-model
+result, and defers that return while local speech remains active. It executes no
+project action and starts no helper reasoning model. The fixed scenarios also
+flag a small set of routine filler phrases for review. Those checks are test
+assertions; they do not filter production speech or establish general linguistic
+compliance. Inspect transcripts when a semantic assertion fails before deciding
+whether the product or the assertion needs correction. Retain the failed run.
+
+`passed_behavior_checks` covers only the listed scenario assertions. Review the
+report's limitations even when the process exits zero. Native provider generation
+pause and exact heard-position truncation remain unqualified. Active decoded
+samples during local listening are retained as a diagnostic; local suppression
+alone cannot prove a remote pause. Physical-room echo, speaker timbre, public
+Realtime, working-model execution and durable steering need their own evidence.
+The existing offline acoustic and owner/steering regressions continue to cover
+those host paths where applicable.

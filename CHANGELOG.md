@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Add opt-in native voice evaluations with synthetic inputs, bounded calls and
+  retained transcripts, media counters and explicit qualification gaps.
+- Tell voice to listen silently through interruptions and retain the complete
+  delegated request. Evaluate intervening acknowledgements and lost action text.
 - Suppress residual echo while the filter learns; confirm native speech before
   opening input, with a 180 ms onset buffer and the existing soft-ending release.
 - Keep background native context on its explicit developer channel. Send public

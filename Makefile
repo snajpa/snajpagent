@@ -673,6 +673,13 @@ releasecheck:
 livecheck: $(BIN)
 	python3 ./tools/live_provider_check.py ./$(BIN)
 
+build/voice-eval-driver: $(COMMON_OBJ) tools/voice_eval_driver.c $(HEADERS) $(BUILD_INPUTS)
+	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CURL_CFLAGS) $(CFLAGS) $(LDFLAGS) -Isrc \
+		-o $@ $(COMMON_OBJ) tools/voice_eval_driver.c $(LDLIBS) $(CURL_LIBS)
+
+voiceeval: build/voice-eval-driver
+	python3 tools/voice_eval.py run --driver ./build/voice-eval-driver $(VOICE_EVAL_ARGS)
+
 tmuxcheck: $(BIN) $(FIXTURE_BIN) tests/test_store
 	@command -v tmux >/dev/null 2>&1 || { \
 		printf '%s\n' 'tmuxcheck: tmux is required' >&2; exit 2; \
@@ -789,6 +796,7 @@ help:
 		'make sanitizercheck   Clean and run unstripped ASan/UBSan checks' \
 		'make tmuxcheck        Local fixture and production IRC terminal tests; needs tmux' \
 		'make releasecheck     GCC/default, available Clang, and sanitizer checks' \
+		'make voiceeval        Opt-in native voice evaluations; see tools/voice-evaluation.md' \
 		'make stylecheck depscheck portabilitycheck depclosurecheck sizecheck' \
 		'                      Focused source, portability, dependency and size checks' \
 		'make clean            Remove local build/test outputs and debug symbols' \
@@ -799,7 +807,7 @@ help:
 		'Explicit compiler flags replace profile defaults; thread flags stay required.' \
 		'Production symbols: $(DEBUG_SYMBOLS) beside the binary; not needed to run it.' \
 		'Keep matching production symbols for crashes; DEBUG=1 is a different build.' \
-		'Live targets (livecheck, terminallivecheck, releaseevidence) use network/' \
+		'Live targets (livecheck, voiceeval, terminallivecheck, releaseevidence) use network/' \
 		'credentials and may incur provider charges; never part of make or help.'
 
 # prod-linux-i686-legacy is deliberately absent from this release's matrix: the pinned
@@ -881,3 +889,4 @@ tests/update-old tests/update-new tests/update-local tests/update-stable tests/u
 updatecheck: tests/update-old tests/update-new tests/update-local tests/update-stable tests/update-aside tests/update-letter tests/update-letter-dev
 	python3 tests/update.py $^
 .PHONY: updatecheck
+.PHONY: voiceeval

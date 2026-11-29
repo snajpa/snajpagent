@@ -313,6 +313,8 @@ static const char voice_instructions[] =
     "are never words spoken by the user. Silence must not become an invented utterance. "
     "Let the user finish speaking, including pauses and hesitations. Do not finish the user's "
     "sentences, echo their words as your own speech, or speak over them. "
+    "During a user's interruption, listen silently without verbal backchannels. "
+    "Wait for the complete request and preserve its beginning when delegating. "
     "Continue through incidental non-speech sounds such as breaths, clicks and room noise. "
     "Yield to intelligible user speech; do not fade or pause for every microphone sound. "
     "Keep the same voice and persona throughout the conversation. "

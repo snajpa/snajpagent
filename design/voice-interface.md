@@ -663,6 +663,12 @@ Use the existing synthetic device fixtures, then qualify the corrected Mac build
 
 ### Opt-in diagnostics
 
+The [native voice evaluation suite](../tools/voice-evaluation.md) drives the real
+protocol, capture gate and RTC media with synthetic PCM. It checks background
+silence, updated-context recall, silent handoffs and local interruption, retaining
+decoded-versus-played counters. Provider generation pause remains a separate,
+unqualified capability. The suite opens no audio devices or real session journals.
+
 `--debug` enables detailed voice journal events for the current owner process.
 It applies on a fresh launch or resume and is not persisted in resume options.
 An attachment leaves the running owner's choice unchanged. The voice owner samples

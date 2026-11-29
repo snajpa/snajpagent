@@ -80,6 +80,12 @@ immutable commit; the integration branch keeps moving. Do not publish from
 version — that decision stays with the operator.
 Changing prose or supplying an override does not create a release tag.
 
+For voice releases and substantial voice changes, run the opt-in
+[native voice evaluations](tools/voice-evaluation.md) with an authorized provider.
+Retain the report and review failed scenarios and listed qualification gaps.
+Live calls remain outside the fixture gate and require explicit cost/network opt-in;
+an unavailable or unrun evaluation must be recorded as such.
+
 ## Required matrix
 
 `PROD_TARGETS` in `Makefile` defines the implemented production matrix.

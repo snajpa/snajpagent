@@ -2,6 +2,16 @@
 
 # Qualification ledger
 
+## Opt-in native voice evaluations
+
+Run the [native voice evaluation suite](tools/voice-evaluation.md) before a
+release or a substantial voice change when live-provider evaluation is authorized.
+The suite retains scenario results, transcripts and media timing for review.
+Ordinary `make check` exercises its offline assertions without provider access.
+Live evaluation requires explicit opt-in, configured credentials and synthetic
+speech fixtures. A passing scenario does not qualify native generation pause,
+physical-room acoustics, public Realtime or working-model execution.
+
 ## 0.99.9 native regression scope
 
 Release preparation uses a native Linux x86_64 executable with workspace VM,
