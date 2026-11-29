@@ -8158,7 +8158,7 @@ test_native_media_transcript_boundaries(void)
 }
 
 static void
-test_native_voice_capture_gate(void)
+test_native_voice_capture_gate_case(double speech_level)
 {
     struct voice_fixture f = {.sent = json_array(), .notices = json_array()};
     struct snag_voice_io io = {voice_send, voice_notice, voice_play, voice_interrupt};
@@ -8178,7 +8178,7 @@ test_native_voice_capture_gate(void)
         double t = (double)i / 24000.0;
         double wave = sin(6.283185307179586 * 217.0 * t) +
                       0.45 * sin(6.283185307179586 * 479.0 * t);
-        double level = (i >= 4800u && i < 5760u) || (i >= 12960u && i < 24960u) ? 1200.0
+        double level = (i >= 4800u && i < 5760u) || (i >= 12960u && i < 24960u) ? speech_level
                        : i >= 12000u && i < 27360u ? 80.0 : 25.0;
         input[i] = (int16_t)(level * wave);
     }
@@ -8214,6 +8214,13 @@ test_native_voice_capture_gate(void)
     snag_voice_free(v);
     json_decref(f.sent);
     json_decref(f.notices);
+}
+
+static void
+test_native_voice_capture_gate(void)
+{
+    test_native_voice_capture_gate_case(1200.0);
+    test_native_voice_capture_gate_case(160.0);
 }
 
 static void
