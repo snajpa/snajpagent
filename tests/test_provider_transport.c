@@ -4238,7 +4238,7 @@ voice_live_retained(void *opaque, const struct snag_session *state, uint64_t seq
     unsigned int *count = opaque;
     const char *text = snag_json_string(json_object_get(data, "item"), "text");
     assert(json_integer_value(json_object_get(data, "cycle")) == 1);
-    assert(text && strlen(text) == 6008u && !strcmp(text + 6000u, "tail end"));
+    assert(text && strlen(text) == 3008u && !strcmp(text + 3000u, "tail end"));
     ++*count;
     return 0;
 }
@@ -4267,30 +4267,46 @@ test_voice_native_live_context(void)
     json_t *initial = snag_app_voice_fixture_initial(&app);
     assert(initial);
     json_decref(initial);
-    char message[6010];
-    for (size_t i = 0u; i < 6000u; i += 3u) memcpy(message + i, "€", 3u);
-    strcpy(message + 6000u, "tail end");
+    assert(!snag_app_voice_fixture_context(&app));
+    /* Internal provider cycles are not new conversational information. */
+    const char *cycles[] = {"response_started", "response_completed"};
+    for (size_t i = 0u; i < 2u; ++i) {
+        snag_app_voice_event(&app, cycles[i], json_null());
+        assert(!snag_app_voice_service(&app));
+        assert(!snag_app_voice_fixture_context(&app));
+        assert(!snag_app_voice_fixture_observation(&app));
+    }
+    /* The public message and its failure reason both fit the working window. */
+    char message[3010];
+    for (size_t i = 0u; i < 3000u; i += 3u) memcpy(message + i, "€", 3u);
+    strcpy(message + 3000u, "tail end");
     voice_fixture_working_outcome(&app, 1u, message);
     bool started = false, settled = false, output = false, tail = false;
     for (unsigned int i = 0u; i < 128u && !settled; ++i) {
         assert(!snag_app_voice_service(&app));
         json_t *packet = snag_app_voice_fixture_observation(&app);
         if (!packet) continue;
-        const char *type = snag_json_string(packet, "event_type");
         const char *kind = snag_json_string(packet, "kind");
         const char *text = snag_json_string(packet, "text");
         assert(kind && !strcmp(kind, "working_model_observation"));
-        assert(type && !snag_string_in(type,
-            "response_output response_output_correction "
-            "tool_started tool_finished process_closed"));
+        assert(!strcmp(snag_json_string(packet, "event_type"), "working_context_batch"));
         assert(text && snag_utf8_valid((const unsigned char *)text, strlen(text), true));
         assert(!strstr(text, "\"cycle\"") && !strstr(text, "turn_id") &&
             !strstr(text, "response_id") && !strstr(text, "transport-secret"));
-        started |= !strcmp(type, "turn_started") && strstr(text, "working input <redacted");
-        settled |= !strcmp(type, "turn_failed") &&
-            json_is_true(json_object_get(packet, "complete"));
-        output |= !strcmp(type, "response_failed") && strstr(text, "unfinished");
-        tail |= !strcmp(type, "response_failed") && strstr(text, "tail end");
+        assert(json_is_true(json_object_get(packet, "complete")));
+        const json_t *entries = json_object_get(packet, "entries");
+        for (size_t j = 0u; j < json_array_size(entries); ++j) {
+            const json_t *entry = json_array_get(entries, j);
+            const char *type = snag_json_string(entry, "event_type");
+            const char *body = snag_json_string(entry, "text");
+            assert(type && body && !snag_string_in(type,
+                "response_output response_output_correction "
+                "tool_started tool_finished process_closed"));
+            started |= !strcmp(type, "turn_started") && strstr(body, "working input <redacted");
+            settled |= !strcmp(type, "turn_failed");
+            output |= !strcmp(type, "response_failed") && strstr(body, "unfinished");
+            tail |= !strcmp(type, "response_failed") && strstr(body, "tail end");
+        }
         json_decref(packet);
     }
     assert(started && settled && output && tail);
@@ -4306,6 +4322,38 @@ test_voice_native_live_context(void)
         !strstr(history, "transport-secret"));
     free(history);
     json_decref(page);
+    /* A delayed consumer receives one recent window, not a queue of stale
+     * speech triggers. Overflow removes complete old entries, not journals. */
+    char burst[6010];
+    memset(burst, 'b', 6000u);
+    strcpy(burst + 6000u, "new tail");
+    voice_fixture_working_outcome(&app, 2u, burst);
+    assert(!snag_app_voice_service(&app));
+    voice_fixture_working_outcome(&app, 3u, "Newest working outcome");
+    assert(!snag_app_voice_service(&app));
+    json_t *batch = snag_app_voice_fixture_observation(&app);
+    assert(batch && json_is_true(json_object_get(batch, "truncated")));
+    const char *window = snag_json_string(batch, "text");
+    assert(window && strlen(window) <= 8192u + 256u &&
+        strstr(window, "Newest working outcome") && strstr(window, "new tail"));
+    assert(json_integer_value(json_object_get(batch, "length")) == (json_int_t)strlen(window));
+    json_decref(batch);
+    voice_fixture_working_outcome(&app, 4u, "A new useful result");
+    assert(!snag_app_voice_service(&app));
+    json_t *events = snag_app_voice_fixture_background(&app, false);
+    assert(events && !json_array_size(events));
+    json_decref(events);
+    /* Exercise the real connection owner's mailbox consumption and sender. */
+    events = snag_app_voice_fixture_background(&app, true);
+    assert(events && json_array_size(events) == 1u);
+    const json_t *event = json_array_get(events, 0u);
+    assert(!strcmp(snag_json_string(event, "type"), "session.context.append"));
+    assert(!strcmp(snag_json_string(event, "channel"), "developer"));
+    const char *sent = snag_json_string(
+        json_array_get(json_object_get(event, "content"), 0u), "text");
+    assert(sent && strstr(sent, "A new useful result") &&
+        !strstr(sent, "recent_asr") && !strstr(sent, "recent_generated_reply"));
+    json_decref(events);
     snag_app_voice_close(&app);
     snag_ui_free(&app.ui);
     snag_session_close(&app.session);
@@ -8157,6 +8205,78 @@ test_native_media_transcript_boundaries(void)
     voice_end(v, &f);
 }
 
+static int
+voice_background_play(void *opaque, const char *item, const int16_t *pcm, uint32_t frames)
+{
+    struct voice_fixture *f = opaque;
+    assert(!strcmp(item, "native-output") && frames == 480u);
+    assert(pcm[0] == -1 || pcm[0] == -1200);
+    for (uint32_t i = 0u; i < frames; ++i) assert(pcm[i] == (i % 2u ? -pcm[0] : pcm[0]));
+    f->frames += frames;
+    return 0;
+}
+
+static void
+test_native_background_boundary(void)
+{
+    struct voice_fixture f = {.sent = json_array(), .notices = json_array(),
+        .audio_item = "native-output"};
+    struct snag_voice_io io = {voice_send, voice_notice, voice_background_play, voice_interrupt};
+    struct snag_voice *v = voice_fixture_new(&io, &f, "gpt-live-1-codex", "asr", "cove");
+    assert(v);
+    json_decref(snag_voice_native_session(v));
+    char error[256];
+    assert(!snag_voice_begin(v, error, sizeof(error)));
+    assert(snag_voice_background_ready(v, 0u, 1000u));
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "background-request", "role", "user", "transcript", "Inspect the worktree")));
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s,s:[{s:s,s:s}]}}", "type",
+        "delegation.created", "item", "id", "background-call", "target", "client",
+        "user_bidi_turn_id", "background-request", "content", "type", "input_text",
+        "text", "Inspect the worktree")));
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn",
+        "id", "background-reply", "role", "assistant")));
+    assert(!snag_voice_background_ready(v, 0u, 1000u));
+    /* The provider may await its delegated result before ending this turn. */
+    assert(!snag_voice_result(v, "background-call", "The inspection finished.",
+        error, sizeof(error)));
+    assert(!strcmp(snag_json_string(voice_last(f.sent), "delegation_item_id"), "background-call"));
+    assert(!snag_voice_background_ready(v, 0u, 1000u));
+    int16_t quiet[480], speech[480];
+    for (size_t i = 0u; i < 480u; ++i) {
+        quiet[i] = i % 2u ? 1 : -1;
+        speech[i] = i % 2u ? 1200 : -1200;
+    }
+    assert(!snag_voice_native_output(v, speech, 480u));
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "background-reply", "role", "assistant", "transcript", "Inspection finished.")));
+    assert(!snag_voice_background_ready(v, 480u, 1000u));
+    for (size_t i = 0u; i < 4u; ++i) assert(!snag_voice_native_output(v, quiet, 480u));
+    assert(!snag_voice_background_ready(v, 0u, 1070u));
+    /* Late audio after transcript completion must postpone the next batch. */
+    assert(!snag_voice_native_output(v, speech, 480u));
+    assert(!snag_voice_background_ready(v, 480u, 1070u));
+    for (size_t i = 0u; i < 5u; ++i) assert(!snag_voice_native_output(v, quiet, 480u));
+    assert(!snag_voice_background_ready(v, 0u, 1189u));
+    assert(!snag_voice_native_output(v, quiet, 480u));
+    assert(snag_voice_background_ready(v, 0u, 1190u));
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn",
+        "id", "later-reply", "role", "assistant")));
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "older-late-reply", "role", "assistant", "transcript", "Older caption")));
+    assert(!snag_voice_background_ready(v, 0u, 2000u));
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "later-reply", "role", "assistant", "transcript", "Finished")));
+    /* No further RTP is required. Shrinking queues cannot move the deadline
+     * earlier, and maximum frame arithmetic does not wrap. */
+    uint64_t end = 2000u + ((uint64_t)UINT32_MAX + 23u) / 24u + 100u;
+    assert(!snag_voice_background_ready(v, UINT32_MAX, 2000u));
+    assert(!snag_voice_background_ready(v, 0u, end - 1u));
+    assert(snag_voice_background_ready(v, 0u, end));
+    assert(!f.interrupts && !f.ends && f.frames == 5760u);
+    voice_end(v, &f);
+}
+
 static void
 test_native_voice_capture_gate_case(double speech_level)
 {
@@ -11656,6 +11776,7 @@ main(int argc, char **argv)
     }
     if (argc == 2 && !strcmp(argv[1], "--voice-media")) {
         test_native_media_transcript_boundaries();
+        test_native_background_boundary();
         test_native_media_loss_burst();
         test_native_voice_caption_mirrors();
         test_native_voice_caption_timing();
@@ -11716,6 +11837,7 @@ main(int argc, char **argv)
     test_native_voice_protocol();
     test_native_voice_concurrency();
     test_native_media_transcript_boundaries();
+    test_native_background_boundary();
     test_native_voice_capture_gate();
     test_native_voice_barge_in();
     test_native_voice_playback();
