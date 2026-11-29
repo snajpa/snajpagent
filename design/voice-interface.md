@@ -73,8 +73,9 @@ The voice owner continues capture, playback, speech interruption and transcript
 processing while coding is idle, queued, running or awaiting a tool. The session
 owner admits its tool requests and remains the sole journal and execution owner.
 
-Native capture also gates the outgoing PCM using the local classifier. Five
-consecutive qualifying frames open input and interrupt playback. A fixed
+Native capture also gates the outgoing PCM using the local classifier. WebRTC
+VAD mode 2 and a -50 dBFS RMS floor retain quiet speech after echo cancellation.
+Five consecutive qualifying frames open input and interrupt playback. A fixed
 4,320-sample look-back preserves onset during confirmation, and 700 ms without
 qualifying speech closes input. The uplink sends zero PCM while closed, preserving
 its sample count and RTP clock. This adds 180 ms of input delay without delaying

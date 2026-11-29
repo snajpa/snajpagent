@@ -5,6 +5,7 @@ let
     pname = "libfvad";
     version = "1.0.1-532ab666";
     src = pkgs.fetchurl {
+      name = "libfvad-532ab666.tar.gz";
       url = "https://codeload.github.com/dpirch/libfvad/tar.gz/532ab666c20d3cfda38bca63abbb0f152706c369";
       hash = "sha256-v2OeSlvDexyQ4EfEJSToCh0M7K3rbgphozWA/KIqAKs=";
     };

@@ -3733,7 +3733,7 @@ Native voice resolves credentials at startup and uses the same credential for
 call setup and attachment. A configured gateway key needs no separate login.
 Native audio playback follows the provider's continuous media stream independently
 of caption timing. A local speech detector interrupts queued playback after
-100 ms of qualifying echo-cancelled speech above a -44 dBFS RMS floor.
+100 ms of qualifying echo-cancelled speech above a -50 dBFS RMS floor.
 It does not wait for provider transcription or a word count. Quiet residue and
 brief clicks do not qualify. Playback stays suppressed until 700 ms without
 qualifying speech; capture and working-model work continue. Working-model spoken

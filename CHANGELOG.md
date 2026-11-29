@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Retain quieter native speech through local detection while preserving the
+  confirmation interval, onset buffer and quiet release. Name the pinned voice
+  detector source archive so native and cross-platform builds can unpack it.
 - Send native queued-work acknowledgements as silent background context, while
   retaining spoken results. Exercise both messages in the live voice evaluations.
 - Add opt-in native voice evaluations with synthetic inputs, bounded calls and

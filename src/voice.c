@@ -363,7 +363,7 @@ snag_voice_native_session(struct snag_voice *s)
     if (!s->native_resampler) {
         s->native_resampler = speex_resampler_init(1u, 24000u, 8000u, 3, &error);
     }
-    if (!s->native_vad || !s->native_resampler || error || fvad_set_mode(s->native_vad, 3)) {
+    if (!s->native_vad || !s->native_resampler || error || fvad_set_mode(s->native_vad, 2)) {
         return NULL;
     }
 #endif
@@ -655,7 +655,7 @@ snag_voice_mute(struct snag_voice *s, bool mute, char *error, size_t size)
         snag_secret_clear(s->native_vad_pcm, sizeof(s->native_vad_pcm));
         if (s->native_vad) {
             fvad_reset(s->native_vad);
-            if (fvad_set_mode(s->native_vad, 3)) return -1;
+            if (fvad_set_mode(s->native_vad, 2)) return -1;
         }
         if (s->native_resampler) speex_resampler_reset_mem(s->native_resampler);
 #endif
@@ -995,7 +995,7 @@ snag_voice_native_capture(
             /* Confirm speech before forwarding it or interrupting playback.
              * A single residual echo or click must not open a long input tail.
              * The look-back retains onset while confirmation is pending. */
-            if (active && energy / 160u >= 200u * 200u) {
+            if (active && energy / 160u >= 100u * 100u) {
                 s->native_voiced_at = s->native_capture_frames;
                 if (s->native_voiced_frames < 2400u) s->native_voiced_frames += 480u;
                 if (s->native_listening || s->native_voiced_frames >= 2400u) {
