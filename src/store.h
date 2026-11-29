@@ -407,6 +407,7 @@ int snag_session_complete_delete(
  * including after queue consumption, deletion, or session replay. */
 int snag_session_voice_queue(struct snag_session *, const json_t *, char id[SNAG_ID_HEX_LEN + 1u],
     bool *duplicate, char *, size_t);
+#define SNAG_VOICE_EXCERPT_SUFFIX "\n[excerpt truncated]"
 int snag_session_voice_prompt(const json_t *, struct snag_buf *, char *, size_t);
 /* Read a voice queue or steering ID's state, including after disconnect or replay.
  * Caller owns *result: status, turn_id (empty while queued), and text. */

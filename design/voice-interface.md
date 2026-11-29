@@ -411,6 +411,15 @@ excluded; useful answers, new results and necessary clarifications remain. These
 constrain model behavior; fixture checks do not establish acoustic/model judgment.
 
 
+Outbound tool replies and working results are filtered on the actual delivery
+path before entering the voice owner's mailbox. Filtering a journal copy alone
+leaves the independent outgoing payload unchanged. Session inspection protects
+structured values before JSON encoding; queue previews protect full text before
+clipping, so escaped credentials and cross-boundary prefixes are not exposed.
+Already-bounded store snapshots use their shared excerpt marker and the existing
+partial-secret span matcher at the excerpt edge. These projections retain original
+journal records and canonical work state. Failures do not fall back to raw output.
+
 ## Spoken input and task control
 
 Native incremental speech uses `input_transcript.added` and

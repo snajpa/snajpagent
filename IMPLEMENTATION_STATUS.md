@@ -168,6 +168,13 @@ quiet tail covering queued/device latency; correlated results remain
 serviceable to avoid a native result/turn-completion deadlock. The host window
 does not establish provider-side eviction or exact accounting within the required
 32k voice context. Those capacity guarantees remain open.
+A causal host regression exposed raw registered secrets in the outbound inspection
+result despite a filtered journal copy. Tool inspection now protects structured
+values before serialization and queue clipping. Result delivery filters complete
+text before excerpting; store snapshot edges protect partial secret spans.
+Native and public fixtures cover escaped credentials and queue, snapshot and spoken
+result boundaries while preserving originals. No real secrets or live providers
+were used for this test.
 Active steering now uses a nonfinal admission update and retains its call until
 the incorporating working turn settles. Correlation follows the steering ID across
 normal turn completion; preceding output is excluded. Failure before incorporation

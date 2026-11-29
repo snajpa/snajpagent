@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Filter registered secrets from outbound voice tool replies and work results,
+  including escaped values and credentials crossing excerpt boundaries.
 - Keep steering acceptance silent until its working-model outcome, preserving
   correlation across deferred delivery. Public progress updates no longer schedule
   spoken replies.

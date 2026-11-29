@@ -6655,7 +6655,7 @@ voice_excerpt(const char *text)
     char *out = malloc(end + 32u);
     if (!out) return NULL;
     memcpy(out, text, end);
-    strcpy(out + end, "\n[excerpt truncated]");
+    strcpy(out + end, SNAG_VOICE_EXCERPT_SUFFIX);
     return out;
 }
 

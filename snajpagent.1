@@ -3878,8 +3878,11 @@ the provider's complete token window.
 .PP
 Voice tools operate the working model. Keyboard slash commands continue to
 control the session, model selection and voice capture. Registered secrets are
-filtered from context and returned results. Oversized spoken results are marked
-excerpts; the session retains the full result.
+filtered from context and returned results. Inspection protects structured values
+before JSON encoding and queue excerpts; spoken results are filtered before their
+excerpt limit is applied. Snapshot excerpt edges also protect partial registered
+secret values. Oversized spoken results are marked excerpts; the session retains
+the full result.
 Native context updates, spoken output and delegation replies are sent in ordered
 UTF-8-safe chunks of at most 500 bytes per append. Long updates retain their
 complete text, channel and delegation identity while the outgoing queue drains. This

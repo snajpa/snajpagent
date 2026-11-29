@@ -92,42 +92,6 @@ snag_app_voice_tools(void)
 }
 
 static int
-voice_queue_view(const struct snag_session *session, json_t *context, uint64_t after, size_t limit)
-{
-    json_t *entries = json_array();
-    bool more = false;
-    int rc = -1;
-    if (!entries) return -1;
-    for (size_t i = 0u; i < session->pending_queue_count; ++i) {
-        const struct snag_queued_turn *queued = &session->pending_queue[i];
-        if (queued->seq <= after) continue;
-        if (json_array_size(entries) == limit) {
-            more = true;
-            break;
-        }
-        size_t bytes = strlen(queued->text);
-        size_t length = bytes < VOICE_QUEUE_PREVIEW ? bytes : VOICE_QUEUE_PREVIEW;
-        while (length < bytes && ((unsigned char)queued->text[length] & 0xc0u) == 0x80u) --length;
-        json_t *entry = json_pack("{s:s,s:I,s:b,s:I,s:b,s:s%}", "queue_id", queued->queue_id,
-            "enqueued_seq", (json_int_t)queued->seq, "read_only", queued->read_only, "text_bytes",
-            (json_int_t)bytes, "text_truncated", length != bytes, "text", queued->text, length);
-        if (json_array_append_new(entries, entry) < 0) goto out;
-        after = queued->seq;
-    }
-    if (json_object_set(context, "queue", entries) < 0 ||
-        json_object_set_new(context, "queue_more", json_boolean(more)) < 0 ||
-        json_object_set_new(context, "queue_next_after_seq", json_integer((json_int_t)after)) < 0 ||
-        json_object_set_new(context, "queue_armed", json_boolean(session->queue_armed)) < 0 ||
-        json_object_set_new(context, "as_of_seq",
-            json_integer((json_int_t)(session->next_seq ? session->next_seq - 1u : 0u))) < 0)
-        goto out;
-    rc = 0;
-out:
-    json_decref(entries);
-    return rc;
-}
-
-static int
 working_model_context(const struct app_state *app, json_t *context)
 {
     return json_object_set_new(context, "working_model",
@@ -135,42 +99,6 @@ working_model_context(const struct app_state *app, json_t *context)
             "configured_provider", app->session.default_provider,
             "configured_model", app->session.default_model,
             "configured_effort", app->session.default_effort));
-}
-
-int
-snag_app_voice_read(struct app_state *app, const struct snag_response_item *call, json_t **result,
-    char *error, size_t size)
-{
-    if (!app || !call || !call->name || !result) return -1;
-    *result = NULL;
-    if (snag_string_in(call->name, "read_voice_history read_working_history"))
-        return voice_history_read(app, call, result, error, size);
-    if (strcmp(call->name, "inspect_session")) {
-        *result = snag_tool_result_terminal(false,
-            "Voice tools only interact with the working model. Send it the requested work.");
-        return *result ? 0 : -1;
-    }
-    uint64_t after, limit;
-    if (!snag_json_arg_keys(call->arguments, "", "queue_after_seq queue_limit", error, size) ||
-        !snag_json_arg_uint(
-            call->arguments, "queue_after_seq", 0u, 0u, INT64_MAX, &after, error, size) ||
-        !snag_json_arg_uint(
-            call->arguments, "queue_limit", 20u, 1u, VOICE_QUEUE_PAGE, &limit, error, size)) {
-        *result = snag_tool_result_terminal(false, error);
-        return *result ? 0 : -1;
-    }
-    json_t *context = NULL;
-    int rc = snag_session_voice_context(&app->session, &context, error, size);
-    if (!rc) rc = working_model_context(app, context);
-    if (!rc) rc = voice_queue_view(&app->session, context, after, (size_t)limit);
-    struct snag_buf text = {.max = VOICE_MESSAGE};
-    if (!rc) rc = snag_json_canonical(context, &text);
-    if (!rc) rc = snag_buf_terminate(&text);
-    if (!rc) *result = snag_tool_result_terminal(true, (const char *)text.data);
-    if (!*result) rc = -1;
-    snag_buf_free(&text);
-    json_decref(context);
-    return rc;
 }
 
 struct voice_handoff {
@@ -355,6 +283,131 @@ voice_redact(struct app_voice *v, const json_t *value, char *error, size_t size)
     return voice_redact_bounded(v, value, VOICE_MESSAGE, error, size);
 }
 
+/* Store snapshots already bound these fields. Protect a registered secret
+ * crossing their marked excerpt edge before serializing the outbound view. */
+static int
+voice_snapshot_redact_edges(const struct snag_wire_secrets *secrets, json_t *context)
+{
+    if (!secrets->count) return 0;
+    const char *keys[] = {"active_task", "recent_asr", "recent_generated_reply", "text"};
+    const size_t suffix = sizeof(SNAG_VOICE_EXCERPT_SUFFIX) - 1u;
+    for (size_t i = 0u; i < 4u; ++i) {
+        json_t *object = i == 3u ? json_object_get(context, "latest_voice_handoff") : context;
+        const char *text = snag_json_string(object, keys[i]);
+        size_t length = text ? strlen(text) : 0u;
+        if (length < suffix || strcmp(text + length - suffix, SNAG_VOICE_EXCERPT_SUFFIX)) continue;
+        length -= suffix;
+        struct snag_buf safe = {.max = VOICE_MESSAGE};
+        int rc = 0;
+        for (size_t at = 0u; !rc && at < length;) {
+            size_t matched = snag_wire_secret_span((const unsigned char *)text + at,
+                length - at, false, true, secrets);
+            if (matched) {
+                rc = snag_buf_printf(&safe, "<redacted:secret>");
+                at += matched;
+            } else rc = snag_buf_putc(&safe, (unsigned char)text[at++]);
+        }
+        if (!rc) rc = snag_buf_printf(&safe, "%s", SNAG_VOICE_EXCERPT_SUFFIX);
+        if (!rc) rc = snag_buf_terminate(&safe);
+        if (!rc) rc = json_object_set_new(object, keys[i], json_string((char *)safe.data));
+        snag_buf_free(&safe);
+        if (rc) return -1;
+    }
+    return 0;
+}
+
+static int
+voice_queue_view(const struct snag_session *session, json_t *context, uint64_t after, size_t limit,
+    const struct snag_wire_secrets *secrets, char *error, size_t size)
+{
+    json_t *entries = json_array();
+    bool more = false;
+    int rc = -1;
+    if (!entries) return -1;
+    for (size_t i = 0u; i < session->pending_queue_count; ++i) {
+        const struct snag_queued_turn *queued = &session->pending_queue[i];
+        if (queued->seq <= after) continue;
+        if (json_array_size(entries) == limit) {
+            more = true;
+            break;
+        }
+        json_t *raw = json_pack("{s:s}", "text", queued->text);
+        json_t *safe = raw ? voice_protect_json(secrets, raw, VOICE_MESSAGE, error, size) : NULL;
+        json_decref(raw);
+        if (!safe) goto out;
+        const char *text = snag_json_string(safe, "text");
+        size_t bytes = strlen(text);
+        size_t length = bytes < VOICE_QUEUE_PREVIEW ? bytes : VOICE_QUEUE_PREVIEW;
+        while (length < bytes && ((unsigned char)text[length] & 0xc0u) == 0x80u) --length;
+        json_t *entry = json_pack("{s:s,s:I,s:b,s:I,s:b,s:s%}", "queue_id", queued->queue_id,
+            "enqueued_seq", (json_int_t)queued->seq, "read_only", queued->read_only, "text_bytes",
+            (json_int_t)bytes, "text_truncated", length != bytes, "text", text, length);
+        json_decref(safe);
+        if (json_array_append_new(entries, entry) < 0) goto out;
+        after = queued->seq;
+    }
+    if (json_object_set(context, "queue", entries) < 0 ||
+        json_object_set_new(context, "queue_more", json_boolean(more)) < 0 ||
+        json_object_set_new(context, "queue_next_after_seq", json_integer((json_int_t)after)) < 0 ||
+        json_object_set_new(context, "queue_armed", json_boolean(session->queue_armed)) < 0 ||
+        json_object_set_new(context, "as_of_seq",
+            json_integer((json_int_t)(session->next_seq ? session->next_seq - 1u : 0u))) < 0)
+        goto out;
+    rc = 0;
+out:
+    json_decref(entries);
+    return rc;
+}
+
+int
+snag_app_voice_read(struct app_state *app, const struct snag_response_item *call, json_t **result,
+    char *error, size_t size)
+{
+    if (!app || !call || !call->name || !result) return -1;
+    *result = NULL;
+    if (snag_string_in(call->name, "read_voice_history read_working_history"))
+        return voice_history_read(app, call, result, error, size);
+    if (strcmp(call->name, "inspect_session")) {
+        *result = snag_tool_result_terminal(false,
+            "Voice tools only interact with the working model. Send it the requested work.");
+        return *result ? 0 : -1;
+    }
+    uint64_t after, limit;
+    if (!snag_json_arg_keys(call->arguments, "", "queue_after_seq queue_limit", error, size) ||
+        !snag_json_arg_uint(
+            call->arguments, "queue_after_seq", 0u, 0u, INT64_MAX, &after, error, size) ||
+        !snag_json_arg_uint(
+            call->arguments, "queue_limit", 20u, 1u, VOICE_QUEUE_PAGE, &limit, error, size)) {
+        *result = snag_tool_result_terminal(false, error);
+        return *result ? 0 : -1;
+    }
+    struct snag_secret_set local = {0};
+    const struct snag_wire_secrets *secrets = app->voice ? &app->voice->secrets.wire : &local.wire;
+    int rc = app->voice ? 0 : snag_secret_set_build(&local, app->config, NULL, error, size);
+    json_t *context = NULL;
+    if (!rc) rc = snag_session_voice_context(&app->session, &context, error, size);
+    if (!rc) rc = working_model_context(app, context);
+    if (!rc) {
+        rc = voice_queue_view(&app->session, context, after, (size_t)limit, secrets, error, size);
+    }
+    if (!rc) rc = voice_snapshot_redact_edges(secrets, context);
+    if (!rc) {
+        json_t *safe = voice_protect_json(secrets, context, VOICE_MESSAGE, error, size);
+        json_decref(context);
+        context = safe;
+        if (!context) rc = -1;
+    }
+    struct snag_buf text = {.max = VOICE_MESSAGE};
+    if (!rc) rc = snag_json_canonical(context, &text);
+    if (!rc) rc = snag_buf_terminate(&text);
+    if (!rc) *result = snag_tool_result_terminal(true, (const char *)text.data);
+    if (!*result) rc = -1;
+    snag_buf_free(&text);
+    json_decref(context);
+    snag_secret_set_free(&local);
+    return rc;
+}
+
 /* History retrieval is a cold read: one verified journal quantum, bounded output,
  * and explicit continuation for both older events and long individual records. */
 struct voice_history_read {
@@ -507,7 +560,8 @@ voice_context_snapshot(
     json_t *context = NULL;
     *result = NULL;
     if (snag_session_voice_context(&app->session, &context, error, size) < 0) return -1;
-    if (working_model_context(app, context) < 0) {
+    if (working_model_context(app, context) < 0 ||
+        voice_snapshot_redact_edges(&v->secrets.wire, context) < 0) {
         json_decref(context);
         return -1;
     }
@@ -2860,6 +2914,14 @@ snag_app_voice_event(struct app_state *app, const char *type, const json_t *data
 static int
 deliver_result(struct app_voice *v, const char *call, const char *text, bool final)
 {
+    /* Filter the complete result before excerpting or moving it to the socket
+     * owner. A filtered journal copy does not protect this separate payload. */
+    json_t *safe = json_pack("{s:s}", "model_text", text);
+    if (!safe || snag_secret_result(&v->secrets, safe, NULL, 0u) < 0) {
+        json_decref(safe);
+        return -1;
+    }
+    text = snag_json_string(safe, "model_text");
     struct snag_buf spoken = {.max = SNAG_MAX_QUEUED_TEXT};
     size_t length = strlen(text);
     size_t end = length < SNAG_MAX_QUEUED_TEXT - 128u ? length : SNAG_MAX_QUEUED_TEXT - 128u;
@@ -2870,11 +2932,13 @@ deliver_result(struct app_voice *v, const char *call, const char *text, bool fin
             snag_buf_printf(&spoken, "\n[Voice excerpt; full text retained in session.]") < 0) ||
         snag_buf_terminate(&spoken) < 0) {
         snag_buf_free(&spoken);
+        json_decref(safe);
         return -1;
     }
     json_t *result = json_pack(
         "{s:s,s:s,s:b}", "call_id", call, "text", (const char *)spoken.data, "final", final);
     snag_buf_free(&spoken);
+    json_decref(safe);
     if (!result) return -1;
     pthread_mutex_lock(&v->mutex);
     if (v->result) {
