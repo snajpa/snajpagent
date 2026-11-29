@@ -111,8 +111,6 @@ enum model_fixture {
     MODEL_CREATE_SSE_FAILURE,
     MODEL_CREATE_LARGE_COMPLETION,
     MODEL_CREATE_TYPELESS,
-    MODEL_VOICE_REQUEST,
-    MODEL_VOICE_REQUEST_WAIT,
     MODEL_VOICE_CLOSE,
     MODEL_VOICE_CLOSE_SUMMARY,
     MODEL_VOICE_CLOSE_CREDENTIAL,
@@ -123,15 +121,6 @@ enum model_fixture {
     MODEL_VOICE_COMPACT_TOOL,
     MODEL_VOICE_COMPACT_ACTIVE,
     MODEL_VOICE_BACKLOG,
-    MODEL_VOICE_NATIVE_SUMMARY,
-    MODEL_VOICE_NATIVE_TOOL,
-    MODEL_VOICE_NATIVE_REFUSAL,
-    MODEL_VOICE_NATIVE_EMPTY,
-    MODEL_VOICE_NATIVE_NONREDUCING,
-    MODEL_VOICE_NATIVE_OVERSIZED,
-    MODEL_VOICE_NATIVE_CANCEL,
-    MODEL_VOICE_NATIVE_CANCEL_DONE,
-    MODEL_VOICE_NATIVE_HANDOFF,
     MODEL_VOICE_READ,
     MODEL_OPENROUTER_SEARCH,
     MODEL_CREATE_RETRY,
@@ -647,231 +636,6 @@ serve_voice_backlog(int listen_fd, const char *ordinary_reply)
         json_decref(parts);
         json_decref(body);
         (void)close(fd);
-    }
-    snag_buf_free(&record);
-    free(wire);
-    _exit(0);
-}
-
-static void
-send_native_large_summary(int fd)
-{
-    size_t length = SNAG_MAX_PUBLIC_ITEM;
-    char *text = malloc(length + 1u);
-    if (!text) server_fail("native summary allocation failed");
-    memset(text, 'g', length);
-    text[length] = '\0';
-    memcpy(text + (512u * 1024u) - 11u, "native-capacity-secret",
-        sizeof("native-capacity-secret") - 1u);
-    memcpy(text + length - 19u, "native complete end", 19u);
-    struct snag_buf response = {.max = SNAG_MAX_PROVIDER_WIRE};
-    if (snag_buf_printf(&response,
-            "data: {\"type\":\"response.created\",\"response\":{\"id\":\"voice_request\","
-            "\"status\":\"in_progress\",\"output\":[]}}\n\n"
-            "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{"
-            "\"type\":\"message\",\"id\":\"native_summary\",\"role\":\"assistant\","
-            "\"status\":\"in_progress\",\"phase\":\"final_answer\",\"content\":[]}}\n\n") < 0) {
-        server_fail("native summary header failed");
-    }
-    /* Complete small parts form one large public message without exceeding
-     * the existing per-event SSE bound. */
-    size_t index = 0u;
-    for (size_t offset = 0u; offset < length; offset += (512u * 1024u)) {
-        size_t bytes = length - offset;
-        if (bytes > (512u * 1024u)) bytes = (512u * 1024u);
-        json_t *part =
-            json_pack("{s:s,s:s,s:i,s:I,s:{s:s,s:s%}}", "type", "response.content_part.done",
-                "item_id", "native_summary", "output_index", 0, "content_index",
-                (json_int_t)index++, "part", "type", "output_text", "text", text + offset, bytes);
-        char *wire = part ? json_dumps(part, JSON_COMPACT) : NULL;
-        if (!wire || snag_buf_printf(&response, "data: %s\n\n", wire) < 0) {
-            server_fail("native summary part failed");
-        }
-        free(wire);
-        json_decref(part);
-    }
-    free(text);
-    if (snag_buf_printf(&response,
-            "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"voice_request\","
-            "\"status\":\"completed\",\"output\":[]}}\n\n") < 0 ||
-        snag_buf_terminate(&response) < 0)
-        server_fail("native summary completion failed");
-    send_response(fd, 200u, "text/event-stream", (char *)response.data);
-    snag_buf_free(&response);
-}
-
-static void
-serve_native_summary(int listen_fd, enum model_fixture mode)
-{
-    char *wire = malloc(SNAG_CONTEXT_MAX_REQUEST + 1u);
-    struct snag_buf record = {.max = SNAG_CONTEXT_MAX_REQUEST};
-    uint64_t previous = 0u, rejected_at = 0u;
-    size_t rejected_bytes = 0u;
-    unsigned int requests = 0u, transcripts = 0u;
-    unsigned int queues = 0u;
-    bool finished = false, handoff_done = false, second = false;
-    bool closing = mode == MODEL_VOICE_NATIVE_CANCEL || mode == MODEL_VOICE_NATIVE_CANCEL_DONE;
-    if (!wire) server_fail("cannot allocate native summary request");
-    while (!finished) {
-        struct http_request request;
-        int fd = accept(listen_fd, NULL, NULL);
-        if (fd < 0) server_fail("native summary accept failed");
-        read_request_body(fd, &request, wire, SNAG_CONTEXT_MAX_REQUEST + 1u);
-        json_t *body = json_loadb(wire, request.body_len, JSON_REJECT_DUPLICATES, NULL);
-        json_t *tools = json_object_get(body, "tools");
-        json_t *input = json_object_get(body, "input");
-        json_t *parts = NULL;
-        if (mode == MODEL_VOICE_NATIVE_HANDOFF && json_array_size(tools)) {
-            if (handoff_done || !strstr(wire, "pre-existing discussion")) {
-                server_fail("native recovery replayed or lost its pending handoff");
-            }
-            send_voice_item(fd,
-                json_pack("{s:s,s:i,s:{s:s,s:s,s:s,s:s,s:[{s:s,s:s}]}}", "type",
-                    "response.output_item.done", "output_index", 0, "item", "type", "message", "id",
-                    "native_existing", "role", "assistant", "status", "completed", "content",
-                    "type", "output_text", "text", "Settled pre-existing discussion"));
-            handoff_done = true;
-            json_decref(body);
-            close(fd);
-            continue;
-        }
-        if (mode == MODEL_VOICE_NATIVE_HANDOFF && !handoff_done) {
-            server_fail("native maintenance displaced its pending helper request");
-        }
-        if (strcmp(request.path, "/v1/responses") || !json_is_array(tools) ||
-            json_array_size(tools) || strstr(wire, "native-capacity-secret")) {
-            server_fail("native maintenance exposed tools or a credential");
-        }
-        if (second && strstr(wire, "next-native-secret")) {
-            server_fail("native recovery carried a newly registered credential into its summary");
-        }
-        for (size_t i = 0u; i < json_array_size(input); ++i) {
-            json_t *item = json_array_get(input, i);
-            const char *role = snag_json_string(item, "role");
-            const char *text = snag_json_string(item, "content");
-            if (role && !strcmp(role, "user") && text) {
-                json_t *candidate = json_loads(text, JSON_REJECT_DUPLICATES, NULL);
-                if (json_is_array(candidate)) {
-                    parts = candidate;
-                    break;
-                }
-                json_decref(candidate);
-            }
-        }
-        if (!json_array_size(parts)) server_fail("native maintenance omitted history");
-        size_t bytes = 0u;
-        for (size_t i = 0u; i < json_array_size(parts); ++i) {
-            bytes += json_string_length(json_object_get(json_array_get(parts, i), "source_json"));
-        }
-        if (!requests++) {
-            rejected_bytes = bytes;
-            rejected_at = snag_monotonic_ms();
-            send_response(fd, 400u, "application/json",
-                "{\"error\":{\"code\":\"context_length_exceeded\","
-                "\"message\":\"summary input too large\"}}");
-        } else {
-            if (rejected_at &&
-                (bytes >= rejected_bytes || snag_monotonic_ms() - rejected_at <
-                                                snag_provider_retry_delay_ms(0u, false, 0u))) {
-                server_fail("native maintenance retried unchanged history or without pacing");
-            }
-            rejected_at = 0u;
-            if (closing && voice_close_release() == 'X') {
-                json_decref(parts);
-                json_decref(body);
-                close(fd);
-                _exit(0);
-            }
-            const char *prior =
-                mode == MODEL_VOICE_NATIVE_NONREDUCING ? "gggggggg" : "native carry";
-            if (requests > 2u && !strstr(wire, prior)) {
-                server_fail("native maintenance lost its prior summary");
-            }
-            for (size_t i = 0u; i < json_array_size(parts); ++i) {
-                json_t *part = json_array_get(parts, i);
-                const char *text = snag_json_string(part, "source_json");
-                size_t offset = (size_t)json_integer_value(json_object_get(part, "offset"));
-                size_t end = (size_t)json_integer_value(json_object_get(part, "end"));
-                if (!text || offset != record.len || end <= offset ||
-                    end - offset != strlen(text) ||
-                    snag_buf_append(&record, text, end - offset) < 0) {
-                    server_fail("native maintenance lost ordered UTF-8 fragments");
-                }
-                if (!json_is_true(json_object_get(part, "complete"))) continue;
-                json_t *item =
-                    json_loadb((char *)record.data, record.len, JSON_REJECT_DUPLICATES, NULL);
-                uint64_t seq = (uint64_t)json_integer_value(json_object_get(part, "source_seq"));
-                json_t *event = json_object_get(item, "event");
-                const char *source = snag_json_string(event, "text");
-                const char *operation = snag_json_string(event, "operation");
-                const char *type = snag_json_string(part, "event_type");
-                if (!seq || seq <= previous || !type) {
-                    server_fail("native maintenance source cursor is not ordered");
-                }
-                previous = seq;
-                if (!strcmp(type, "future_turn_queued")) {
-                    const char *queue = snag_json_string(item, "queue_id");
-                    if (!queue || strcmp(queue, "33333333333333333333333333333333")) {
-                        server_fail("native maintenance changed an accepted queue identity");
-                    }
-                    ++queues;
-                }
-                if (source && strstr(source, "native transcript")) ++transcripts;
-                if (operation &&
-                    !strcmp(operation,
-                        mode == MODEL_VOICE_NATIVE_HANDOFF ? "interface_reply" : "provider_error"))
-                    finished = true;
-                json_decref(item);
-                snag_buf_reset(&record);
-            }
-            if (mode == MODEL_VOICE_NATIVE_TOOL) {
-                send_voice_item(fd,
-                    json_pack("{s:s,s:i,s:{s:s,s:s,s:s,s:s,s:s,s:s}}", "type",
-                        "response.output_item.done", "output_index", 0, "item", "type",
-                        "function_call", "id", "native_forbidden_tool", "call_id", "do_not_execute",
-                        "name", "submit_input", "arguments",
-                        "{\"target\":\"queue\",\"text\":\"must not run\"}", "status", "completed"));
-            } else if (mode == MODEL_VOICE_NATIVE_OVERSIZED) {
-                send_native_large_summary(fd);
-            } else {
-                char growing[8193];
-                memset(growing, 'g', sizeof(growing) - 1u);
-                growing[sizeof(growing) - 1u] = '\0';
-                bool refusal = mode == MODEL_VOICE_NATIVE_REFUSAL;
-                const char *text = refusal                            ? "Cannot summarize"
-                                   : mode == MODEL_VOICE_NATIVE_EMPTY ? ""
-                                   : mode == MODEL_VOICE_NATIVE_NONREDUCING
-                                       ? growing
-                                       : "native carry native-capacity-secret next-native-secret; "
-                                         "queue 33333333333333333333333333333333";
-                send_voice_item(
-                    fd, json_pack("{s:s,s:i,s:{s:s,s:s,s:s,s:s,s:[{s:s,s:s}]}}", "type",
-                            "response.output_item.done", "output_index", 0, "item", "type",
-                            "message", "id", "native_summary", "role", "assistant", "status",
-                            "completed", "content", "type", refusal ? "refusal" : "output_text",
-                            refusal ? "refusal" : "text", text));
-            }
-        }
-        json_decref(parts);
-        json_decref(body);
-        if (close(fd) < 0) server_fail("native summary close failed");
-        if (requests > 1u &&
-            (closing || mode == MODEL_VOICE_NATIVE_OVERSIZED ||
-                (mode >= MODEL_VOICE_NATIVE_TOOL && mode <= MODEL_VOICE_NATIVE_EMPTY)))
-            _exit(0);
-        if (finished && mode == MODEL_VOICE_NATIVE_SUMMARY && !second) {
-            if (transcripts != 5u || queues != 1u || requests < 4u) {
-                server_fail("first native recovery skipped its source history");
-            }
-            second = true;
-            finished = false;
-            transcripts = queues = 0u;
-        }
-    }
-    if (transcripts != (second ? 0u : 5u) || queues != (second ? 0u : 1u) ||
-        ((mode == MODEL_VOICE_NATIVE_SUMMARY || mode == MODEL_VOICE_NATIVE_HANDOFF) &&
-            requests < 4u)) {
-        server_fail("native maintenance skipped part of its paged history");
     }
     snag_buf_free(&record);
     free(wire);
@@ -1491,9 +1255,6 @@ server_child(int listen_fd, enum model_fixture models, bool transport)
         "\"output_tokens\":2,\"total_tokens\":9},\"output\":[]}}\n\n";
 
     if (models == MODEL_VOICE_BACKLOG) serve_voice_backlog(listen_fd, create_sse);
-    if (models >= MODEL_VOICE_NATIVE_SUMMARY && models <= MODEL_VOICE_NATIVE_HANDOFF) {
-        serve_native_summary(listen_fd, models);
-    }
     if (models == MODEL_VOICE_QUEUE || models == MODEL_VOICE_READ || models == MODEL_VOICE_CLOSE ||
         models == MODEL_VOICE_CLOSE_SUMMARY || models == MODEL_VOICE_CLOSE_CREDENTIAL ||
         models == MODEL_VOICE_CLOSE_REFRESH || models == MODEL_VOICE_COMPACT ||
@@ -1878,25 +1639,6 @@ server_child(int listen_fd, enum model_fixture models, bool transport)
         free(summary.result);
         snag_buf_free(&summary.record);
         free(large);
-        _exit(0);
-    }
-    if (models == MODEL_VOICE_REQUEST || models == MODEL_VOICE_REQUEST_WAIT) {
-        struct http_request request;
-        int fd = accept(listen_fd, NULL, NULL);
-        if (fd < 0) server_fail("voice interface accept failed");
-        read_request(fd, &request);
-        if (strcmp(request.method, "POST") || strcmp(request.path, "/v1/responses") ||
-            !strstr(request.body, "get_cwd"))
-            server_fail("invalid voice interface request");
-        if (voice_request_ready_fd >= 0) {
-            if (write(voice_request_ready_fd, "R", 1u) != 1) {
-                server_fail("cannot acknowledge voice request");
-            }
-            close(voice_request_ready_fd);
-        }
-        snag_sleep_ms(models == MODEL_VOICE_REQUEST_WAIT ? 2000u : 250u);
-        send_response(fd, 200u, "text/event-stream", create_sse);
-        close(fd);
         _exit(0);
     }
     if (models == MODEL_OPENROUTER_SEARCH) {
@@ -3854,279 +3596,186 @@ test_voice_native_initial_history(void)
     snag_config_free(&config);
 }
 
-struct native_capacity_records {
-    json_t *adopted;
-    size_t largest_output;
-    unsigned int adopted_count, waiting, settled, output, discarded, tools;
+struct voice_recovery_records {
+    unsigned int recovered, originals;
 };
 
 static int
-native_capacity_record(void *opaque, const struct snag_session *session, uint64_t seq,
+voice_recovery_record(void *opaque, const struct snag_session *session, uint64_t seq,
     const char *type, const json_t *data, char *error, size_t size)
 {
     (void)session;
     (void)seq;
     (void)error;
     (void)size;
-    if (strcmp(type, "voice_event")) return 0;
-    struct native_capacity_records *seen = opaque;
-    json_t *event = json_object_get(data, "event");
+    struct voice_recovery_records *seen = opaque;
+    const json_t *event = json_object_get(data, "event");
     const char *operation = snag_json_string(event, "operation");
-    if (!operation || strncmp(operation, "native_compact", 14u)) return 0;
-    assert(!json_object_get(event, "call_id"));
     const char *text = snag_json_string(event, "text");
-    assert(!text || !strstr(text, "native-capacity-secret"));
-    if (!strcmp(operation, "native_compaction_waiting"))
-        ++seen->waiting;
-    else if (!strcmp(operation, "native_compacted")) {
-        json_decref(seen->adopted);
-        seen->adopted = json_incref(event);
-        ++seen->adopted_count;
-    } else if (!strcmp(operation, "native_compaction_settled")) {
-        assert(json_is_object(json_object_get(event, "metrics")));
-        ++seen->settled;
-    } else if (!strcmp(operation, "native_compaction_output")) {
-        size_t bytes = json_string_length(json_object_get(event, "text"));
-        if (bytes > seen->largest_output) seen->largest_output = bytes;
-        if (bytes > SNAG_MAX_PUBLIC_ITEM - 128u) {
-            assert(!strcmp(text + bytes - 19u, "native complete end"));
+    if (!strcmp(type, "voice_event") && text && strlen(text) == 1024u * 1024u) {
+        for (size_t i = 0u; i < 1024u * 1024u; i += 2u) {
+            assert(!memcmp(text + i, "ž", 2u));
         }
-        ++seen->output;
-    } else if (!strcmp(operation, "native_compaction_output_discarded"))
-        ++seen->discarded;
-    else if (!strcmp(operation, "native_compaction_tool_discarded"))
-        ++seen->tools;
+        ++seen->originals;
+    }
+    if (strcmp(type, "voice_event") || !operation) return 0;
+    assert(strcmp(operation, "native_compaction_started"));
+    assert(strcmp(operation, "native_compaction_settled"));
+    if (!strcmp(operation, "context_recovery")) ++seen->recovered;
     return 0;
 }
 
-static int
-native_capacity_prefix(void *opaque, const struct snag_session *session, uint64_t seq,
-    const char *type, const json_t *data, char *error, size_t size)
+static json_t *
+voice_recovery_context(struct app_state *app)
 {
-    (void)session;
-    (void)type;
-    (void)data;
-    (void)error;
-    (void)size;
-    return seq >= *(uint64_t *)opaque ? 1 : 0;
+    json_t *context = NULL;
+    for (unsigned int i = 0u; i < 16u && !context; ++i) {
+        assert(snag_app_voice_service(app) == 0 && app->voice);
+        context = snag_app_voice_fixture_context(app);
+    }
+    assert(context && json_is_true(json_object_get(context, "history_complete")));
+    const json_t *history = json_object_get(context, "conversation_history");
+    size_t bytes = 0u;
+    assert(json_is_array(history) &&
+        snag_json_digest_bounded(history, 8192u, NULL, &bytes) == 0 && bytes <= 8192u);
+    size_t voice = 0u, working = 0u;
+    for (size_t i = 0u; i < json_array_size(history); ++i) {
+        const json_t *item = json_array_get(history, i);
+        assert(snag_json_digest_bounded(item, 8192u, NULL, &bytes) == 0);
+        if (!strcmp(snag_json_string(item, "source"), "voice")) {
+            voice += bytes + 1u;
+        } else {
+            assert(!strcmp(snag_json_string(item, "source"), "working"));
+            working += bytes + 1u;
+        }
+    }
+    assert(voice <= 6144u && working <= 2048u);
+    return context;
 }
 
 static void
-test_voice_native_capacity(enum model_fixture mode)
+test_voice_context_recovery(void)
 {
-    char path[4096], error[256];
-    const char *tmp = getenv("TMPDIR");
-    assert(snprintf(path, sizeof(path), "%s/snajpagent-native-capacity-XXXXXX",
-               tmp ? tmp : "/tmp") > 0 &&
-           mkdtemp(path));
-    struct local_server server;
-    bool closing = mode == MODEL_VOICE_NATIVE_CANCEL || mode == MODEL_VOICE_NATIVE_CANCEL_DONE;
-    bool success = mode == MODEL_VOICE_NATIVE_SUMMARY || mode == MODEL_VOICE_NATIVE_HANDOFF;
-    int received[2] = {-1, -1}, release[2] = {-1, -1};
-    if (closing) {
-        assert(pipe(received) == 0 && pipe(release) == 0);
-        voice_request_ready_fd = received[1];
-        voice_request_release_fd = release[0];
-    }
-    const char *authorization = expected_authorization_header;
-    expected_authorization_header = "Authorization: Bearer native-capacity-secret";
-    start_server(&server, mode, false, "/v1");
-    expected_authorization_header = authorization;
-    if (closing) {
-        assert(close(received[1]) == 0 && close(release[0]) == 0);
-        voice_request_ready_fd = voice_request_release_fd = -1;
-    }
-    struct snag_config config;
-    snag_config_init(&config);
-    struct snag_provider_config *provider = &config.providers[0];
-    strcpy(provider->base_url, server.endpoint);
-    strcpy(provider->openrouter_referer, "https://github.com/snajpa/snajpagent");
-    strcpy(provider->openrouter_title, "snajpagent");
-    assert(snag_secret_source_parse(
-               &provider->api_key, "\"native-capacity-secret\"", NULL, error, sizeof(error)) == 0);
-    struct app_state app = {.config = &config};
-    snag_store_init(&app.store);
-    snag_session_init(&app.session);
-    assert(snag_store_open(&app.store, path, error, sizeof(error)) == 0);
-    assert(snag_session_create(&app.store, &app.session, path, provider->name, "fixture", "medium",
-               error, sizeof(error)) == 0);
-    assert(snag_ui_init(&app.ui) == 0);
-    json_t *empty = json_array();
-    if (mode == MODEL_VOICE_NATIVE_HANDOFF) {
-        assert(json_array_append_new(
-                   empty, json_pack("{s:s,s:s,s:s,s:s,s:s,s:s}", "type", "voice_handoff", "call_id",
-                              "native_pending", "input_id", "original_input", "response_id",
-                              "original_response", "transcript", "pre-existing discussion",
-                              "request", "Continue the pre-existing discussion")) == 0);
-    }
-    assert(empty && snag_app_voice_fixture(&app, empty, false) == 0);
-    json_decref(empty);
-    /* These are live records, after the initial restoration boundary. An
-     * interface summary's observation time cannot establish native coverage. */
-    const char *queue = "33333333333333333333333333333333";
-    assert(snag_session_commit(&app.session, "future_turn_queued",
-               json_pack("{s:s,s:s,s:b,s:s,s:b}", "queue_id", queue, "text",
-                   "previously accepted work", "read_only", 0, "while_turn_id", "", "armed", 0),
-               NULL, error, sizeof(error)) == 0);
-    size_t length = success || closing ? 1024u * 1024u : 64u;
-    char *text = malloc(length + 1u);
-    assert(text);
-    memset(text, 'x', length);
-    memcpy(text, "native transcript native-capacity-secret ", 40u);
-    for (size_t i = 40u; i + 2u <= length; i += 2u) memcpy(text + i, "ž", 2u);
-    text[length] = '\0';
-    for (unsigned int i = 0u; i < 5u; ++i) {
-        json_t *event = json_pack("{s:s,s:s,s:s,s:{s:s,s:s,s:s}}", "connection_id",
-            "0123456789abcdef0123456789abcdef", "provider", "default", "model", "fixture", "event",
-            "type", "voice_transcript", "speaker", "user", "text", text);
-        assert(event && snag_session_commit(
-                            &app.session, "voice_event", event, NULL, error, sizeof(error)) == 0);
-        if (!i) {
-            json_t *old = json_pack("{s:s,s:s,s:s,s:{s:s,s:s,s:I,s:{s:s}}}", "connection_id",
-                "0123456789abcdef0123456789abcdef", "provider", "default", "model", "fixture",
-                "event", "type", "voice_response", "operation", "interface_compacted",
-                "source_as_of_seq", (json_int_t)999999, "summary", "text",
-                "Earlier partial interface summary");
-            assert(old && snag_session_commit(
-                              &app.session, "voice_event", old, NULL, error, sizeof(error)) == 0);
+    for (unsigned int native = 0u; native < 2u; ++native) {
+        char path[4096], error[256];
+        const char *tmp = getenv("TMPDIR");
+        assert(snprintf(path, sizeof(path), "%s/snajpagent-voice-recovery-XXXXXX",
+                   tmp ? tmp : "/tmp") > 0 && mkdtemp(path));
+        struct snag_config config;
+        snag_config_init(&config);
+        struct snag_provider_config *provider = &config.providers[0];
+        /* A listening endpoint catches any extra model request. There is no
+         * response worker: recovery must use only the session's own journal. */
+        int listener = socket(AF_INET, SOCK_STREAM, 0);
+        struct sockaddr_in addr = {
+            .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+        socklen_t address_size = sizeof(addr);
+        assert(listener >= 0 && bind(listener, (struct sockaddr *)&addr, sizeof(addr)) == 0 &&
+            listen(listener, 1) == 0 &&
+            getsockname(listener, (struct sockaddr *)&addr, &address_size) == 0);
+        snprintf(provider->base_url, sizeof(provider->base_url), "http://127.0.0.1:%u/%s",
+            ntohs(addr.sin_port), native ? "backend-api/codex" : "v1");
+        assert(snag_secret_source_parse(&provider->api_key, "\"recovery-secret\"",
+                   NULL, error, sizeof(error)) == 0);
+        struct app_state app = {.config = &config};
+        snag_store_init(&app.store);
+        snag_session_init(&app.session);
+        assert(snag_store_open(&app.store, path, error, sizeof(error)) == 0);
+        assert(snag_session_create(&app.store, &app.session, path, provider->name,
+                   "fixture", "medium", error, sizeof(error)) == 0);
+        assert(snag_ui_init(&app.ui) == 0);
+        const char *queue = "33333333333333333333333333333333";
+        assert(snag_session_commit(&app.session, "future_turn_queued",
+                   json_pack("{s:s,s:s,s:b,s:s,s:b}", "queue_id", queue, "text",
+                       "previously accepted work", "read_only", 0, "while_turn_id", "", "armed", 0),
+                   NULL, error, sizeof(error)) == 0);
+        /* More than one journal-reader quantum, plus individual records that
+         * exceed the preview. Recovery must reach the latest original turns. */
+        size_t length = 1024u * 1024u;
+        char *long_text = malloc(length + 1u);
+        assert(long_text);
+        for (size_t i = 0u; i < length; i += 2u) memcpy(long_text + i, "ž", 2u);
+        long_text[length] = '\0';
+        for (unsigned int i = 0u; i < 5u; ++i) {
+            assert(snag_session_commit(&app.session, "voice_event",
+                json_pack("{s:s,s:s,s:s,s:{s:s,s:s,s:s}}", "connection_id",
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "provider", "default", "model",
+                    "fixture", "event", "type", "voice_transcript", "speaker", "user",
+                    "text", long_text), NULL, error, sizeof(error)) == 0);
         }
-    }
-    free(text);
-    bool handled = false;
-    unsigned int rounds = mode == MODEL_VOICE_NATIVE_SUMMARY ? 2u : 1u;
-    uint64_t covered = 0u, tail_seq = 0u;
-    for (unsigned int round = 0u; round < rounds; ++round) {
+        free(long_text);
+        json_t *notice = json_pack("[{s:s,s:s,s:s,s:s}]", "type", "voice_transcript",
+            "speaker", "user", "item_id", "original", "text",
+            "Keep the blue clock recovery-secret");
+        assert(notice && snag_app_voice_fixture(&app, notice, false) == 0);
+        json_decref(notice);
+        json_decref(voice_recovery_context(&app));
+        /* Working output must not consume the conversation's reserved room. */
+        char work[5001];
+        memset(work, 'w', sizeof(work) - 1u);
+        work[sizeof(work) - 1u] = '\0';
+        voice_fixture_working_outcome(&app, 1u, work);
+        voice_fixture_working_outcome(&app, 2u, work);
         struct snag_provider_failure failure = {
             .http_status = 400, .code = "context_length_exceeded", .type = "invalid_request_error"};
-        assert(snag_app_voice_fixture_failure(&app, NULL, &failure) == SNAG_VOICE_CAPACITY);
-        uint64_t previous_boundary = covered;
-        covered = tail_seq = 0u;
-        assert(snag_app_voice_service(&app) == 0 && app.voice);
-        uint64_t deadline = snag_monotonic_ms() + 30000u;
-        for (;;) {
-            assert(snag_monotonic_ms() < deadline);
-            assert(snag_app_voice_service(&app) == 0);
-            if (!app.voice) {
-                assert(!success && !closing);
-                break;
-            }
+        for (unsigned int round = 0u; round < 2u; ++round) {
+            assert(snag_app_voice_fixture_failure(&app, NULL, &failure) == SNAG_VOICE_CAPACITY);
+            assert(snag_app_voice_service(&app) == 0 && app.voice);
             assert(!snag_app_voice_fixture_capture_ready(&app));
             json_t *state = snag_app_voice_fixture_state(&app);
-            assert(state);
-            uint64_t through =
-                (uint64_t)json_integer_value(json_object_get(state, "compacting_through_seq"));
-            if (!covered && through) {
-                covered = through + 1u;
-                tail_seq = app.session.next_seq;
-                assert(snag_session_commit(&app.session, "voice_event",
-                           json_pack("{s:s,s:s,s:s,s:{s:s,s:s,s:s}}", "connection_id",
-                               "0123456789abcdef0123456789abcdef", "provider", "default", "model",
-                               "fixture", "event", "type", "voice_transcript", "speaker", "user",
-                               "text", "native tail after boundary"),
-                           NULL, error, sizeof(error)) == 0);
-            }
-            uint64_t boundary =
-                (uint64_t)json_integer_value(json_object_get(state, "covered_next_seq"));
-            bool advanced = boundary != previous_boundary;
-            assert(!advanced || (success && boundary == covered));
+            assert(json_integer_value(json_object_get(state, "reconnect_at")) > 0);
+            char previous[33];
+            strcpy(previous, snag_json_string(state, "connection_id"));
             json_decref(state);
-            if (advanced) break;
-            struct pollfd waiting = {.fd = received[0], .events = POLLIN};
-            if (closing && poll(&waiting, 1u, 0) == 1) {
-                char ready;
-                assert(read(received[0], &ready, 1u) == 1 && ready == 'R');
-                if (mode == MODEL_VOICE_NATIVE_CANCEL_DONE) {
-                    assert(write(release[1], "T", 1u) == 1);
-                    while (!snag_app_voice_fixture_request_done(&app)) {
-                        assert(snag_monotonic_ms() < deadline);
-                        (void)snag_sleep_ms(1u);
-                    }
-                }
-                break;
-            }
-            (void)snag_sleep_ms(1u);
-        }
-        if (success) {
-            struct snag_credential replacement = {.value = "next-native-secret",
-                .len = sizeof("next-native-secret") - 1u,
-                .root_fd = -1};
-            assert(snag_app_voice_fixture_restart(&app, &replacement) == 0);
-            snag_credential_clear(&replacement);
-            json_t *state = snag_app_voice_fixture_state(&app);
-            assert(state && json_is_false(json_object_get(state, "muted")));
-            assert(strcmp(
-                snag_json_string(state, "connection_id"), "0123456789abcdef0123456789abcdef"));
+            struct snag_credential credential = {.value = "replacement-secret",
+                .len = sizeof("replacement-secret") - 1u, .root_fd = -1};
+            assert(snag_app_voice_fixture_restart(&app, &credential) == 0);
+            snag_credential_clear(&credential);
+            state = snag_app_voice_fixture_state(&app);
+            assert(strcmp(previous, snag_json_string(state, "connection_id")));
+            assert(json_is_true(json_object_get(state, "transport_empty")));
             json_decref(state);
-            assert(snag_app_voice_service(&app) == 0);
-            json_t *summary = snag_app_voice_fixture_observation(&app);
-            assert(
-                summary && !strcmp(snag_json_string(summary, "kind"), "session_history_summary"));
-            assert((uint64_t)json_integer_value(json_object_get(summary, "seq")) == covered - 1u);
-            assert(strstr(snag_json_string(summary, "text"), queue));
-            assert(!strstr(snag_json_string(summary, "text"), "native-capacity-secret"));
-            assert(!strstr(snag_json_string(summary, "text"), "next-native-secret"));
-            assert(json_integer_value(json_object_get(summary, "length")) ==
-                   (json_int_t)json_string_length(json_object_get(summary, "text")));
-            json_decref(summary);
-            assert(snag_app_voice_service(&app) == 0);
-            json_t *tail = snag_app_voice_fixture_observation(&app);
-            assert(tail && (uint64_t)json_integer_value(json_object_get(tail, "seq")) == tail_seq);
-            assert(strstr(snag_json_string(tail, "text"), "native tail after boundary"));
-            json_decref(tail);
-            bool fresh = false;
-            for (unsigned int i = 0u; i < 100u && !fresh; ++i) {
-                assert(snag_app_voice_service(&app) == 0);
-                json_t *packet = snag_app_voice_fixture_observation(&app);
-                if (packet) {
-                    assert((uint64_t)json_integer_value(json_object_get(packet, "seq")) > tail_seq);
-                    json_decref(packet);
-                }
-                json_t *context = snag_app_voice_fixture_context(&app);
-                fresh = json_is_true(json_object_get(context, "history_complete"));
-                json_decref(context);
+            json_t *context = voice_recovery_context(&app);
+            assert(context && !snag_app_voice_fixture_observation(&app));
+            assert(json_is_false(json_object_get(context, "startup_history_complete")));
+            char *encoded = json_dumps(context, JSON_COMPACT);
+            assert(encoded && strstr(encoded, "Keep the blue clock <redacted:secret>"));
+            assert(!strstr(encoded, "recovery-secret") && !strstr(encoded, "history_summary"));
+            if (round) assert(strstr(encoded, "The clock takes one AA battery."));
+            free(encoded);
+            json_decref(context);
+            assert(app.session.pending_queue_count == 1u &&
+                !strcmp(app.session.pending_queue[0].queue_id, queue));
+            assert(!snag_app_voice_fixture_result(&app));
+            if (!round) {
+                /* The next real dialogue turn is new context, so a later
+                 * capacity failure may renew again rather than stop forever. */
+                snag_app_voice_close(&app);
+                notice = json_pack("[{s:s,s:s,s:s,s:s}]", "type", "voice_transcript",
+                    "speaker", "assistant", "item_id", "reply", "text",
+                    "The clock takes one AA battery.");
+                assert(notice && snag_app_voice_fixture(&app, notice, false) == 0);
+                json_decref(notice);
+                json_decref(voice_recovery_context(&app));
             }
-            assert(fresh);
         }
+        /* No dialogue or live append followed this replacement. Rejecting its
+         * initial context must stop instead of retrying the same document. */
+        assert(snag_app_voice_fixture_failure(&app, NULL, &failure) == SNAG_VOICE_CAPACITY);
+        assert(snag_app_voice_service(&app) == 0 && !app.voice);
+        struct voice_recovery_records seen = {0};
+        assert(snag_session_each_event(&app.session, voice_recovery_record,
+                   &seen, error, sizeof(error)) == 0);
+        assert(seen.recovered == 2u && seen.originals == 5u);
+        struct pollfd pending = {.fd = listener, .events = POLLIN};
+        assert(poll(&pending, 1u, 50) == 0);
+        assert(close(listener) == 0);
+        assert(app.session.pending_queue_count == 1u && app.session.usage_totals.responses == 0u);
+        snag_session_close(&app.session);
+        snag_store_close(&app.store);
+        snag_ui_free(&app.ui);
+        snag_config_free(&config);
     }
-    assert(app.session.pending_queue_count == 1u && app.session.usage_totals.responses == 0u);
-    assert(!strcmp(app.session.pending_queue[0].queue_id, queue));
-    uint64_t stopping = snag_monotonic_ms();
-    /* The restoration fixture has no physical worker to finish on off. */
-    if (success) snag_app_voice_close(&app);
-    assert(snag_app_voice_command(&app, "/voice off", &handled) == 0 && handled && !app.voice);
-    assert(snag_monotonic_ms() - stopping < 1000u);
-    if (closing) {
-        if (mode == MODEL_VOICE_NATIVE_CANCEL) assert(write(release[1], "X", 1u) == 1);
-        assert(close(received[0]) == 0 && close(release[1]) == 0);
-    }
-    struct native_capacity_records seen = {0};
-    assert(snag_session_each_event(
-               &app.session, native_capacity_record, &seen, error, sizeof(error)) == 0);
-    assert(seen.adopted_count == (success ? rounds : 0u) && seen.settled >= 2u);
-    assert(seen.waiting == rounds);
-    assert(seen.tools == (mode == MODEL_VOICE_NATIVE_TOOL));
-    assert(seen.discarded == (mode == MODEL_VOICE_NATIVE_CANCEL_DONE));
-    if (mode == MODEL_VOICE_NATIVE_OVERSIZED) {
-        assert(seen.largest_output == SNAG_MAX_PUBLIC_ITEM - strlen("native-capacity-secret") +
-                                          strlen("<redacted:secret>"));
-    }
-    if (success) {
-        struct snag_journal_cursor cursor = {0};
-        while (cursor.next_seq < covered) {
-            assert(snag_session_each_event_forward(&app.session, &cursor, SNAG_JOURNAL_PAGE_BYTES,
-                       native_capacity_prefix, &covered, error, sizeof(error)) == 0);
-        }
-        assert(cursor.next_seq == covered);
-        assert(
-            json_integer_value(json_object_get(seen.adopted, "covered_offset")) == cursor.offset);
-        assert(!strcmp(snag_json_string(seen.adopted, "covered_sha256"), cursor.prev_sha256));
-    }
-    json_decref(seen.adopted);
-    snag_session_close(&app.session);
-    snag_store_close(&app.store);
-    snag_ui_free(&app.ui);
-    snag_config_free(&config);
-    stop_server(&server);
 }
 
 static json_t *
@@ -4419,26 +4068,18 @@ test_voice_observation_cursor(void)
     json_t *notices = json_array();
     assert(notices && snag_app_voice_fixture(&app, notices, false) == 0);
     json_decref(notices);
-    for (size_t i = 0u; i < 5u; ++i) {
-        assert(snag_app_voice_service(&app) == 0 && app.voice);
-        json_t *restored = snag_app_voice_fixture_observation(&app);
-        if (!restored)
-            fprintf(stderr, "native archive omitted %s at %llu\n", archive_types[i],
-                (unsigned long long)(archive_seq + i));
-        assert(restored && !strcmp(snag_json_string(restored, "session_id"), session_id));
-        assert((uint64_t)json_integer_value(json_object_get(restored, "seq")) == archive_seq + i);
-        assert(!strcmp(snag_json_string(restored, "event_type"), archive_types[i]));
-        assert(json_is_true(json_object_get(restored, "complete")));
-        assert(!strcmp(snag_json_string(restored, "text"), archive_expected[i]));
-        json_decref(restored);
-        free(archive_expected[i]);
-    }
-    assert(!app.session.active_turn && !app.session.pending_queue_count);
-    assert(snag_app_voice_service(&app) == 0);
+    assert(snag_app_voice_service(&app) == 0 && app.voice);
     assert(!snag_app_voice_fixture_observation(&app));
     json_t *initial_context = snag_app_voice_fixture_context(&app);
     assert(initial_context && json_is_true(json_object_get(initial_context, "history_complete")));
+    const json_t *history = json_object_get(initial_context, "conversation_history");
+    assert(json_array_size(history) == 2u);
+    const char *restored = snag_json_string(json_array_get(json_object_get(
+        json_array_get(history, 0u), "content"), 0u), "text");
+    assert(!strcmp(restored, "Correction <redacted:secret>"));
     json_decref(initial_context);
+    for (size_t i = 0u; i < 5u; ++i) free(archive_expected[i]);
+    assert(!app.session.active_turn && !app.session.pending_queue_count);
     assert(snag_session_commit(&app.session, "voice_event",
                json_pack("{s:s,s:s,s:s,s:{s:s,s:s,s:s,s:s}}", "connection_id",
                    "0123456789abcdef0123456789abcdef", "provider", "default", "model", "fixture",
@@ -4768,118 +4409,6 @@ test_public_item_growth(void)
     free(app.partial);
     snag_ui_free(&app.ui);
     snag_session_close(&app.session);
-}
-
-static void
-test_voice_independent_request(void)
-{
-    for (unsigned int mode = 0; mode < 3u; ++mode) {
-        struct local_server server;
-        struct app_state app = {0};
-        struct snag_config config;
-        struct snag_credential credential;
-        struct snag_response_graph graph = {0};
-        char path[4096], error[512];
-        const char *tmp = getenv("TMPDIR");
-
-        assert(snprintf(path, sizeof(path), "%s/snajpagent-voice-request-XXXXXX",
-                   tmp ? tmp : "/tmp") > 0 &&
-               mkdtemp(path));
-        int received[2] = {-1, -1};
-        if (mode == 2u) {
-            assert(pipe(received) == 0);
-            voice_request_ready_fd = received[1];
-        }
-        start_server(&server,
-            mode == 2u   ? MODEL_VOICE_REQUEST_WAIT
-            : mode == 1u ? MODEL_CREATE_TYPELESS
-                         : MODEL_VOICE_REQUEST,
-            false, "/v1");
-        if (mode == 2u) {
-            assert(close(received[1]) == 0);
-            voice_request_ready_fd = -1;
-        }
-        (void)transport_connection(&config, &credential, server.endpoint);
-        config.providers[0].auth = SNAG_AUTH_API_KEY;
-        assert(snag_secret_source_parse(&config.providers[0].api_key, "\"transport-secret\"", NULL,
-                   error, sizeof(error)) == 0);
-        app.config = &config;
-        snag_store_init(&app.store);
-        snag_session_init(&app.session);
-        assert(snag_ui_init(&app.ui) == 0);
-        assert(snag_store_open(&app.store, path, error, sizeof(error)) == 0);
-        assert(snag_session_create(&app.store, &app.session, path, config.providers[0].name,
-                   "fixture", "medium", error, sizeof(error)) == 0);
-        json_t *notices = json_pack("[{s:s,s:s,s:s,s:s}]", "type", "voice_transcript", "speaker",
-            "user", "item_id", "input", "text", "still listening");
-        assert(snag_app_voice_fixture(&app, notices, false) == 0);
-        json_decref(notices);
-        json_t *request = request_with_marker("get_cwd");
-        assert(snag_app_voice_request_start(&app, request, error, sizeof(error)) == 0);
-        assert(snag_app_voice_request_start(&app, request, error, sizeof(error)) < 0);
-        json_decref(request);
-        /* Servicing audio notices does not wait for the independent response. */
-        uint64_t begin = snag_monotonic_ms();
-        assert(snag_app_voice_service(&app) == 0 && app.voice);
-        assert(snag_monotonic_ms() - begin < 1000u);
-        if (mode == 2u) {
-            /* Closing immediately after thread creation could cancel before
-             * any network I/O. Exercise a request already waiting for a reply. */
-            struct pollfd ready = {.fd = received[0], .events = POLLIN};
-            assert(poll(&ready, 1u, 5000) == 1 && (ready.revents & POLLIN));
-            char reply;
-            assert(read(received[0], &reply, 1u) == 1 && reply == 'R');
-            assert(close(received[0]) == 0);
-            begin = snag_monotonic_ms();
-            snag_app_voice_close(&app);
-            assert(snag_monotonic_ms() - begin < 1000u && !app.voice);
-        } else {
-            int ready = 0, outcome = 0;
-            json_t *metrics = NULL;
-            uint64_t seq = app.session.next_seq;
-            while (!ready && snag_monotonic_ms() - begin < 5000u) {
-                ready = snag_app_voice_request_take(
-                    &app, &graph, &outcome, &metrics, error, sizeof(error));
-                assert(ready >= 0);
-                if (!ready) snag_sleep_ms(10u);
-            }
-            assert(ready == 1 && app.voice && app.session.next_seq == seq);
-            assert(json_is_object(metrics));
-            assert(json_is_integer(json_object_get(metrics, "elapsed_ms")));
-            assert(json_integer_value(json_object_get(metrics, "retries")) == 0);
-            const json_t *usage = json_object_get(metrics, "usage");
-            if (mode == 1u) {
-                assert(outcome < 0 && strstr(error, "Responses event has no type"));
-                assert(!strstr(error, "private-value"));
-                assert(json_is_null(json_object_get(metrics, "response_ready_ms")));
-                assert(json_is_null(json_object_get(metrics, "first_text_ms")));
-                assert(json_is_null(json_object_get(usage, "input_tokens")));
-                assert(!json_object_get(usage, "cached_tokens"));
-            } else {
-                assert(outcome == 0 && graph.count == 1u);
-                assert(!strcmp(graph.provider_response_id, "resp_transport"));
-                json_int_t elapsed = json_integer_value(json_object_get(metrics, "elapsed_ms"));
-                json_int_t accepted =
-                    json_integer_value(json_object_get(metrics, "response_ready_ms"));
-                json_int_t text = json_integer_value(json_object_get(metrics, "first_text_ms"));
-                assert(accepted >= 200 && accepted <= text && text <= elapsed);
-                assert(json_integer_value(json_object_get(usage, "input_tokens")) == 7);
-                assert(json_integer_value(json_object_get(usage, "cached_tokens")) == 4);
-                assert(json_integer_value(json_object_get(usage, "output_tokens")) == 2);
-            }
-            snag_response_graph_free(&graph);
-            json_decref(metrics);
-            assert(snag_app_voice_request_take(&app, &graph, &outcome, NULL, error, sizeof(error)) <
-                   0);
-            snag_app_voice_close(&app);
-        }
-        snag_session_close(&app.session);
-        snag_store_close(&app.store);
-        snag_ui_free(&app.ui);
-        snag_config_free(&config);
-        snag_credential_clear(&credential);
-        stop_server(&server);
-    }
 }
 
 static void
@@ -11752,6 +11281,11 @@ main(int argc, char **argv)
         puts("test_provider_transport native context: ok");
         return 0;
     }
+    if (argc == 2 && !strcmp(argv[1], "--voice-recovery")) {
+        test_voice_context_recovery();
+        puts("test_provider_transport voice recovery: ok");
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--voice-control")) {
         test_voice_control_plane();
         test_voice_session_controls();
@@ -11878,12 +11412,9 @@ main(int argc, char **argv)
     test_voice_history_tools();
     test_native_voice_history_routing();
     test_voice_diagnostic_priority();
-    for (enum model_fixture mode = MODEL_VOICE_NATIVE_SUMMARY; mode < MODEL_VOICE_NATIVE_HANDOFF;
-        ++mode)
-        test_voice_native_capacity(mode);
+    test_voice_context_recovery();
     test_voice_read_tools();
     test_voice_queue_inspection();
-    test_voice_independent_request();
     test_public_item_growth();
     test_voice_session_controls();
     test_voice_owner_mute();
