@@ -167,6 +167,7 @@ FIXTURE_BIN = tests/$(NAME)-fixture
 TEST_BIN = tests/snajpagent-transport tests/test_base tests/test_config tests/test_irc tests/test_instructions tests/test_skills tests/test_credential tests/test_sse tests/test_json tests/test_store_record tests/test_metrics $(VM_TEST_BIN) tests/test_rules tests/test_wire tests/test_responses tests/test_provider_retry tests/test_provider_transport tests/test_context tests/test_model_cache tests/test_render tests/test_turn tests/test_tools tests/test_store tests/test_write tests/test_upload_wire tests/test_clipboard tests/test_clipboard_transfer $(FIXTURE_BIN)
 TEST_BIN += tests/test_json_abi
 TEST_BIN += tests/test_ui_input tests/test_batch_poll
+TEST_BIN += tests/test_voice_eval_driver
 TEST_BIN += tests/test_app_skills
 BUILD_INPUTS = build/.build-inputs
 TEST_BIN += tests/test_irc_address
@@ -468,6 +469,8 @@ tests/test_store:
 		-o $@ $(filter-out src/store_binary_wire.c,$(filter %.c %.o,$^)) $(LDLIBS)
 
 check: $(BIN) $(TEST_BIN)
+	python3 tests/test_voice_eval.py
+	./tests/test_voice_eval_driver
 	./tests/test_base
 	./tests/test_config
 	./tests/test_ui_input
@@ -676,6 +679,10 @@ livecheck: $(BIN)
 build/voice-eval-driver: $(COMMON_OBJ) tools/voice_eval_driver.c $(HEADERS) $(BUILD_INPUTS)
 	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CURL_CFLAGS) $(CFLAGS) $(LDFLAGS) -Isrc \
 		-o $@ $(COMMON_OBJ) tools/voice_eval_driver.c $(LDLIBS) $(CURL_LIBS)
+
+tests/test_voice_eval_driver: $(COMMON_OBJ) tests/test_voice_eval_driver.c tools/voice_eval_driver.c $(HEADERS)
+	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CURL_CFLAGS) $(CFLAGS) $(LDFLAGS) -Isrc \
+		-o $@ $(COMMON_OBJ) tests/test_voice_eval_driver.c $(LDLIBS) $(CURL_LIBS)
 
 voiceeval: build/voice-eval-driver
 	python3 tools/voice_eval.py run --driver ./build/voice-eval-driver $(VOICE_EVAL_ARGS)

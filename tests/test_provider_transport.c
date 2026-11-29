@@ -7661,6 +7661,7 @@ voice_orientation(const json_t *session, bool native)
     assert(strstr(instructions, "even when the user addresses the request to you"));
     assert(strstr(instructions, "Delegate silently"));
     assert(strstr(instructions, "Skip routine thanks, acknowledgements and preambles"));
+    assert(strstr(instructions, "listen silently without verbal backchannels"));
     assert(strstr(instructions, "Transcribe only microphone speech"));
     assert(strstr(instructions, "Only a host-supplied outcome"));
     assert(strstr(instructions, "Report an unchanged waiting or failure state at most once"));
@@ -8372,6 +8373,7 @@ test_voice_control_plane(void)
     assert(strstr(instructions, "even when the user addresses the request to you"));
     assert(strstr(instructions, "Delegate silently"));
     assert(strstr(instructions, "Skip routine thanks, acknowledgements and preambles"));
+    assert(strstr(instructions, "listen silently without verbal backchannels"));
     assert(strstr(instructions, "Transcribe only microphone speech"));
     assert(strstr(instructions, "Do not finish the user's"));
     assert(strstr(instructions, "Report an unchanged waiting or failure state at most once"));
