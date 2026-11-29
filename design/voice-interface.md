@@ -240,12 +240,14 @@ startup boundary. New work output continues through the existing bounded mailbox
 A completed socket write establishes local delivery only; it does not establish
 remote model adoption.
 
-Confirmed local speech has playback priority. Native capture tracks 100 ms of
-activity above -50 dBFS in echo-cancelled 24 kHz PCM. This confirms local activity,
-not speech recognition. Two partial ASR words, or one finalized utterance, then
-flush queued output. The owner continues draining RTP without playback until
-700 ms of local quiet. Transcript boundaries without recent capture activity do
-not interrupt, and playback interruption does not cancel working-model work.
+Confirmed local speech has playback priority. Native capture classifies the
+echo-cancelled signal locally with libfvad in its most noise-restrictive mode.
+SpeexDSP resamples 24 kHz PCM to the detector's 8 kHz input. Five consecutive
+20 ms speech frames above a -44 dBFS RMS floor interrupt queued output, without
+waiting for provider ASR. Low-energy residue and brief clicks do not qualify.
+The owner continues draining RTP without playback until 700 ms without qualifying
+speech. Transcripts cannot trigger or prolong the hold. Microphone mute resets
+the detector; interruption leaves capture and working-model work running.
 The provider still owns semantic speech recognition and reply generation.
 
 Native partial and final transcripts carry audio-clock timestamps. The owner

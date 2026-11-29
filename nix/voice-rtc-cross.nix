@@ -4,6 +4,7 @@
   rtcPatches ? [], srtpPatches ? [], srtpFlags ? [], sctpPatches ? [] }:
 let
   source = import ./voice-rtc.nix { inherit pkgs; target = sourcePkgs; };
+  vad = cmakeLibrary source.vad [ "-DENABLE_EXAMPLES=OFF" ] [];
   speex = (autotoolsLibrary sourcePkgs.speexdsp [
     "--disable-examples" "--disable-sse" "--disable-neon"
   ] []).overrideAttrs (old: {
@@ -48,10 +49,10 @@ let
       '';
   });
 in {
-  inherit rtc juice srtp sctp opus speex;
-  dependencies = [ rtc juice srtp sctp opus speex ];
-  aecCflags = "-I${speex}/include";
-  aecLibs = "-L${speex}/lib -lspeexdsp";
+  inherit rtc juice srtp sctp opus speex vad;
+  dependencies = [ rtc juice srtp sctp opus speex vad ];
+  aecCflags = "-I${speex}/include -I${vad}/include";
+  aecLibs = "-L${speex}/lib -lspeexdsp -L${vad}/lib -lfvad";
   cflags = "-DRTC_STATIC -I${rtc}/include -I${opus}/include";
   libs = "-L${rtc}/lib -ldatachannel -L${juice}/lib -ljuice -L${srtp}/lib -lsrtp2 -L${sctp}/lib -lusrsctp -L${opus}/lib -lopus -L${tls}/lib -lmbedtls -lmbedx509 -lmbedcrypto";
 }

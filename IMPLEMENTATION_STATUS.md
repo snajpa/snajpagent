@@ -157,9 +157,12 @@ Native startup supplies the fixed contract as a developer item and a labelled
 Live probes reproduced failed recall from large initial histories despite successful
 connection, and proved a developer-item canary effective where session.instructions
 was ignored. Local fixtures cover bounded previews and preserved journal history.
-Confirmed native user speech interrupts queued output after a short phrase while
-capture continues. A synthetic live interruption retained the complete new question;
-physical acoustic conditions remain unqualified. Audio-clock timestamps clear
+Confirmed native user speech interrupts queued output through local activity
+classification while capture continues. A synthetic live probe cut playback 80 ms
+after injected speech began; provider ASR arrived later. Fixture coverage rejects
+quiet noise and clicks and releases the hold through residual noise. Physical
+acoustic conditions remain unqualified. Live diagnostics also show playback
+underruns independent of host interruption; this detector does not repair those. Audio-clock timestamps clear
 finalized caption previews after ASR corrections without erasing later text.
 The reported assistant speech appearing as user ASR remains unresolved.
 

@@ -7,9 +7,9 @@
 - Deliver the native voice contract through its effective developer-item path.
   Use a bounded recent-history preview and recover missing context through the
   existing working model instead of claiming that no earlier conversation exists.
-- Stop native playback for confirmed local speech while retaining microphone
-  capture. Require a short recognized phrase, with finalized short utterances
-  supported, and resume after local quiet.
+- Detect native interruption locally without waiting for delayed provider words.
+  Require 100 ms of classified speech above a noise floor; reject quiet residue
+  and brief clicks, retain microphone capture, and resume after local quiet.
 - Clear finalized native caption previews by audio timestamps, including corrected
   ASR text, while preserving later utterances and rejecting late preview mirrors.
 

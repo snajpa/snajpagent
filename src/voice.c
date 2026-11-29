@@ -7,7 +7,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
-#include <ctype.h>
+#if SNAJPAGENT_AUDIO_DEVICE
+#include <fvad.h>
+#include <speex/speex_resampler.h>
+#endif
 
 /* Only unfinished asynchronous ASR/response inputs live here. A bounded set
  * prevents a stalled transcript stream growing RAM or silently reassigning an
@@ -55,8 +58,13 @@ struct snag_voice {
     uint64_t audio_frames;
     uint64_t native_capture_frames, native_voiced_at;
     uint32_t native_voiced_frames;
-    unsigned int native_input_words;
-    bool native_input_word, native_speech_seen, native_listening;
+    bool native_listening;
+#if SNAJPAGENT_AUDIO_DEVICE
+    Fvad *native_vad;
+    SpeexResamplerState *native_resampler;
+    int16_t native_vad_pcm[160];
+    uint32_t native_vad_count;
+#endif
     int audio_index;
     bool began, ready, muted, waiting, responding, interrupted, allow_ask, result_ready, failed,
         audio_finished, native, native_output_expected;
@@ -246,6 +254,14 @@ snag_voice_free(struct snag_voice *s)
     if (s->pcm.data) snag_secret_clear(s->pcm.data, s->pcm.len);
     snag_buf_free(&s->pcm);
     json_decref(s->history);
+#if SNAJPAGENT_AUDIO_DEVICE
+    if (s->native_vad) fvad_free(s->native_vad);
+    if (s->native_resampler) {
+        speex_resampler_reset_mem(s->native_resampler);
+        speex_resampler_destroy(s->native_resampler);
+    }
+    snag_secret_clear(s->native_vad_pcm, sizeof(s->native_vad_pcm));
+#endif
     free(s);
 }
 bool
@@ -281,6 +297,8 @@ static const char voice_instructions[] =
     "acknowledgements, or promises to return later. Silence leaves listening and work running. "
     "Let the user finish speaking, including pauses and hesitations. Do not finish the user's "
     "sentences, echo their words as your own speech, or speak over them. "
+    "Continue through incidental non-speech sounds such as breaths, clicks and room noise. "
+    "Yield to intelligible user speech; do not fade or pause for every microphone sound. "
     "Keep the same voice and persona throughout the conversation. "
     "Interrupting your playback does not cancel the working model's task. "
     "Your interpretation is separate from the original ASR retained by the host. "
@@ -321,6 +339,16 @@ snag_voice_native_session(struct snag_voice *s)
 {
     if (!s || s->began) return NULL;
     s->native = true;
+#if SNAJPAGENT_AUDIO_DEVICE
+    if (!s->native_vad) s->native_vad = fvad_new();
+    int error = 0;
+    if (!s->native_resampler) {
+        s->native_resampler = speex_resampler_init(1u, 24000u, 8000u, 3, &error);
+    }
+    if (!s->native_vad || !s->native_resampler || error || fvad_set_mode(s->native_vad, 3)) {
+        return NULL;
+    }
+#endif
     json_t *instructions = session_instructions(s);
     /* The native call route accepts session.instructions without reliably
      * applying it. Its developer item is the effective instruction channel.
@@ -584,10 +612,16 @@ snag_voice_mute(struct snag_voice *s, bool mute, char *error, size_t size)
     s->muted = mute;
     if (mute && s->native) {
         s->native_voiced_frames = 0u;
-        s->native_input_words = 0u;
-        s->native_input_word = false;
-        s->native_speech_seen = false;
         s->native_listening = false;
+#if SNAJPAGENT_AUDIO_DEVICE
+        s->native_vad_count = 0u;
+        snag_secret_clear(s->native_vad_pcm, sizeof(s->native_vad_pcm));
+        if (s->native_vad) {
+            fvad_reset(s->native_vad);
+            if (fvad_set_mode(s->native_vad, 3)) return -1;
+        }
+        if (s->native_resampler) speex_resampler_reset_mem(s->native_resampler);
+#endif
     }
     if (mute && s->speaking[0]) {
         if (discard_input(s, s->speaking, error, size) < 0) return -1;
@@ -669,18 +703,18 @@ snag_voice_output(struct snag_voice *s, const char *text, char *error, size_t si
     return voice_feedback(s, NULL, text, false, error, size);
 }
 
+#if SNAJPAGENT_AUDIO_DEVICE
 static int
 native_listen(struct snag_voice *s)
 {
-    /* Require captured near-end energy as well as recognized words. A late
-     * or hallucinated transcript alone must not chop the speaker stream. */
-    if (s->native_listening || !s->native_speech_seen ||
-        s->native_capture_frames - s->native_voiced_at >= 16800u) return 0;
+    if (s->native_listening) return 0;
     s->native_listening = true;
+    if (!s->native_output_expected) return 0;
     s->io.interrupt(s->opaque);
     return notice(s, json_pack("{s:s,s:s,s:s}", "type", "voice_interrupted", "response_id",
         s->response, "reason", "user_speech"));
 }
+#endif
 
 static int
 native_event(struct snag_voice *s, const json_t *event, const char *type, char *error, size_t size)
@@ -702,17 +736,6 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
             return fail(s, error, size, "Invalid native transcript segment");
         }
         if (user ? s->muted : !s->native_output_expected) return 0;
-        if (user && *text) {
-            for (const unsigned char *p = (const unsigned char *)text; *p; ++p) {
-                if (isspace(*p)) {
-                    s->native_input_word = false;
-                } else if (!s->native_input_word && !ispunct(*p)) {
-                    s->native_input_word = true;
-                    if (s->native_input_words < 2u) ++s->native_input_words;
-                }
-            }
-            if (s->native_input_words >= 2u && native_listen(s) < 0) return -1;
-        }
         if (user && *text) s->native_output_expected = true;
         /* These are deltas without an utterance identity. */
         return notice(
@@ -780,9 +803,6 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
                 return input_settle(s, in, error, size);
             }
             s->native_output_expected = true;
-            if (s->native_input_words && native_listen(s) < 0) return -1;
-            s->native_input_words = 0u;
-            s->native_input_word = false;
             free(in->text);
             in->text = snag_strdup_checked(text, VOICE_TEXT - 1u);
             if (!in->text) return -1;
@@ -909,33 +929,48 @@ snag_voice_native_capture(struct snag_voice *s, const int16_t *pcm, uint32_t fra
 {
     if (!s || !s->native || !snag_voice_ready(s) || (!pcm && frames)) return -1;
     if (s->muted) return 0;
-    uint64_t energy = 0u;
-    for (uint32_t i = 0u; i < frames; ++i) {
-        int64_t sample = pcm[i];
-        energy += (uint64_t)(sample * sample);
-    }
-    s->native_capture_frames += frames;
-    if (s->native_speech_seen && s->native_capture_frames - s->native_voiced_at >= 24000u)
-        s->native_speech_seen = false;
-    /* Echo-cancelled 24 kHz PCM: 100 ms above -50 dBFS confirms local
-     * activity. ASR still supplies the word threshold; energy is not VAD. */
-    if (frames && energy / frames >= 100u * 100u) {
-        uint32_t remaining = 2400u - s->native_voiced_frames;
-        s->native_voiced_frames += frames < remaining ? frames : remaining;
-        if (s->native_speech_seen || s->native_voiced_frames >= 2400u) {
-            s->native_speech_seen = true;
-            s->native_voiced_at = s->native_capture_frames;
+#if SNAJPAGENT_AUDIO_DEVICE
+    if (!s->native_vad || !s->native_resampler) return -1;
+    while (frames) {
+        spx_uint32_t input = frames;
+        spx_uint32_t output = 160u - s->native_vad_count;
+        if (speex_resampler_process_int(s->native_resampler, 0u, pcm, &input,
+                s->native_vad_pcm + s->native_vad_count, &output) || (!input && !output)) {
+            return -1;
         }
-    } else {
-        s->native_voiced_frames = 0u;
-    }
-    if (s->native_listening && s->native_capture_frames - s->native_voiced_at >= 16800u) {
-        s->native_listening = false;
-        s->native_speech_seen = false;
-        s->native_input_words = 0u;
-        s->native_input_word = false;
+        pcm += input;
+        frames -= input;
+        s->native_vad_count += output;
+        if (s->native_vad_count != 160u) continue;
+        s->native_vad_count = 0u;
+        s->native_capture_frames += 480u;
+        int active = fvad_process(s->native_vad, s->native_vad_pcm, 160u);
+        if (active < 0) return -1;
+        uint64_t energy = 0u;
+        for (size_t i = 0u; i < 160u; ++i) {
+            int64_t sample = s->native_vad_pcm[i];
+            energy += (uint64_t)(sample * sample);
+        }
+        /* Classify locally: provider ASR can trail the spoken words by seconds.
+         * A -44 dBFS floor rejects quiet residue; 100 ms of classified speech
+         * rejects brief clicks and the VAD's low-energy hangover. */
+        if (active && energy / 160u >= 200u * 200u) {
+            if (s->native_voiced_frames < 2400u) s->native_voiced_frames += 480u;
+            if (s->native_listening || s->native_voiced_frames >= 2400u) {
+                s->native_voiced_at = s->native_capture_frames;
+                if (native_listen(s) < 0) return -1;
+            }
+        } else {
+            s->native_voiced_frames = 0u;
+        }
+        if (s->native_listening && s->native_capture_frames - s->native_voiced_at >= 16800u) {
+            s->native_listening = false;
+        }
     }
     return 0;
+#else
+    return -1;
+#endif
 }
 
 int

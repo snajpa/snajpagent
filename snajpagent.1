@@ -3732,11 +3732,11 @@ trusted network.
 Native voice resolves credentials at startup and uses the same credential for
 call setup and attachment. A configured gateway key needs no separate login.
 Native audio playback follows the provider's continuous media stream independently
-of caption timing. Confirmed local speech interrupts queued playback after a short
-recognized phrase. A finalized one-word utterance can also interrupt. The host
-requires recent echo-cancelled capture activity, so transcript metadata alone does
-not cut speech. Playback stays suppressed until 700 ms of local quiet; capture
-and working-model work continue. Explicit stop discards pending output and retires
+of caption timing. A local speech detector interrupts queued playback after
+100 ms of qualifying echo-cancelled speech above a -44 dBFS RMS floor.
+It does not wait for provider transcription or a word count. Quiet residue and
+brief clicks do not qualify. Playback stays suppressed until 700 ms without
+qualifying speech; capture and working-model work continue. Explicit stop discards pending output and retires
 received media sequence numbers. Generated text can include words not played.
 Native ASR and generated captions update as transcript segments arrive, with a
 separate preview for each speaker. Finalized transcripts retain their utterance

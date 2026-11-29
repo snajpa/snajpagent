@@ -199,8 +199,12 @@ changes. Miniaudio is compiled once in
 moves native PCM and applies SpeexDSP 1.2.1 echo cancellation to duplex capture;
 engine, resource manager, node graph and file decoders are disabled. SpeexDSP
 uses BSD redistribution terms. `AEC_CFLAGS`/`AEC_LIBS` select nonstandard paths;
-the default uses its `speexdsp` pkg-config metadata. Portable recipes use the
-existing Autoconf builders with scalar DSP for the supported CPU baselines.
+the default uses `speexdsp` and `libfvad` pkg-config metadata. Native interruption
+uses libfvad's WebRTC activity classifier, pinned at commit
+`532ab666c20d3cfda38bca63abbb0f152706c369`, with SpeexDSP resampling.
+Its BSD license and patent grant are retained in `COPYING.FVAD`. Portable recipes
+build libfvad with CMake and SpeexDSP with the existing Autoconf builders and
+scalar DSP for the supported CPU baselines.
 Cross-platform Speex builds regenerate Autotools files after applying source
 patches. The generated libtool installation command omits OpenBSD ranlib's
 timestamp-only `-t` option because LLVM ranlib rebuilds the archive index.
