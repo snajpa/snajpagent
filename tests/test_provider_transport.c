@@ -8023,53 +8023,66 @@ test_native_voice_barge_in(void)
     assert(v);
     json_decref(snag_voice_native_session(v));
     char error[256];
-    int16_t speech[480], quiet[480] = {0}, output[24];
+    int16_t speech[480], noise[480], output[24];
     for (size_t i = 0u; i < 24u; ++i) output[i] = (int16_t)i - 12;
-    for (size_t i = 0u; i < 480u; ++i) speech[i] = i % 2u ? 1200 : -1200;
+    for (size_t i = 0u; i < 480u; ++i) noise[i] = i % 2u ? 150 : -150;
     assert(snag_voice_begin(v, error, sizeof(error)) == 0);
     assert(snag_voice_output(v, "A result worth relaying.", error, sizeof(error)) == 0);
     assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 24u);
     unsigned int interrupts = f.interrupts;
-    /* Provider text alone is not local speech, even if it contains words. */
+    /* Neither low residual noise nor provider words can interrupt playback. */
+    for (size_t i = 0u; i < 50u; ++i)
+        assert(snag_voice_native_capture(v, noise, 480u) == 0);
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "input_transcript.added",
-        "item", "text", "false echo")) == 0);
+        "item", "text", " Mm hmm")) == 0);
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
-        "id", "false-echo", "role", "user", "transcript", "false echo")) == 0);
+        "id", "noise-caption", "role", "user", "transcript", "Mm hmm")) == 0);
     assert(f.interrupts == interrupts);
-    /* A click is too short; a sustained capture plus two recognized words
-     * interrupts before the question finishes. */
+    /* A loud click is too brief, even with an unfinished ASR preview. */
+    memset(speech, 0, sizeof(speech));
+    speech[0] = 20000;
     assert(snag_voice_native_capture(v, speech, 480u) == 0);
-    assert(snag_voice_native_capture(v, quiet, 480u) == 0);
-    for (size_t i = 0u; i < 5u; ++i)
-        assert(snag_voice_native_capture(v, speech, 480u) == 0);
-    assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "input_transcript.added",
-        "item", "text", "Is")) == 0);
+    for (size_t i = 0u; i < 40u; ++i)
+        assert(snag_voice_native_capture(v, noise, 480u) == 0);
     assert(f.interrupts == interrupts);
-    assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "input_transcript.added",
-        "item", "text", " there")) == 0);
+    /* Local voiced audio stops output within 240 ms, before any ASR word.
+     * Fragmented capture must behave like complete 20 ms chunks. */
+    unsigned int chunk;
+    for (chunk = 0u; chunk < 12u && f.interrupts == interrupts; ++chunk) {
+        for (size_t i = 0u; i < 480u; ++i) {
+            double t = (double)(chunk * 480u + i) / 24000.0;
+            speech[i] = (int16_t)(3000.0 * sin(2.0 * 3.141592653589793 * 217.0 * t) +
+                2000.0 * sin(2.0 * 3.141592653589793 * 479.0 * t));
+        }
+        for (size_t i = 0u; i < 4u; ++i)
+            assert(snag_voice_native_capture(v, speech + i * 120u, 120u) == 0);
+    }
     assert(f.interrupts == interrupts + 1u);
     assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 24u);
+    /* Delayed transcripts retain the complete question, without another cut. */
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "input_transcript.added",
-        "item", "text", " any GPU code")) == 0);
+        "item", "text", "Is there any GPU code")) == 0);
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
         "id", "gpu-question", "role", "user", "transcript", "Is there any GPU code?")) == 0);
     assert(!strcmp(snag_json_string(voice_last(f.notices), "text"), "Is there any GPU code?"));
+    assert(f.interrupts == interrupts + 1u);
+    /* Quiet residue cannot latch the hold; allow one resampler frame of tail. */
     for (size_t i = 0u; i < 34u; ++i)
-        assert(snag_voice_native_capture(v, quiet, 480u) == 0);
+        assert(snag_voice_native_capture(v, noise, 480u) == 0);
     assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 24u);
-    assert(snag_voice_native_capture(v, quiet, 480u) == 0);
+    for (size_t i = 0u; i < 4u; ++i)
+        assert(snag_voice_native_capture(v, noise, 480u) == 0);
     assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 48u);
-    /* A finalized short utterance can interrupt without a second word. */
-    for (size_t i = 0u; i < 5u; ++i)
-        assert(snag_voice_native_capture(v, speech, 480u) == 0);
-    assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "input_transcript.added",
-        "item", "text", "Stop")) == 0);
-    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
-        "id", "stop-speaking", "role", "user", "transcript", "Stop.")) == 0);
-    assert(f.interrupts == interrupts + 2u);
-    assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 48u);
+    /* Mute clears local detection and keeps the separate output stream open. */
     assert(snag_voice_mute(v, true, error, sizeof(error)) == 0);
+    for (size_t i = 0u; i < 20u; ++i)
+        assert(snag_voice_native_capture(v, speech, 480u) == 0);
+    assert(f.interrupts == interrupts + 1u);
     assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 72u);
+    assert(snag_voice_mute(v, false, error, sizeof(error)) == 0);
+    for (size_t i = 0u; i < 40u; ++i)
+        assert(snag_voice_native_capture(v, noise, 480u) == 0);
+    assert(f.interrupts == interrupts + 1u);
     voice_end(v, &f);
 }
 
