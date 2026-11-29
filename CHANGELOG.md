@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Recover voice capacity by renewing from retained recent dialogue and current
+  working state. Remove independent summary requests and stop repeated rejection
+  of an unchanged startup context.
 - Coalesce native working updates at voice turn boundaries, omit unchanged cycle
   state and repeated voice transcripts, and retain a bounded recent working view
   with full history available on demand.

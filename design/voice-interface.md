@@ -37,8 +37,9 @@ uses a host-labelled message and its normal response scheduler. Queue and
 protocol-preparation records make no playback claim. Advertised expiry and validated
 temporary provider-service errors renew the physical connection while retaining
 the logical voice conversation. DNS/connect/timeout failures before an HTTP response and
-abrupt WebSocket EOF also renew. Remaining transport-cause classification, native
-capacity recovery and long-lived context maintenance remain in implementation.
+abrupt WebSocket EOF also renew. Classified capacity recovery rebuilds recent
+history under a new connection identity. Remaining transport-cause classification,
+proactive 32k renewal and older semantic continuity remain open.
 
 ## Ownership and lifetime
 
@@ -247,8 +248,10 @@ observations describe state; they do not become developer policy or fresh user
 requests. Updating voice context leaves the working model's in-flight request,
 cached prefix and progress intact. Discussing work does not implicitly steer it.
 
-Native startup scans the verified journal and keeps a recent 8 KiB serialized
-history preview. Oversized records have a marked UTF-8 excerpt; the original
+Startup scans the verified journal and keeps a recent 8 KiB serialized
+history preview: 6 KiB for voice dialogue and 2 KiB for working history.
+Each window evicts only its own oldest entries; the combined list retains journal
+order and source labels. Working bursts cannot evict spoken turns. Oversized records have a marked UTF-8 excerpt; the original
 records stay in the journal. `startup_history_complete` and
 `startup_history_records` distinguish the preview from complete retained history.
 Messages keep their roles and completed/unfinished working-output labels.
@@ -311,37 +314,27 @@ stale queued media and waits for its fresh assistant turn. Native input remains
 muted during preparation. Current native speech already belongs to the provider
 conversation and is not recursively forwarded as a new observation.
 
-Native capacity recovery uses a verified public-history prefix and its own
-coverage cursor. After a classified capacity rejection, capture stays off while maintenance
-settles. The working model summarizes canonical public records in
-bounded pages through a fixed sequence boundary. Maintenance has no fabricated
-utterance or handoff. Tool-free requests retain source identities and carry the
-summary across pages; native byte staging establishes no token-window estimate.
-The existing compaction state stages one reader quantum plus an atomic record,
-with ordered UTF-8 fragments carrying the source sequence and event type. The
-selected summary provider/model/effort stays fixed for the maintenance operation.
-A rejected summary request reduces its actual sent source bytes and uses the
-existing interruptible retry pacing.
+Capacity recovery renews the voice connection from the same bounded recent-history
+preview used at startup. The session owner retains original dialogue and working
+messages in journal order, labels unfinished replies, and redacts the outbound
+copy against current credentials. Both native and public voice use this preview;
+no independent summary request or maintenance-model worker remains.
 
-The owner retains the original journal and previous summary until a complete,
-smaller summary is durably recorded. Renewal supplies that summary and a fresh
-state snapshot as startup history under a new connection identity.
-Coverage advances only across successfully summarized records. Canonical queue
-identities and unfinished work remain with their current owner. Cancellation
-retains received maintenance output without adopting an incomplete summary.
-Public maintenance output uses the existing journal record bound for retention;
-the smaller live-message bound still applies to summary adoption and delivery.
-The durable adoption records the verified cursor's next sequence, byte offset
-and preceding-record hash. The replacement includes the summary once in its
-initial snapshot and observes new records after its startup boundary. Maintenance
-receipts remain in the journal without recursively entering later summaries.
-Saved summaries are filtered against the current registered credentials before
-restoration or reuse by another recovery; filtering leaves the stored original
-unchanged. Partial recovery retains the preceding verified coverage boundary.
-Policy refusals, executable summary calls, empty, oversized or nonreducing summaries and
-retention failures leave the originals available and stop voice with a diagnostic.
-Provider-window estimates, proactive retention and full per-turn continuity
-remain separate work.
+After a classified capacity rejection, the socket owner closes and joins before
+renewal. Capture stays off until the replacement is ready. A new connection
+identity drops the old remote conversation and reconstructs recent text and current
+state. Accepted work remains in the canonical queue; obsolete delegation IDs and
+media never cross the connection boundary. The provider must have consumed fresh
+dialogue or background updates before another capacity renewal is useful. A
+rejection of the unchanged startup document stops voice with a diagnostic instead
+of opening the same call indefinitely. `/voice off` cancels renewal.
+
+The preview explicitly identifies omitted or shortened records; originals remain
+available through the two history readers. Historical actions and audio are not
+replayed. Recovery reclaims the old connection's accumulated context, but its
+8 KiB serialized-history bound is not a token estimate for the complete request.
+Proactive renewal within the required 32k window, preservation of older semantic
+decisions and exact provider accounting remain open.
 
 ## Two-model control boundary
 
@@ -407,11 +400,6 @@ acknowledgements, promises to check and waiting announcements are explicitly
 excluded; useful answers, new results and necessary clarifications remain. These instructions
 constrain model behavior; fixture checks do not establish acoustic/model judgment.
 
-Provider usage and nullable client timing are retained for native history
-maintenance, which declares no action tools. Closing voice cancels and joins that
-maintenance without executing returned actions or adopting a partial summary.
-Public history and received output retain current secret filtering. Maintenance
-never replays old work or audio.
 
 ## Spoken input and task control
 
@@ -564,8 +552,8 @@ preparation and returns to its caller, so the working model handling a voice-ori
 finish before preparation waits for handoff quiescence.
 
 Source preparation has an internal pause/resume operation in the existing voice
-owner. Preparation waits for interface requests and compaction to settle while
-accepted coding work continues at the source. It joins the media owner, retains
+owner. Preparation waits for pending handoff admission while accepted coding
+work continues at the source. It joins the media owner, retains
 final source notices and acknowledges the paused state through the journal and
 visible UI. The public voice history and requested mute state remain in place.
 Rollback checks the destination ID and original live attachment, then uses normal

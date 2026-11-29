@@ -172,7 +172,16 @@ Voice steering now echoes once in the rollout with its actual text and a saved
 label. Instructions delegate work addressed directly to voice and omit routine
 acknowledgements, action promises and waiting chatter.
 Native startup supplies the fixed contract as a developer item and a labelled
-8 KiB recent-history preview as user data. Full records remain in the journal.
+8 KiB recent-history preview as user data: 6 KiB reserved for spoken dialogue
+and 2 KiB for working history. A causal fixture reproduces working bursts evicting
+a recent user request from the old shared window; the reserved windows preserve it.
+Full records remain in the journal.
+Capacity recovery now rebuilds that preview directly from originals under a new
+connection identity. The independent summary-model worker has been removed.
+Public voice uses the same bounded startup history. Fixtures cover both transports,
+secret filtering, preserved accepted work, no extra model connection and stopping
+an unchanged startup rejection. Proactive 32k renewal and older semantic continuity
+remain open.
 Live probes reproduced failed recall from large initial histories despite successful
 connection, and proved a developer-item canary effective where session.instructions
 was ignored. Local fixtures cover bounded previews and preserved journal history.

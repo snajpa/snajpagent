@@ -3798,11 +3798,14 @@ handoffs. At capacity, native voice reports that a new handoff was not submitted
 public Realtime temporarily withholds the session tool. Conversation and accepted
 work continue. A slow result consumer delays delivery without stopping voice.
 [audio] settings are optional overrides.
-The prompt identifies microphone capture. Starting voice is silent. Native voice
-loads a recent conversation preview with current working state. Its fixed voice
-contract is a separate developer item; historical text remains lower-priority data.
+The prompt identifies microphone capture. Starting voice is silent. Voice
+loads a recent conversation preview with current working state. Native voice
+receives its fixed contract as a separate developer item; historical text remains
+lower-priority data.
 The preview keeps up to 8 KiB of serialized historical messages and identifies
-omitted or shortened records. Each message retains its speaker label. The complete
+omitted or shortened records. Voice dialogue has 6 KiB reserved; working history
+has 2 KiB. A burst of working output cannot evict spoken dialogue. Each message
+retains its speaker label and source. The complete
 history remains in the session and can be inspected by the working model.
 This avoids native calls that connect but fail to use a large history payload.
 Unfinished working replies are labelled separately from completed output.
@@ -3840,8 +3843,8 @@ Validated native call HTTP rejections also retain status and accepted Retry-Afte
 hints. Partial or invalid metadata cannot publish partial failure facts.
 Missing counts remain unknown. A generic error message does not establish the
 voice model's context capacity. Recognized temporary failures renew automatically
-with the pacing described below. Classified capacity rejections reduce history
-before replacement. Other errors stop voice for review before
+with the pacing described below. Classified capacity rejections renew the connection from
+the bounded recent-history preview. Other errors stop voice for review before
 restarting with /voice on.
 .PP
 Working-model output and results arrive as ordered background observations,
@@ -3856,20 +3859,17 @@ results remain speakable. Native delegation acknowledgement filler is disabled.
 Logical status-prompt
 changes are retained in history without being forwarded to voice.
 .PP
-Native capacity recovery keeps the microphone off while maintenance settles. It summarizes the verified public history in bounded pages through a
-fixed sequence boundary, carrying the summary between tool-free requests.
-The complete summary must be smaller and saved before replacing any live history.
-The replacement connection receives that summary and fresh session state in its
-startup history. Original records and accepted coding work remain available;
-summary work does not replay speech or admit historical actions.
-Saved summaries pass through the current credential filter before restoration
-or reuse by another recovery.
-Turning voice off cancels maintenance and retains received public output without
-adopting a partial summary. Received public output is saved within the session's
-journal record limits even when it exceeds the live voice message budget.
-A refused, empty, executable, oversized or nonreducing summary
-stops voice with its history intact. Byte staging limits provide no model-window
-estimate.
+Capacity recovery keeps the microphone off until a replacement connection is ready.
+The replacement receives the recent conversation preview and fresh working state.
+The host reads original records directly; recovery opens no separate summary-model
+request. Accepted work stays with its existing owner, and historical actions and
+audio are not replayed. Each outbound preview uses the current credential filter.
+Earlier details remain available through the history tools. Omitted and shortened
+records are marked in the preview.
+A capacity rejection before new dialogue or background updates stops voice with
+its history intact. This prevents repeated submissions of an unchanged startup
+context. /voice off cancels renewal. The serialized preview bound does not estimate
+the provider's complete token window.
 .PP
 Voice tools operate the working model. Keyboard slash commands continue to
 control the session, model selection and voice capture. Registered secrets are

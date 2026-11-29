@@ -248,13 +248,6 @@ int snag_app_voice_read(
     struct app_state *, const struct snag_response_item *, json_t **, char *, size_t);
 int snag_app_voice_ui_input(
     struct app_state *, const struct snag_response_item *, json_t **, char *, size_t);
-/* Native history maintenance uses the working model with no action tools.
- * Only the session owner takes its graph.
- * take: 0 pending, 1 settled with provider outcome, -1 invalid host state.
- * Optional metrics are owned by the caller; the worker never journals them. */
-int snag_app_voice_request_start(struct app_state *, const json_t *, char *, size_t);
-int snag_app_voice_request_take(
-    struct app_state *, struct snag_response_graph *, int *, json_t **, char *, size_t);
 int snag_app_voice_submit(struct app_state *, const json_t *, const char *target,
     char id[SNAG_ID_HEX_LEN + 1u], json_t **, char *, size_t);
 int snag_app_voice_interrupt(struct app_state *, const char *turn, json_t **, char *, size_t);
@@ -266,7 +259,6 @@ json_t *snag_app_voice_fixture_captions(const json_t *events);
 json_t *snag_app_voice_fixture_result(struct app_state *);
 json_t *snag_app_voice_fixture_observation(struct app_state *);
 bool snag_app_voice_fixture_capture_ready(struct app_state *);
-bool snag_app_voice_fixture_request_done(struct app_state *);
 bool snag_app_voice_fixture_credential_ready(struct app_state *);
 int snag_app_voice_fixture_failure(
     struct app_state *, const json_t *, const struct snag_provider_failure *);
