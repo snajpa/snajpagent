@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Coalesce native working updates at voice turn boundaries, omit unchanged cycle
+  state and repeated voice transcripts, and retain a bounded recent working view
+  with full history available on demand.
 - Retain quieter native speech through local detection while preserving the
   confirmation interval, onset buffer and quiet release. Name the pinned voice
   detector source archive so native and cross-platform builds can unpack it.

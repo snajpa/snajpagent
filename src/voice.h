@@ -38,9 +38,11 @@ json_t *snag_voice_native_session(struct snag_voice *);
 int snag_voice_native_output(struct snag_voice *,const int16_t *,uint32_t);
 /* Optional output may alias input; filtered native uplink has a fixed 180 ms look-back. */
 int snag_voice_native_capture(struct snag_voice *, const int16_t *, int16_t *, uint32_t);
-/* Public VAD only; native transcript turns do not block working-model feedback. */
+/* Confirmed native speech or public VAD; delegation results wait only for this. */
 bool snag_voice_user_speaking(const struct snag_voice *);
-/* Replace textual session context; never requests speech or coding work. */
+/* Owner-only scheduling check; now is monotonic milliseconds. */
+bool snag_voice_background_ready(struct snag_voice *, uint32_t pending_frames, uint64_t now);
+/* Public staging replaces its snapshot; native state is append-only data. */
 int snag_voice_context(struct snag_voice *,const json_t *,char *,size_t);
 /* Append a passive journal observation; never requests speech or coding work. */
 int snag_voice_observe(struct snag_voice *, const json_t *, char *, size_t);

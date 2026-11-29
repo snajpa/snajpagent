@@ -29,6 +29,8 @@
 /* Large initial history can connect successfully yet lose context at native
  * inference. Keep a recent preview; the verified journal remains pageable. */
 #define VOICE_INITIAL_HISTORY_BYTES 8192u
+/* Pending working updates share a small window; full records remain pageable. */
+#define VOICE_WORKING_WINDOW_BYTES 8192u
 static json_t *
 interface_tool(const char *name, const char *description, json_t *properties, json_t *required)
 {
@@ -277,6 +279,7 @@ struct app_voice {
     uint64_t native_restore_before;
     struct snag_journal_cursor native_covered;
     json_t *native_summary;
+    json_t *native_state; /* Session-owner-only semantic state, without dialogue replay. */
     json_t *initial_items;
     size_t initial_bytes;
     bool initial_truncated;
@@ -722,6 +725,36 @@ voice_context_snapshot(
         return -1;
     }
     bool pending = !json_is_true(json_object_get(context, "history_complete"));
+    if (snag_provider_native_audio(&v->provider)) {
+        json_t *state = json_object();
+        const char *keys[] = {"active_turn_id", "active_task", "queued_inputs",
+            "pending_steering", "steering_deferred", "cancellation_requested", "working_model"};
+        for (size_t i = 0u; state && i < sizeof(keys) / sizeof(keys[0]); ++i) {
+            json_t *value = json_object_get(context, keys[i]);
+            if (value && json_object_set(state, keys[i], value) < 0) {
+                json_decref(state);
+                state = NULL;
+            }
+        }
+        if (!state) {
+            json_decref(context);
+            return -1;
+        }
+        /* Native already owns this connection's dialogue. Re-appending its
+         * latest words on a working-model cycle can restart them as speech. */
+        if (atomic_load(&v->history_sent)) {
+            json_decref(context);
+            context = state;
+            if (json_equal(v->native_state, context)) {
+                json_decref(context);
+                v->context_pending = pending;
+                return 0;
+            }
+        }
+        json_decref(v->native_state);
+        v->native_state = json_incref(state);
+        if (context != state) json_decref(state);
+    }
     *result = voice_redact(v, context, error, size);
     json_decref(context);
     if (*result) v->context_pending = pending;
@@ -1800,6 +1833,67 @@ snag_app_voice_fixture_initial(struct app_state *app)
 }
 #endif
 
+static int
+owner_background(struct app_voice *v, bool ready)
+{
+    bool native = snag_provider_native_audio(&v->provider);
+    bool restoring = !atomic_load(&v->history_sent);
+    if ((native && !restoring && !ready) || ((native || restoring) && v->send_count)) return 0;
+    pthread_mutex_lock(&v->mutex);
+    json_t *context = v->context;
+    json_t *observation = v->observation;
+    v->context = v->observation = NULL;
+    pthread_mutex_unlock(&v->mutex);
+    int rc = 0;
+    if (native && !restoring && (context || observation)) {
+        /* One logical update carries current state and the coalesced working
+         * window. Entry IDs stay host-side; only their public text is sent. */
+        const char *text = snag_json_string(observation, "text");
+        json_t *batch = json_pack("{s:s,s:O,s:s}", "kind", "working_context_update",
+            "state", context ? context : json_null(), "updates", text ? text : "");
+        rc = batch ? snag_voice_context(v->protocol, batch, v->error, sizeof(v->error)) : -1;
+        json_decref(batch);
+    } else {
+        if (context)
+            rc = snag_voice_context(v->protocol, context, v->error, sizeof(v->error));
+        if (!rc && observation)
+            rc = snag_voice_observe(v->protocol, observation, v->error, sizeof(v->error));
+    }
+    if (restoring && (context || observation)) snag_ui_wake(v->ui);
+    json_decref(context);
+    json_decref(observation);
+    return rc;
+}
+
+#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+json_t *
+snag_app_voice_fixture_background(struct app_state *app, bool ready)
+{
+    struct app_voice *v = app->voice;
+    if (!v || v->thread_started || v->protocol) return NULL;
+    struct snag_voice_io io = {owner_send, owner_notice, owner_play, owner_interrupt};
+    json_t *tools = json_array();
+    v->protocol = tools ? snag_voice_new(&io, v, "fixture", "asr", "voice", tools) : NULL;
+    json_decref(tools);
+    if (!v->protocol) return NULL;
+    json_decref(snag_voice_native_session(v->protocol));
+    int rc = snag_voice_begin(v->protocol, v->error, sizeof(v->error));
+    if (!rc) rc = owner_background(v, ready);
+    json_t *events = !rc ? json_array() : NULL;
+    for (size_t i = 0u; events && i < v->send_count; ++i) {
+        const struct snag_buf *wire = &v->send[(v->send_read + i) % 8u];
+        json_t *event = snag_json_load_strict(wire->data, wire->len, VOICE_MESSAGE, NULL, 0u);
+        if (!event || json_array_append_new(events, event) < 0) {
+            json_decref(events);
+            events = NULL;
+        }
+    }
+    snag_voice_free(v->protocol);
+    v->protocol = NULL;
+    return events;
+}
+#endif /* SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS */
+
 static void *
 voice_owner(void *opaque)
 {
@@ -1985,63 +2079,6 @@ voice_owner(void *opaque)
             if (snag_voice_mute(v->protocol, true, v->error, sizeof(v->error)) < 0) break;
             atomic_store(&v->output_ready, true);
         }
-        pthread_mutex_lock(&v->mutex);
-        json_t *result = NULL;
-        if (!snag_voice_user_speaking(v->protocol)) {
-            result = v->result;
-            v->result = NULL;
-        }
-        pthread_mutex_unlock(&v->mutex);
-        bool restoring = !atomic_load(&v->history_sent);
-        pthread_mutex_lock(&v->mutex);
-        json_t *context = restoring && v->send_count ? NULL : v->context;
-        if (context) v->context = NULL;
-        pthread_mutex_unlock(&v->mutex);
-        if (context) {
-            int rc = snag_voice_context(v->protocol, context, v->error, sizeof(v->error));
-            json_decref(context);
-            if (rc < 0) {
-                json_decref(result);
-                break;
-            }
-            if (restoring) snag_ui_wake(v->ui);
-        }
-        pthread_mutex_lock(&v->mutex);
-        json_t *observation = restoring && v->send_count ? NULL : v->observation;
-        if (observation) v->observation = NULL;
-        pthread_mutex_unlock(&v->mutex);
-        if (observation) {
-            int rc = snag_voice_observe(v->protocol, observation, v->error, sizeof(v->error));
-            json_decref(observation);
-            if (rc < 0) {
-                json_decref(result);
-                break;
-            }
-            /* Refill the consumed bootstrap mailbox promptly instead of
-             * paying one idle-UI polling interval per history fragment. */
-            if (restoring) snag_ui_wake(v->ui);
-        }
-        if (result) {
-            int rc;
-            if (json_is_true(json_object_get(result, "standalone"))) {
-                rc = snag_voice_output(
-                    v->protocol, snag_json_string(result, "text"), v->error, sizeof(v->error));
-                json_t *notice = json_pack("{s:s,s:s,s:s}", "type", "voice_response", "operation",
-                    rc ? "agent_output_failed" : "agent_output_prepared", "output_id",
-                    snag_json_string(result, "id"));
-                if (!notice || owner_notice(v, notice) < 0) rc = -1;
-                json_decref(notice);
-            } else {
-                rc = json_is_false(json_object_get(result, "final"))
-                         ? snag_voice_progress(v->protocol, snag_json_string(result, "call_id"),
-                               snag_json_string(result, "text"), v->error, sizeof(v->error))
-                         : snag_voice_result(v->protocol, snag_json_string(result, "call_id"),
-                               snag_json_string(result, "text"), v->error, sizeof(v->error));
-            }
-            json_decref(result);
-            if (rc < 0) break;
-        }
-        if (owner_controls(v, 0u)) break;
         if (v->device) {
             if (snag_audio_fault(v->device)) {
                 strcpy(v->error, "Realtime audio device stopped, rerouted or overflowed");
@@ -2072,6 +2109,45 @@ voice_owner(void *opaque)
                     if (!n) break;
                 }
             }
+        }
+        uint32_t pending = v->device ? snag_audio_pending(v->device) +
+            24u * snag_audio_latency_ms(v->device) : 0u;
+        bool background_ready =
+            snag_voice_background_ready(v->protocol, pending, snag_monotonic_ms());
+        pthread_mutex_lock(&v->mutex);
+        json_t *result = NULL;
+        if (!snag_voice_user_speaking(v->protocol) &&
+            (!json_is_true(json_object_get(v->result, "standalone")) || background_ready)) {
+            result = v->result;
+            v->result = NULL;
+        }
+        pthread_mutex_unlock(&v->mutex);
+        if (owner_background(v, background_ready) < 0) {
+            json_decref(result);
+            break;
+        }
+        if (result) {
+            int rc;
+            if (json_is_true(json_object_get(result, "standalone"))) {
+                rc = snag_voice_output(
+                    v->protocol, snag_json_string(result, "text"), v->error, sizeof(v->error));
+                json_t *notice = json_pack("{s:s,s:s,s:s}", "type", "voice_response", "operation",
+                    rc ? "agent_output_failed" : "agent_output_prepared", "output_id",
+                    snag_json_string(result, "id"));
+                if (!notice || owner_notice(v, notice) < 0) rc = -1;
+                json_decref(notice);
+            } else {
+                rc = json_is_false(json_object_get(result, "final"))
+                         ? snag_voice_progress(v->protocol, snag_json_string(result, "call_id"),
+                               snag_json_string(result, "text"), v->error, sizeof(v->error))
+                         : snag_voice_result(v->protocol, snag_json_string(result, "call_id"),
+                               snag_json_string(result, "text"), v->error, sizeof(v->error));
+            }
+            json_decref(result);
+            if (rc < 0) break;
+        }
+        if (owner_controls(v, 0u)) break;
+        if (v->device) {
             bool drained = snag_audio_pending(v->device) == 0u;
             if (!drained)
                 v->drained_ms = 0;
@@ -2123,6 +2199,8 @@ connection_reset(struct app_state *app)
     json_decref(v->observation_record);
     v->observation_record = NULL;
     memset(&v->observation_cursor, 0, sizeof(v->observation_cursor));
+    json_decref(v->native_state);
+    v->native_state = NULL;
     v->observation_offset = 0u;
     for (size_t i = 0u; i < 8u; ++i) {
         snag_secret_clear(v->send[i].data, v->send[i].len);
@@ -2253,6 +2331,7 @@ snag_app_voice_close(struct app_state *app)
     }
     json_decref(v->observation);
     json_decref(v->observation_record);
+    json_decref(v->native_state);
     json_decref(v->compact.summary);
     json_decref(v->compact.page);
     json_decref(v->native_summary);
@@ -3004,8 +3083,10 @@ snag_app_voice_event(struct app_state *app, const char *type, const json_t *data
     if (!strcmp(type, "turn_started") || !strcmp(type, "future_turn_cancelled") ||
         !strcmp(type, "future_turn_queued") || !strcmp(type, "turn_completed") ||
         !strcmp(type, "turn_completed_silent") || !strcmp(type, "turn_failed") ||
-        !strcmp(type, "turn_interrupted") || !strcmp(type, "response_started") ||
-        !strcmp(type, "response_completed") || !strcmp(type, "model_selection_changed") ||
+        !strcmp(type, "turn_interrupted") ||
+        (!snag_provider_native_audio(&v->provider) &&
+            snag_string_in(type, "response_started response_completed")) ||
+        !strcmp(type, "model_selection_changed") ||
         !strcmp(type, "turn_model_changed") || !strcmp(type, "effort_changed")) {
         v->context_dirty = true;
     }
@@ -3328,6 +3409,45 @@ observation_record(struct app_state *app, uint64_t seq, const char *type, const 
 }
 
 static int
+native_updates_append(json_t *batch, json_t *record)
+{
+    json_t *entries = json_object_get(batch, "entries");
+    json_t *entry = json_copy(record);
+    const char *text = snag_json_string(entry, "text");
+    if (!entries || !entry || !text) {
+        json_decref(entry);
+        return -1;
+    }
+    size_t length = strlen(text);
+    if (length > VOICE_WORKING_WINDOW_BYTES - 128u) {
+        size_t end = VOICE_WORKING_WINDOW_BYTES - 128u;
+        while (end && ((unsigned char)text[end] & 0xc0u) == 0x80u) --end;
+        struct snag_buf excerpt = {.max = VOICE_WORKING_WINDOW_BYTES};
+        int rc = snag_buf_append(&excerpt, text, end);
+        if (!rc) rc = snag_buf_printf(&excerpt,
+            "\n[Excerpt; the complete message remains in working history.]\n");
+        if (!rc) rc = snag_buf_terminate(&excerpt);
+        if (!rc) rc = json_object_set_new(entry, "text", json_string((char *)excerpt.data));
+        snag_secret_clear(excerpt.data, excerpt.len);
+        snag_buf_free(&excerpt);
+        if (rc) {
+            json_decref(entry);
+            return -1;
+        }
+    }
+    if (json_array_append_new(entries, entry) < 0) return -1;
+    size_t bytes = 0u;
+    for (size_t i = 0u; i < json_array_size(entries); ++i)
+        bytes += json_string_length(json_object_get(json_array_get(entries, i), "text")) + 2u;
+    while (bytes > VOICE_WORKING_WINDOW_BYTES && json_array_size(entries) > 1u) {
+        bytes -= json_string_length(json_object_get(json_array_get(entries, 0u), "text")) + 2u;
+        if (json_array_remove(entries, 0u) < 0 ||
+            json_object_set_new(batch, "truncated", json_true()) < 0) return -1;
+    }
+    return 0;
+}
+
+static int
 native_observation(struct app_state *app, uint64_t seq, const char *type, const json_t *data,
     char *error, size_t size)
 {
@@ -3335,6 +3455,18 @@ native_observation(struct app_state *app, uint64_t seq, const char *type, const 
      * journal envelopes repeat bookkeeping and can contaminate native ASR. */
     if (snag_string_in(type,
             "response_output response_output_correction input_received")) return 0;
+    bool response = snag_string_in(type,
+        "response_completed response_failed response_interrupted");
+    bool complete = !strcmp(type, "response_completed");
+    const json_t *items = json_object_get(data, complete ? "items" : "partial_public");
+    bool public_text = false;
+    for (size_t i = 0u; response && i < json_array_size(items); ++i) {
+        const json_t *item = json_array_get(items, i);
+        const char *body = snag_json_string(item, "text");
+        public_text |= snag_string_in(snag_json_string(item, "kind"), "assistant") &&
+            body && *body;
+    }
+    if (response && !public_text) return 0;
     struct snag_buf text = {.max = SNAG_MAX_EVENT_LINE};
     int rc = snag_buf_printf(&text, "Working-model update: ");
     for (const char *p = type; !rc && *p; ++p) {
@@ -3342,15 +3474,15 @@ native_observation(struct app_state *app, uint64_t seq, const char *type, const 
         rc = snag_buf_append(&text, &c, 1u);
     }
     if (!rc) rc = snag_buf_printf(&text, ".\n");
-    if (snag_string_in(type, "response_completed response_failed response_interrupted")) {
-        bool complete = !strcmp(type, "response_completed");
-        const json_t *items = json_object_get(data, complete ? "items" : "partial_public");
+    if (response) {
         for (size_t i = 0u; !rc && i < json_array_size(items); ++i) {
             const json_t *item = json_array_get(items, i);
             const char *body = snag_json_string(item, "text");
             if (snag_string_in(snag_json_string(item, "kind"), "assistant") && body && *body) {
-                rc = snag_buf_printf(&text, "%s:\n%s\n", complete ? "Working-model output"
-                    : "Working-model output (unfinished)", body);
+                const char *phase = snag_json_string(item, "phase");
+                rc = snag_buf_printf(&text, "Working-model %s%s:\n%s\n",
+                    phase && !strcmp(phase, "commentary") ? "progress" : "answer",
+                    complete ? "" : " (unfinished)", body);
             }
         }
     }
@@ -3359,6 +3491,12 @@ native_observation(struct app_state *app, uint64_t seq, const char *type, const 
         "new_provider", "new_model", "new_effort"};
     for (size_t i = 0u; !rc && i < sizeof(fields) / sizeof(*fields); ++i) {
         const char *value = snag_json_string(data, fields[i]);
+        bool repeated = false;
+        for (size_t j = 0u; response && value && j < json_array_size(items); ++j) {
+            const char *body = snag_json_string(json_array_get(items, j), "text");
+            repeated |= body && !strcmp(body, value);
+        }
+        if (repeated) continue;
         if (value && *value) rc = snag_buf_printf(&text, "%s: %s\n", fields[i], value);
     }
     if (!rc) rc = snag_buf_terminate(&text);
@@ -3369,13 +3507,12 @@ native_observation(struct app_state *app, uint64_t seq, const char *type, const 
     json_decref(record);
     snag_secret_clear(text.data, text.len);
     snag_buf_free(&text);
-    if (!safe || json_object_set_new(safe, "length", json_integer(
-            (json_int_t)json_string_length(json_object_get(safe, "text")))) < 0) {
-        json_decref(safe);
-        return -1;
-    }
-    app->voice->observation_record = safe;
-    return SNAG_JOURNAL_STOP_AFTER;
+    struct app_voice *v = app->voice;
+    if (!v->observation_record)
+        v->observation_record = json_pack("{s:o,s:b}", "entries", json_array(), "truncated", false);
+    rc = safe && v->observation_record ? native_updates_append(v->observation_record, safe) : -1;
+    json_decref(safe);
+    return rc;
 }
 
 static int
@@ -3648,6 +3785,58 @@ native_initial_event(void *opaque, const struct snag_session *state, uint64_t se
 }
 
 static int
+native_updates_publish(struct app_voice *v)
+{
+    if (!v->observation_record) return 0;
+    json_t *batch = json_pack("{s:o,s:b}", "entries", json_array(), "truncated", false);
+    if (!batch) return -1;
+    int rc = 0;
+    /* The mailbox is immutable after the voice owner takes it. Merge only
+     * still-pending records, so a delayed voice turn gets the newest window. */
+    pthread_mutex_lock(&v->mutex);
+    const json_t *sources[] = {v->observation, v->observation_record};
+    for (size_t i = 0u; !rc && i < 2u; ++i) {
+        const json_t *entries = json_object_get(sources[i], "entries");
+        if (json_is_true(json_object_get(sources[i], "truncated")))
+            rc = json_object_set_new(batch, "truncated", json_true());
+        for (size_t j = 0u; !rc && j < json_array_size(entries); ++j)
+            rc = native_updates_append(batch, json_array_get(entries, j));
+    }
+    const json_t *entries = json_object_get(batch, "entries");
+    struct snag_buf text = {.max = VOICE_WORKING_WINDOW_BYTES + 256u};
+    if (!rc && json_is_true(json_object_get(batch, "truncated")))
+        rc = snag_buf_printf(&text, "Recent working context; earlier updates remain in history.\n");
+    for (size_t i = 0u; !rc && i < json_array_size(entries); ++i) {
+        const char *body = snag_json_string(json_array_get(entries, i), "text");
+        rc = body ? snag_buf_printf(&text, "%s\n\n", body) : -1;
+    }
+    if (!rc) rc = snag_buf_terminate(&text);
+    const json_t *last = json_array_get(entries, json_array_size(entries) - 1u);
+    if (!rc && (json_object_set_new(batch, "kind", json_string("working_model_observation")) < 0 ||
+        json_object_set_new(batch, "event_type", json_string("working_context_batch")) < 0 ||
+        json_object_set(batch, "seq", json_object_get(last, "seq")) < 0 ||
+        json_object_set_new(batch, "text", json_string((char *)text.data)) < 0 ||
+        json_object_set_new(batch, "length", json_integer((json_int_t)text.len)) < 0 ||
+        json_object_set_new(batch, "offset", json_integer(0)) < 0 ||
+        json_object_set_new(batch, "end", json_integer((json_int_t)text.len)) < 0 ||
+        json_object_set_new(batch, "complete", json_true()) < 0)) rc = -1;
+    if (!rc) {
+        json_decref(v->observation);
+        v->observation = batch;
+        batch = NULL;
+    }
+    pthread_mutex_unlock(&v->mutex);
+    json_decref(batch);
+    snag_secret_clear(text.data, text.len);
+    snag_buf_free(&text);
+    if (!rc) {
+        json_decref(v->observation_record);
+        v->observation_record = NULL;
+    }
+    return rc;
+}
+
+static int
 observation_service(struct app_state *app, char *error, size_t size)
 {
     struct app_voice *v = app->voice;
@@ -3686,6 +3875,12 @@ observation_service(struct app_state *app, char *error, size_t size)
         return 0;
     }
     if (atomic_load(&v->history_queued) && !atomic_load(&v->history_sent)) return 0;
+    if (snag_provider_native_audio(&v->provider)) {
+        if (v->observation_cursor.next_seq < app->session.next_seq &&
+            snag_session_each_event_forward(&app->session, &v->observation_cursor,
+                SNAG_JOURNAL_PAGE_BYTES, observation_event, app, error, size) < 0) return -1;
+        return native_updates_publish(v);
+    }
     pthread_mutex_lock(&v->mutex);
     bool pending = v->observation != NULL;
     pthread_mutex_unlock(&v->mutex);
@@ -3798,10 +3993,12 @@ snag_app_voice_service(struct app_state *app)
             !atomic_load(&v->history_queued) || atomic_load(&v->history_sent))) {
         json_t *context = NULL;
         if (voice_context_snapshot(app, v, &context, error, sizeof(error)) < 0) goto failed;
-        pthread_mutex_lock(&v->mutex);
-        json_decref(v->context);
-        v->context = context;
-        pthread_mutex_unlock(&v->mutex);
+        if (context) {
+            pthread_mutex_lock(&v->mutex);
+            json_decref(v->context);
+            v->context = context;
+            pthread_mutex_unlock(&v->mutex);
+        }
         v->context_dirty = false;
     }
     if (observation_service(app, error, sizeof(error)) < 0) goto failed;

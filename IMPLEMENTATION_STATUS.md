@@ -161,6 +161,13 @@ stayed silent with the developer channel. A follow-up spoken question used the
 updated facts. The native live projection sends public messages and state text,
 leaving response counters and per-token envelopes in the complete journal.
 The reported false bookkeeping transcript has not been reproduced synthetically.
+Native state refreshes omit current voice transcripts and internal response-cycle
+ticks. Pending public updates coalesce in an 8 KiB recent working window, with
+full journal records retained. Background delivery waits for generation and a
+quiet tail covering queued/device latency; correlated results remain
+serviceable to avoid a native result/turn-completion deadlock. The host window
+does not establish provider-side eviction or exact accounting within the required
+32k voice context. Those capacity guarantees remain open.
 Voice steering now echoes once in the rollout with its actual text and a saved
 label. Instructions delegate work addressed directly to voice and omit routine
 acknowledgements, action promises and waiting chatter.

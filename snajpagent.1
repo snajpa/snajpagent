@@ -3756,6 +3756,16 @@ their utterance identities; partial captions do not submit coding work.
 Conversation continues while accepted coding requests are queued or running.
 Ask for work status or quieter narration in ordinary speech. Narration preferences
 apply to spoken updates; work cancellation and microphone mute have separate controls.
+Native working updates accumulate in a recent 8 KiB window while voice is speaking.
+Unchanged state and internal provider cycles produce no new context delivery.
+The next background batch waits for the current generated turn to finish and for
+a quiet interval covering queued audio, device latency and another 100 ms.
+Late output activity restarts that interval; silent media need not keep arriving.
+Working progress and answers have separate labels. Older pending updates and
+oversized messages may be excerpted; complete records remain available in history.
+Current voice transcripts are not replayed into each working-state update.
+Correlated delegation results remain serviceable while a native turn awaits them;
+they still wait for local user speech to finish.
 The voice model is the conversational interface; the working model carries out
 requested work. Its tools inspect working-model state, read earlier voice and
 working-model conversation, submit or steer work, and request cancellation of an

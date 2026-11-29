@@ -273,6 +273,7 @@ int snag_app_voice_fixture_failure(
 json_t *snag_app_voice_fixture_state(struct app_state *);
 int snag_app_voice_fixture_restart(struct app_state *, const struct snag_credential *);
 json_t *snag_app_voice_fixture_context(struct app_state *);
+json_t *snag_app_voice_fixture_background(struct app_state *, bool);
 json_t *snag_app_voice_fixture_initial(struct app_state *);
 int snag_app_voice_fixture_mute(struct app_state *);
 int snag_app_voice_fixture_play(struct app_state *, const int16_t *, uint32_t);

@@ -166,10 +166,11 @@ commands render directly, keeping pager input on the keyboard-driven path.
 `/cat` remains an operator-only display
 and contributes no file contents to voice history.
 
-Maintain an ordered voice conversation history. Before each voice-model turn,
-append new dialogue, model output and current session observations through an
-identified cursor. Deliver public response messages while work runs. State observations carry
-their session, request identity and freshness; an accepted operation retains its
+Maintain ordered voice conversation history. Native voice owns the current spoken
+dialogue; live working-state snapshots exclude its latest ASR and generated reply.
+Semantic state changes update the pending snapshot, while response-start/end ticks
+and unchanged state produce no new snapshot. Public response messages retain their
+progress/answer and completed/unfinished labels. Accepted operations retain their
 identity through completion, interruption or refusal.
 
 The durable journal is the backlog. Forward observation uses the existing journal
@@ -179,14 +180,30 @@ Each service step reads a bounded byte quantum; a consumer can pause before an
 event or after consuming it. Advance the cursor only after consumption. New
 commits remain available on later steps, so a slow voice connection needs neither
 a lifetime scan nor an unbounded parallel queue of model output.
-Passive packets identify their session, journal sequence, event type and fragment
-byte offset. Each packet is an observation. Live tool activity and response
-fragments stay in the verified journal for on-demand inspection by the session
-voice conversation. A single
-pending packet applies backpressure. The owner retains one redacted record while
-fragmenting it, so larger descriptions continue without repeated disk reads or
-lost remainder bytes. Existing voice snapshots remain separate from this live
-cursor while conversation retention is developed.
+Public Realtime observation packets retain their session, journal sequence, event
+type and fragment offset. Native delivery coalesces complete projected entries
+into a pending 8 KiB working window. New entries merge with an unconsumed mailbox;
+overflow evicts complete oldest entries, and a single oversized entry has an
+explicit UTF-8 excerpt. Full records remain in the journal. Empty response cycles
+do not create an observation. The voice owner combines pending state and working
+updates into one logical background message. The window's entry identities remain
+host-side, and repeated voice transcripts and tool-operation arguments are absent.
+
+Native background context and unsolicited speech wait for the active generated
+turn and its audio tail. Decoded output activity is tracked independently of
+caption completion. After generation ends, the owner snapshots queued/device
+latency and waits that duration plus 100 ms on its monotonic clock. Late activity
+restarts the deadline; a shrinking queue cannot shorten it, and silent RTP need
+not keep arriving. This changes scheduling, not PCM playback or input sensitivity.
+Correlated delegation results bypass the background-generation wait
+because the provider can await them before ending its turn. Local user speech
+still defers all working-model results.
+
+The 8 KiB host window is a bounded working view, not a claim that old provider
+appends are deleted. The required 32k total voice-context budget must preserve
+instructions, conversation continuity and headroom as well as working context.
+Exact native audio-context accounting and in-place reclamation remain unqualified;
+the existing retained-history recovery is distinct from a rolling provider window.
 
 Native session and delegation context appends drain as individual frames of at
 most 500 UTF-8 bytes, matching the upstream client's conservative framing bound.
