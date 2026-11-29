@@ -267,7 +267,12 @@ Repeated transcript excerpts and operation arguments stay in state inspection,
 not in the initial preview.
 
 Call creation sends the fixed voice contract in a developer `initial_items` entry
-and historical data in a separate user entry. A live canary was ignored in
+and the host snapshot in a separate developer entry. Historical records remain
+quoted JSON data with their original roles; the snapshot itself is never labelled
+as a user utterance. The native service has delegated a user-labelled startup
+snapshot verbatim as work despite its historical-data footer. Assigning the host
+role fixes that input attribution at call creation without filtering delegation
+content, replaying old work, or waiting for final ASR. A live canary was ignored in
 `session.instructions` but followed as a developer item. Large history documents
 connected yet failed live recall, including when divided across several items.
 The preview avoids both that failure and the observed 201/404 failure from large

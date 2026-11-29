@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Send native startup snapshots as host context rather than fresh user input,
+  preserving the original speaker roles inside quoted history.
 - Preserve quiet native questions while the speaker is idle. Limit the local
   microphone speech gate to rendered-audio echo intervals instead of clipping
   soft beginnings or suppressing whole questions below the interruption floor.

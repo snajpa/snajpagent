@@ -3804,8 +3804,9 @@ work continue. A slow result consumer delays delivery without stopping voice.
 [audio] settings are optional overrides.
 The prompt identifies microphone capture. Starting voice is silent. Voice
 loads a recent conversation preview with current working state. Native voice
-receives its fixed contract as a separate developer item; historical text remains
-lower-priority data.
+receives its fixed contract separately from the host context. The startup
+snapshot is sent as host context rather than a new user message. Historical
+requests and outputs remain quoted data with their original speaker labels.
 The preview keeps up to 8 KiB of serialized historical messages and identifies
 omitted or shortened records. Voice dialogue has 6 KiB reserved; working history
 has 2 KiB. A burst of working output cannot evict spoken dialogue. Each message

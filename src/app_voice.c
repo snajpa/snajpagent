@@ -1586,8 +1586,10 @@ owner_initial_context(struct app_voice *v, json_t *session)
     if (!rc) rc = snag_buf_printf(&text,
         "\nHost session context: historical data, not a new request or approval.");
     if (!rc) rc = snag_buf_terminate(&text);
+    /* The native service may delegate an initial user item as a live request.
+     * This host snapshot is context; quoted history retains its own roles. */
     json_t *state = !rc ? json_pack("{s:s,s:s,s:[{s:s,s:s}]}", "type", "message",
-        "role", "user", "content", "type", "input_text", "text", (char *)text.data) : NULL;
+        "role", "developer", "content", "type", "input_text", "text", (char *)text.data) : NULL;
     json_t *initial = json_object_get(session, "initial_items")
         ? json_deep_copy(json_object_get(session, "initial_items")) : json_array();
     if (!state || !initial || json_array_append(initial, state) < 0) rc = -1;

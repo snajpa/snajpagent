@@ -380,7 +380,7 @@ snag_voice_native_session(struct snag_voice *s)
     json_t *instructions = session_instructions(s);
     /* The native call route accepts session.instructions without reliably
      * applying it. Its developer item is the effective instruction channel.
-     * Historical user/model text must remain in separate, lower-priority data. */
+     * Historical user/model text remains separate quoted data, never fresh user input. */
     json_t *session = instructions ? json_pack(
         "{s:s,s:O,s:{s:{s:s}},s:{s:s,s:b},s:[{s:s,s:s,s:[{s:s,s:O}]}]}",
         "model", s->model, "instructions", instructions, "audio", "output", "voice", s->voice,
