@@ -7110,6 +7110,29 @@ ws_server(unsigned int mode, int listen_fd, bool native)
         close(fd);
         _Exit(0);
     }
+    if (mode >= 10u) {
+        static const unsigned int codes[] = {
+            1000u, 1001u, 1011u, 1012u, 1013u, 1008u, 1009u, 1002u, 4001u, 1005u};
+        unsigned int code = mode < 20u ? codes[mode - 10u] : 1000u;
+        unsigned char frame[] = {0x88, 2, code >> 8u, code & 255u, 0xff, 0xff};
+        if (mode == 20u) frame[1] = 0u;
+        if (mode == 21u) frame[1] = 1u;
+        if (mode == 22u) frame[1] = 4u;
+        size_t length = frame[1] + 2u;
+        if (mode == 23u) {
+            /* A complete control frame can arrive in multiple transport reads. */
+            write_all_or_die(fd, (const char *)frame, 3u);
+            usleep(50000u);
+            write_all_or_die(fd, (const char *)frame + 3u, 1u);
+        } else {
+            write_all_or_die(fd, (const char *)frame, length);
+        }
+        char discard;
+        while (read(fd, &discard, 1u) > 0) {
+        }
+        close(fd);
+        _Exit(0);
+    }
     if (mode) {
         const char *frame = mode == 1u   ? "\202\001x"
                             : mode == 2u ? "\201\176\020\000x"
@@ -7326,9 +7349,9 @@ test_voice_socket(void)
         return;
     }
     assert(strstr(error, "/backend-api/codex"));
-    for (unsigned int test = 0; test < 30u; ++test) {
-        unsigned int mode = test % 10u;
-        unsigned int route = test / 10u;
+    for (unsigned int test = 0; test < 72u; ++test) {
+        unsigned int mode = test % 24u;
+        unsigned int route = test / 24u;
         bool native = route == 2u;
         provider.connect_timeout_ms = mode == 9u ? 100u : 2000u;
         fprintf(stderr, "WebSocket fixture route %u mode %u\n", route, mode);
@@ -7388,7 +7411,9 @@ test_voice_socket(void)
             }
             assert(rc == expected && !voice);
             if (mode == 4u) assert(strstr(error, "401") && !strstr(error, "private denied body"));
-            stop_server(&server);
+            int status;
+            assert(waitpid(server.pid, &status, 0) == server.pid);
+            assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
             continue;
         }
         if (rc) {
@@ -7432,11 +7457,26 @@ test_voice_socket(void)
             if (rc == 0) assert(snag_provider_voice_wait(voice, false, 20u) == 0);
         } while (rc >= 0);
         assert(messages == (mode ? 0u : 2u));
-        assert(rc == (mode == 6u ? SNAG_PROVIDER_VOICE_RETRY : -1));
+        bool retry = !mode || mode == 6u || (mode >= 10u && mode <= 14u) ||
+                     mode == 20u || mode == 23u;
+        assert(rc == (retry ? SNAG_PROVIDER_VOICE_RETRY : -1));
+        if (!mode || mode == 10u || mode == 23u) assert(strstr(error, "1000"));
+        if (mode == 15u) assert(strstr(error, "1008"));
+        if (mode == 16u) assert(strstr(error, "1009"));
+        if (mode == 18u) assert(strstr(error, "4001"));
+        if (mode == 20u) assert(strstr(error, "without a status"));
+        if (mode == 19u || mode == 21u || mode == 22u)
+            assert(strstr(error, "invalid close"));
+        if (mode == 1u) assert(strstr(error, "binary"));
+        if (mode == 2u) assert(strstr(error, "message limit"));
+        if (mode == 3u) assert(strstr(error, "UTF-8"));
         snag_provider_voice_close(voice);
         voice = NULL;
         snag_buf_free(&received);
-        stop_server(&server);
+        /* This one-shot server exits after EOF; SIGTERM races its normal exit. */
+        int status;
+        assert(waitpid(server.pid, &status, 0) == server.pid);
+        assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     }
     snag_credential_clear(&credential);
 }
@@ -8013,6 +8053,64 @@ test_native_media_transcript_boundaries(void)
 }
 
 static void
+test_native_voice_capture_gate(void)
+{
+    struct voice_fixture f = {.sent = json_array(), .notices = json_array()};
+    struct snag_voice_io io = {voice_send, voice_notice, voice_play, voice_interrupt};
+    struct snag_voice *v =
+        voice_fixture_new(&io, &f, "gpt-live-1-codex", "gpt-4o-transcribe", "cove");
+    assert(v);
+    json_decref(snag_voice_native_session(v));
+    char error[256];
+    assert(snag_voice_begin(v, error, sizeof(error)) == 0);
+    struct snag_voice *inplace =
+        voice_fixture_new(&io, &f, "gpt-live-1-codex", "gpt-4o-transcribe", "cove");
+    assert(inplace);
+    json_decref(snag_voice_native_session(inplace));
+    assert(snag_voice_begin(inplace, error, sizeof(error)) == 0);
+    int16_t input[72000], output[72000];
+    for (size_t i = 0u; i < 72000u; ++i) {
+        double t = (double)i / 24000.0;
+        double wave = sin(6.283185307179586 * 217.0 * t) +
+                      0.45 * sin(6.283185307179586 * 479.0 * t);
+        double level = i >= 12960u && i < 24960u ? 1200.0
+                       : i >= 12000u && i < 27360u ? 80.0 : 25.0;
+        input[i] = (int16_t)(level * wave);
+    }
+    /* The real uplink gets silence for quiet speech-shaped residue. Fragmented
+     * capture must preserve the same 100 ms timeline and every onset/tail sample. */
+    for (size_t at = 0u; at < 72000u; at += 120u) {
+        assert(snag_voice_native_capture(v, input + at, output + at, 120u) == 0);
+        int16_t alias[120];
+        memcpy(alias, input + at, sizeof(alias));
+        assert(snag_voice_native_capture(inplace, alias, alias, 120u) == 0);
+        assert(!memcmp(alias, output + at, sizeof(alias)));
+        if (at == 24000u) {
+            assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "input_transcript.added",
+                "item", "text", " Mm-hmm Mm-hmm")) == 0);
+        }
+    }
+    snag_voice_free(inplace);
+    for (size_t i = 0u; i < 10000u; ++i) assert(output[i] == 0);
+    for (size_t i = 12000u; i < 27360u; ++i) assert(output[i + 2400u] == input[i]);
+    for (size_t i = 50000u; i < 72000u; ++i) assert(output[i] == 0);
+    /* A mute clears retained look-back samples, including speech not yet sent. */
+    assert(snag_voice_native_capture(v, input + 15000u, output, 2400u) == 0);
+    assert(snag_voice_mute(v, true, error, sizeof(error)) == 0);
+    assert(snag_voice_native_capture(v, input + 15000u, output, 480u) == 0);
+    for (size_t i = 0u; i < 480u; ++i) assert(output[i] == 0);
+    assert(snag_voice_mute(v, false, error, sizeof(error)) == 0);
+    memset(input, 0, sizeof(input));
+    for (size_t i = 0u; i < 20u; ++i) {
+        assert(snag_voice_native_capture(v, input, output, 480u) == 0);
+        for (size_t j = 0u; j < 480u; ++j) assert(output[j] == 0);
+    }
+    snag_voice_free(v);
+    json_decref(f.sent);
+    json_decref(f.notices);
+}
+
+static void
 test_native_voice_barge_in(void)
 {
     struct voice_fixture f = {
@@ -8032,7 +8130,7 @@ test_native_voice_barge_in(void)
     unsigned int interrupts = f.interrupts;
     /* Neither low residual noise nor provider words can interrupt playback. */
     for (size_t i = 0u; i < 50u; ++i)
-        assert(snag_voice_native_capture(v, noise, 480u) == 0);
+        assert(snag_voice_native_capture(v, noise, NULL, 480u) == 0);
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "input_transcript.added",
         "item", "text", " Mm hmm")) == 0);
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
@@ -8041,9 +8139,9 @@ test_native_voice_barge_in(void)
     /* A loud click is too brief, even with an unfinished ASR preview. */
     memset(speech, 0, sizeof(speech));
     speech[0] = 20000;
-    assert(snag_voice_native_capture(v, speech, 480u) == 0);
+    assert(snag_voice_native_capture(v, speech, NULL, 480u) == 0);
     for (size_t i = 0u; i < 40u; ++i)
-        assert(snag_voice_native_capture(v, noise, 480u) == 0);
+        assert(snag_voice_native_capture(v, noise, NULL, 480u) == 0);
     assert(f.interrupts == interrupts);
     /* Local voiced audio stops output within 240 ms, before any ASR word.
      * Fragmented capture must behave like complete 20 ms chunks. */
@@ -8055,7 +8153,7 @@ test_native_voice_barge_in(void)
                 2000.0 * sin(2.0 * 3.141592653589793 * 479.0 * t));
         }
         for (size_t i = 0u; i < 4u; ++i)
-            assert(snag_voice_native_capture(v, speech + i * 120u, 120u) == 0);
+            assert(snag_voice_native_capture(v, speech + i * 120u, NULL, 120u) == 0);
     }
     assert(f.interrupts == interrupts + 1u);
     assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 24u);
@@ -8068,20 +8166,20 @@ test_native_voice_barge_in(void)
     assert(f.interrupts == interrupts + 1u);
     /* Quiet residue cannot latch the hold; allow one resampler frame of tail. */
     for (size_t i = 0u; i < 34u; ++i)
-        assert(snag_voice_native_capture(v, noise, 480u) == 0);
+        assert(snag_voice_native_capture(v, noise, NULL, 480u) == 0);
     assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 24u);
     for (size_t i = 0u; i < 4u; ++i)
-        assert(snag_voice_native_capture(v, noise, 480u) == 0);
+        assert(snag_voice_native_capture(v, noise, NULL, 480u) == 0);
     assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 48u);
     /* Mute clears local detection and keeps the separate output stream open. */
     assert(snag_voice_mute(v, true, error, sizeof(error)) == 0);
     for (size_t i = 0u; i < 20u; ++i)
-        assert(snag_voice_native_capture(v, speech, 480u) == 0);
+        assert(snag_voice_native_capture(v, speech, NULL, 480u) == 0);
     assert(f.interrupts == interrupts + 1u);
     assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 72u);
     assert(snag_voice_mute(v, false, error, sizeof(error)) == 0);
     for (size_t i = 0u; i < 40u; ++i)
-        assert(snag_voice_native_capture(v, noise, 480u) == 0);
+        assert(snag_voice_native_capture(v, noise, NULL, 480u) == 0);
     assert(f.interrupts == interrupts + 1u);
     voice_end(v, &f);
 }
@@ -11319,6 +11417,11 @@ test_output_commit_survives_presentation_failure(void)
 int
 main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--voice-socket")) {
+        test_voice_socket();
+        puts("test_provider_transport voice socket: ok");
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--voice-history")) {
         test_voice_history_tools();
         test_native_voice_history_routing();
@@ -11338,6 +11441,7 @@ main(int argc, char **argv)
     }
 #if SNAJPAGENT_AUDIO_DEVICE
     if (argc == 2 && !strcmp(argv[1], "--voice-barge")) {
+        test_native_voice_capture_gate();
         test_native_voice_barge_in();
         puts("test_provider_transport native barge-in: ok");
         return 0;
@@ -11348,6 +11452,7 @@ main(int argc, char **argv)
         test_native_voice_caption_mirrors();
         test_native_voice_caption_timing();
         test_native_voice_transcript_events();
+        test_native_voice_capture_gate();
         test_native_voice_barge_in();
         test_native_voice_playback();
         puts("test_provider_transport voice media: ok");
@@ -11400,6 +11505,7 @@ main(int argc, char **argv)
     test_native_voice_protocol();
     test_native_voice_concurrency();
     test_native_media_transcript_boundaries();
+    test_native_voice_capture_gate();
     test_native_voice_barge_in();
     test_native_voice_playback();
     test_native_voice_credential_snapshot();
