@@ -7807,6 +7807,103 @@ test_native_background_boundary(void)
 }
 
 static void
+test_native_pending_input_background(void)
+{
+    char path[4096], error[256];
+    const char *tmp = getenv("TMPDIR");
+    struct snag_config config;
+    struct app_state app = {.config = &config};
+    snag_config_init(&config);
+    snag_store_init(&app.store);
+    snag_session_init(&app.session);
+    assert(snprintf(path, sizeof(path), "%s/snajpagent-pending-voice-XXXXXX",
+        tmp ? tmp : "/tmp") > 0 && mkdtemp(path));
+    assert(!snag_ui_init(&app.ui));
+    assert(!snag_store_open(&app.store, path, error, sizeof(error)));
+    assert(!snag_session_create(&app.store, &app.session, path, config.providers[0].name,
+        "fixture", "medium", error, sizeof(error)));
+    strcpy(config.providers[0].base_url, "http://127.0.0.1/backend-api/codex");
+    assert(!snag_secret_source_parse(&config.providers[0].api_key, "\"transport-secret\"",
+        NULL, error, sizeof(error)));
+    assert(!snag_app_voice_fixture(&app, NULL, false));
+    assert(!snag_app_voice_service(&app));
+    json_t *initial = snag_app_voice_fixture_initial(&app);
+    assert(initial);
+    json_decref(initial);
+    assert(!snag_app_voice_fixture_context(&app));
+    voice_fixture_working_outcome(&app, 1u, "The work has a new result.");
+    assert(!snag_app_voice_service(&app));
+
+    struct voice_fixture f = {.sent = json_array(), .notices = json_array()};
+    struct snag_voice_io io = {voice_send, voice_notice, voice_play, voice_interrupt};
+    struct snag_voice *v = voice_fixture_new(&io, &f, "gpt-live-1-codex", "asr", "cove");
+    assert(v);
+    json_decref(snag_voice_native_session(v));
+    assert(!snag_voice_begin(v, error, sizeof(error)));
+    assert(snag_voice_background_ready(v, 0u, 1000u));
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.created",
+        "turn", "id", "pending-question", "role", "user", "transcript", "Check the work")));
+    /* Local quiet is not an idle provider turn. Exercise the real owner mailbox
+     * with the same readiness predicate used by the running connection. */
+    assert(!snag_voice_user_speaking(v));
+    json_t *events = snag_app_voice_fixture_background(&app,
+        snag_voice_background_ready(v, 0u, 1000u));
+    assert(events && !json_array_size(events));
+    json_decref(events);
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn",
+        "id", "later-empty-input", "role", "user")));
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "later-empty-input", "role", "user", "transcript", "")));
+    assert(!snag_voice_background_ready(v, 0u, 1000u));
+
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s,s:[{s:s,s:s}]}}", "type",
+        "delegation.created", "item", "id", "pending-call", "target", "client",
+        "user_bidi_turn_id", "pending-question", "content", "type", "input_text",
+        "text", "Check the work")));
+    /* Final ASR may wait for this result. The background gate must not become
+     * the correlated result gate, even when no assistant turn exists yet. */
+    assert(!snag_voice_user_speaking(v));
+    assert(!snag_voice_result(v, "pending-call", "The work finished.", error, sizeof(error)));
+    assert(!strcmp(snag_json_string(voice_last(f.sent), "delegation_item_id"), "pending-call"));
+    events = snag_app_voice_fixture_background(&app, snag_voice_background_ready(v, 0u, 1000u));
+    assert(events && !json_array_size(events));
+    json_decref(events);
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn",
+        "id", "pending-answer", "role", "assistant")));
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "pending-answer", "role", "assistant", "transcript", "The work finished.")));
+    assert(!snag_voice_background_ready(v, 0u, 1000u));
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "pending-question", "role", "user", "transcript", "Check the work")));
+    assert(!snag_voice_background_ready(v, 0u, 1000u));
+    events = snag_app_voice_fixture_background(&app, snag_voice_background_ready(v, 0u, 1100u));
+    assert(events && json_array_size(events) == 1u);
+    assert(!strcmp(snag_json_string(json_array_get(events, 0u), "type"), "session.context.append"));
+    const char *text = snag_json_string(json_array_get(json_object_get(
+        json_array_get(events, 0u), "content"), 0u), "text");
+    assert(text && strstr(text, "The work has a new result."));
+    json_decref(events);
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn",
+        "id", "empty-only-input", "role", "user")));
+    assert(!snag_voice_background_ready(v, 0u, 1100u));
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "empty-only-input", "role", "user", "transcript", "")));
+    assert(snag_voice_background_ready(v, 0u, 1100u));
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn",
+        "id", "discarded-input", "role", "user")));
+    assert(!snag_voice_background_ready(v, 0u, 1100u));
+    assert(!snag_voice_mute(v, true, error, sizeof(error)));
+    assert(snag_voice_background_ready(v, 0u, 1100u));
+    assert(!f.interrupts && !f.frames);
+    voice_end(v, &f);
+    snag_app_voice_close(&app);
+    snag_ui_free(&app.ui);
+    snag_session_close(&app.session);
+    snag_store_close(&app.store);
+    snag_config_free(&config);
+}
+
+static void
 test_native_voice_capture_gate_case(double speech_level)
 {
     struct voice_fixture f = {.sent = json_array(), .notices = json_array()};
@@ -11663,6 +11760,7 @@ main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--voice-media")) {
         test_native_media_transcript_boundaries();
         test_native_background_boundary();
+        test_native_pending_input_background();
         test_native_media_loss_burst();
         test_native_voice_caption_mirrors();
         test_native_voice_caption_timing();
@@ -11735,6 +11833,7 @@ main(int argc, char **argv)
     test_native_voice_concurrency();
     test_native_media_transcript_boundaries();
     test_native_background_boundary();
+    test_native_pending_input_background();
     test_native_voice_capture_gate();
     test_native_voice_barge_in();
     test_native_voice_playback();
