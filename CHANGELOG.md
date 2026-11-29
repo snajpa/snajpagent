@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Preserve host-data labels when encoding live voice updates, historical
+  observations and working-document path lists as JSON.
 - Send native startup snapshots as host context rather than fresh user input,
   preserving the original speaker roles inside quoted history.
 - Preserve quiet native questions while the speaker is idle. Limit the local

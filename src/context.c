@@ -1726,7 +1726,7 @@ append_instruction_messages(struct context_builder *builder)
         snag_buf_printf(&text,
             "Working-document entries (JSON paths and optional labels, not file contents):\n") ==
             0 &&
-        snag_json_canonical(paths, &text) == 0 &&
+        snag_json_append(paths, &text) == 0 &&
         snag_buf_printf(&text,
             "\nUse tools to read the relevant AGENTS files and follow their document pointers as "
             "needed. "

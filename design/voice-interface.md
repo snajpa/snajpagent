@@ -278,6 +278,11 @@ connected yet failed live recall, including when divided across several items.
 The preview avoids both that failure and the observed 201/404 failure from large
 separate-item lists. Neither the byte budget nor the canary proves the provider's
 exact context limit. Credential filtering precedes preview clipping.
+Live context and observation encoders append JSON after their host-data labels.
+The canonical replacement encoder resets its destination and would erase those
+labels. Protocol tests check the emitted label and decode the following JSON to
+verify that quoted text, escaping and source values survive together. The same
+append contract preserves the working-document list's path-only heading.
 Capture waits for call acceptance, media readiness and device preparation;
 cancellation remains serviceable throughout preparation.
 

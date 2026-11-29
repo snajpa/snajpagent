@@ -17,8 +17,9 @@ void snag_json_document_free(struct snag_json_document *document);
 int snag_json_document_set(struct snag_json_document *document, json_t *value, size_t max);
 int snag_json_document_measure(struct snag_json_document *document, size_t max);
 
+/* Replace the buffer with canonical JSON; use append below to retain a prefix. */
 int snag_json_canonical(const json_t *value, struct snag_buf *out);
-/* Diagnostic JSON accepts real numbers; durable canonical JSON does not. */
+/* Replace the buffer. Accepts real numbers; durable canonical JSON does not. */
 int snag_json_diagnostic(const json_t *value, struct snag_buf *out);
 /* Append compact JSON in insertion order, retaining real types and the buffer bound. */
 int snag_json_append(const json_t *value, struct snag_buf *out);
