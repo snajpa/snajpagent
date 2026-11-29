@@ -8517,12 +8517,15 @@ test_native_voice_protocol(void)
                                 "input_text", "text", "check the tests")) == 0);
     assert(voice_notice_count(&f, "voice_handoff") == 2u && snag_voice_ready(v));
     assert(snag_voice_progress(v, "native-call-2", "request accepted", error, sizeof(error)) == 0);
-    assert(!strcmp(snag_json_string(voice_last(f.sent), "type"), "delegation.context.append"));
+    assert(!strcmp(snag_json_string(voice_last(f.sent), "type"), "session.context.append"));
+    assert(!strcmp(snag_json_string(voice_last(f.sent), "channel"), "developer"));
+    assert(!json_object_get(voice_last(f.sent), "delegation_item_id"));
     assert(snag_voice_output(v, "Model output:\nThe build finished.", error, sizeof(error)) == 0);
     assert(!strcmp(snag_json_string(voice_last(f.sent), "type"), "session.context.append"));
     assert(!strcmp(snag_json_string(voice_last(f.sent), "channel"), "speakable"));
     assert(!json_object_get(voice_last(f.sent), "delegation_item_id"));
     assert(snag_voice_result(v, "native-call-2", "tests checked", error, sizeof(error)) == 0);
+    assert(!strcmp(snag_json_string(voice_last(f.sent), "channel"), "speakable"));
     assert(!strcmp(snag_json_string(voice_last(f.sent), "delegation_item_id"), "native-call-2"));
     assert(voice_deliver(v, json_incref(delegation)) == 0 &&
            voice_notice_count(&f, "voice_handoff") == 2u);

@@ -67,6 +67,7 @@ def good_case(name):
         events.extend([
             turn(6000, "user", "Please inspect the files and report the battery type.", "request"),
             event("notice", 7000, type="voice_handoff", request="Inspect the battery type"),
+            event("queue_ack_sent", 7000),
             event("result_sent", 10000, text="One AA battery"), start(10500),
             event("provider", 10600, type="output_transcript.added", item={"text": "One AA battery"}),
             turn(12000, "assistant", "The project uses one AA battery."),
@@ -140,6 +141,14 @@ class Assertions(unittest.TestCase):
         self.check_failure("delegation", events, "speech before")
         events = good_case("delegation") + [event("media", 8000, decoded_active=12)]
         self.check_failure("delegation", events, "audio before the working")
+
+    def test_queued_acknowledgement_must_be_exercised(self):
+        events = [entry for entry in good_case("delegation")
+                  if entry["kind"] != "queue_ack_sent"]
+        self.check_failure("delegation", events, "queued-work acknowledgement")
+        events = good_case("delegation")
+        EVAL.selected(events, "queue_ack_sent")[0]["ms"] = 9500
+        self.check_failure("delegation", events, "host waiting interval")
 
     def test_earlier_answer_cannot_satisfy_barge_result(self):
         events = good_case("barge")
