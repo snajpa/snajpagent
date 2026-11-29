@@ -36,7 +36,8 @@ int snag_voice_begin(struct snag_voice *,char *,size_t);
 /* Select native call semantics before begin; caller owns the returned session. */
 json_t *snag_voice_native_session(struct snag_voice *);
 int snag_voice_native_output(struct snag_voice *,const int16_t *,uint32_t);
-int snag_voice_native_capture(struct snag_voice *, const int16_t *, uint32_t);
+/* Optional output may alias input; filtered native uplink has a fixed 100 ms look-back. */
+int snag_voice_native_capture(struct snag_voice *, const int16_t *, int16_t *, uint32_t);
 /* Public VAD only; native transcript turns do not block working-model feedback. */
 bool snag_voice_user_speaking(const struct snag_voice *);
 /* Replace textual session context; never requests speech or coding work. */

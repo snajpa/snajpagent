@@ -3736,7 +3736,12 @@ of caption timing. A local speech detector interrupts queued playback after
 100 ms of qualifying echo-cancelled speech above a -44 dBFS RMS floor.
 It does not wait for provider transcription or a word count. Quiet residue and
 brief clicks do not qualify. Playback stays suppressed until 700 ms without
-qualifying speech; capture and working-model work continue. Explicit stop discards pending output and retires
+qualifying speech; capture and working-model work continue.
+Native input uses that detector to send silence between speech intervals, keeping
+quiet residual audio out of the provider input. A fixed 100 ms look-back preserves
+speech onset, and the 700 ms release preserves soft endings. This adds 100 ms to
+outbound audio; local playback interruption still follows live capture.
+Mute clears the retained input. Explicit stop discards pending output and retires
 received media sequence numbers. Generated text can include words not played.
 Native ASR and generated captions update as transcript segments arrive, with a
 separate preview for each speaker. Finalized transcripts retain their utterance
@@ -3910,6 +3915,9 @@ the existing session owner. Use the normal coding controls to interrupt that wor
 An advertised connection lifetime ending or a validated temporary provider-service
 error starts paced, cancellable renewal. DNS, connection and timeout failures before
 an HTTP response, abrupt WebSocket EOF and stalled outbound writes also renew.
+Normal server WebSocket closures and temporary service closures renew through the
+same path. Diagnostics report the server close code; policy, protocol and
+unrecognized close codes require explicit recovery.
 Native call setup renews recognized temporary HTTP rejections after validating
 the complete error body. Context-capacity rejections first reduce the retained
 history; policy rejections stop voice. Accepted Retry-After hints delay replacement;
@@ -3920,7 +3928,7 @@ handoffs and accepted coding work survive; old audio and native call results are
 from the transport. Late working-model outcomes keep their original source and
 reach the new connection as historical context. Voice-off also cancels a pending renewal.
 Device loss, overflow, authentication failure, unclassified HTTP or policy rejection, TLS
-failures, WebSocket close frames, protocol-integrity errors and other unclassified
+failures, fatal or invalid WebSocket close frames, protocol-integrity errors and other unclassified
 connection failures stop voice. Review the diagnostic and restart explicitly with
 /voice on.
 Native terminal loss, detach or job suspension also stops voice. Final transcripts

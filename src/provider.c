@@ -2283,6 +2283,8 @@ struct snag_voice_socket {
     struct curl_slist *headers;
     bool global, added, closed, native, connected, sending;
     curl_off_t receive_offset;
+    unsigned char close_payload[125]; /* RFC 6455 control-frame payload bound. */
+    size_t close_bytes;
     curl_socket_t socket;
 };
 
@@ -2542,11 +2544,50 @@ failed:
     return status;
 }
 
+#if LIBCURL_VERSION_NUM >= 0x075600
+static int
+voice_server_close(struct snag_voice_socket *voice, const struct curl_ws_frame *frame,
+    const unsigned char *bytes, size_t length, char *error, size_t size)
+{
+    if ((frame->flags & CURLWS_CONT) || frame->offset != (curl_off_t)voice->close_bytes ||
+        frame->bytesleft < 0 || length > sizeof(voice->close_payload) - voice->close_bytes ||
+        (uint64_t)frame->bytesleft > sizeof(voice->close_payload) - voice->close_bytes - length)
+        goto invalid;
+    memcpy(voice->close_payload + voice->close_bytes, bytes, length);
+    voice->close_bytes += length;
+    if (frame->bytesleft) return 0;
+    if (voice->close_bytes == 1u) goto invalid;
+    unsigned int code = 0u;
+    if (voice->close_bytes) {
+        code = (unsigned int)voice->close_payload[0] * 256u + voice->close_payload[1];
+        if (!((code >= 1000u && code <= 1014u && code != 1004u && code != 1005u &&
+                  code != 1006u) || (code >= 3000u && code <= 4999u)) ||
+            !snag_utf8_valid(voice->close_payload + 2u, voice->close_bytes - 2u, false))
+            goto invalid;
+    }
+    voice->closed = true;
+    /* Preserve policy/protocol failures. A normal end or service restart can use
+     * the existing backoff and fresh connection without replaying microphone PCM. */
+    bool retry = !code || code == 1000u || code == 1001u || code == 1011u ||
+                 code == 1012u || code == 1013u;
+    if (code)
+        snag_errorf(error, size, "Realtime WebSocket closed by server (code %u)", code);
+    else
+        snag_errorf(error, size, "Realtime WebSocket closed by server without a status");
+    return retry ? SNAG_PROVIDER_VOICE_RETRY : -1;
+invalid:
+    voice->closed = true;
+    snag_errorf(error, size, "Realtime WebSocket received an invalid close frame");
+    return -1;
+}
+#endif /* LIBCURL_VERSION_NUM */
+
 int
 snag_provider_voice_receive(
     struct snag_voice_socket *voice, struct snag_buf *message, char *error, size_t size)
 {
     int status = -1;
+    const char *reason = "Realtime WebSocket receive called on an unavailable connection";
 #if LIBCURL_VERSION_NUM >= 0x075600
     if (!voice || voice->closed || !message) goto failed;
     unsigned char buffer[16384];
@@ -2555,22 +2596,32 @@ snag_provider_voice_receive(
     CURLcode rc = curl_ws_recv(voice->curl, buffer, sizeof(buffer), &got, &frame);
     if (rc == CURLE_AGAIN) return 0;
     if (rc != CURLE_OK) {
-        if (voice_transport_retryable(rc)) status = SNAG_PROVIDER_VOICE_RETRY;
-        goto failed;
+        voice->closed = true;
+        snag_errorf(error, size, "Realtime WebSocket receive failed (curl %d): %s",
+            (int)rc, curl_easy_strerror(rc));
+        return voice_transport_retryable(rc) ? SNAG_PROVIDER_VOICE_RETRY : -1;
     }
-    if (!frame || (frame->flags & CURLWS_CLOSE)) goto failed;
+    reason = "Realtime WebSocket returned invalid frame metadata";
+    if (!frame) goto failed;
+    if (frame->flags & CURLWS_CLOSE)
+        return voice_server_close(voice, frame, buffer, got, error, size);
     /* libcurl handles ping replies; interleaved controls do not affect data offsets. */
     if (frame->flags & (CURLWS_PING | CURLWS_PONG)) return 0;
-    if (!(frame->flags & CURLWS_TEXT) || (frame->flags & CURLWS_BINARY) ||
-        frame->offset != voice->receive_offset || frame->bytesleft < 0 ||
-        message->len > message->max || got > message->max - message->len ||
-        (uint64_t)frame->bytesleft > message->max - message->len - got ||
-        snag_buf_append(message, buffer, got) < 0)
+    reason = "Realtime WebSocket received an unexpected binary or non-text frame";
+    if (!(frame->flags & CURLWS_TEXT) || (frame->flags & CURLWS_BINARY)) goto failed;
+    reason = "Realtime WebSocket returned invalid text-frame offsets";
+    if (frame->offset != voice->receive_offset || frame->bytesleft < 0) goto failed;
+    reason = "Realtime WebSocket text exceeded the message limit";
+    if (message->len > message->max || got > message->max - message->len ||
+        (uint64_t)frame->bytesleft > message->max - message->len - got)
         goto failed;
+    reason = "Realtime WebSocket text could not be retained";
+    if (snag_buf_append(message, buffer, got) < 0) goto failed;
     voice->receive_offset += got;
     if (frame->bytesleft) return 0;
     voice->receive_offset = 0;
     if (frame->flags & CURLWS_CONT) return 0;
+    reason = "Realtime WebSocket received empty or invalid UTF-8 text";
     if (!message->len || !snag_utf8_valid(message->data, message->len, true)) goto failed;
     return 1;
 #else
@@ -2578,10 +2629,7 @@ snag_provider_voice_receive(
 #endif
 failed:
     if (voice) voice->closed = true;
-    snag_errorf(error, size,
-        status == SNAG_PROVIDER_VOICE_RETRY
-            ? "Realtime WebSocket connection was lost"
-            : "Realtime WebSocket closed or returned invalid/oversized text; connection stopped");
+    snag_errorf(error, size, "%s", reason);
     return status;
 }
 

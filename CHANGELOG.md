@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- Gate native voice input between detected speech intervals, preserving onset
+  with a 100 ms look-back and soft endings with the existing release interval.
+- Reconnect voice after normal or temporary-service WebSocket closure. Report
+  close codes and specific framing errors; keep policy and protocol failures fatal.
+
 - Deliver the native voice contract through its effective developer-item path.
   Use a bounded recent-history preview and recover missing context through the
   existing working model instead of claiming that no earlier conversation exists.

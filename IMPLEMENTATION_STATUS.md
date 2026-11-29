@@ -164,7 +164,15 @@ quiet noise and clicks and releases the hold through residual noise. Physical
 acoustic conditions remain unqualified. Live diagnostics also show playback
 underruns independent of host interruption; this detector does not repair those. Audio-clock timestamps clear
 finalized caption previews after ASR corrections without erasing later text.
-The reported assistant speech appearing as user ASR remains unresolved.
+Native uplink now sends silence between locally detected speech intervals, with
+a fixed 100 ms look-back and 700 ms release. Permanent tests cover speech-shaped
+quiet residue, exact soft-onset/tail preservation, fragmented capture and mute
+clearing. The repeated false user acknowledgements have not been reproduced in
+the synthetic provider probes; physical behavior remains unqualified.
+Normal and temporary-service WebSocket closes now use existing reconnection.
+Wire tests cover all accepted close classes and retained fatal framing/policy
+failures. The historical generic error discarded its close code, so its exact
+cause cannot be recovered from the saved journal.
 
 Context-capacity recovery survives new-input handoff and replay, reducing further
 complete prefixes after repeated rejection. Prefix measurement is incremental;

@@ -58,12 +58,13 @@ struct snag_voice {
     uint64_t audio_frames;
     uint64_t native_capture_frames, native_voiced_at;
     uint32_t native_voiced_frames;
-    bool native_listening;
+    bool native_listening, native_input_open;
 #if SNAJPAGENT_AUDIO_DEVICE
     Fvad *native_vad;
     SpeexResamplerState *native_resampler;
     int16_t native_vad_pcm[160];
-    uint32_t native_vad_count;
+    int16_t native_lookback[2400]; /* 100 ms preserves speech before VAD onset. */
+    uint32_t native_vad_count, native_lookback_at;
 #endif
     int audio_index;
     bool began, ready, muted, waiting, responding, interrupted, allow_ask, result_ready, failed,
@@ -261,6 +262,7 @@ snag_voice_free(struct snag_voice *s)
         speex_resampler_destroy(s->native_resampler);
     }
     snag_secret_clear(s->native_vad_pcm, sizeof(s->native_vad_pcm));
+    snag_secret_clear(s->native_lookback, sizeof(s->native_lookback));
 #endif
     free(s);
 }
@@ -613,8 +615,11 @@ snag_voice_mute(struct snag_voice *s, bool mute, char *error, size_t size)
     if (mute && s->native) {
         s->native_voiced_frames = 0u;
         s->native_listening = false;
+        s->native_input_open = false;
 #if SNAJPAGENT_AUDIO_DEVICE
         s->native_vad_count = 0u;
+        s->native_lookback_at = 0u;
+        snag_secret_clear(s->native_lookback, sizeof(s->native_lookback));
         snag_secret_clear(s->native_vad_pcm, sizeof(s->native_vad_pcm));
         if (s->native_vad) {
             fvad_reset(s->native_vad);
@@ -925,10 +930,14 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
 }
 
 int
-snag_voice_native_capture(struct snag_voice *s, const int16_t *pcm, uint32_t frames)
+snag_voice_native_capture(
+    struct snag_voice *s, const int16_t *pcm, int16_t *filtered, uint32_t frames)
 {
     if (!s || !s->native || !snag_voice_ready(s) || (!pcm && frames)) return -1;
-    if (s->muted) return 0;
+    if (s->muted) {
+        if (filtered) memset(filtered, 0, frames * sizeof(*filtered));
+        return 0;
+    }
 #if SNAJPAGENT_AUDIO_DEVICE
     if (!s->native_vad || !s->native_resampler) return -1;
     while (frames) {
@@ -938,34 +947,46 @@ snag_voice_native_capture(struct snag_voice *s, const int16_t *pcm, uint32_t fra
                 s->native_vad_pcm + s->native_vad_count, &output) || (!input && !output)) {
             return -1;
         }
-        pcm += input;
-        frames -= input;
         s->native_vad_count += output;
-        if (s->native_vad_count != 160u) continue;
-        s->native_vad_count = 0u;
-        s->native_capture_frames += 480u;
-        int active = fvad_process(s->native_vad, s->native_vad_pcm, 160u);
-        if (active < 0) return -1;
-        uint64_t energy = 0u;
-        for (size_t i = 0u; i < 160u; ++i) {
-            int64_t sample = s->native_vad_pcm[i];
-            energy += (uint64_t)(sample * sample);
-        }
-        /* Classify locally: provider ASR can trail the spoken words by seconds.
-         * A -44 dBFS floor rejects quiet residue; 100 ms of classified speech
-         * rejects brief clicks and the VAD's low-energy hangover. */
-        if (active && energy / 160u >= 200u * 200u) {
-            if (s->native_voiced_frames < 2400u) s->native_voiced_frames += 480u;
-            if (s->native_listening || s->native_voiced_frames >= 2400u) {
-                s->native_voiced_at = s->native_capture_frames;
-                if (native_listen(s) < 0) return -1;
+        if (s->native_vad_count == 160u) {
+            s->native_vad_count = 0u;
+            s->native_capture_frames += 480u;
+            int active = fvad_process(s->native_vad, s->native_vad_pcm, 160u);
+            if (active < 0) return -1;
+            uint64_t energy = 0u;
+            for (size_t i = 0u; i < 160u; ++i) {
+                int64_t sample = s->native_vad_pcm[i];
+                energy += (uint64_t)(sample * sample);
             }
-        } else {
-            s->native_voiced_frames = 0u;
+            /* The uplink opens on the first qualifying frame. Playback requires
+             * sustained speech so a click cannot interrupt it. Both close after
+             * the same quiet interval, independent of provider transcripts. */
+            if (active && energy / 160u >= 200u * 200u) {
+                s->native_input_open = true;
+                s->native_voiced_at = s->native_capture_frames;
+                if (s->native_voiced_frames < 2400u) s->native_voiced_frames += 480u;
+                if ((s->native_listening || s->native_voiced_frames >= 2400u) &&
+                    native_listen(s) < 0) return -1;
+            } else {
+                s->native_voiced_frames = 0u;
+            }
+            if (s->native_capture_frames - s->native_voiced_at >= 16800u) {
+                s->native_listening = false;
+                s->native_input_open = false;
+            }
         }
-        if (s->native_listening && s->native_capture_frames - s->native_voiced_at >= 16800u) {
-            s->native_listening = false;
+        /* Keep a fixed sample timeline, including silence: packet timestamps
+         * must not skip or replay audio when the gate changes. The look-back
+         * retains soft onset consonants; the release interval retains tails. */
+        for (spx_uint32_t i = 0u; i < input; ++i) {
+            int16_t old = s->native_lookback[s->native_lookback_at];
+            s->native_lookback[s->native_lookback_at] = pcm[i];
+            s->native_lookback_at = (s->native_lookback_at + 1u) % 2400u;
+            if (filtered) filtered[i] = s->native_input_open ? old : 0;
         }
+        pcm += input;
+        if (filtered) filtered += input;
+        frames -= input;
     }
     return 0;
 #else

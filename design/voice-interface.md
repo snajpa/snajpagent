@@ -71,6 +71,14 @@ The voice owner continues capture, playback, speech interruption and transcript
 processing while coding is idle, queued, running or awaiting a tool. The session
 owner admits its tool requests and remains the sole journal and execution owner.
 
+Native capture also gates the outgoing PCM using the local classifier. The first
+qualifying frame opens input; playback interruption still requires sustained
+speech. A fixed 2,400-sample look-back preserves onset, and 700 ms without
+qualifying speech closes input. The uplink sends zero PCM while closed, preserving
+its sample count and RTP clock. This adds 100 ms of input delay without delaying
+local interruption. Mute and destruction clear the look-back. Provider transcript
+text cannot reopen the gate. Physical noise and echo qualification remains open.
+
 The connection owner loads or refreshes credentials while the session owner keeps
 servicing input and coding work. It publishes the completed credential and waits
 for the session owner to retain its secret protection and refresh the initial
@@ -88,6 +96,14 @@ connection loss uses paced, interruptible recovery while voice remains requested
 discard unsent captured audio and never replay it automatically. Authentication,
 protocol-integrity and device-permission failures require a visible explanation
 and an actionable recovery path. Voice-off cancels pending reconnect work.
+
+WebSocket close codes distinguish normal or temporary service completion from
+terminal failures. Empty closes and codes 1000, 1001, 1011, 1012 and 1013 use the
+existing replacement path. Policy, protocol and unknown codes remain terminal.
+Close payloads are bounded by the 125-byte control-frame limit and validated before
+classification. Diagnostics include the numeric code without remote reason text;
+invalid data frames name their failing constraint. Unclassified libcurl receive
+errors remain terminal because they also cover invalid WebSocket framing.
 
 Provider error handling reuses the existing structured-error parser. Record its
 validated code, category, bounded message and reported input/context counts through
