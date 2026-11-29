@@ -140,7 +140,7 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False,
         root.chmod(0o700)
         padding = " TLS body padding." * 16 if tls else ""
         # Worst-case JSON escaping, followed by a multi-byte clipping boundary.
-        long_text = "\x01" * 1023 + "é" * 5000
+        long_text = "\x01" * 767 + "é" * 5000
         tunnel = None
         host = f"http://127.0.0.1:{server.server_port}"
         if tls:
@@ -275,6 +275,8 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False,
             assert context["startup_history_records"] == history_records
             assert context["startup_history_complete"] == (len(history) == history_records)
             assert len(json.dumps(history, ensure_ascii=False, separators=(",", ":")).encode()) < 8192
+            assert all(item["source"] == "voice" for item in history)
+            assert len(json.dumps(history, ensure_ascii=False, separators=(",", ":")).encode()) < 6144
             assert len(history) <= history_records
             # Let the live owner drain after attachment. Old dialogue belongs in
             # durable storage, never in a stream that competes with microphone input.
@@ -295,7 +297,7 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False,
                 assert "native-context-fixture-key" not in json.dumps(diagnostics)
             if history_records:
 
-                restored = json.dumps(server.initial)
+                restored = json.dumps(history)
                 assert history and len(history) < history_records
                 first = history_records - len(history)
                 for index, item in enumerate(history, first):
@@ -308,10 +310,10 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False,
                                 f"Synthetic historical voice turn {index}.{padding}")
                     if long_history and index == history_records - 2:
                         assert item["text_truncated"]
-                        expected = long_text[:1023]
+                        expected = long_text[:767]
                     assert item["content"][0]["text"] == expected
                 assert "fixture_padding" not in restored and "background " not in restored
-                assert "native-context-fixture-key" not in restored
+                assert "native-context-fixture-key" not in json.dumps(server.initial)
                 assert not context["startup_history_complete"]
                 saved = read_events(journal.parent / "journal.bin")
                 retained = [row for row in saved if row["type"] == "voice_event" and
