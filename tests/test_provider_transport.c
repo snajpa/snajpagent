@@ -7904,6 +7904,33 @@ test_native_pending_input_background(void)
 }
 
 static void
+test_native_quiet_capture_without_playback(void)
+{
+    struct voice_fixture f = {.sent = json_array(), .notices = json_array()};
+    struct snag_voice_io io = {voice_send, voice_notice, voice_play, voice_interrupt};
+    struct snag_voice *v = voice_fixture_new(&io, &f, "native", "asr", "cove");
+    assert(v);
+    json_decref(snag_voice_native_session(v));
+    char error[256];
+    assert(!snag_voice_begin(v, error, sizeof(error)));
+    int16_t input[24000], output[24000];
+    for (size_t i = 0u; i < 24000u; ++i) {
+        double t = (double)i / 24000.0;
+        input[i] = i >= 4800u && i < 14400u ?
+            (int16_t)(70.0 * sin(6.28318530718 * 217.0 * t)) : 0;
+    }
+    for (size_t at = 0u; at < 24000u; at += 120u)
+        assert(!snag_voice_native_capture(v, input + at, output + at, 120u, false));
+    /* An interruption detector cannot decide whether a quiet question reaches
+     * ASR. Without a rendered echo reference, preserve every capture sample. */
+    assert(!snag_voice_user_speaking(v));
+    for (size_t i = 0u; i < 24000u; ++i)
+        assert(output[i] == (i < 4320u ? 0 : input[i - 4320u]));
+    assert(!f.interrupts && !voice_notice_count(&f, "voice_handoff"));
+    voice_end(v, &f);
+}
+
+static void
 test_native_voice_capture_gate_case(double speech_level)
 {
     struct voice_fixture f = {.sent = json_array(), .notices = json_array()};
@@ -9004,6 +9031,53 @@ near_tone_sample(size_t frame)
     double time = (double)frame / 24000.0;
     return 3000.0 * sin(2.0 * 3.141592653589793 * 217.0 * time) +
            2000.0 * sin(2.0 * 3.141592653589793 * 479.0 * time);
+}
+
+static void
+test_duplex_echo_activity(void)
+{
+    struct snag_audio_device *device = snag_audio_fixture_duplex();
+    assert(device);
+    int16_t silence[480] = {0}, rendered[480], captured[480], far[1920];
+    for (size_t i = 0u; i < 1920u; ++i) far[i] = i % 2u ? 1200 : -1200;
+    snag_audio_fixture_io(device, rendered, silence, 480u);
+    assert(!snag_audio_mute(device, false));
+    const uint32_t window = 480u + SNAG_VOICE_INPUT_DELAY_FRAMES;
+    assert(!snag_audio_echo_active(device, window));
+    assert(snag_audio_play(device, far, 1920u) == 1920u);
+    /* Queued audio has not reached the speaker reference yet. */
+    assert(!snag_audio_echo_active(device, window));
+    uint64_t until = 0u;
+    unsigned int audible = 0u;
+    bool expired = false;
+    for (unsigned int frame = 0u; frame < 50u; ++frame) {
+        snag_audio_fixture_io(device, rendered, silence, 480u);
+        uint32_t position = 0u;
+        assert(snag_audio_capture(device, captured, 480u, &position) == 480u);
+        uint64_t energy = 0u;
+        for (size_t i = 0u; i < 480u; ++i) {
+            int64_t sample = rendered[i];
+            energy += (uint64_t)(sample * sample);
+        }
+        if (energy / 480u >= 32u * 32u) {
+            until = (uint64_t)position + 480u + 6000u;
+            ++audible;
+        }
+        uint64_t start = position >= SNAG_VOICE_INPUT_DELAY_FRAMES ?
+            position - SNAG_VOICE_INPUT_DELAY_FRAMES : 0u;
+        assert(snag_audio_echo_active(device, window) == (start < until));
+        expired |= audible && start >= until;
+    }
+    assert(audible == 4u && expired);
+    /* Codec residue is not an audible echo reference and cannot re-arm it. */
+    for (size_t i = 0u; i < 1920u; ++i) far[i] = i % 2u ? 1 : -1;
+    assert(snag_audio_play(device, far, 1920u) == 1920u);
+    for (unsigned int frame = 0u; frame < 5u; ++frame) {
+        snag_audio_fixture_io(device, rendered, silence, 480u);
+        assert(snag_audio_capture(device, captured, 480u, NULL) == 480u);
+        assert(!snag_audio_echo_active(device, window));
+    }
+    snag_audio_close(device);
 }
 
 static void
@@ -11744,6 +11818,7 @@ main(int argc, char **argv)
     }
 #if SNAJPAGENT_AUDIO_DEVICE
     if (argc == 2 && !strcmp(argv[1], "--voice-barge")) {
+        test_native_quiet_capture_without_playback();
         test_native_voice_capture_gate();
         test_native_voice_barge_in();
         puts("test_provider_transport native barge-in: ok");
@@ -11753,6 +11828,7 @@ main(int argc, char **argv)
 #if SNAJPAGENT_AUDIO_DEVICE
         test_native_voice_cold_echo();
         test_duplex_echo();
+        test_duplex_echo_activity();
         test_duplex_background_noise();
 #endif
         puts("test_provider_transport voice acoustic: ok");
@@ -11766,6 +11842,7 @@ main(int argc, char **argv)
         test_native_voice_caption_mirrors();
         test_native_voice_caption_timing();
         test_native_voice_transcript_events();
+        test_native_quiet_capture_without_playback();
         test_native_voice_capture_gate();
         test_native_voice_barge_in();
         test_native_voice_playback();
@@ -11817,6 +11894,7 @@ main(int argc, char **argv)
     test_native_input_reset();
     test_native_voice_cold_echo();
     test_duplex_echo();
+    test_duplex_echo_activity();
     test_duplex_background_noise();
 #endif
 #if defined(__linux__) && !defined(_WIN32)
@@ -11835,6 +11913,7 @@ main(int argc, char **argv)
     test_native_media_transcript_boundaries();
     test_native_background_boundary();
     test_native_pending_input_background();
+    test_native_quiet_capture_without_playback();
     test_native_voice_capture_gate();
     test_native_voice_barge_in();
     test_native_voice_playback();
