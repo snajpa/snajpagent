@@ -68,6 +68,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         assert self.path.startswith("/backend-api/codex/realtime/calls?")
         request = json.loads(exact(self.rfile, int(self.headers["Content-Length"])))
         self.server.initial = request["session"].get("initial_items", [])
+        self.server.instructions = request["session"]["instructions"]
         self.server.calls += 1
         self.send_response(201)
         self.send_header("Content-Type", "application/sdp")
@@ -120,7 +121,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
 
 
-def run(binary, history_records=0, debug=False, root=None, reject_attach=False, tls=False):
+def run(binary, history_records=0, debug=False, root=None, reject_attach=False,
+        tls=False, long_history=False):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.messages = []
     server.context_buffer = ""
@@ -137,6 +139,8 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False, 
         root = Path(directory).resolve()
         root.chmod(0o700)
         padding = " TLS body padding." * 16 if tls else ""
+        # Worst-case JSON escaping, followed by a multi-byte clipping boundary.
+        long_text = "\x01" * 1023 + "é" * 5000
         tunnel = None
         host = f"http://127.0.0.1:{server.server_port}"
         if tls:
@@ -181,6 +185,8 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False, 
                 text = ("synthetic-voice-history-end native-context-fixture-key"
                         if index == history_records - 1 else
                         f"Synthetic historical voice turn {index}.{padding}")
+                if long_history and index == history_records - 2:
+                    text = long_text
                 append_event(journal, "voice_event", {
                     "connection_id": "a" * 32, "provider": "fixture", "model": "fixture-model",
                     "event": {"type": "voice_transcript", "speaker": "user" if index % 2 else "assistant",
@@ -251,9 +257,12 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False, 
                 assert any(reason.decode() in row["reason"] for row in stopped), stopped
                 print(f"PASS: 201 then sideband 404 reported without replacement, debug={debug}")
                 return
-            # A real native call accepted 339 separate items with 201, then its
-            # sideband returned 404. The same history in one item connected.
-            assert len(server.initial) == 1, len(server.initial)
+            # The effective contract is separate from bounded historical data.
+            # Large unbounded history connected but lost recall in live probes.
+            assert len(server.initial) == 2, len(server.initial)
+            contract = server.initial[0]
+            assert contract["role"] == "developer"
+            assert contract["content"][0]["text"] == server.instructions
             initial = server.initial[-1]
             assert initial["type"] == "message" and initial["role"] == "user", initial
             text = initial["content"][0]["text"]
@@ -263,7 +272,10 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False, 
             context = json.loads(text[:-len(suffix)])
             assert context["kind"] == "session_context" and context["history_complete"], context
             history = context["conversation_history"]
-            assert len(history) == history_records, len(history)
+            assert context["startup_history_records"] == history_records
+            assert context["startup_history_complete"] == (len(history) == history_records)
+            assert len(json.dumps(history, ensure_ascii=False, separators=(",", ":")).encode()) < 8192
+            assert len(history) <= history_records
             # Let the live owner drain after attachment. Old dialogue belongs in
             # durable storage, never in a stream that competes with microphone input.
             collect(.3, b"unexpected-bootstrap-wait-marker")
@@ -284,9 +296,9 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False, 
             if history_records:
 
                 restored = json.dumps(server.initial)
-                assert "Synthetic historical voice turn 0." in restored, (
-                    "native startup omitted the earlier conversation", server.initial)
-                for index, item in enumerate(history):
+                assert history and len(history) < history_records
+                first = history_records - len(history)
+                for index, item in enumerate(history, first):
                     assert item["type"] == "message"
                     assert item["role"] == ("user" if index % 2 else "assistant")
                     assert item["content"][0]["type"] == (
@@ -294,21 +306,21 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False, 
                     expected = ("synthetic-voice-history-end <redacted:secret>"
                                 if index == history_records - 1 else
                                 f"Synthetic historical voice turn {index}.{padding}")
+                    if long_history and index == history_records - 2:
+                        assert item["text_truncated"]
+                        expected = long_text[:1023]
                     assert item["content"][0]["text"] == expected
                 assert "fixture_padding" not in restored and "background " not in restored
                 assert "native-context-fixture-key" not in restored
-
-                assert context["recent_asr"] == (
-                    "synthetic-voice-history-end <redacted:secret>"), context
-                assert "native-context-fixture-key" not in text, text
-                assert context["recent_generated_reply"] == (
-                    f"Synthetic historical voice turn {history_records - 2}.{padding}"), context
+                assert not context["startup_history_complete"]
                 saved = read_events(journal.parent / "journal.bin")
                 retained = [row for row in saved if row["type"] == "voice_event" and
                             row["data"].get("connection_id") == "a" * 32]
                 assert len(retained) == history_records, len(retained)
+                if long_history:
+                    assert retained[-2]["data"]["event"]["text"] == long_text
             print(f"PASS: native startup snapshot with {history_records} retained records, "
-                  f"debug={debug}, tls={tls}, no live archive replay, "
+                  f"debug={debug}, tls={tls}, long_history={long_history}, no live archive replay, "
                   f"in {time.monotonic() - started:.3f}s")
         finally:
             try:
@@ -338,6 +350,7 @@ if __name__ == "__main__":
         run(binary, debug=True, root=directory)
     run(binary, 1600)
     run(binary, 1600, debug=True)
+    run(binary, 1600, long_history=True)
     run(binary, reject_attach=True)
     run(binary, debug=True, reject_attach=True)
     if ssl.HAS_TLSv1_3 and shutil.which("openssl"):

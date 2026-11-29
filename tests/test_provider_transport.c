@@ -7779,6 +7779,78 @@ test_native_voice_caption_mirrors(void)
 }
 
 static void
+test_native_voice_caption_timing(void)
+{
+    for (unsigned int who = 0u; who < 2u; ++who) {
+        const char *role = who ? "assistant" : "user";
+        json_t *events = json_array();
+        assert(events);
+        /* Corrected ASR need not match its preview byte for byte. A delayed
+         * final retires only the covered audio, not the next utterance. */
+        assert(json_array_append_new(events,
+            json_pack("{s:s,s:s,s:s,s:s,s:b,s:i}", "type", "voice_caption",
+                "speaker", role, "item_id", "", "text", " is there any g p u code",
+                "stream", 1, "end_ms", 1200)) == 0);
+        assert(json_array_append_new(events,
+            json_pack("{s:s,s:s,s:s,s:s,s:b,s:i}", "type", "voice_caption",
+                "speaker", role, "item_id", "", "text", " Next question",
+                "stream", 1, "end_ms", 2200)) == 0);
+        assert(json_array_append_new(events,
+            json_pack("{s:s,s:s,s:s,s:s,s:b,s:i}", "type", "voice_transcript",
+                "speaker", role, "item_id", "first", "text", "Is there any GPU code?",
+                "stream", 1, "end_ms", 1600)) == 0);
+        json_t *caption = snag_app_voice_fixture_captions(events);
+        assert(caption && !strcmp(snag_json_string(caption, role), " Next question"));
+        json_decref(caption);
+        assert(json_array_append_new(events,
+            json_pack("{s:s,s:s,s:s,s:s,s:b,s:i}", "type", "voice_transcript",
+                "speaker", role, "item_id", "second", "text", "Next question.",
+                "stream", 1, "end_ms", 2400)) == 0);
+        /* A late mirror cannot resurrect an already finalized preview. */
+        assert(json_array_append_new(events,
+            json_pack("{s:s,s:s,s:s,s:s,s:b,s:i}", "type", "voice_caption",
+                "speaker", role, "item_id", "", "text", " question",
+                "stream", 1, "end_ms", 2200)) == 0);
+        caption = snag_app_voice_fixture_captions(events);
+        assert(caption && !*snag_json_string(caption, role));
+        json_decref(caption);
+        char long_text[1001];
+        for (size_t i = 0u; i < 1000u; i += 2u) {
+            long_text[i] = (char)0xc3;
+            long_text[i + 1u] = (char)0xa9;
+        }
+        long_text[1000] = 0;
+        assert(json_array_append_new(events,
+            json_pack("{s:s,s:s,s:s,s:s,s:b,s:i}", "type", "voice_caption",
+                "speaker", role, "item_id", "", "text", long_text,
+                "stream", 1, "end_ms", 3000)) == 0);
+        assert(json_array_append_new(events,
+            json_pack("{s:s,s:s,s:s,s:s,s:b,s:i}", "type", "voice_transcript",
+                "speaker", role, "item_id", "third", "text", "Corrected UTF-8 transcript.",
+                "stream", 1, "end_ms", 3200)) == 0);
+        caption = snag_app_voice_fixture_captions(events);
+        assert(caption && !*snag_json_string(caption, role));
+        json_decref(caption);
+        json_decref(events);
+    }
+    struct voice_fixture f = {
+        .sent = json_array(), .notices = json_array(), .audio_item = "native-output"};
+    struct snag_voice_io io = {voice_send, voice_notice, voice_play, voice_interrupt};
+    struct snag_voice *v = voice_fixture_new(&io, &f, "fixture", "asr", "voice");
+    assert(v);
+    json_decref(snag_voice_native_session(v));
+    char error[256];
+    assert(snag_voice_begin(v, error, sizeof(error)) == 0);
+    assert(voice_deliver(v, json_pack("{s:s,s:i,s:{s:s}}", "type", "input_transcript.added",
+        "end_ms", 2000, "item", "text", "g p u code")) == 0);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s,s:i}}", "type", "turn.done",
+        "turn", "id", "corrected", "role", "user", "transcript", "GPU code?",
+        "end_ms", 2400)) == 0);
+    voice_preview(&f, "", "");
+    voice_end(v, &f);
+}
+
+static void
 test_native_voice_transcript_events(void)
 {
     struct voice_fixture f = {
@@ -7937,6 +8009,67 @@ test_native_media_transcript_boundaries(void)
         "id", "false-input", "role", "user", "transcript", "I am steering it")) == 0);
     assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 120u);
     assert(f.ends == 0u && f.interrupts == 0u);
+    voice_end(v, &f);
+}
+
+static void
+test_native_voice_barge_in(void)
+{
+    struct voice_fixture f = {
+        .sent = json_array(), .notices = json_array(), .audio_item = "native-output"};
+    struct snag_voice_io io = {voice_send, voice_notice, voice_play, voice_interrupt};
+    struct snag_voice *v =
+        voice_fixture_new(&io, &f, "gpt-live-1-codex", "gpt-4o-transcribe", "cove");
+    assert(v);
+    json_decref(snag_voice_native_session(v));
+    char error[256];
+    int16_t speech[480], quiet[480] = {0}, output[24];
+    for (size_t i = 0u; i < 24u; ++i) output[i] = (int16_t)i - 12;
+    for (size_t i = 0u; i < 480u; ++i) speech[i] = i % 2u ? 1200 : -1200;
+    assert(snag_voice_begin(v, error, sizeof(error)) == 0);
+    assert(snag_voice_output(v, "A result worth relaying.", error, sizeof(error)) == 0);
+    assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 24u);
+    unsigned int interrupts = f.interrupts;
+    /* Provider text alone is not local speech, even if it contains words. */
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "input_transcript.added",
+        "item", "text", "false echo")) == 0);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "false-echo", "role", "user", "transcript", "false echo")) == 0);
+    assert(f.interrupts == interrupts);
+    /* A click is too short; a sustained capture plus two recognized words
+     * interrupts before the question finishes. */
+    assert(snag_voice_native_capture(v, speech, 480u) == 0);
+    assert(snag_voice_native_capture(v, quiet, 480u) == 0);
+    for (size_t i = 0u; i < 5u; ++i)
+        assert(snag_voice_native_capture(v, speech, 480u) == 0);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "input_transcript.added",
+        "item", "text", "Is")) == 0);
+    assert(f.interrupts == interrupts);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "input_transcript.added",
+        "item", "text", " there")) == 0);
+    assert(f.interrupts == interrupts + 1u);
+    assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 24u);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "input_transcript.added",
+        "item", "text", " any GPU code")) == 0);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "gpu-question", "role", "user", "transcript", "Is there any GPU code?")) == 0);
+    assert(!strcmp(snag_json_string(voice_last(f.notices), "text"), "Is there any GPU code?"));
+    for (size_t i = 0u; i < 34u; ++i)
+        assert(snag_voice_native_capture(v, quiet, 480u) == 0);
+    assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 24u);
+    assert(snag_voice_native_capture(v, quiet, 480u) == 0);
+    assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 48u);
+    /* A finalized short utterance can interrupt without a second word. */
+    for (size_t i = 0u; i < 5u; ++i)
+        assert(snag_voice_native_capture(v, speech, 480u) == 0);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "input_transcript.added",
+        "item", "text", "Stop")) == 0);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "stop-speaking", "role", "user", "transcript", "Stop.")) == 0);
+    assert(f.interrupts == interrupts + 2u);
+    assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 48u);
+    assert(snag_voice_mute(v, true, error, sizeof(error)) == 0);
+    assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 72u);
     voice_end(v, &f);
 }
 
@@ -8233,7 +8366,8 @@ test_native_voice_history_routing(void)
         struct snag_voice_io io = {voice_send, voice_notice, voice_play, voice_interrupt};
         struct snag_voice *v = voice_fixture_new(&io, &f, "native", "asr", "voice");
         json_t *session = snag_voice_native_session(v);
-        assert(session && strstr(snag_json_string(session, "instructions"), "read_voice_history"));
+        assert(session && strstr(snag_json_string(session, "instructions"),
+            "read-only lookup in the existing session history"));
         json_decref(session);
         assert(!snag_voice_begin(v, error, sizeof(error)));
         json_t *command = json_pack("{s:s,s:{}}", "tool", tools[i], "arguments");
@@ -11190,11 +11324,18 @@ main(int argc, char **argv)
         return 0;
     }
 #if SNAJPAGENT_AUDIO_DEVICE
+    if (argc == 2 && !strcmp(argv[1], "--voice-barge")) {
+        test_native_voice_barge_in();
+        puts("test_provider_transport native barge-in: ok");
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--voice-media")) {
         test_native_media_transcript_boundaries();
         test_native_media_loss_burst();
         test_native_voice_caption_mirrors();
+        test_native_voice_caption_timing();
         test_native_voice_transcript_events();
+        test_native_voice_barge_in();
         test_native_voice_playback();
         puts("test_provider_transport voice media: ok");
         return 0;
@@ -11224,6 +11365,7 @@ main(int argc, char **argv)
     test_query_history_privacy();
     test_history_and_goal_list_tools();
     test_native_voice_caption_mirrors();
+    test_native_voice_caption_timing();
     test_native_voice_transcript_events();
 #if SNAJPAGENT_AUDIO_DEVICE
     test_native_media_loss_burst();
@@ -11245,6 +11387,7 @@ main(int argc, char **argv)
     test_native_voice_protocol();
     test_native_voice_concurrency();
     test_native_media_transcript_boundaries();
+    test_native_voice_barge_in();
     test_native_voice_playback();
     test_native_voice_credential_snapshot();
     test_native_voice_transport();
