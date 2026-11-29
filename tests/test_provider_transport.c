@@ -8250,6 +8250,131 @@ test_voice_direct_working_model(void)
 }
 
 static void
+test_voice_result_secrets(void)
+{
+    const char *secret = "synthetic-voice-result-secret-0123456789abcdef0123456789abcdef";
+    const char *quoted = "synthetic-quoted-\"credential\\with-escape";
+    for (unsigned int native = 0u; native < 2u; ++native) {
+        char path[4096], error[256], configured[128];
+        const char *tmp = getenv("TMPDIR");
+        assert(snprintf(path, sizeof(path), "%s/snajpagent-voice-secret-XXXXXX",
+            tmp ? tmp : "/tmp") > 0 && mkdtemp(path));
+        struct snag_config config;
+        snag_config_init(&config);
+        snprintf(configured, sizeof(configured), "\"%s\"", secret);
+        assert(snag_secret_source_parse(&config.providers[0].api_key,
+            configured, NULL, error, sizeof(error)) == 0);
+        config.secrets = calloc(1u, sizeof(*config.secrets));
+        assert(config.secrets);
+        config.secret_count = config.secret_capacity = 1u;
+        json_t *literal = json_string(quoted);
+        char *encoded = json_dumps(literal, JSON_ENCODE_ANY | JSON_COMPACT);
+        assert(encoded && snag_secret_source_parse(&config.secrets[0],
+            encoded, NULL, error, sizeof(error)) == 0);
+        free(encoded);
+        json_decref(literal);
+        strcpy(config.providers[0].base_url,
+            native ? "http://127.0.0.1:9/backend-api/codex" : "http://127.0.0.1:9/v1");
+        struct app_state app = {.config = &config};
+        snag_store_init(&app.store);
+        snag_session_init(&app.session);
+        assert(snag_ui_init(&app.ui) == 0);
+        assert(snag_store_open(&app.store, path, error, sizeof(error)) == 0);
+        assert(snag_session_create(&app.store, &app.session, path,
+            config.providers[0].name, "fixture", "medium", error, sizeof(error)) == 0);
+        char clipped[601];
+        memset(clipped, 'q', sizeof(clipped) - 1u);
+        clipped[sizeof(clipped) - 1u] = '\0';
+        memcpy(clipped + 512u - 32u, secret, strlen(secret));
+        const char *queued_text[] = {secret, quoted, clipped};
+        for (size_t i = 0u; i < 3u; ++i) {
+            char id[33];
+            assert(snprintf(id, sizeof(id), "%032x", (unsigned int)i + 100u) == 32);
+            assert(snag_session_commit(&app.session, "future_turn_queued",
+                json_pack("{s:s,s:s,s:b,s:s,s:b}", "queue_id", id, "text", queued_text[i],
+                    "read_only", 0, "while_turn_id", "", "armed", 0),
+                NULL, error, sizeof(error)) == 0);
+        }
+        char past[9001];
+        memset(past, 'p', sizeof(past) - 1u);
+        past[sizeof(past) - 1u] = '\0';
+        memcpy(past + 8192u - 32u - 32u, secret, strlen(secret));
+        assert(snag_session_commit(&app.session, "voice_event",
+            json_pack("{s:s,s:s,s:s,s:{s:s,s:s,s:s,s:s}}", "connection_id",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "provider", "default", "model", "fixture",
+                "event", "type", "voice_transcript", "speaker", "user", "item_id", "old-asr",
+                "text", past), NULL, error, sizeof(error)) == 0);
+        json_t *events = json_pack("[{s:s,s:s,s:s,s:s,s:s,s:s,s:s,s:{}}]",
+            "type", "voice_handoff", "input_id", "inspect-input", "response_id",
+            "inspect-response", "call_id", "inspect-call", "transcript", "Inspect the queue",
+            "request", "Inspect the queue", "tool", "inspect_session", "tool_arguments");
+        assert(events && snag_app_voice_fixture(&app, events, false) == 0);
+        json_decref(events);
+        assert(snag_app_voice_service(&app) == 0 && app.voice);
+        json_t *result = snag_app_voice_fixture_result(&app);
+        const char *text = snag_json_string(result, "text");
+        assert(text && !strstr(text, secret) && strstr(text, "<redacted:secret>"));
+        assert(!strcmp(snag_json_string(result, "call_id"), "inspect-call"));
+        json_t *view = json_loads(text, JSON_REJECT_DUPLICATES, NULL);
+        const json_t *queue = json_object_get(view, "queue");
+        assert(json_array_size(queue) == 3u);
+        assert(!strcmp(snag_json_string(json_array_get(queue, 0u), "text"), "<redacted:secret>"));
+        assert(!strcmp(snag_json_string(json_array_get(queue, 1u), "text"), "<redacted:secret>"));
+        const char *preview = snag_json_string(json_array_get(queue, 2u), "text");
+        assert(preview && !strstr(preview, "synthetic-voice-result-secret"));
+        assert(strstr(preview, "<redacted:secret>"));
+        preview = snag_json_string(view, "recent_asr");
+        assert(preview && !strstr(preview, "synthetic-voice-result-secret"));
+        assert(strstr(preview, "<redacted:secret>") && strstr(preview, "[excerpt truncated]"));
+        json_decref(view);
+        for (size_t i = 0u; i < 3u; ++i)
+            assert(!strcmp(app.session.pending_queue[i].text, queued_text[i]));
+        json_decref(result);
+
+        voice_direct_turn(&app, 1u);
+        json_t *event = json_pack("{s:s,s:s,s:s,s:s,s:s,s:s}", "type", "voice_handoff",
+            "input_id", "work-input", "response_id", "work-response", "call_id", "work-call",
+            "transcript", "Inspect the project", "request", "Inspect the project");
+        assert(event && snag_app_voice_fixture_notice(&app, event) == 0);
+        json_decref(event);
+        assert(snag_app_voice_service(&app) == 0 && app.voice);
+        result = snag_app_voice_fixture_result(&app);
+        assert(result && json_is_false(json_object_get(result, "final")));
+        json_decref(result);
+        size_t length = SNAG_MAX_QUEUED_TEXT - 1u;
+        char *answer = malloc(length + 1u);
+        assert(answer);
+        memset(answer, 'w', length);
+        answer[length] = '\0';
+        /* The secret crosses the spoken excerpt edge. Filtering after clipping
+         * would leave an unmatched credential prefix on the outgoing path. */
+        size_t offset = SNAG_MAX_QUEUED_TEXT - 128u - 32u;
+        memcpy(answer + offset, secret, strlen(secret));
+        char steering[33];
+        strcpy(steering, app.session.pending_steering[0].steering_id);
+        voice_direct_complete(&app, true, false, answer);
+        assert(snag_app_voice_service(&app) == 0 && app.voice);
+        result = snag_app_voice_fixture_result(&app);
+        text = snag_json_string(result, "text");
+        assert(text && !strstr(text, "synthetic-voice-result-secret"));
+        assert(strstr(text, "<redacted:secret>") && strstr(text, "[Voice excerpt;"));
+        assert(!strcmp(snag_json_string(result, "call_id"), "work-call"));
+        json_decref(result);
+        json_t *retained = NULL;
+        assert(snag_session_voice_status(&app.session, steering, &retained,
+            error, sizeof(error)) == 0);
+        assert(!strcmp(snag_json_string(retained, "text"), answer));
+        json_decref(retained);
+        free(answer);
+        snag_app_voice_close(&app);
+        snag_ui_free(&app.ui);
+        snag_session_close(&app.session);
+        snag_store_close(&app.store);
+        snag_config_free(&config);
+    }
+}
+
+static void
 test_native_voice_protocol(void)
 {
     struct voice_fixture f = {.sent = json_array(), .notices = json_array()};
@@ -11452,6 +11577,11 @@ main(int argc, char **argv)
         return 0;
     }
 #endif
+    if (argc == 2 && !strcmp(argv[1], "--voice-result-secrets")) {
+        test_voice_result_secrets();
+        puts("test_provider_transport voice result secrets: ok");
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--voice-direct")) {
         test_voice_concurrent_results();
         test_voice_direct_working_model();
@@ -11534,6 +11664,7 @@ main(int argc, char **argv)
 #endif
     test_voice_control_plane();
     test_voice_direct_working_model();
+    test_voice_result_secrets();
     test_voice_close();
     test_voice_transcript_labels();
     test_voice_observation_cursor();
