@@ -3732,9 +3732,12 @@ trusted network.
 Native voice resolves credentials at startup and uses the same credential for
 call setup and attachment. A configured gateway key needs no separate login.
 Native audio playback follows the provider's continuous media stream independently
-of caption timing. Transcript announcements never cut off or restart queued
-speech. Explicit stop discards pending output and retires received media sequence
-numbers. Displayed generated text can include words that were not played.
+of caption timing. Confirmed local speech interrupts queued playback after a short
+recognized phrase. A finalized one-word utterance can also interrupt. The host
+requires recent echo-cancelled capture activity, so transcript metadata alone does
+not cut speech. Playback stays suppressed until 700 ms of local quiet; capture
+and working-model work continue. Explicit stop discards pending output and retires
+received media sequence numbers. Generated text can include words not played.
 Native ASR and generated captions update as transcript segments arrive, with a
 separate preview for each speaker. Finalized transcripts retain their utterance
 identities; partial captions do not submit coding work.
@@ -3747,10 +3750,11 @@ working-model conversation, submit or steer work, and request cancellation of an
 exact active turn. File access, commands and other work belong to the working
 model. Stale turn targets are refused.
 Public Realtime exposes inspect_session, read_voice_history, read_working_history,
-submit_input and interrupt_turn. Native voice requests the same read-only operations
-through structured client delegations. The session owner answers these reads
-without queuing work, steering an active turn or invoking another model.
-Ordinary native work delegations steer the active turn or queue and arm a new task.
+submit_input and interrupt_turn. The session owner answers these reads without
+queuing work, steering an active turn or invoking another model. Native voice
+uses ordinary client delegation to the existing working model when its history
+preview is insufficient. Native model selection of structured read-only tools is
+not reliable. Native delegations steer the active turn or queue and arm a new task.
 Original transcripts and the voice model's interpretation are retained separately.
 .PP
 When earlier context is missing, voice can retrieve it before answering.
@@ -3770,10 +3774,12 @@ public Realtime temporarily withholds the session tool. Conversation and accepte
 work continue. A slow result consumer delays delivery without stopping voice.
 [audio] settings are optional overrides.
 The prompt identifies microphone capture. Starting voice is silent. Native voice
-loads the earlier conversation, working requests and retained working-model replies
-in one labelled startup document with current working state. Each historical
-message retains its speaker label. This avoids failures from large separate
-provider-item lists.
+loads a recent conversation preview with current working state. Its fixed voice
+contract is a separate developer item; historical text remains lower-priority data.
+The preview keeps up to 8 KiB of serialized historical messages and identifies
+omitted or shortened records. Each message retains its speaker label. The complete
+history remains in the session and can be inspected by the working model.
+This avoids native calls that connect but fail to use a large history payload.
 Unfinished working replies are labelled separately from completed output.
 Voice waits for fresh speech or new working-model output before playing a reply.
 If preparation exceeds the native request capacity, voice stays off and retains
@@ -3930,10 +3936,11 @@ queue. A journal write failure is reported; unsaved notices cannot be recovered.
 Repeated handoffs for an accepted utterance retain the original queue and turn
 identity. Queued or running work remains pending; completed, failed, interrupted
 or cancelled work returns its recorded outcome without another execution.
-On explicit start, voice receives excerpts of the latest finalized input and
-generated reply transcripts, the latest voice handoff's recorded state/result,
-and the active-turn identity and queue count. Excerpts are limited to 8 KiB each
-and marked when shortened. Task-state changes refresh that context. Historical
+State inspection includes excerpts of the latest finalized input and generated
+reply, the latest handoff's recorded state/result, active-turn identity and queue
+count. Excerpts are limited to 8 KiB each and marked when shortened. Native startup
+uses the smaller history preview described above. Task-state changes refresh context.
+Historical
 text does not resubmit work or replay speech; a result from an older connection
 is context, not a function output for a new call.
 .PP
@@ -3941,7 +3948,10 @@ Partial input captions and generated reply captions update above the composer
 when supplied by the provider. They show recent text and never alter the draft
 or authorize coding work. Final transcripts use the durable session record.
 Native transcript streams take precedence over turn-level previews, so the
-accumulated text is neither replaced nor duplicated.
+accumulated text is neither replaced nor duplicated. Final audio timestamps clear
+covered preview text even when ASR revises its spelling or punctuation. Later
+utterances remain visible, and delayed partials cannot resurrect finalized text.
+Provider finalization may still trail the end of audible speech.
 The rollout labels finalized microphone transcripts as "You [voice, ASR]" and
 voice-model replies as "Voice model [generated]" at every verbosity level.
 The labels remain with the text in scrollback. Partial captions distinguish

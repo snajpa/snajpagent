@@ -26,6 +26,9 @@
 /* Bound queue projections within the interface's serialized message budget. */
 #define VOICE_QUEUE_PAGE 100u
 #define VOICE_QUEUE_PREVIEW 512u
+/* Large initial history can connect successfully yet lose context at native
+ * inference. Keep a recent preview; the verified journal remains pageable. */
+#define VOICE_INITIAL_HISTORY_BYTES 8192u
 static json_t *
 interface_tool(const char *name, const char *description, json_t *properties, json_t *required)
 {
@@ -263,6 +266,7 @@ struct app_voice {
     uint64_t receive_messages, receive_bytes;
     bool gap_reported;
     char caption[2][384], caption_item[2][SNAG_MAX_PROVIDER_ID + 1u];
+    uint64_t caption_end_ms[2][384], caption_final_ms[2];
     bool caption_dirty[2]; /* Coalesced previews under mutex. */
     bool caption_stream[2];
     /* Session-owner-only handoff/result correlation. */
@@ -275,6 +279,8 @@ struct app_voice {
     json_t *native_summary;
     json_t *initial_items;
     size_t initial_bytes;
+    bool initial_truncated;
+    uint64_t initial_count;
     struct native_compaction compact;
     bool servicing;
     bool close_requested;
@@ -291,6 +297,8 @@ observation_start(struct app_voice *v, const struct snag_session *session)
     json_decref(v->initial_items);
     v->initial_items = NULL;
     v->initial_bytes = 0u;
+    v->initial_count = 0u;
+    v->initial_truncated = false;
     v->history_root = session->voice_history;
     if (v->native_covered.next_seq < v->history_root.begin.next_seq)
         v->native_covered = v->history_root.begin;
@@ -924,15 +932,37 @@ snag_app_voice_output(struct app_state *app, const struct snag_response_item *ca
 /* Native finals may trail segments from the next utterance. Consume only the
  * covered preview; a suffix match also handles the bounded preview's old trim. */
 static void
-caption_finish(struct app_voice *v, unsigned int who, const char *text)
+caption_finish(struct app_voice *v, unsigned int who, const json_t *event)
 {
+    const char *text = snag_json_string(event, "text");
     if (!text) return;
     char *caption = v->caption[who];
     size_t have = strlen(caption);
     size_t length = strlen(text);
+    json_int_t end = json_integer_value(json_object_get(event, "end_ms"));
+    if (end > 0) {
+        /* Native finals can revise spelling and punctuation. Retire their
+         * timed preview instead of requiring identical ASR bytes. */
+        if ((uint64_t)end > v->caption_final_ms[who]) v->caption_final_ms[who] = (uint64_t)end;
+        size_t keep = 0u;
+        bool timed = false;
+        for (size_t i = 0u; i < have; ++i) {
+            uint64_t time = v->caption_end_ms[who][i];
+            timed |= time != 0u;
+            if (time && time <= (uint64_t)end) continue;
+            caption[keep] = caption[i];
+            v->caption_end_ms[who][keep++] = time;
+        }
+        caption[keep] = '\0';
+        if (keep != have) v->caption_dirty[who] = true;
+        if (timed) return;
+        have = keep;
+    }
     if (!have || !length) return;
     if (length <= have && !memcmp(caption, text, length)) {
         memmove(caption, caption + length, have - length + 1u);
+        memmove(v->caption_end_ms[who], v->caption_end_ms[who] + length,
+            (have - length) * sizeof(v->caption_end_ms[who][0]));
     } else if (length >= have &&
                (!memcmp(text, caption, have) || !memcmp(text + length - have, caption, have))) {
         caption[0] = '\0';
@@ -955,7 +985,12 @@ owner_notice(void *opaque, const json_t *event)
         if (!speaker || !item || !text) return -1;
         size_t len = strlen(text), size = sizeof(v->caption[who]);
         bool stream = json_is_true(json_object_get(event, "stream"));
+        json_int_t end = json_integer_value(json_object_get(event, "end_ms"));
         pthread_mutex_lock(&v->mutex);
+        if (stream && end > 0 && (uint64_t)end <= v->caption_final_ms[who]) {
+            pthread_mutex_unlock(&v->mutex);
+            return 0;
+        }
         /* Native turn captions can mirror the per-speaker transcript stream.
          * Once that stream is present, turn metadata must not reset or double it. */
         if (v->caption_stream[who] && !stream) {
@@ -984,9 +1019,13 @@ owner_notice(void *opaque, const json_t *event)
             size_t skip = old + len - (size - 1u);
             while (skip < old && ((unsigned char)v->caption[who][skip] & 0xc0u) == 0x80u) ++skip;
             memmove(v->caption[who], v->caption[who] + skip, old - skip);
+            memmove(v->caption_end_ms[who], v->caption_end_ms[who] + skip,
+                (old - skip) * sizeof(v->caption_end_ms[who][0]));
             old -= skip;
         }
         memcpy(v->caption[who] + old, text, len);
+        for (size_t i = old; i < old + len; ++i)
+            v->caption_end_ms[who][i] = end > 0 ? (uint64_t)end : 0u;
         v->caption[who][old + len] = 0;
         v->caption_dirty[who] = true;
         pthread_mutex_unlock(&v->mutex);
@@ -1004,7 +1043,7 @@ owner_notice(void *opaque, const json_t *event)
     }
     if (type && !strcmp(type, "voice_transcript") &&
         json_is_true(json_object_get(event, "stream")) && v->caption_stream[who]) {
-        caption_finish(v, who, snag_json_string(event, "text"));
+        caption_finish(v, who, event);
     } else if (type &&
                ((!strcmp(type, "voice_transcript") && item &&
                     !strcmp(item, v->caption_item[who])) ||
@@ -1037,6 +1076,10 @@ owner_notice(void *opaque, const json_t *event)
         size_t at = (v->notice_read + v->notice_count) % VOICE_NOTICES;
         v->notices[at] = json_deep_copy(event);
         if (v->notices[at]) {
+            /* Audio-clock bookkeeping belongs to the live preview, not the
+             * durable transcript schema. */
+            if (type && !strcmp(type, "voice_transcript"))
+                json_object_del(v->notices[at], "end_ms");
             v->notice_size[at] = bytes;
             v->notice_count++;
             v->notice_bytes += bytes;
@@ -1457,6 +1500,10 @@ owner_capture(struct app_voice *v)
     int16_t pcm[480];
     uint32_t position = 0u;
     uint32_t count = snag_audio_capture(v->device, pcm, 480u, &position);
+    if (count && v->rtc && snag_voice_native_capture(v->protocol, pcm, count) < 0) {
+        snag_secret_clear(pcm, sizeof(pcm));
+        return -1;
+    }
     int rc = count
                  ? (v->rtc ? snag_voice_rtc_input(v->rtc, pcm, count, position)
                            : snag_voice_input(v->protocol, pcm, count, v->error, sizeof(v->error)))
@@ -1473,6 +1520,15 @@ snag_app_voice_fixture_capture(
 {
     struct app_voice *v = app->voice;
     if (!v || v->thread_started || v->device || v->rtc) return -1;
+    if (rtc && !v->protocol) {
+        struct snag_voice_io io = {owner_send, owner_notice, owner_play, owner_interrupt};
+        json_t *tools = snag_app_voice_tools();
+        v->protocol = snag_voice_new(&io, v, "fixture", "asr", "voice", tools);
+        json_decref(tools);
+        if (!v->protocol) return -1;
+        json_decref(snag_voice_native_session(v->protocol));
+        if (snag_voice_begin(v->protocol, v->error, sizeof(v->error)) < 0) return -1;
+    }
     size_t pending = v->send_count;
     v->send_count = 1u;
     v->device = device;
@@ -1689,10 +1745,22 @@ owner_initial_context(struct app_voice *v, json_t *session)
     v->initial_items = NULL;
     pthread_mutex_unlock(&v->mutex);
     struct snag_buf text = {.max = VOICE_MESSAGE};
+    /* These full state projections duplicate history or tool arguments. The
+     * startup document is a preview; inspection/history readers retain them. */
+    if (context) {
+        const char *keys[] = {"recent_asr", "recent_generated_reply",
+            "latest_voice_handoff", "operations", "active_task"};
+        for (size_t i = 0u; i < sizeof(keys) / sizeof(keys[0]); ++i)
+            json_object_del(context, keys[i]);
+    }
     /* Large native initial-item lists can create a call that disappears before
-     * sideband attachment. Preserve every message and role inside one labelled
-     * historical document, rather than allocating a provider item per record. */
+     * sideband attachment. Keep the recent preview in one labelled data item,
+     * separate from the effective developer instruction item. */
     int rc = context && items ? json_object_set(context, "conversation_history", items) : -1;
+    if (!rc) rc = json_object_set_new(context, "startup_history_complete",
+        json_boolean(!v->initial_truncated));
+    if (!rc) rc = json_object_set_new(context, "startup_history_records",
+        json_integer((json_int_t)v->initial_count));
     if (!rc) rc = snag_json_canonical(context, &text);
     json_decref(context);
     if (!rc) rc = snag_buf_printf(&text,
@@ -1700,10 +1768,14 @@ owner_initial_context(struct app_voice *v, json_t *session)
     if (!rc) rc = snag_buf_terminate(&text);
     json_t *state = !rc ? json_pack("{s:s,s:s,s:[{s:s,s:s}]}", "type", "message",
         "role", "user", "content", "type", "input_text", "text", (char *)text.data) : NULL;
-    json_t *initial = state ? json_pack("[O]", state) : NULL;
+    json_t *initial = json_object_get(session, "initial_items")
+        ? json_deep_copy(json_object_get(session, "initial_items")) : json_array();
+    if (!state || !initial || json_array_append(initial, state) < 0) rc = -1;
     if (!initial || json_object_set(session, "initial_items", initial) < 0) rc = -1;
-    json_t *detail = v->debug ? json_pack("{s:I,s:I}", "history_items",
-        (json_int_t)json_array_size(items), "history_bytes", (json_int_t)v->initial_bytes) : NULL;
+    json_t *detail = v->debug ? json_pack("{s:I,s:I,s:I,s:b}", "history_items",
+        (json_int_t)json_array_size(items), "history_bytes", (json_int_t)v->initial_bytes,
+        "history_records", (json_int_t)v->initial_count,
+        "history_truncated", v->initial_truncated) : NULL;
     owner_diagnostic(v, "history_prepared", detail);
     json_decref(detail);
     json_decref(initial);
@@ -2073,6 +2145,8 @@ connection_reset(struct app_state *app)
     memset(v->caption_item, 0, sizeof(v->caption_item));
     memset(v->caption_dirty, 0, sizeof(v->caption_dirty));
     memset(v->caption_stream, 0, sizeof(v->caption_stream));
+    memset(v->caption_end_ms, 0, sizeof(v->caption_end_ms));
+    memset(v->caption_final_ms, 0, sizeof(v->caption_final_ms));
     for (unsigned int who = 0u; who < 2u; ++who) {
         if (snag_ui_caption(&app->ui, who, "") < 0) return -1;
     }
@@ -3449,16 +3523,38 @@ native_initial_item(struct app_voice *v, const char *role, const char *prefix, c
     snag_secret_clear(content.data, content.len);
     snag_buf_free(&content);
     size_t bytes = 0u;
-    if (!safe || snag_json_digest_bounded(safe, VOICE_MESSAGE, NULL, &bytes) < 0 ||
-        bytes >= VOICE_MESSAGE - v->initial_bytes ||
-        json_array_append(v->initial_items, safe) < 0) {
-        rc = snag_errorf(error, size,
-            "Native startup history exceeds request capacity; conversation retained");
-    } else {
-        v->initial_bytes += bytes + 1u;
+    if (!safe || snag_json_digest_bounded(safe, VOICE_MESSAGE, NULL, &bytes) < 0) goto failed;
+    ++v->initial_count;
+    if (bytes >= VOICE_INITIAL_HISTORY_BYTES) {
+        /* Never silently turn a long record into an apparently complete one.
+         * Its preview is useful, and its original is still readable in pages. */
+        json_t *part = json_array_get(json_object_get(safe, "content"), 0u);
+        const char *full = snag_json_string(part, "text");
+        size_t length = strlen(full), end = VOICE_INITIAL_HISTORY_BYTES / 8u;
+        if (end > length) end = length;
+        while (end < length && ((unsigned char)full[end] & 0xc0u) == 0x80u) --end;
+        json_t *excerpt = json_pack("s%", full, end);
+        if (!excerpt || json_object_set_new(part, "text", excerpt) < 0 ||
+            json_object_set_new(safe, "text_truncated", json_true()) < 0 ||
+            snag_json_digest_bounded(safe, VOICE_MESSAGE, NULL, &bytes) < 0) goto failed;
+        v->initial_truncated = true;
     }
+    while (json_array_size(v->initial_items) &&
+        bytes + 1u >= VOICE_INITIAL_HISTORY_BYTES - v->initial_bytes) {
+        size_t old = 0u;
+        if (snag_json_digest_bounded(json_array_get(v->initial_items, 0u),
+                VOICE_MESSAGE, NULL, &old) < 0) goto failed;
+        v->initial_bytes -= old + 1u;
+        if (json_array_remove(v->initial_items, 0u) < 0) goto failed;
+        v->initial_truncated = true;
+    }
+    if (json_array_append(v->initial_items, safe) < 0) goto failed;
+    v->initial_bytes += bytes + 1u;
     json_decref(safe);
     return rc;
+failed:
+    json_decref(safe);
+    return snag_errorf(error, size, "Cannot prepare native history preview; conversation retained");
 }
 
 static int

@@ -207,21 +207,28 @@ observations describe state; they do not become developer policy or fresh user
 requests. Updating voice context leaves the working model's in-flight request,
 cached prefix and progress intact. Discussing work does not implicitly steer it.
 
-Native startup reads historical dialogue and working requests/replies through
-the verified forward cursor in the existing scan quantum. Final voice transcripts
-keep their speaker roles. Working-model replies identify their source; interrupted
-or failed replies identify their unfinished status. The current-state snapshot
-contains those messages in `conversation_history` and any adopted capacity-recovery
-summary. The complete document occupies one `initial_items` entry: large separate
-item lists can return call-creation success followed by sideband HTTP 404.
-The engine applies the current credential filter before call creation. The existing
-native request budget bounds preparation; failure retains the source history and
-leaves capture off. Capture waits for call acceptance, media readiness and device
-preparation. Cancellation remains serviceable throughout preparation.
+Native startup scans the verified journal and keeps a recent 8 KiB serialized
+history preview. Oversized records have a marked UTF-8 excerpt; the original
+records stay in the journal. `startup_history_complete` and
+`startup_history_records` distinguish the preview from complete retained history.
+Messages keep their roles and completed/unfinished working-output labels.
+Repeated transcript excerpts and operation arguments stay in state inspection,
+not in the initial preview.
 
-The native startup fixture checks the complete history through HTTP and
-backpressured TLS 1.3, with diagnostics enabled and disabled. The TLS cases require
-a Python runtime with TLS 1.3 and OpenSSL; they report a skip when unavailable.
+Call creation sends the fixed voice contract in a developer `initial_items` entry
+and historical data in a separate user entry. A live canary was ignored in
+`session.instructions` but followed as a developer item. Large history documents
+connected yet failed live recall, including when divided across several items.
+The preview avoids both that failure and the observed 201/404 failure from large
+separate-item lists. Neither the byte budget nor the canary proves the provider's
+exact context limit. Credential filtering precedes preview clipping.
+Capture waits for call acceptance, media readiness and device preparation;
+cancellation remains serviceable throughout preparation.
+
+The startup fixture checks instruction/data separation, bounded previews and
+complete journal retention through HTTP and backpressured TLS 1.3. Diagnostics
+are tested enabled and disabled. The TLS cases require a Python runtime with
+TLS 1.3 and OpenSSL and report a skip when unavailable.
 Development installs also need the large-provider-upload check against the final
 executable, because source-level dependency checks do not verify its linked curl.
 
@@ -232,6 +239,20 @@ retains its verified forward cursor and skips records before the connection's
 startup boundary. New work output continues through the existing bounded mailbox.
 A completed socket write establishes local delivery only; it does not establish
 remote model adoption.
+
+Confirmed local speech has playback priority. Native capture tracks 100 ms of
+activity above -50 dBFS in echo-cancelled 24 kHz PCM. This confirms local activity,
+not speech recognition. Two partial ASR words, or one finalized utterance, then
+flush queued output. The owner continues draining RTP without playback until
+700 ms of local quiet. Transcript boundaries without recent capture activity do
+not interrupt, and playback interruption does not cancel working-model work.
+The provider still owns semantic speech recognition and reply generation.
+
+Native partial and final transcripts carry audio-clock timestamps. The owner
+tracks those timestamps within its existing bounded caption preview. A final
+retires covered text independently of ASR spelling corrections and preserves
+later utterances. Late mirrored partials cannot resurrect a completed preview.
+These live timestamps are consumed before durable transcript encoding.
 
 A new protocol instance suppresses unsolicited assistant captions and media until
 fresh user speech or a new working-model result arrives. A new result clears
@@ -299,8 +320,12 @@ IRC private queries and unrelated events are excluded. The host rejects other to
 Stale targets are refused. Cancellation requires the exact active turn and user
 intent. Existing keyboard controls remain the UI control surface.
 
-Native Codex supplies client delegation instead of local function schemas. The
-host routes an exact JSON `{ "tool": "read_voice_history", "arguments": {} }`
+Native Codex supplies client delegation instead of local function schemas. Live
+probes did not reliably select named read-only operations, even with the effective
+developer contract. Its supported recovery path delegates the user's context
+question to the existing working model and waits for the actual result. There is
+no helper model or natural-language tool classifier. For a structured delegation
+that is actually supplied, the host routes an exact JSON `{ "tool": "read_voice_history", "arguments": {} }`
 (or `read_working_history` / `inspect_session`) envelope to its read-only handler.
 Other named JSON tools are refused. Ordinary source-correlated work delegation
 goes to the active working-model turn, or queues and arms it when idle. It retains source ASR and the

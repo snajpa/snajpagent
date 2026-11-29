@@ -4,20 +4,30 @@
 
 ## Unreleased
 
+- Deliver the native voice contract through its effective developer-item path.
+  Use a bounded recent-history preview and recover missing context through the
+  existing working model instead of claiming that no earlier conversation exists.
+- Stop native playback for confirmed local speech while retaining microphone
+  capture. Require a short recognized phrase, with finalized short utterances
+  supported, and resume after local quiet.
+- Clear finalized native caption previews by audio timestamps, including corrected
+  ASR text, while preserving later utterances and rejecting late preview mirrors.
+
 - Let voice retrieve earlier spoken conversation and working-model requests and
-  replies through read-only history tools. Native lookups return directly from the
-  host without queuing new work; older pages and long records remain retrievable.
+  replies through read-only history tools. Public typed calls and explicit native
+  read envelopes return directly from the host. Older pages and long records
+  remain retrievable; ordinary native recall delegates to the working model.
 - Add opt-in `--debug` voice journal diagnostics for media timing, queues and turn
   boundaries. Each new or resumed owner requires the flag; normal launches keep
   detailed diagnostics off.
 
-- Keep native startup history in one labelled context document, preserving every
-  message and speaker label. Large separate item lists could create a call whose
+- Keep the native startup preview in one labelled context document, preserving
+  speaker labels. Large separate item lists could create a call whose
   follow-up WebSocket attachment failed with HTTP 404. Report sideband failures
   separately from call creation and public Realtime connection failures.
 
 - Exercise large native startup uploads through TLS 1.3 with backpressure and
-  session tickets, with and without diagnostics, and verify every restored record.
+  session tickets, with and without diagnostics, and verify full journal retention.
 
 - Restore earlier dialogue and working-model requests/replies when starting
   native voice, followed by current state. Use the provider's startup-history

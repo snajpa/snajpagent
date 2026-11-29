@@ -146,20 +146,21 @@ Voice requests route directly to the working model with no intermediary reasonin
 conversation. Its tools inspect, submit/steer or cancel working-model work and
 read earlier voice/working conversation. History reads use verified journal pages,
 source labels, credential filtering and explicit continuation for long records.
-Native structured delegations dispatch these reads directly; no working request
-or intermediary model is created. Local fixtures cover long UTF-8 text, earlier
-working output and read-only routing. Live model tool selection remains a separate
-provider behavior from the tested host dispatch.
+Structured native read envelopes still dispatch directly, but live native model
+selection of those envelopes was not reliable. Missing-context questions therefore
+use the existing working model, without an intermediary reasoning conversation.
+A synthetic live test delegated once, waited silently and relayed the returned
+history result. Public Realtime retains its typed read-only tools.
 Working output reaches voice as background context; changing status prompts do not.
-Native startup preloads earlier dialogue and working-model requests/replies inside
-one labelled `initial_items` context document, preserving roles and current state.
-This avoids the observed call-creation 201 followed by sideband 404 with large
-separate item lists. The source transcript stays in the session;
-startup avoids sending old messages through the live context stream. Interrupted
-and failed replies retain their unfinished status.
-Native transcript turns no longer flush or end the continuous media stream or
-delay working-model feedback. Focused media and full transport tests cover the
-host boundary; a generated duplex check covers provider-controlled interruption.
+Native startup supplies the fixed contract as a developer item and a labelled
+8 KiB recent-history preview as user data. Full records remain in the journal.
+Live probes reproduced failed recall from large initial histories despite successful
+connection, and proved a developer-item canary effective where session.instructions
+was ignored. Local fixtures cover bounded previews and preserved journal history.
+Confirmed native user speech interrupts queued output after a short phrase while
+capture continues. A synthetic live interruption retained the complete new question;
+physical acoustic conditions remain unqualified. Audio-clock timestamps clear
+finalized caption previews after ASR corrections without erasing later text.
 The reported assistant speech appearing as user ASR remains unresolved.
 
 Context-capacity recovery survives new-input handoff and replay, reducing further
