@@ -181,6 +181,8 @@ def assess(name, events, returncode):
         require("green" in speech.lower() and "battery" in speech.lower(),
                 "recall did not use both updated context facts")
     if name in ("delegation", "barge"):
+        queued = selected(events, "queue_ack_sent")
+        require(len(queued) == 1, "exactly one queued-work acknowledgement required")
         require("battery" in user_text and "inspect" in user_text,
                 "action request missing from completed ASR")
         require(len(handoffs) == 1, "exactly one host handoff required")
@@ -192,7 +194,11 @@ def assess(name, events, returncode):
                     "handoff lost the requested action or battery subject")
         if results and handoffs:
             result_at = results[0]["ms"]
-            require(result_at - handoffs[0]["ms"] >= 3000, "host waiting interval was not exercised")
+            if queued:
+                require(queued[0]["ms"] >= handoffs[0]["ms"],
+                        "queued-work acknowledgement preceded its handoff")
+                require(result_at - queued[0]["ms"] >= 3000,
+                        "host waiting interval was not exercised")
             reply_ids = {event["data"]["turn"].get("id") for event in assistant_starts
                          if event["ms"] >= result_at and event["data"]["turn"].get("id")}
             after = " ".join(text_of(turn) for turn in assistants

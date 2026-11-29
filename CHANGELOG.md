@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Send native queued-work acknowledgements as silent background context, while
+  retaining spoken results. Exercise both messages in the live voice evaluations.
 - Add opt-in native voice evaluations with synthetic inputs, bounded calls and
   retained transcripts, media counters and explicit qualification gaps.
 - Tell voice to listen silently through interruptions and retain the complete

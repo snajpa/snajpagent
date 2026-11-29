@@ -83,8 +83,9 @@ handoff-result assertions.
 | Delegation | The request to inspect project files reaches one host handoff. Voice stays silent until the host returns its synthetic result, then reports the returned battery fact. |
 | Barge | A second spoken request interrupts local output within 500 ms, survives ASR and delegates the complete action once. Only the interrupted answer and the returned-fact answer are allowed; intervening acknowledgements fail. Counters distinguish decoded output from output admitted during local speech. |
 
-The host waits at least three seconds before returning a canned working-model
-result, and defers that return while local speech remains active. It executes no
+The host first sends a queued-work acknowledgement through the product progress
+path. It waits at least three seconds before returning a canned working-model
+result, and defers both messages while local speech remains active. It executes no
 project action and starts no helper reasoning model. The fixed scenarios also
 flag a small set of routine filler phrases for review. Those checks are test
 assertions; they do not filter production speech or establish general linguistic

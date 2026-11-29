@@ -20,7 +20,7 @@ struct evaluation {
     struct snag_voice_socket *socket;
     struct snag_voice_rtc *rtc;
     struct snag_secret_set secrets;
-    uint64_t started, deadline, handed_at, first_audio;
+    uint64_t started, deadline, first_audio;
     uint64_t decoded, played, decoded_listening;
     char call[513];
     char error[512];
@@ -92,7 +92,6 @@ notice(void *opaque, const json_t *event)
                 snag_json_string(event, "call_id"))) {
             return -1;
         }
-        e->handed_at = snag_monotonic_ms();
     }
     return emit(e, "notice", json_deep_copy(event));
 }
@@ -175,6 +174,7 @@ conversation(struct evaluation *e, const char *name, FILE *input, FILE *near)
     uint64_t media_start = 0u;
     uint64_t next_audio = 0u;
     uint64_t next_metrics = 0u;
+    uint64_t queued_at = 0u;
     uint32_t position = 0u;
     uint64_t end = snag_monotonic_ms() + (silence ? 12000u : 35000u);
     struct snag_buf frame = {.max = 2u * 1024u * 1024u};
@@ -225,7 +225,14 @@ conversation(struct evaluation *e, const char *name, FILE *input, FILE *near)
             if (snag_voice_user_speaking(e->voice)) e->decoded_listening += active;
             if (snag_voice_native_output(e->voice, pcm, (uint32_t)frames) < 0) goto done;
         }
-        if (e->call[0] && !e->returned && now - e->handed_at >= 3000u &&
+        if (e->call[0] && !queued_at && !snag_voice_user_speaking(e->voice)) {
+            if (snag_voice_progress(e->voice, e->call,
+                    "Host interface update:\nCoding request is queued.",
+                    e->error, sizeof(e->error)) < 0) goto done;
+            queued_at = now;
+            if (emit(e, "queue_ack_sent", json_object()) < 0) goto done;
+        }
+        if (queued_at && !e->returned && now - queued_at >= 3000u &&
             !snag_voice_user_speaking(e->voice)) {
             const char *result = "Synthetic working-model result: The project files specify "
                 "one AA battery. The inspection is complete; no files were changed.";

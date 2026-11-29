@@ -370,7 +370,10 @@ final transcript is retained without submitting the same work again. Public
 Realtime still requires final correlated ASR. There is no independent file reader,
 researcher or tool-selecting model behind the voice frontend. Correlated results
 use the original call identity; accepted work remains durable when voice closes.
-Native `delegation.ack_filler` is false, so waiting needs no automatic filler.
+Native `delegation.ack_filler` is false. Queued-work acknowledgements use
+`session.context.append` on the developer channel, which keeps the pending
+delegation open and silent. Completed results use `delegation.context.append`
+on the speakable channel with their original call identity.
 Newly committed voice steering uses the existing submitted-input rollout path,
 labelled "Voice steer saved". It retains source text and derived interpretation,
 preserves the typed draft, and echoes neither duplicates nor refused requests.

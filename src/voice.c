@@ -679,16 +679,18 @@ voice_feedback(struct snag_voice *s, const char *call, const char *result, bool 
         return fail(s, error, size, "Realtime coding result has no matching pending call");
     }
     if (s->native) {
-        if (!s->native_output_expected) {
+        bool speakable = final || !call;
+        const char *channel = speakable ? "speakable" : "developer";
+        if (speakable && !s->native_output_expected) {
             s->io.interrupt(s->opaque);
             s->native_output_expected = true;
         }
-        json_t *event =
-            call ? json_pack("{s:s,s:s,s:s,s:[{s:s,s:s}]}", "type", "delegation.context.append",
-                       "delegation_item_id", call, "channel", "speakable", "content", "type",
-                       "input_text", "text", result)
-                 : json_pack("{s:s,s:s,s:[{s:s,s:s}]}", "type", "session.context.append", "channel",
-                       "speakable", "content", "type", "input_text", "text", result);
+        json_t *event = final && call
+            ? json_pack("{s:s,s:s,s:s,s:[{s:s,s:s}]}", "type", "delegation.context.append",
+                  "delegation_item_id", call, "channel", channel, "content", "type",
+                  "input_text", "text", result)
+            : json_pack("{s:s,s:s,s:[{s:s,s:s}]}", "type", "session.context.append", "channel",
+                  channel, "content", "type", "input_text", "text", result);
         int rc = send_event(s, event);
         if (!rc && final && pending) call_finish(s, pending);
         return rc;
