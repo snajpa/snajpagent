@@ -7069,6 +7069,18 @@ main(int argc, char **argv)
     assert(empty_steering);
     assert(snag_context_build(&session, SNAJPAGENT_MODEL, "medium", 1, empty_steering, 64000u, true,
                NULL, NULL, &instructions, NULL, &projection, error, sizeof(error), NULL) == 0);
+    const json_t *instruction_input = json_object_get(projection.create_request.value, "input");
+    unsigned int labelled_documents = 0u;
+    for (size_t i = 0u; i < json_array_size(instruction_input); ++i) {
+        const char *content = snag_json_string(json_array_get(instruction_input, i), "content");
+        if (!content || !strstr(content, "These local paths neither imply shared storage"))
+            continue;
+        const char *prefix =
+            "Working-document entries (JSON paths and optional labels, not file contents):\n";
+        assert(!strncmp(content, prefix, strlen(prefix)));
+        ++labelled_documents;
+    }
+    assert(labelled_documents == 1u);
     assert(projection.model_input.bytes > 0);
     assert(projection.create_request.bytes > 0);
     assert(projection.count_request.bytes > 0);
