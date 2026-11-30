@@ -11514,8 +11514,15 @@ test_native_ui(void)
         assert(!snag_app_voice_fixture_capture_ready(&app));
         assert(snag_app_voice_service(&app) == 0 && app.voice);
         json_t *credential_context = snag_app_voice_fixture_context(&app);
-        assert(credential_context && !strcmp(snag_json_string(credential_context, "recent_asr"),
-                                         "credential marker <redacted:secret>"));
+        const json_t *credential_history =
+            json_object_get(credential_context, "conversation_history");
+        assert(json_array_size(credential_history) == 1u);
+        const json_t *credential_item = json_array_get(credential_history, 0u);
+        assert(snag_string_in(snag_json_string(credential_item, "role"), "user"));
+        const json_t *credential_part =
+            json_array_get(json_object_get(credential_item, "content"), 0u);
+        const char *credential_text = snag_json_string(credential_part, "text");
+        assert(credential_text && !strcmp(credential_text, "credential marker <redacted:secret>"));
         json_decref(credential_context);
         assert(!snag_app_voice_fixture_capture_ready(&app));
         auth_stop = snag_monotonic_ms();
@@ -11539,6 +11546,7 @@ test_native_ui(void)
         assert(snag_session_commit(session, "goal_cancelled", json_pack("{s:s}", "goal_id", goal),
                    NULL, error, sizeof(error)) == 0);
         for (unsigned int cancelled = 1u;; --cancelled) {
+            uint64_t startup_seq = session->next_seq - 1u;
             json_t *ready = json_pack("[{s:s}]", "type", "voice_ready");
             assert(ready && snag_app_voice_fixture(&app, ready, false) == 0);
             json_decref(ready);
@@ -11550,43 +11558,49 @@ test_native_ui(void)
             if (!cancelled) {
                 /* Ongoing model changes must not move the initial history boundary. */
                 assert(voice_fixture_model_changes(&app, false) == 0u);
-                const char *types[] = {"voice_event", "goal_started", "goal_cancelled"};
-                for (size_t i = 0u; i < 3u; ++i) {
-                    bool complete = false;
-                    for (size_t fragments = 0u; !complete && fragments < 8u; ++fragments) {
-                        json_t *history = snag_app_voice_fixture_observation(&app);
-                        assert(
-                            history && !strcmp(snag_json_string(history, "event_type"), types[i]));
-                        complete = json_is_true(json_object_get(history, "complete"));
-                        if (i == 1u && !fragments) assert(!complete);
-                        json_decref(history);
-                        assert(!snag_app_voice_fixture_capture_ready(&app));
-                        assert(snag_app_voice_service(&app) == 0 && app.voice);
-                    }
-                    assert(complete);
-                }
+                /* Startup dialogue is one prepared document; journal fragments
+                 * must not compete with it on the live observation stream. */
+                assert(!snag_app_voice_fixture_observation(&app));
                 assert(!snag_app_voice_fixture_capture_ready(&app));
                 json_t *context = snag_app_voice_fixture_context(&app);
                 assert(context && json_is_true(json_object_get(context, "history_complete")));
                 assert((uint64_t)json_integer_value(json_object_get(
-                           context, "history_as_of_seq")) == session->next_seq - 1u);
+                           context, "history_as_of_seq")) == startup_seq);
+                assert(json_is_true(json_object_get(context, "startup_history_complete")));
+                const json_t *history = json_object_get(context, "conversation_history");
+                assert(json_array_size(history) == 1u);
+                const json_t *part = json_array_get(
+                    json_object_get(json_array_get(history, 0u), "content"), 0u);
+                const char *text = snag_json_string(part, "text");
+                assert(text && !strcmp(text, "credential marker <redacted:secret>"));
                 json_decref(context);
                 assert(!snag_app_voice_fixture_observation(&app));
                 assert(snag_app_voice_fixture_capture_ready(&app));
+                assert(snag_app_voice_service(&app) == 0);
+                json_t *batch = snag_app_voice_fixture_observation(&app);
+                const json_t *entries = json_object_get(batch, "entries");
+                assert(json_array_size(entries) == 2u);
                 for (size_t i = 0u; i < 2u; ++i) {
-                    assert(snag_app_voice_service(&app) == 0);
-                    json_t *history = snag_app_voice_fixture_observation(&app);
-                    assert(history && !strcmp(snag_json_string(history, "event_type"),
-                                          "model_selection_changed"));
-                    json_decref(history);
+                    const json_t *entry = json_array_get(entries, i);
+                    assert(snag_string_in(snag_json_string(entry, "event_type"),
+                        "model_selection_changed"));
                 }
+                json_decref(batch);
+                assert(snag_app_voice_service(&app) == 0);
+                assert(!snag_app_voice_fixture_observation(&app));
                 uint64_t feedback_seq = session->next_seq;
                 assert(snag_ui_input(ui, "/verbose 3", 1u) == 0);
                 assert(snag_ui_poll(ui, 100, &admitted, &command) == 0 && !command);
                 assert(ui->input_interface && session->next_seq == feedback_seq + 1u);
-                json_t *feedback = voice_ui_packet(&app, feedback_seq);
-                assert(!strcmp(snag_json_string(feedback, "input"), "/verbose 3"));
-                assert(strstr(snag_json_string(feedback, "text"), "verbosity: 3"));
+                assert(snag_app_voice_service(&app) == 0);
+                json_t *feedback = snag_app_voice_fixture_observation(&app);
+                const json_t *updates = json_object_get(feedback, "entries");
+                assert(json_array_size(updates) == 1u);
+                const json_t *entry = json_array_get(updates, 0u);
+                assert((uint64_t)json_integer_value(json_object_get(entry, "seq")) == feedback_seq);
+                assert(snag_string_in(snag_json_string(entry, "event_type"), "voice_event"));
+                const char *feedback_text = snag_json_string(entry, "text");
+                assert(feedback_text && strstr(feedback_text, "verbosity: 3"));
                 json_decref(feedback);
             }
             snag_app_voice_close(&app);
