@@ -9122,6 +9122,7 @@ test_duplex_echo_activity(void)
     struct snag_audio_device *device = snag_audio_fixture_duplex();
     assert(device);
     int16_t silence[480] = {0}, rendered[480], captured[480], far[1920];
+    int16_t microphone[480], previous[480] = {0};
     for (size_t i = 0u; i < 1920u; ++i) far[i] = i % 2u ? 1200 : -1200;
     snag_audio_fixture_io(device, rendered, silence, 480u);
     assert(!snag_audio_mute(device, false));
@@ -9134,7 +9135,9 @@ test_duplex_echo_activity(void)
     unsigned int audible = 0u;
     bool expired = false;
     for (unsigned int frame = 0u; frame < 50u; ++frame) {
-        snag_audio_fixture_io(device, rendered, silence, 480u);
+        for (size_t i = 0u; i < 480u; ++i)
+            microphone[i] = (int16_t)(near_tone_sample(frame * 480u + i) / 40.0);
+        snag_audio_fixture_io(device, rendered, microphone, 480u);
         uint32_t position = 0u;
         assert(snag_audio_capture(device, captured, 480u, &position) == 480u);
         uint64_t energy = 0u;
@@ -9146,10 +9149,13 @@ test_duplex_echo_activity(void)
             until = (uint64_t)position + 480u + 6000u;
             ++audible;
         }
-        uint64_t start = position >= SNAG_VOICE_INPUT_DELAY_FRAMES ?
-            position - SNAG_VOICE_INPUT_DELAY_FRAMES : 0u;
+        uint64_t lookback = SNAG_VOICE_INPUT_DELAY_FRAMES + 480u;
+        uint64_t start = position >= lookback ? position - lookback : 0u;
         assert(snag_audio_echo_active(device, window) == (start < until));
         expired |= audible && start >= until;
+        uint64_t delayed = position >= 480u ? position - 480u : 0u;
+        if (delayed >= until) assert(!memcmp(captured, previous, sizeof(previous)));
+        memcpy(previous, microphone, sizeof(previous));
     }
     assert(audible == 4u && expired);
     /* Codec residue is not an audible echo reference and cannot re-arm it. */
@@ -9164,30 +9170,58 @@ test_duplex_echo_activity(void)
 }
 
 static void
-test_duplex_background_noise(void)
+test_duplex_idle_capture(void)
 {
     struct snag_audio_device *device = snag_audio_fixture_duplex();
     assert(device);
-    int16_t rendered[480], microphone[480] = {0}, captured[480];
-    snag_audio_fixture_io(device, rendered, microphone, 480u);
-    assert(snag_audio_mute(device, false) == 0);
+    enum { total = 48000, delay = 480 };
+    int16_t *microphone = calloc(total + delay, sizeof(*microphone));
+    int16_t *result = calloc(total + delay, sizeof(*result));
+    assert(microphone && result);
+    int16_t rendered[960], silence[480] = {0}, captured[480];
+    snag_audio_fixture_io(device, rendered, silence, 480u);
+    assert(!snag_audio_mute(device, false));
     uint32_t random = 0xc0ffeeu;
-    double input = 0.0, output = 0.0;
-    for (unsigned int frame = 0u; frame < 200u; ++frame) {
-        for (size_t i = 0u; i < 480u; ++i) {
-            random = random * 1664525u + 1013904223u;
-            microphone[i] = (int16_t)(((int32_t)(random >> 16u) - 32768) / 64);
-        }
-        snag_audio_fixture_io(device, rendered, microphone, 480u);
-        assert(snag_audio_capture(device, captured, 480u, NULL) == 480u);
-        if (frame < 100u) continue;
-        for (size_t i = 0u; i < 480u; ++i) {
-            input += (double)microphone[i] * microphone[i];
-            output += (double)captured[i] * captured[i];
-        }
+    for (size_t i = 0u; i < total; ++i) {
+        random = random * 1664525u + 1013904223u;
+        microphone[i] = (int16_t)(near_tone_sample(i) / 40.0) +
+            (int16_t)(((int32_t)(random >> 16u) - 32768) / 1024);
     }
-    fprintf(stderr, "duplex background noise remaining=%.6f\n", output / input);
-    assert(output < input * 0.25);
+    /* With no rendered echo, quiet speech and room noise keep their exact PCM.
+     * Fragmented callbacks and the final flush retain the same DSP frame delay. */
+    size_t saved = 0u;
+    const uint32_t chunks[] = {120u, 720u, 360u, 960u};
+    for (size_t frame = 0u, chunk = 0u; frame < total + delay; ++chunk) {
+        uint32_t count = chunks[chunk % (sizeof(chunks) / sizeof(chunks[0]))];
+        if (count > total + delay - frame) count = (uint32_t)(total + delay - frame);
+        snag_audio_fixture_io(device, rendered, microphone + frame, count);
+        assert(!snag_audio_fault(device));
+        uint32_t got;
+        while ((got = snag_audio_capture(device, captured, 480u, NULL)) != 0u) {
+            assert(saved + got <= total + delay);
+            memcpy(result + saved, captured, got * sizeof(*captured));
+            saved += got;
+        }
+        assert(!snag_audio_echo_active(device, 480u + SNAG_VOICE_INPUT_DELAY_FRAMES));
+        frame += count;
+    }
+    assert(saved == total + delay);
+    assert(!memcmp(result + delay, microphone, total * sizeof(*microphone)));
+    for (size_t i = 0u; i < delay; ++i) assert(!result[i]);
+
+    /* Muting retires the retained raw frame as well as the DSP windows. */
+    for (size_t i = 0u; i < 480u; ++i) microphone[i] = 1234;
+    snag_audio_fixture_io(device, rendered, microphone, 480u);
+    snag_audio_fixture_io(device, rendered, microphone, 240u);
+    assert(!snag_audio_mute(device, true));
+    snag_audio_fixture_io(device, rendered, silence, 480u);
+    assert(!snag_audio_capture(device, captured, 480u, NULL));
+    assert(!snag_audio_mute(device, false));
+    snag_audio_fixture_io(device, rendered, silence, 480u);
+    assert(snag_audio_capture(device, captured, 480u, NULL) == 480u);
+    for (size_t i = 0u; i < 480u; ++i) assert(!captured[i]);
+    free(microphone);
+    free(result);
     snag_audio_close(device);
 }
 
@@ -12010,10 +12044,10 @@ main(int argc, char **argv)
     }
     if (argc == 2 && !strcmp(argv[1], "--voice-acoustic")) {
 #if SNAJPAGENT_AUDIO_DEVICE
+        test_duplex_idle_capture();
         test_native_voice_cold_echo();
         test_duplex_echo();
         test_duplex_echo_activity();
-        test_duplex_background_noise();
 #endif
         puts("test_provider_transport voice acoustic: ok");
         return 0;
@@ -12078,9 +12112,9 @@ main(int argc, char **argv)
     test_native_media_loss_burst();
     test_native_input_reset();
     test_native_voice_cold_echo();
+    test_duplex_idle_capture();
     test_duplex_echo();
     test_duplex_echo_activity();
-    test_duplex_background_noise();
 #endif
 #if defined(__linux__) && !defined(_WIN32)
     test_native_ui();
