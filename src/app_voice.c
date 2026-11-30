@@ -1380,8 +1380,8 @@ owner_mute(struct app_voice *v)
 
 #ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
 int
-snag_app_voice_fixture_frames(
-    struct app_state *app, struct snag_voice_socket *socket, const json_t *events)
+snag_app_voice_fixture_frames(struct app_state *app, struct snag_voice_socket *socket,
+    const json_t *events, snag_provider_pump_fn pump, void *opaque)
 {
     struct app_voice *v = app->voice;
     if (!v || v->thread_started || v->socket) return -1;
@@ -1391,7 +1391,7 @@ snag_app_voice_fixture_frames(
         rc = owner_send(v, json_array_get(events, i));
     uint64_t deadline = snag_monotonic_ms() + 10000u;
     while (!rc && v->send_count) {
-        if (snag_monotonic_ms() >= deadline) {
+        if ((pump && pump(opaque, 0u)) || snag_monotonic_ms() >= deadline) {
             rc = -1;
             break;
         }

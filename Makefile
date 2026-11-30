@@ -677,13 +677,22 @@ releasecheck:
 livecheck: $(BIN)
 	python3 ./tools/live_provider_check.py ./$(BIN)
 
-build/voice-eval-driver: $(COMMON_OBJ) tools/voice_eval_driver.c $(HEADERS) $(BUILD_INPUTS)
-	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CURL_CFLAGS) $(CFLAGS) $(LDFLAGS) -Isrc \
-		-o $@ $(COMMON_OBJ) tools/voice_eval_driver.c $(LDLIBS) $(CURL_LIBS)
+VOICE_EVAL_OBJ = $(filter-out src/app_voice.o,$(COMMON_OBJ)) build/voice-eval-app-voice.o
 
-tests/test_voice_eval_driver: $(COMMON_OBJ) tests/test_voice_eval_driver.c tools/voice_eval_driver.c $(HEADERS)
-	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CURL_CFLAGS) $(CFLAGS) $(LDFLAGS) -Isrc \
-		-o $@ $(COMMON_OBJ) tests/test_voice_eval_driver.c $(LDLIBS) $(CURL_LIBS)
+build/voice-eval-app-voice.o: src/app_voice.c $(HEADERS) $(BUILD_INPUTS)
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CURL_CFLAGS) $(CFLAGS) \
+		-DSNAJPAGENT_TEST_TRANSPORT_ENDPOINTS -Isrc -c -o $@ src/app_voice.c
+
+build/voice-eval-driver: $(VOICE_EVAL_OBJ) tools/voice_eval_driver.c $(HEADERS) $(BUILD_INPUTS)
+	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CURL_CFLAGS) $(CFLAGS) $(LDFLAGS) \
+		-DSNAJPAGENT_TEST_TRANSPORT_ENDPOINTS -Isrc -o $@ $(VOICE_EVAL_OBJ) \
+		tools/voice_eval_driver.c $(LDLIBS) $(CURL_LIBS)
+
+tests/test_voice_eval_driver: $(VOICE_EVAL_OBJ) tests/test_voice_eval_driver.c tools/voice_eval_driver.c $(HEADERS)
+	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CURL_CFLAGS) $(CFLAGS) $(LDFLAGS) \
+		-DSNAJPAGENT_TEST_TRANSPORT_ENDPOINTS -Isrc -o $@ $(VOICE_EVAL_OBJ) \
+		tests/test_voice_eval_driver.c $(LDLIBS) $(CURL_LIBS)
 
 voiceeval: build/voice-eval-driver
 	python3 tools/voice_eval.py run --driver ./build/voice-eval-driver $(VOICE_EVAL_ARGS)

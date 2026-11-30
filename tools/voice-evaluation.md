@@ -4,8 +4,8 @@
 
 Run this suite before a release or substantial voice change when live-provider
 calls are authorized. It opens four native voice calls, using the configured
-provider and synthetic speech. It writes audio to an in-memory sink and opens
-no microphone, speaker or existing session journal.
+provider, synthetic speech and fresh synthetic session state. It writes audio to
+an in-memory sink and opens no microphone, speaker or existing conversation journal.
 
 ## Prepare
 
@@ -15,7 +15,11 @@ Build with device/RTC support and the same dependencies as the candidate:
 make build/voice-eval-driver
 ```
 
-The driver links the product's protocol and RTC implementation.
+The driver links the product's protocol and RTC implementation plus a test build
+of the session owner. The owner constructs the startup context document, including
+quoted conversation roles, and serializes live context frames. The scenarios use
+canned work receipts and results; background scheduling, admission and working-model
+execution retain separate owner-fixture coverage.
 It is development tooling, separate from the installed executable. A build with
 `WITH_AUDIO_DEVICE=0` cannot run native media evaluation.
 
@@ -68,10 +72,15 @@ an incomplete run. `--case silence|recall|delegation|barge` runs only one case.
 
 The output directory must be new. The runner creates it with private permissions
 and retains `report.json`, selected JSONL protocol facts and stderr for each case.
+Each `<case>-host` directory contains only the synthetic session records used to
+construct that case's startup context. The credential-state directory supplies
+authentication; its conversation journals are never loaded by the evaluator.
 The report includes driver and fixture hashes, configured model/voice, scenario
 failures, transcripts and known qualification gaps. The driver waits up to three
 seconds for a close acknowledgement and retains any returned final usage. An
 unacknowledged close stays explicit; it does not establish remote billing completion.
+Startup checks require the owner-built developer document and its quoted speaker
+roles. Cancellation is checked while the owner serializes pending context frames.
 Existing results are never overwritten. A setup error, timeout, incomplete transcript or provider rejection
 fails the affected case. A previous assistant answer cannot satisfy the later
 handoff-result assertions.

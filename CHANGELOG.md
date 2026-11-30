@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Use session-owner startup context and frame serialization in the opt-in native
+  voice evaluator, preserving quoted history roles and cancellation during sends.
 - Keep native background updates queued when reply audio arrives before its
   first assistant-turn metadata. Preserve the separate correlated-result path.
 - Give the native voice provider conversational turn ownership while streaming

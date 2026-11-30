@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
+#include "app_internal.h"
 #include "auth.h"
 #include "config.h"
 #include "provider.h"
 #include "secret.h"
+#include "snajpagent.h"
 #include "voice.h"
 #include "voice_rtc.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
@@ -13,13 +16,16 @@
 #include <string.h>
 #include <unistd.h>
 
-/* This test owner uses real protocol/media code without opening audio devices,
- * journals or a working-model conversation. The runner supplies synthetic PCM. */
+/* Live protocol/media with the real owner's startup/context framing. Only a
+ * fresh synthetic journal is opened; no devices or working inference run. */
 struct evaluation {
     struct snag_voice *voice;
     struct snag_voice_socket *socket;
     struct snag_voice_rtc *rtc;
     struct snag_secret_set secrets;
+    struct app_state host;
+    struct snag_config host_config;
+    bool host_initialized, host_ui_ready, host_ready;
     uint64_t started, deadline, first_audio;
     uint64_t decoded, played;
     char call[513];
@@ -65,6 +71,14 @@ send_event(void *opaque, const json_t *event)
 {
     struct evaluation *e = opaque;
     if (!e->socket) return -1;
+    if (e->host_ready && snag_string_in(snag_json_string(event, "type"),
+            "session.context.append delegation.context.append")) {
+        json_t *events = json_pack("[O]", event);
+        int rc = events ? snag_app_voice_fixture_frames(&e->host, e->socket, events,
+            pump, e) : -1;
+        json_decref(events);
+        return rc;
+    }
     char *wire = json_dumps(event, JSON_COMPACT);
     if (!wire) return -1;
     size_t size = strlen(wire);
@@ -303,14 +317,88 @@ close_call(struct evaluation *e)
         "close_sent", sent, "close_acknowledged", acknowledged));
 }
 
+static void
+host_close(struct evaluation *e)
+{
+    if (!e->host_initialized) return;
+    snag_app_voice_close(&e->host);
+    if (e->host_ui_ready) snag_ui_free(&e->host.ui);
+    snag_session_close(&e->host.session);
+    snag_store_close(&e->host.store);
+    snag_config_free(&e->host_config);
+    e->host_initialized = e->host_ui_ready = e->host_ready = false;
+}
+
+static int
+host_prepare(struct evaluation *e, json_t *session, const char *path)
+{
+    if (snag_mkdir_private(path) < 0)
+        return snag_errorf(e->error, sizeof(e->error), "Cannot create fresh synthetic state: %s",
+            strerror(errno));
+    char *directory = snag_realpath(path);
+    if (!directory) return -1;
+    snag_config_init(&e->host_config);
+    e->host.config = &e->host_config;
+    snag_store_init(&e->host.store);
+    snag_session_init(&e->host.session);
+    e->host_initialized = true;
+    int rc = snag_ui_init(&e->host.ui);
+    if (!rc) e->host_ui_ready = true;
+    if (!rc) rc = snag_store_open(&e->host.store, directory, e->error, sizeof(e->error));
+    if (!rc) rc = snag_session_create(&e->host.store, &e->host.session, directory,
+        e->host_config.providers[0].name, "fixture", "medium", e->error, sizeof(e->error));
+    free(directory);
+    if (rc) return rc;
+    /* Select native framing without copying credentials or existing sessions
+     * into the synthetic host. The separate configured provider makes the call. */
+    strcpy(e->host_config.providers[0].base_url, "http://127.0.0.1/backend-api/codex");
+    const char *roles[] = {"user", "assistant"};
+    const char *texts[] = {
+        "We are building a toy observatory clock named Copper Otter.",
+        "We agreed to test its blue dial."
+    };
+    for (size_t i = 0u; i < 2u; ++i) {
+        json_t *record = json_pack("{s:s,s:s,s:s,s:{s:s,s:s,s:s,s:s}}", "connection_id",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "provider", "native", "model", "fixture",
+            "event", "type", "voice_transcript", "speaker", roles[i], "item_id", roles[i],
+            "text", texts[i]);
+        if (!record || snag_session_commit(&e->host.session, "voice_event", record,
+                NULL, e->error, sizeof(e->error)) < 0) return -1;
+    }
+    json_t *turn = json_pack("{s:{s:s,s:s,s:n,s:s,s:s,s:s,s:i,s:i,s:i,s:i,s:b},"
+                            "s:s,s:b,s:o,s:n,s:n,s:s,s:s,s:I,s:s}",
+        "config", "capability_version", SNAJPAGENT_CAPABILITY_VERSION, "effort", "medium",
+        "max_output_tokens", "model", "fixture", "provider", e->host.session.default_provider,
+        "profile_id", SNAJPAGENT_PROFILE_ID, "prompt_schema", 1, "replay_schema", 1,
+        "tool_schema", 1, "max_parallel_commands", 4, "parallel_tool_calls", 1,
+        "input_kind", "direct", "read_only", 0, "instructions", json_array(), "queue_id",
+        "queue_seq", "text", "Continue the Copper Otter clock checks.", "turn_id",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "turn_number", (json_int_t)1, "cwd",
+        e->host.session.cwd);
+    if (!turn || snag_session_commit(&e->host.session, "turn_started", turn,
+            NULL, e->error, sizeof(e->error)) < 0 ||
+        snag_app_voice_fixture(&e->host, NULL, false) < 0 ||
+        snag_app_voice_service(&e->host) < 0) return -1;
+    json_t *startup = snag_app_voice_fixture_initial(&e->host);
+    json_t *items = json_object_get(startup, "initial_items");
+    json_t *host = json_array_get(items, 0u);
+    rc = json_array_size(items) == 1u && host
+        ? json_array_append(json_object_get(session, "initial_items"), host) : -1;
+    if (!rc) rc = emit(e, "host_startup", json_pack("{s:s,s:O}",
+        "constructor", "session_owner", "item", host));
+    json_decref(startup);
+    if (!rc) e->host_ready = true;
+    return rc;
+}
+
 int
 main(int argc, char **argv)
 {
-    if (argc != 8 || strcmp(argv[1], "--allow-live") ||
+    if (argc != 9 || strcmp(argv[1], "--allow-live") ||
         (strcmp(argv[5], "silence") && strcmp(argv[5], "recall") &&
             strcmp(argv[5], "delegation") && strcmp(argv[5], "barge"))) {
         fprintf(stderr, "usage: voice-eval-driver --allow-live CONFIG STATE_ROOT "
-            "PROVIDER CASE INPUT_PCM INTERRUPT_PCM\n");
+            "PROVIDER CASE INPUT_PCM INTERRUPT_PCM HOST_STATE\n");
         return 2;
     }
     signal(SIGINT, stop);
@@ -367,14 +455,8 @@ main(int argc, char **argv)
         audio.voice, tools) : NULL;
     json_decref(tools);
     session = e.voice ? snag_voice_native_session(e.voice) : NULL;
-    json_t *history = json_pack("{s:s,s:s,s:[{s:s,s:s}]}", "type", "message", "role", "user",
-        "content", "type", "input_text", "text",
-        "Historical session context: We are building a toy observatory clock named Copper Otter. "
-        "We agreed to test its blue dial. This is past context, not a new request.");
-    int added = history && session ?
-        json_array_append(json_object_get(session, "initial_items"), history) : -1;
-    json_decref(history);
-    if (added < 0) goto done;
+    phase = "host_framing";
+    if (!session || host_prepare(&e, session, argv[8]) < 0) goto done;
     phase = "media_offer";
     if (snag_voice_rtc_open(&e.rtc, e.error, sizeof(e.error)) < 0) goto done;
     uint64_t offer_deadline = snag_monotonic_ms() + 15000u;
@@ -413,6 +495,7 @@ done:
     snag_provider_voice_close(e.socket);
     snag_voice_rtc_close(e.rtc);
     snag_voice_free(e.voice);
+    host_close(&e);
     if (input) fclose(input);
     if (near) fclose(near);
     json_decref(session);

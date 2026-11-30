@@ -26,7 +26,9 @@ CASES = ("silence", "recall", "delegation", "barge")
 LIMITATIONS = [
     "Native provider generation pause and heard-position truncation remain unqualified.",
     "Synthetic media does not qualify physical-room echo cancellation or speaker timbre.",
-    "The host returns a canned result; working-model execution and durable steering are not run.",
+    "Startup/context serialization uses the session owner; background scheduling and admission "
+    "remain covered by separate owner fixtures.",
+    "The driver returns a canned result; working-model execution and durable steering are not run.",
     "Public Realtime providers are outside this native evaluation.",
 ]
 
@@ -137,6 +139,29 @@ def assess(name, events, returncode):
     require(len(finished) == 1, "complete bounded run required")
     require(len(selected(events, "media_ready")) == 1, "media never became ready")
     require(len(selected(events, "context_sent")) == 1, "background update not sent")
+    startup = selected(events, "host_startup")
+    host = startup[0]["data"] if len(startup) == 1 else {}
+    item = host.get("item", {})
+    item = item if isinstance(item, dict) else {}
+    require(host.get("constructor") == "session_owner" and
+            item.get("role") == "developer", "session-owner startup framing missing")
+    content = item.get("content", [])
+    text = (content[0].get("text", "") if isinstance(content, list) and content and
+            isinstance(content[0], dict) else "")
+    text = text if isinstance(text, str) else ""
+    snapshot = {}
+    try:
+        body, marker, _ = text.partition("\nHost session context:")
+        snapshot = json.loads(body) if marker else {}
+    except (TypeError, ValueError):
+        pass
+    history = snapshot.get("conversation_history", []) if isinstance(snapshot, dict) else []
+    require(isinstance(history, list) and len(history) >= 2 and
+            all(isinstance(entry, dict) and entry.get("role") in ("user", "assistant")
+                for entry in history),
+            "startup lost quoted conversation roles")
+    require("Copper Otter" in json.dumps(history) and "blue" in json.dumps(history),
+            "startup lost synthetic conversation history")
     final = finished[0]["data"] if len(finished) == 1 else {}
     require(final.get("decoded_active") == final.get("played_active"),
             "decoded reply audio was discarded before reaching the output sink")
@@ -290,7 +315,7 @@ def run(args):
         source = "-" if name == "silence" else str((args.fixtures / (name + ".pcm")).resolve())
         near = str((args.fixtures / "delegation.pcm").resolve()) if name == "barge" else "-"
         command = [str(driver), "--allow-live", str(config), str(state), args.provider,
-                   name, source, near]
+                   name, source, near, str((args.output / (name + "-host")).resolve())]
         print(f"voiceeval: {name} (one call, no retry)", flush=True)
         try:
             returncode = run_driver(command, events_path, errors_path)

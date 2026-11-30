@@ -7031,7 +7031,7 @@ test_voice_context_frames(void)
     json_t *notices = json_array();
     assert(snag_app_voice_fixture(&app, notices, false) == 0);
     json_decref(notices);
-    assert(snag_app_voice_fixture_frames(&app, socket, events) == 0);
+    assert(snag_app_voice_fixture_frames(&app, socket, events, NULL, NULL) == 0);
     snag_provider_voice_close(socket);
     stop_server(&server);
     snag_app_voice_close(&app);
