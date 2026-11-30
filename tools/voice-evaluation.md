@@ -17,9 +17,10 @@ make build/voice-eval-driver
 
 The driver links the product's protocol and RTC implementation plus a test build
 of the session owner. The owner constructs the startup context document, including
-quoted conversation roles, and serializes live context frames. The scenarios use
-canned work receipts and results; background scheduling, admission and working-model
-execution retain separate owner-fixture coverage.
+quoted conversation roles, and publishes synthetic working progress through its
+normal background-update path. Native readiness controls when that update is sent;
+the owner serializes its context frames. Work receipts and results are canned.
+Working-model execution and durable admission retain separate fixture coverage.
 It is development tooling, separate from the installed executable. A build with
 `WITH_AUDIO_DEVICE=0` cannot run native media evaluation.
 
@@ -80,7 +81,9 @@ failures, transcripts and known qualification gaps. The driver waits up to three
 seconds for a close acknowledgement and retains any returned final usage. An
 unacknowledged close stays explicit; it does not establish remote billing completion.
 Startup checks require the owner-built developer document and its quoted speaker
-roles. Cancellation is checked while the owner serializes pending context frames.
+roles. Background checks require the owner's grouped working-context packet on
+the developer channel. Cancellation is checked while the owner serializes pending
+context frames.
 Existing results are never overwritten. A setup error, timeout, incomplete transcript or provider rejection
 fails the affected case. A previous assistant answer cannot satisfy the later
 handoff-result assertions.
@@ -93,8 +96,10 @@ handoff-result assertions.
 | Barge | A second request spoken during a reply survives ASR and delegates the complete action once. The provider owns turn-taking; the client preserves all decoded audio. Only the initial answer and returned-fact answer are allowed; intervening acknowledgements fail. |
 
 The host first sends a queued-work acknowledgement through the product progress
-path. It waits at least three seconds before returning a canned working-model
-result. Correlated native results can be sent before input ASR finishes. It
+path. It waits at least three seconds after that send completes before returning
+a canned working-model result. The barge case sends the complete primary question
+before using decoded reply audio to start the interruption clip. Startup speech
+remains in the evidence and fails the silence assertions. Correlated native results can be sent before input ASR finishes. It
 executes no project action and starts no helper reasoning model. The fixed scenarios also
 flag a small set of routine filler phrases for review. Those checks are test
 assertions; they do not filter production speech or establish general linguistic

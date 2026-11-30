@@ -30,7 +30,7 @@ struct evaluation {
     uint64_t decoded, played;
     char call[513];
     char error[512];
-    bool returned, secrets_ready;
+    bool returned, secrets_ready, input_started, near_started;
 };
 
 static volatile sig_atomic_t stopped;
@@ -137,16 +137,40 @@ interrupt(void *opaque)
 }
 
 static int
-observe(struct evaluation *e)
+queue_context(struct evaluation *e)
 {
-    json_t *update = json_pack("{s:s,s:s,s:s}", "kind", "session_observation",
-        "event_type", "response_completed", "text",
+    struct snag_session *session = &e->host.session;
+    struct snag_response_graph graph = {0};
+    int rc = snag_response_graph_add_public(&graph, SNAG_ITEM_ASSISTANT,
+        SNAG_PHASE_COMMENTARY, "evaluation-progress",
         "Historical working-model result: Copper Otter's blue dial test passed. "
         "The dial is now green. We are checking its battery next.");
-    if (!update) return -1;
-    int rc = snag_voice_observe(e->voice, update, e->error, sizeof(e->error));
-    if (!rc) rc = emit(e, "context_sent", json_deep_copy(update));
-    json_decref(update);
+    json_t *completed = !rc ? json_pack("{s:s,s:s,s:i,s:s,s:s,s:O,s:{s:i,s:i,s:i,s:i}}",
+        "turn_id", session->active_turn_id, "response_id", session->active_response_id,
+        "cycle", 1, "status", "completed", "provider_response_id", "fixture", "items",
+        graph.items, "usage", "input_tokens", 0, "output_tokens", 0,
+        "reasoning_tokens", 0, "total_tokens", 0) : NULL;
+    if (!rc) rc = completed ? snag_session_commit(session, "response_completed",
+        json_incref(completed), NULL, e->error, sizeof(e->error)) : -1;
+    if (!rc) snag_app_voice_event(&e->host, "response_completed", completed);
+    json_decref(completed);
+    snag_response_graph_free(&graph);
+    if (!rc) rc = snag_app_voice_service(&e->host);
+    return rc;
+}
+
+static int
+publish_context(struct evaluation *e)
+{
+    json_t *events = snag_app_voice_fixture_background(&e->host, true);
+    int rc = json_array_size(events) ? 0 : snag_errorf(e->error, sizeof(e->error),
+        "Session owner did not publish synthetic working progress");
+    /* The publisher has already queued these events. Flush that queue once;
+     * passing its snapshot back to owner_send would duplicate the update. */
+    if (!rc) rc = snag_app_voice_fixture_frames(&e->host, e->socket, NULL, pump, e);
+    if (!rc) rc = emit(e, "context_sent", json_pack("{s:s,s:O}",
+        "constructor", "session_owner", "events", events));
+    json_decref(events);
     return rc;
 }
 
@@ -179,12 +203,51 @@ read_pcm(FILE *file, int16_t pcm[480])
 }
 
 static int
+fixture_source(struct evaluation *e, FILE *input, FILE *near, uint64_t elapsed,
+    uint64_t now, FILE **source)
+{
+    *source = NULL;
+    if (near && e->first_audio && now - e->first_audio >= 600u) {
+        if (!e->near_started && emit(e, "near_started", json_object()) < 0) return -1;
+        e->near_started = true;
+        *source = near;
+    } else if (input && elapsed >= 2500u) {
+        if (!e->input_started && emit(e, "input_started", json_object()) < 0) return -1;
+        e->input_started = true;
+        *source = input;
+    }
+    return 0;
+}
+
+static int
+decoded_output(struct evaluation *e, const int16_t *pcm, uint32_t frames,
+    bool primary_done, uint64_t now)
+{
+    uint64_t active = active_samples(pcm, frames);
+    e->decoded += active;
+    /* Startup speech remains audible failure evidence. Only output after the
+     * complete primary fixture can start the interruption fixture's clock. */
+    if (active && primary_done && !e->first_audio) e->first_audio = now;
+    return snag_voice_native_output(e->voice, pcm, frames);
+}
+
+static int
+send_queued(struct evaluation *e, uint64_t *queued_at)
+{
+    if (snag_voice_progress(e->voice, e->call,
+            "Host interface update:\nCoding request is queued.",
+            e->error, sizeof(e->error)) < 0) return -1;
+    if (emit(e, "queue_ack_sent", json_object()) < 0) return -1;
+    *queued_at = snag_monotonic_ms();
+    return 0;
+}
+
+static int
 conversation(struct evaluation *e, const char *name, FILE *input, FILE *near)
 {
     bool silence = !strcmp(name, "silence");
-    bool context = false;
-    bool input_started = false;
-    bool near_started = false;
+    bool context_queued = false;
+    bool context_sent = false;
     uint64_t media_start = 0u;
     uint64_t next_audio = 0u;
     uint64_t next_metrics = 0u;
@@ -202,21 +265,14 @@ conversation(struct evaluation *e, const char *name, FILE *input, FILE *near)
                 next_audio = now;
                 if (emit(e, "media_ready", json_object()) < 0) goto done;
             }
-            if (!context && now - media_start >= 1000u) {
-                if (observe(e) < 0) goto done;
-                context = true;
+            if (!context_queued && now - media_start >= 1000u) {
+                if (queue_context(e) < 0) goto done;
+                context_queued = true;
             }
             int16_t pcm[480] = {0};
             FILE *source = NULL;
-            if (near && e->first_audio && now - e->first_audio >= 600u) {
-                if (!near_started && emit(e, "near_started", json_object()) < 0) goto done;
-                near_started = true;
-                source = near;
-            } else if (input && now - media_start >= 2500u) {
-                if (!input_started && emit(e, "input_started", json_object()) < 0) goto done;
-                input_started = true;
-                source = input;
-            }
+            if (fixture_source(e, input, near, now - media_start, now, &source) < 0)
+                goto done;
             if (source && read_pcm(source, pcm) < 0) goto done;
             if (snag_voice_rtc_input(e->rtc, pcm, 480u, position) < 0) goto done;
             position += 480u;
@@ -232,19 +288,17 @@ conversation(struct evaluation *e, const char *name, FILE *input, FILE *near)
             int frames = snag_voice_rtc_output(e->rtc, pcm, 2880u);
             if (frames < 0) goto done;
             if (!frames) break;
-            uint64_t active = active_samples(pcm, (uint32_t)frames);
-            e->decoded += active;
-            if (active && !e->first_audio) e->first_audio = now;
-            if (snag_voice_native_output(e->voice, pcm, (uint32_t)frames) < 0) goto done;
+            if (decoded_output(e, pcm, (uint32_t)frames, input && feof(input), now) < 0)
+                goto done;
+        }
+        if (context_queued && !context_sent && snag_voice_background_ready(e->voice, 0u, now)) {
+            if (publish_context(e) < 0) goto done;
+            context_sent = true;
         }
         if (e->call[0] && !queued_at && snag_voice_result_ready(e->voice)) {
-            if (snag_voice_progress(e->voice, e->call,
-                    "Host interface update:\nCoding request is queued.",
-                    e->error, sizeof(e->error)) < 0) goto done;
-            queued_at = now;
-            if (emit(e, "queue_ack_sent", json_object()) < 0) goto done;
+            if (send_queued(e, &queued_at) < 0) goto done;
         }
-        if (queued_at && !e->returned && now - queued_at >= 3000u &&
+        if (queued_at && !e->returned && snag_monotonic_ms() - queued_at >= 3000u &&
             snag_voice_result_ready(e->voice)) {
             const char *result = "Synthetic working-model result: The project files specify "
                 "one AA battery. The inspection is complete; no files were changed.";
@@ -271,7 +325,7 @@ conversation(struct evaluation *e, const char *name, FILE *input, FILE *near)
         snag_buf_reset(&frame);
         if (accepted) goto done;
     }
-    if (stopped || snag_monotonic_ms() >= e->deadline || !media_start || !context) goto done;
+    if (stopped || snag_monotonic_ms() >= e->deadline || !media_start || !context_sent) goto done;
     rc = emit(e, "finished", json_pack("{s:I,s:I,s:I,s:b}", "captured_frames",
         (json_int_t)position, "decoded_active", (json_int_t)e->decoded, "played_active",
         (json_int_t)e->played, "result_sent", e->returned));
@@ -330,6 +384,33 @@ host_close(struct evaluation *e)
 }
 
 static int
+host_response_begin(struct evaluation *e)
+{
+    struct app_state *app = &e->host;
+    app->turn_provider = &e->host_config.providers[0];
+    app->turn_model = "fixture";
+    app->turn_effort = "medium";
+    struct snag_instruction_set instructions = {0};
+    struct snag_context_projection projection = {0};
+    json_t *steering = json_array();
+    int rc = steering ? snag_context_build(&app->session, "fixture", "medium", 1u,
+        steering, 0u, false, &e->host_config, NULL, &instructions, NULL, &projection,
+        e->error, sizeof(e->error), NULL) : -1;
+    char hash[SNAG_SHA256_HEX_LEN + 1u];
+    const char *source = "Synthetic voice evaluation";
+    snag_sha256_hex(source, strlen(source), hash);
+    if (!rc) {
+        json_t *started = snag_app_response_started_data(app, app->session.active_turn_id,
+            app->session.active_turn_id, 1u, &projection, "unknown", hash, steering);
+        rc = started ? snag_session_commit(&app->session, "response_started", started,
+            NULL, e->error, sizeof(e->error)) : -1;
+    }
+    json_decref(steering);
+    snag_context_projection_free(&projection);
+    return rc;
+}
+
+static int
 host_prepare(struct evaluation *e, json_t *session, const char *path)
 {
     if (snag_mkdir_private(path) < 0)
@@ -377,6 +458,7 @@ host_prepare(struct evaluation *e, json_t *session, const char *path)
         e->host.session.cwd);
     if (!turn || snag_session_commit(&e->host.session, "turn_started", turn,
             NULL, e->error, sizeof(e->error)) < 0 ||
+        host_response_begin(e) < 0 ||
         snag_app_voice_fixture(&e->host, NULL, false) < 0 ||
         snag_app_voice_service(&e->host) < 0) return -1;
     json_t *startup = snag_app_voice_fixture_initial(&e->host);
@@ -480,6 +562,13 @@ main(int argc, char **argv)
         snag_provider_voice_attach(provider, &credential, call, pump, &e, &e.socket,
             e.error, sizeof(e.error)) != 0 ||
         snag_voice_begin(e.voice, e.error, sizeof(e.error)) < 0) goto done;
+    /* The provider call has received the startup document. Mark that boundary
+     * complete before the fixture starts publishing subsequent observations. */
+    json_t *remaining = snag_app_voice_fixture_context(&e.host);
+    if (remaining) {
+        json_decref(remaining);
+        goto done;
+    }
     phase = "conversation";
     if (conversation(&e, argv[5], input, near) < 0) goto done;
     rc = 0;

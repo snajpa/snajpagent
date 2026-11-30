@@ -139,8 +139,8 @@ for terminal/SSH scenarios and file sizes. Native remote mode, downloads and the
 durable outbox are included in the 0.99.8c stable downloads.
 
 Voice supports native Codex subscription calls and public Realtime BYOK.
-The opt-in native voice evaluation suite uses synthetic PCM and session-owner
-startup/context framing. It retains bounded scenario evidence for background
+The opt-in native voice evaluation suite uses synthetic PCM, session-owner
+startup framing and working-progress publication. It retains bounded evidence for background
 silence, recall, delegation and native turn-taking.
 See [the evaluation workflow](tools/voice-evaluation.md) for setup and qualification gaps.
 The selected provider supplies credentials and defaults. Native media uses

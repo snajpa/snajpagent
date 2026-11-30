@@ -6,8 +6,9 @@
 
 Run the [native voice evaluation suite](tools/voice-evaluation.md) before a
 release or a substantial voice change when live-provider evaluation is authorized.
-The suite uses session-owner startup/context framing with fresh synthetic journals
-and retains scenario results, transcripts and media timing for review.
+The suite uses session-owner startup/context framing and working-progress
+publication with fresh synthetic journals. It retains scenario results, transcripts
+and media timing for review.
 Ordinary `make check` exercises its offline assertions without provider access.
 Live evaluation requires explicit opt-in, configured credentials and synthetic
 speech fixtures. A passing scenario does not qualify native generation pause,

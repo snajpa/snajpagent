@@ -26,8 +26,8 @@ CASES = ("silence", "recall", "delegation", "barge")
 LIMITATIONS = [
     "Native provider generation pause and heard-position truncation remain unqualified.",
     "Synthetic media does not qualify physical-room echo cancellation or speaker timbre.",
-    "Startup/context serialization uses the session owner; background scheduling and admission "
-    "remain covered by separate owner fixtures.",
+    "Startup, progress publication and context serialization use the session owner; "
+    "the driver supplies the synthetic working progress.",
     "The driver returns a canned result; working-model execution and durable steering are not run.",
     "Public Realtime providers are outside this native evaluation.",
 ]
@@ -119,6 +119,32 @@ def text_of(turn):
     return turn["data"].get("turn", {}).get("transcript", "")
 
 
+def message_text(item):
+    content = item.get("content", []) if isinstance(item, dict) else []
+    text = (content[0].get("text", "") if isinstance(content, list) and content and
+            isinstance(content[0], dict) else "")
+    return text if isinstance(text, str) else ""
+
+
+def owner_background(data):
+    packets = data.get("events", [])
+    if data.get("constructor") != "session_owner" or not isinstance(packets, list) or not packets:
+        return False
+    for packet in packets:
+        if (not isinstance(packet, dict) or packet.get("type") != "session.context.append" or
+                packet.get("channel") != "developer"):
+            return False
+        try:
+            text = message_text(packet)
+            _, separator, body = text.partition("\n")
+            snapshot = json.loads(body) if separator else None
+        except (TypeError, ValueError):
+            return False
+        if not isinstance(snapshot, dict) or snapshot.get("kind") != "working_context_update":
+            return False
+    return True
+
+
 def assess(name, events, returncode):
     """Fixed-scenario assertions, not a general model-based judge or phrase filter."""
     failures = []
@@ -138,17 +164,17 @@ def assess(name, events, returncode):
             "one matching configuration record required")
     require(len(finished) == 1, "complete bounded run required")
     require(len(selected(events, "media_ready")) == 1, "media never became ready")
-    require(len(selected(events, "context_sent")) == 1, "background update not sent")
+    updates = selected(events, "context_sent")
+    require(len(updates) == 1, "background update not sent")
+    update = updates[0]["data"] if len(updates) == 1 else {}
+    require(owner_background(update), "background update bypassed the session owner")
     startup = selected(events, "host_startup")
     host = startup[0]["data"] if len(startup) == 1 else {}
     item = host.get("item", {})
     item = item if isinstance(item, dict) else {}
     require(host.get("constructor") == "session_owner" and
             item.get("role") == "developer", "session-owner startup framing missing")
-    content = item.get("content", [])
-    text = (content[0].get("text", "") if isinstance(content, list) and content and
-            isinstance(content[0], dict) else "")
-    text = text if isinstance(text, str) else ""
+    text = message_text(item)
     snapshot = {}
     try:
         body, marker, _ = text.partition("\nHost session context:")
@@ -244,6 +270,8 @@ def assess(name, events, returncode):
 
     diagnostic = {}
     if name == "barge":
+        require("explain" in user_text and "pendulum" in user_text and "clock" in user_text,
+                "primary pendulum question missing from ASR")
         require(len(assistants) == 2,
                 "barge requires the interrupted answer and result only; extra speech is filler")
         near = selected(events, "near_started")
