@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Keep native background updates queued when reply audio arrives before its
+  first assistant-turn metadata. Preserve the separate correlated-result path.
 - Give the native voice provider conversational turn ownership while streaming
   processed microphone and reply audio continuously. Remove the local speech
   gate, destructive reply hold and extra 180 ms classifier delay. Keep capture

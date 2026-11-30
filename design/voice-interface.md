@@ -117,6 +117,8 @@ The protocol exposes readiness for a correlated result separately from readiness
 for unsolicited context. The owner must not infer both from a generic
 `user_speaking` flag. A native delegation can need its result before the provider
 finishes ASR. Background updates still wait for open input and playback to settle.
+Decoded media establishes playback activity even before the first assistant turn
+has an identity; missing sideband metadata cannot make that interval idle.
 The session owner remains the only authority for admitting or executing work.
 
 ### Implementation and acceptance

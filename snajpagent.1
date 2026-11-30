@@ -3759,6 +3759,7 @@ Unchanged state and internal provider cycles produce no new context delivery.
 The next background batch waits for open native input transcripts and the current
 generated turn to finish, followed by a quiet interval covering queued audio,
 device latency and another 100 ms.
+Reply audio arriving before its first turn metadata also holds that batch.
 Late output activity restarts that interval; silent media need not keep arriving.
 Working progress and answers have separate labels. Older pending updates and
 oversized messages may be excerpted; complete records remain available in history.

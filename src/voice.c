@@ -966,7 +966,7 @@ snag_voice_background_ready(struct snag_voice *s, uint32_t pending_frames, uint6
                 (!in->finished || in->asr_pending)) return false;
         }
     }
-    if (!s->native || (!s->response[0] && !s->last_response[0])) return true;
+    if (!s->native) return true;
     if (s->responding) return false;
     /* Snapshot queued/device latency after the last activity. Recomputing from
      * a shrinking queue could admit updates while its audible tail remains. */
