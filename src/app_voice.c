@@ -1529,15 +1529,14 @@ snag_app_voice_fixture_state(struct app_state *app)
 {
     struct app_voice *v = app->voice;
     if (!v || (v->thread_started && atomic_load(&v->credential_accepted))) return NULL;
-    return json_pack("{s:s,s:b,s:b,s:i,s:I,s:I,s:I,s:I,s:I,s:s,s:O}", "connection_id",
+    return json_pack("{s:s,s:b,s:b,s:i,s:I,s:I,s:I,s:I,s:I,s:s}", "connection_id",
         v->connection, "muted", atomic_load(&v->muted), "transport_empty",
         !v->send_count && !v->send_bytes && !v->send_offset && !v->receive.len && !v->result,
         "pending_handoffs", (int)atomic_load(&v->pending_handoffs), "reconnects",
         (json_int_t)v->reconnects, "retry_after_ms", (json_int_t)v->retry_after_ms, "reconnect_at",
         (json_int_t)v->reconnect_at, "history_before_seq", (json_int_t)v->native_restore_before,
         "observation_next_seq", (json_int_t)v->observation_cursor.next_seq,
-        "transfer_target", v->transfer_target, "history",
-        json_null());
+        "transfer_target", v->transfer_target);
 }
 #endif /* SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS */
 

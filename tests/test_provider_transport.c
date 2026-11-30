@@ -10077,7 +10077,7 @@ native_ui_expect(int fd, enum snag_session_message expected, struct snag_buf *ou
 struct voice_renewal_records {
     uint64_t first;
     char queue[33];
-    unsigned int queued, settled, replies, retired;
+    unsigned int queued, admitted, replies, retired;
 };
 
 static int
@@ -10096,18 +10096,21 @@ voice_renewal_record(void *opaque, const struct snag_session *session, uint64_t 
     if (strcmp(type, "voice_event")) return 0;
     const json_t *event = json_object_get(data, "event");
     const char *call = snag_json_string(event, "call_id");
-    if (!call || strcmp(call, "first")) return 0;
+    if (!call || strcmp(call, "first") ||
+        !snag_string_in(snag_json_string(event, "type"), "voice_response")) return 0;
     assert(!strcmp(snag_json_string(data, "connection_id"), "0123456789abcdef0123456789abcdef"));
     const char *op = snag_json_string(event, "operation");
     assert(op && strcmp(op, "interface_failed"));
-    if (!strcmp(op, "interface_request_settled")) {
-        assert(!strcmp(snag_json_string(event, "status"), "completed"));
-        assert(!json_object_get(event, "disposition"));
-        ++seen->settled;
-    } else if (!strcmp(op, "interface_reply"))
+    if (!strcmp(op, "interface_tool")) {
+        assert(!strcmp(snag_json_string(event, "tool"), "submit_input"));
+        assert(!strcmp(snag_json_string(json_object_get(event, "result"), "status"), "succeeded"));
+        ++seen->admitted;
+    } else if (!strcmp(op, "interface_reply")) {
+        assert(!strcmp(snag_json_string(json_object_get(event, "reply"), "stage"), "admission"));
         ++seen->replies;
-    else if (!strcmp(op, "interface_connection_retired"))
+    } else if (!strcmp(op, "interface_connection_retired")) {
         ++seen->retired;
+    }
     return 0;
 }
 
@@ -10357,8 +10360,9 @@ test_voice_transfer_roundtrip(struct app_state *app)
     for (unsigned int trial = 0u; trial < 2u; ++trial) {
         json_t *state = snag_app_voice_fixture_state(app);
         assert(state && !*snag_json_string(state, "transfer_target"));
-        json_t *history = json_deep_copy(json_object_get(state, "history"));
-        assert(json_is_array(history) && json_array_size(history) > 1u);
+        uint64_t history_before =
+            (uint64_t)json_integer_value(json_object_get(state, "history_before_seq"));
+        assert(history_before && history_before <= app->session.next_seq);
         char connection[SNAG_ID_HEX_LEN + 1u];
         strcpy(connection, snag_json_string(state, "connection_id"));
         json_decref(state);
@@ -10384,7 +10388,8 @@ test_voice_transfer_roundtrip(struct app_state *app)
         state = snag_app_voice_fixture_state(app);
         assert(state && !strcmp(snag_json_string(state, "transfer_target"), target));
         assert(!strcmp(snag_json_string(state, "connection_id"), connection));
-        assert(json_equal(json_object_get(state, "history"), history));
+        assert((uint64_t)json_integer_value(json_object_get(state, "history_before_seq")) ==
+            history_before);
         json_decref(state);
         assert(snag_app_voice_transfer_resume(app, other, attachment, error, sizeof(error)) < 0);
         assert(
@@ -10401,11 +10406,13 @@ test_voice_transfer_roundtrip(struct app_state *app)
         assert(state && !*snag_json_string(state, "transfer_target"));
         assert(strcmp(snag_json_string(state, "connection_id"), connection));
         assert(json_is_true(json_object_get(state, "muted")) == !trial);
-        assert(json_equal(json_object_get(state, "history"), history));
+        /* The replacement prepares a fresh bounded preview. Full original
+         * history is independently verified through the archive path above. */
+        assert((uint64_t)json_integer_value(json_object_get(state, "history_before_seq")) >=
+            paused);
         assert(!snag_app_voice_fixture_capture_ready(app));
         assert(app->session.pending_queue_count == 1u && !app->session.active_turn);
         json_decref(state);
-        json_decref(history);
     }
     assert(snag_app_voice_transfer_pause(app, target, attachment, error, sizeof(error)) == 1);
     snag_session_close(&destination.session);
@@ -10413,8 +10420,7 @@ test_voice_transfer_roundtrip(struct app_state *app)
 }
 
 static void
-test_voice_renewal(struct app_state *app, struct snag_config *config, const char *endpoint,
-    int received, int release)
+test_voice_renewal(struct app_state *app, struct snag_config *config)
 {
     char error[256];
     bool handled = false;
@@ -10486,7 +10492,7 @@ test_voice_renewal(struct app_state *app, struct snag_config *config, const char
     snag_config_provider_init(provider, "renewal");
     config->provider_count = 3u;
     provider->auth = SNAG_AUTH_API_KEY;
-    strcpy(provider->base_url, endpoint);
+    strcpy(provider->base_url, "http://127.0.0.1:1/v1");
     strcpy(provider->openrouter_referer, "https://github.com/snajpa/snajpagent");
     strcpy(provider->openrouter_title, "snajpagent");
     assert(snag_secret_source_parse(
@@ -10499,7 +10505,7 @@ test_voice_renewal(struct app_state *app, struct snag_config *config, const char
             false) == 0u);
     strcpy(config->audio.provider, "default");
     assert(setenv("SNAJPAGENT_TEST_AUTH_BASE", "http://127.0.0.1:1", 1) == 0);
-    assert(setenv("SNAJPAGENT_TEST_OPENAI_BASE", endpoint, 1) == 0);
+    assert(setenv("SNAJPAGENT_TEST_OPENAI_BASE", "http://127.0.0.1:1/v1", 1) == 0);
     struct voice_renewal_records seen = {.first = app->session.next_seq};
     json_t *request = json_pack("[{s:s,s:s,s:s,s:s,s:s,s:s}]", "type", "voice_handoff", "input_id",
         "first", "response_id", "first", "call_id", "first", "transcript",
@@ -10507,20 +10513,16 @@ test_voice_renewal(struct app_state *app, struct snag_config *config, const char
     assert(request && snag_app_voice_fixture(app, request, false) == 0);
     json_decref(request);
     uint64_t deadline = snag_monotonic_ms() + 5000u;
-    struct pollfd ready = {.fd = received, .events = POLLIN};
-    while (poll(&ready, 1u, 0) == 0) {
-        assert(snag_monotonic_ms() < deadline);
-        assert(snag_app_voice_service(app) == 0 && app->voice);
-        snag_sleep_ms(1u);
-    }
-    char marker;
-    assert(read(received, &marker, 1u) == 1 && marker == 'R');
-    assert(close(received) == 0 && app->session.pending_queue_count == 1u);
+    assert(snag_app_voice_service(app) == 0 && app->voice);
+    assert(app->session.pending_queue_count == 1u && !app->session.active_turn);
     strcpy(seen.queue, app->session.pending_queue[0].queue_id);
-    /* An active helper holds preparation open; its pending graph is not cancelled. */
-    assert(snag_app_voice_transfer_pause(app, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-               snag_ui_session_attachment(&app->ui), error, sizeof(error)) == 0);
-    /* Leave a partly sent PCM frame, then fail while its helper request waits. */
+    assert(strstr(app->session.pending_queue[0].text, "retained-first-utterance"));
+    json_t *admission = snag_app_voice_fixture_result(app);
+    assert(admission && !strcmp(snag_json_string(admission, "call_id"), "first"));
+    assert(json_is_false(json_object_get(admission, "final")));
+    json_decref(admission);
+    /* The working request is already queued. A failed voice connection retires
+     * its call without interpreting the request again or replaying admission. */
     assert(snag_app_voice_fixture_mute(app) == 0);
     assert(snag_app_voice_fixture_failure(app, failure, NULL) == SNAG_VOICE_RETRY);
     json_decref(failure);
@@ -10534,14 +10536,14 @@ test_voice_renewal(struct app_state *app, struct snag_config *config, const char
                             "0123456789abcdef0123456789abcdef") != 0;
         if (replaced) {
             assert(json_is_true(json_object_get(state, "transport_empty")));
-            assert(json_integer_value(json_object_get(state, "pending_handoffs")) == 1);
+            assert(json_integer_value(json_object_get(state, "pending_handoffs")) <= 1);
         }
         json_decref(state);
         if (replaced) break;
         snag_sleep_ms(1u);
     }
-    /* Replacement auth waits on the parent's lock. The old helper still settles. */
-    assert(write(release, "T", 1u) == 1 && close(release) == 0);
+    /* Replacement auth waits on the parent's lock; accepted work remains in
+     * the canonical queue while the obsolete native call is retired. */
     for (;;) {
         assert(snag_monotonic_ms() < deadline);
         assert(snag_app_voice_service(app) == 0 && app->voice);
@@ -10554,7 +10556,7 @@ test_voice_renewal(struct app_state *app, struct snag_config *config, const char
     }
     assert(snag_session_each_event(
                &app->session, voice_renewal_record, &seen, error, sizeof(error)) == 0);
-    assert(seen.queued == 1u && seen.settled == 2u && seen.replies == 1u && seen.retired == 1u);
+    assert(seen.queued == 1u && seen.admitted == 1u && seen.replies == 1u && seen.retired == 1u);
     assert(app->session.pending_queue_count == 1u && !app->session.active_turn);
     assert(app->session.usage_totals.responses == 0u);
     test_voice_transfer_roundtrip(app);
@@ -11243,14 +11245,6 @@ test_native_ui(void)
     snag_auth_clear(&tokens);
     snag_config_free(&auth_config);
     snag_store_close(&auth_store);
-    struct local_server renewal_server;
-    int renewal_received[2], renewal_release[2];
-    assert(pipe(renewal_received) == 0 && pipe(renewal_release) == 0);
-    voice_request_ready_fd = renewal_received[1];
-    voice_request_release_fd = renewal_release[0];
-    start_server(&renewal_server, MODEL_VOICE_CLOSE, false, "/v1");
-    assert(close(renewal_received[1]) == 0 && close(renewal_release[0]) == 0);
-    voice_request_ready_fd = voice_request_release_fd = -1;
     int saved[3], report[2], proceed[2];
     assert(pipe(report) == 0 && pipe(proceed) == 0 && fflush(NULL) == 0);
     for (int fd = 0; fd < 3; ++fd) {
@@ -11451,8 +11445,7 @@ test_native_ui(void)
          * and multiple reconnect series must not share the startup watchdog. */
         /* Renewal exports several MiB of retained voice history before readiness. */
         (void)alarm(60u);
-        test_voice_renewal(
-            &app, &config, renewal_server.endpoint, renewal_received[0], renewal_release[1]);
+        test_voice_renewal(&app, &config);
         (void)alarm(10u);
         test_voice_network_renewal(&app, &config);
         (void)alarm(10u);
@@ -11633,8 +11626,6 @@ test_native_ui(void)
     assert(waitpid((pid_t)process.child, &status, 0) == (pid_t)process.child);
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     native_ui_owner = 0;
-    assert(close(renewal_received[0]) == 0 && close(renewal_release[1]) == 0);
-    stop_server(&renewal_server);
     assert(close(auth_lock) == 0);
     assert(close(credential_listener) == 0);
     if (saved_term) {
