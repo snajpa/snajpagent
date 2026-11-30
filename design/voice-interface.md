@@ -321,8 +321,8 @@ settle, the owner snapshots queued/device latency and waits that duration plus
 restarts the deadline; a shrinking queue cannot shorten it, and silent RTP need
 not keep arriving. This changes scheduling, not PCM playback or input sensitivity.
 Correlated delegation results bypass the background input/generation wait because
-the provider can await them before ending its turn or finalizing ASR. Local user
-speech still defers all working-model results.
+the provider can await them before ending its turn or finalizing ASR. Public
+Realtime still defers results while its input-speech state is active.
 
 The 8 KiB host window is a bounded working view, not a claim that old provider
 appends are deleted. The required 32k total voice-context budget must preserve

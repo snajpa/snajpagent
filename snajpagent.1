@@ -3764,8 +3764,9 @@ Late output activity restarts that interval; silent media need not keep arriving
 Working progress and answers have separate labels. Older pending updates and
 oversized messages may be excerpted; complete records remain available in history.
 Current voice transcripts are not replayed into each working-state update.
-Correlated delegation results remain serviceable while a native turn awaits them;
-they still wait for local user speech to finish.
+Correlated native delegation results remain serviceable while an input turn is
+still open. The native provider controls when to speak. Public Realtime results
+wait until the provider reports that the user's speech has ended.
 The voice model is the conversational interface; the working model carries out
 requested work. Its tools inspect working-model state, read earlier voice and
 working-model conversation, submit or steer work, and request cancellation of an
