@@ -3847,7 +3847,9 @@ words that are available only in that stream.
 Host routing validates and records
 admission directly, without a separate model conversation. Newly accepted voice
 steering appears in the rollout as "Voice steer saved", including its source text
-and the voice model's interpretation. Duplicate delivery does not repeat the echo.
+and the voice model's interpretation. Each handoff labels those two sources;
+the working model's standing instructions carry the role and approval rules.
+Duplicate delivery does not repeat the echo.
 Saved steering is distinct from delivery to the working model or completed work.
 Fresh voice steering also starts a working-model request when the retained turn
 is idle. If its goal is paused, the new input is serviced while automatic goal

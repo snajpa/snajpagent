@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Keep voice handoffs focused on spoken source and the labelled paraphrase;
+  carry voice role and approval rules in the working model's standing instructions.
 - Play native replies and retain their captions independently of input ASR,
   including when the provider answers without emitting an input transcript.
   Preserve queued reply audio when the first working-model result arrives.

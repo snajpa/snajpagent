@@ -395,7 +395,10 @@ that is actually supplied, the host routes an exact JSON `{ "tool": "read_voice_
 (or `read_working_history` / `inspect_session`) envelope to its read-only handler.
 Other named JSON tools are refused. Ordinary source-correlated work delegation
 goes to the active working-model turn, or queues and arms it when idle. It retains source ASR and the
-voice model's interpretation separately. Native delegation may precede final ASR;
+voice model's interpretation separately. Handoff text contains those labelled
+sources. The working model's standing instructions define voice-generated context
+and approval boundaries; the host does not append another policy paragraph to
+each spoken request. Native delegation may precede final ASR;
 its provider-supplied input text is labelled as such when final ASR is pending.
 Waiting for turn.done can deadlock a service awaiting the client result. A later
 final transcript is retained without submitting the same work again. Public
