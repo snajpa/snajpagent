@@ -145,6 +145,9 @@ def macos_closure(binary: Path) -> dict[str, Any]:
         die(otool.stderr.strip() or "otool -L failed")
     deps: list[dict[str, str]] = []
     for raw in otool.stdout.splitlines()[1:]:
+        # Universal files repeat the executable heading before each slice.
+        if raw.startswith(f"{binary} (architecture ") and raw.endswith("):"):
+            continue
         line = raw.strip()
         if not line:
             continue

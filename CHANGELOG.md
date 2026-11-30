@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Check every macOS universal-binary slice without treating architecture headings
+  as library dependencies.
 - Use session-owner startup context, working-progress publication and frame
   serialization in the opt-in native voice evaluator, preserving quoted history
   roles and cancellation during sends.

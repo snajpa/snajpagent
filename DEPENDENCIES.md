@@ -327,6 +327,12 @@ self-tested by `make evidencetoolcheck`, and those bundles can be checked by `ma
 publication follows `RELEASE.md` and its current `PROD_TARGETS`, not the older
 four-platform defaults in those optional tools.
 
+On macOS, the closure check accepts executables whose runtime dependencies are
+all system libraries. Universal binaries contribute dependencies from every
+architecture slice; their repeated executable headings are not library paths.
+Mixed-link development builds are checked as dynamic builds and still require
+dynamic libcurl and Jansson dependencies.
+
 Vendored third-party implementation source: none.
 
 Vendored third-party header source: none.
