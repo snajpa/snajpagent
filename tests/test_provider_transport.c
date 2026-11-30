@@ -7879,18 +7879,30 @@ test_native_pending_input_background(void)
     assert(!snag_app_voice_service(&app));
 
     struct voice_fixture f = {.sent = json_array(), .notices = json_array()};
-    struct snag_voice_io io = {voice_send, voice_notice, voice_play, voice_interrupt};
+    struct snag_voice_io io = {voice_send, voice_notice, voice_background_play, voice_interrupt};
     struct snag_voice *v = voice_fixture_new(&io, &f, "gpt-live-1-codex", "asr", "cove");
     assert(v);
     json_decref(snag_voice_native_session(v));
     assert(!snag_voice_begin(v, error, sizeof(error)));
-    assert(snag_voice_background_ready(v, 0u, 1000u));
+    assert(snag_voice_background_ready(v, 0u, 700u));
+    int16_t speech[480];
+    for (size_t i = 0u; i < 480u; ++i) speech[i] = i % 2u ? 1200 : -1200;
+    assert(!snag_voice_native_output(v, speech, 480u));
+    /* RTP can precede all turn metadata. The actual owner must retain its
+     * queued background update until the audible stream reaches a boundary. */
+    assert(snag_voice_result_ready(v));
+    json_t *events = snag_app_voice_fixture_background(&app,
+        snag_voice_background_ready(v, 480u, 800u));
+    assert(events && !json_array_size(events));
+    json_decref(events);
+    assert(!snag_voice_background_ready(v, 0u, 919u));
+    assert(snag_voice_background_ready(v, 0u, 920u));
     assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.created",
         "turn", "id", "pending-question", "role", "user", "transcript", "Check the work")));
     /* Local quiet is not an idle provider turn. Exercise the real owner mailbox
      * with the same readiness predicate used by the running connection. */
     assert(snag_voice_result_ready(v));
-    json_t *events = snag_app_voice_fixture_background(&app,
+    events = snag_app_voice_fixture_background(&app,
         snag_voice_background_ready(v, 0u, 1000u));
     assert(events && !json_array_size(events));
     json_decref(events);
@@ -7938,7 +7950,7 @@ test_native_pending_input_background(void)
     assert(!snag_voice_background_ready(v, 0u, 1100u));
     assert(!snag_voice_mute(v, true, error, sizeof(error)));
     assert(snag_voice_background_ready(v, 0u, 1100u));
-    assert(!f.interrupts && !f.frames);
+    assert(!f.interrupts && f.frames == 480u);
     voice_end(v, &f);
     snag_app_voice_close(&app);
     snag_ui_free(&app.ui);
