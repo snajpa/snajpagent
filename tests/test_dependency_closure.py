@@ -82,6 +82,42 @@ class MacClosureTests(unittest.TestCase):
         for path in (obj, self.source):
             self.assertNotEqual(self.check_file(path).returncode, 0)
 
+    def test_universal_executable_checks_every_slice(self):
+        slices = {}
+        for arch in ("x86_64", "arm64"):
+            slices[arch] = self.root / ("system-" + arch)
+            subprocess.run(["cc", "-arch", arch, str(self.source), "-o", str(slices[arch])],
+                           check=True)
+        binary = self.root / "universal with spaces"
+        subprocess.run(["lipo", "-create", *map(str, slices.values()), "-output", str(binary)],
+                       check=True)
+        result = self.check_file(binary)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads((self.root / "report.json").read_text())
+        self.assertEqual(report["linkage"], "system")
+        self.assertEqual(len(report["dependencies"]), 2)
+        for arch in slices:
+            with self.subTest(external_slice=arch):
+                library = self.root / ("libfixture-" + arch + ".dylib")
+                dependency = self.root / "dependency.c"
+                dependency.write_text("int fixture(void) { return 0; }\n")
+                external_source = self.root / "external.c"
+                external_source.write_text(
+                    "int fixture(void); int main(void) { return fixture(); }\n")
+                external = self.root / ("external-" + arch)
+                subprocess.run(["cc", "-arch", arch, "-dynamiclib", str(dependency), "-o",
+                                str(library), "-Wl,-install_name,@rpath/libfixture.dylib"],
+                               check=True)
+                subprocess.run(["cc", "-arch", arch, str(external_source), str(library),
+                                "-o", str(external)], check=True)
+                mixed = self.root / ("mixed-" + arch)
+                inputs = [external if name == arch else path for name, path in slices.items()]
+                subprocess.run(["lipo", "-create", *map(str, inputs), "-output", str(mixed)],
+                               check=True)
+                result = self.check_file(mixed)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("dynamic closure does not include libcurl", result.stderr)
+
     def test_external_runtime_library_still_requires_provider_libraries(self):
         library = self.root / "libfixture.dylib"
         dependency = self.root / "dependency.c"
