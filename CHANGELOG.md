@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Dispatch fresh voice steering when its retained working turn is idle, while
+  preserving paused-goal automation. Explain policy-stopped and paused-goal turns
+  that remain idle after resume.
 - Preserve host-data labels when encoding live voice updates, historical
   observations and working-document path lists as JSON.
 - Send native startup snapshots as host context rather than fresh user input,

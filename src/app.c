@@ -7734,6 +7734,16 @@ interactive_loop(struct app_state *app, const char *initial)
         rc = run_ready_chains(app);
         if (rc == 3 || rc == 6) goto operation_failed;
     }
+    if (!initial && app->session.active_turn) {
+        const char *held = app->session.policy_stopped
+            ? "Retained turn stopped after a provider policy rejection; no automatic request "
+              "was sent. Clarify the task before continuing."
+            : app->session.active_goal && snag_goals_status(&app->session) != SNAG_GOAL_ACTIVE
+                ? "Retained turn is idle because its goal is paused or blocked. Fresh input "
+                  "can be submitted without resuming automatic goal work."
+                : NULL;
+        if (held && app_warning(app, held) < 0) goto ui_failed;
+    }
     if (!initial && !app->session.active_turn && !app->ui.prompt_wanted &&
         set_input_prompt(app, false) < 0)
         goto operation_failed;
@@ -7763,6 +7773,18 @@ interactive_loop(struct app_state *app, const char *initial)
             (!app->pager || (app->ui.native && !snag_ui_session_attachment(&app->ui))) &&
             snag_app_audio_service(app) < 0) {
             goto ui_failed;
+        }
+        /* Voice can commit fresh steering while a retained turn is idle.
+         * Service that user input like a typed submission; the goal itself
+         * stays paused and its automatic continuation remains unarmed. */
+        if (!prompt && !app->automatic_work_held && snag_app_model_enabled(app) &&
+            app->session.active_turn &&
+            app->steering_requested && app->session.pending_steering_count &&
+            !app->session.steering_deferred && !app->session.active_compact_id[0]) {
+            rc = run_tracked_turn(app, app->session.active_prompt, NULL,
+                app->session.active_goal, app->session.active_read_only, NULL, false);
+            if (rc == 3 || rc == 6) goto operation_failed;
+            continue;
         }
         if (!prompt && !app->automatic_work_held && snag_app_model_enabled(app) &&
             !snag_ui_leaving(&app->ui) &&
@@ -7946,6 +7968,14 @@ operation_failed:
     free(owned);
     return rc == 1 ? 0 : rc;
 }
+#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+int
+snag_app_fixture_interactive_loop(struct app_state *app)
+{
+    return interactive_loop(app, NULL);
+}
+#endif
+
 static void
 owner_report(int *fd, const char *session, const char *error)
 {

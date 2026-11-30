@@ -3845,6 +3845,10 @@ admission directly, without a separate model conversation. Newly accepted voice
 steering appears in the rollout as "Voice steer saved", including its source text
 and the voice model's interpretation. Duplicate delivery does not repeat the echo.
 Saved steering is distinct from delivery to the working model or completed work.
+Fresh voice steering also starts a working-model request when the retained turn
+is idle. If its goal is paused, the new input is serviced while automatic goal
+continuation stays paused. Resuming a policy-stopped or paused-goal turn alone
+sends no request; the prompt explains why the retained turn is waiting.
 Queued work is also acknowledged separately from completed results. Missing public
 Realtime ASR or missing native delegation source text prevents action admission. Turning voice off leaves accepted work
 under the session's existing controls. Raw microphone PCM is not journalled.

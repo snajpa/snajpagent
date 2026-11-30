@@ -413,6 +413,13 @@ results come from the incorporating turn's final answer or failure. Failure or
 cancellation before incorporation reports that the steering never entered a
 request. Results preceding the steering cannot become its outcome. The existing
 eight-call bound and connection-retirement rules still apply.
+The idle owner consumes newly requested steering through the same working-turn
+path as typed input, including a retained turn whose goal is paused. This does
+not resume automatic goal continuation. Without new input, resumed policy stops
+and paused goals stay idle and publish an explanation. The idle-owner regression
+uses a checkpointed retained turn, fixture voice admission, the actual interactive
+loop and local provider HTTP; it checks the incorporating request and correlated
+final result rather than manually completing the working turn.
 Newly committed voice steering uses the existing submitted-input rollout path,
 labelled "Voice steer saved". It retains source text and derived interpretation,
 preserves the typed draft, and echoes neither duplicates nor refused requests.
