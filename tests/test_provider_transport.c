@@ -8016,6 +8016,8 @@ test_native_voice_barge_in(void)
     for (size_t i = 0u; i < 480u; ++i) noise[i] = i % 2u ? 150 : -150;
     assert(snag_voice_begin(v, error, sizeof(error)) == 0);
     assert(snag_voice_output(v, "A result worth relaying.", error, sizeof(error)) == 0);
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn",
+        "id", "barge-reply", "role", "assistant")));
     assert(snag_voice_native_output(v, output, 24u) == 0 && f.frames == 24u);
     unsigned int interrupts = f.interrupts;
     /* Neither low residual noise nor provider words can interrupt playback. */
@@ -8077,6 +8079,47 @@ test_native_voice_barge_in(void)
 }
 
 static void
+test_native_voice_reply_without_asr(void)
+{
+    struct voice_fixture f = {
+        .sent = json_array(), .notices = json_array(), .audio_item = "native-output"};
+    struct snag_voice_io io = {voice_send, voice_notice, voice_play, voice_interrupt};
+    struct snag_voice *v =
+        voice_fixture_new(&io, &f, "gpt-live-1-codex", "gpt-4o-transcribe", "cove");
+    assert(v);
+    json_decref(snag_voice_native_session(v));
+    char error[256];
+    int16_t pcm[24];
+    for (size_t i = 0u; i < 24u; ++i) pcm[i] = (int16_t)i - 12;
+    assert(!snag_voice_begin(v, error, sizeof(error)));
+    /* Native audio and output transcripts can arrive without any input ASR.
+     * The actual service returned this ordering for quiet spoken questions. */
+    assert(!snag_voice_native_output(v, pcm, 24u));
+    assert(f.frames == 24u);
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "output_transcript.added",
+        "item", "text", "The clock is still running.")));
+    assert(!strcmp(snag_json_string(voice_last(f.notices), "text"),
+        "The clock is still running."));
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.created",
+        "turn", "id", "reply-without-asr", "role", "assistant", "transcript", "The clock")));
+    assert(!snag_voice_background_ready(v, 0u, 1000u));
+    assert(!snag_voice_native_output(v, pcm, 24u) && f.frames == 48u);
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "reply-without-asr", "role", "assistant", "transcript",
+        "The clock is still running.")));
+    assert(!strcmp(snag_json_string(voice_last(f.notices), "type"), "voice_transcript"));
+    assert(!snag_voice_native_output(v, pcm, 24u) && f.frames == 72u);
+    /* Input mute and a late ASR result must not erase the independent reply. */
+    assert(!snag_voice_mute(v, true, error, sizeof(error)));
+    assert(!snag_voice_native_output(v, pcm, 24u) && f.frames == 96u);
+    assert(!snag_voice_mute(v, false, error, sizeof(error)));
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "late-input", "role", "user", "transcript", "What is the status?")));
+    assert(f.frames == 96u && !f.interrupts && !f.ends);
+    voice_end(v, &f);
+}
+
+static void
 test_native_voice_playback(void)
 {
     struct voice_fixture f = {
@@ -8094,25 +8137,9 @@ test_native_voice_playback(void)
     for (uint32_t i = 0; i < 24u; ++i) pcm[i] = (int16_t)i - 12;
     assert(snag_voice_native_output(v, pcm, 24u) < 0);
     assert(snag_voice_begin(v, error, sizeof(error)) == 0);
-    /* Startup audio, captions and assistant metadata cannot read saved history. */
-    assert(snag_voice_native_output(v, pcm, 24u) == 0 && !f.frames);
-    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.created", "turn",
-        "id", "startup", "role", "assistant", "transcript", "Old conversation")) == 0);
-    assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "output_transcript.added", "item",
-        "text", "Old conversation")) == 0);
-    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
-        "id", "startup", "role", "assistant", "transcript", "Old conversation")) == 0);
-    assert(snag_voice_native_output(v, pcm, 24u) == 0 && !f.frames && !f.ends);
-    assert(!json_array_size(f.notices));
-    assert(snag_voice_mute(v, true, error, sizeof(error)) == 0);
-    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
-        "id", "muted-startup", "role", "user", "transcript", "Old request")) == 0);
-    assert(snag_voice_native_output(v, pcm, 24u) == 0 && !f.frames);
-    assert(snag_voice_mute(v, false, error, sizeof(error)) == 0);
-    /* Fresh working output opens the stream immediately, not at a later text
-     * announcement. Only the startup backlog is explicitly discarded. */
+    /* Host feedback leaves independent native media and its queued tail intact. */
     assert(snag_voice_output(v, "Fresh result", error, sizeof(error)) == 0);
-    assert(f.interrupts == 1u);
+    assert(!f.interrupts);
     assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 24u);
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
         "startup", "role", "assistant")) == 0);
@@ -8129,7 +8156,7 @@ test_native_voice_playback(void)
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn", "id",
         "fresh-user", "role", "user")) == 0);
     assert(snag_voice_native_output(v, pcm, 24u) == 0 && f.frames == 120u);
-    assert(f.interrupts == 1u && !f.ends);
+    assert(!f.interrupts && !f.ends);
     voice_end(v, &f);
 }
 
@@ -12002,6 +12029,7 @@ main(int argc, char **argv)
         test_native_quiet_capture_without_playback();
         test_native_voice_capture_gate();
         test_native_voice_barge_in();
+        test_native_voice_reply_without_asr();
         test_native_voice_playback();
         puts("test_provider_transport voice media: ok");
         return 0;
@@ -12074,6 +12102,7 @@ main(int argc, char **argv)
     test_native_quiet_capture_without_playback();
     test_native_voice_capture_gate();
     test_native_voice_barge_in();
+    test_native_voice_reply_without_asr();
     test_native_voice_playback();
     test_native_voice_credential_snapshot();
     test_native_voice_transport();
