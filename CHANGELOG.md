@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Include paused or blocked goals and policy stops in voice startup and live
+  state, so retained unfinished work can be distinguished from running work.
 - Check every macOS universal-binary slice without treating architecture headings
   as library dependencies.
 - Use session-owner startup context, working-progress publication and frame

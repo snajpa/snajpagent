@@ -315,7 +315,13 @@ session_instructions(const struct snag_voice *s)
     struct snag_buf text = {.max = VOICE_TEXT};
     int rc = snag_buf_append(&text, voice_instructions, sizeof(voice_instructions) - 1u);
     if (!rc) {
-        rc = snag_buf_printf(&text, "\n\n%s to interact with the working model.",
+        rc = snag_buf_printf(&text,
+            "\nAn active_turn_id identifies unfinished retained work, not proof it is running. "
+            "Use the current working_model goal_status and policy_stop when reporting its status. "
+            "goal_status describes automatic continuation; fresh user work can run while a goal "
+            "stays paused. A policy stop requires task clarification. Inspect current state "
+            "rather than promise results from held work or repeat historical running commentary. "
+            "\n\n%s to interact with the working model.",
             s->native ? "Delegate to the client to instruct the existing working model "
                         "in this session"
                       : "Use the working-model interaction tools");

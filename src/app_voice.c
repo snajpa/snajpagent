@@ -94,11 +94,16 @@ snag_app_voice_tools(void)
 static int
 working_model_context(const struct app_state *app, json_t *context)
 {
+    const struct snag_session *session = &app->session;
+    const char *policy = session->policy_stopped == SNAG_POLICY_STOP_REFUSAL ? "refusal" :
+        session->policy_stopped == SNAG_POLICY_STOP_PROVIDER ? "provider_policy" : "none";
     return json_object_set_new(context, "working_model",
-        json_pack("{s:b,s:s,s:s,s:s}", "enabled", snag_app_model_enabled(app),
-            "configured_provider", app->session.default_provider,
-            "configured_model", app->session.default_model,
-            "configured_effort", app->session.default_effort));
+        json_pack("{s:b,s:s,s:s,s:s,s:s,s:s,s:b}", "enabled", snag_app_model_enabled(app),
+            "configured_provider", session->default_provider,
+            "configured_model", session->default_model,
+            "configured_effort", session->default_effort,
+            "goal_status", snag_goal_status_name(snag_goals_status(session)),
+            "policy_stop", policy, "turn_is_goal", session->active_turn && session->active_goal));
 }
 
 struct voice_handoff {
@@ -2861,6 +2866,10 @@ snag_app_voice_event(struct app_state *app, const char *type, const json_t *data
         !strcmp(type, "turn_interrupted") ||
         (!snag_provider_native_audio(&v->provider) &&
             snag_string_in(type, "response_started response_completed")) ||
+        (app->session.policy_stopped &&
+            snag_string_in(type, "response_failed response_completed")) ||
+        snag_string_in(type, "steering_added goal_started goal_rewritten goal_completed "
+            "goal_paused goal_resumed goal_blocked goal_cancelled goal_replaced") ||
         !strcmp(type, "model_selection_changed") ||
         !strcmp(type, "turn_model_changed") || !strcmp(type, "effort_changed")) {
         v->context_dirty = true;

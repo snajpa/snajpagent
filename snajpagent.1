@@ -3777,6 +3777,11 @@ model, including requests addressed directly to the voice interface. Ordinary
 conversation and answers from supplied context can remain with voice. Instructions
 call for silent delegation and useful answers without routine thanks, promises
 to check, or waiting announcements. Stale turn targets are refused.
+Startup and live state include the goal's status and any provider-policy stop.
+A retained unfinished turn can remain idle while its goal is paused or blocked;
+its identity alone does not establish that work is running. Fresh user input can
+request work without resuming automatic goal continuation. Voice status reads
+preserve those holds. Continuing policy-stopped work requires task clarification.
 Public Realtime exposes inspect_session, read_voice_history, read_working_history,
 submit_input and interrupt_turn. The session owner answers these reads without
 queuing work, steering an active turn or invoking another model. Native voice

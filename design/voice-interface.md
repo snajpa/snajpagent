@@ -295,6 +295,13 @@ and unchanged state produce no new snapshot. Public response messages retain the
 progress/answer and completed/unfinished labels. Accepted operations retain their
 identity through completion, interruption or refusal.
 
+The working-model binding carries the durable goal status, policy-stop reason
+and whether the retained turn belongs to a goal. An unfinished turn identity
+does not establish that inference is running. Goal and policy transitions refresh
+the existing snapshot; unchanged provider cycles remain silent. Goal status
+describes automatic continuation, so a fresh user request can run while the goal
+stays paused. Inspection retains the scheduler's holds and never resumes work.
+
 The durable journal is the backlog. Forward observation uses the existing journal
 cursor's sequence, byte offset and previous-record hash, verifying each envelope
 and chain link without replaying the reducer or mutating live session state.
