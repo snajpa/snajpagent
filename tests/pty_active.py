@@ -1763,7 +1763,7 @@ def test_queue_edit_resume_at_acknowledgement():
         child.send_wait(b"queue_slow\r", b"working slowly")
         child.send_wait(b"/queue repeat\r", b"queued (/next or /q c)")
         child.send_wait(b"/queue 1 edit\r", b"repeat", start=len(child.buf))
-        child.send_wait(b"\x15ping\r", b"ping", start=len(child.buf))
+        child.send_wait(b"\x15/ro ping\r", b"/ro ping", start=len(child.buf))
         sid = child.session_id()
         deadline = time.monotonic() + 3
         while not any(e["type"] == "future_turn_edited" for e in events(sid)):
@@ -1773,13 +1773,14 @@ def test_queue_edit_resume_at_acknowledgement():
     path = STATE_ROOT / sid / "events.jsonl"
     lines = path.read_bytes().splitlines(keepends=True)
     edit = next(e for e in map(json.loads, lines) if e["type"] == "future_turn_edited")
-    assert edit["data"]["armed"] is True
+    assert edit["data"]["armed"] is True and edit["data"]["read_only"] is True
     path.write_bytes(b"".join(lines[:edit["seq"]]))
     with Child(["--resume", sid], ready=None) as child:
         end = child.wait(b"pong")
         child.exit_cleanly(end)
     turns = [e["data"] for e in events(sid) if e["type"] == "turn_started"]
     assert len(turns) == 2 and turns[-1]["text"] == "ping", turns
+    assert turns[-1]["input_kind"] == "queued" and turns[-1]["read_only"] is True
 
 
 def test_read_only_queue_replay_and_edit():
@@ -1791,16 +1792,17 @@ def test_read_only_queue_replay_and_edit():
     end = child.send_wait(b"\x15/ro repeat\r", b"/ro repeat", start=end)
     child.wait(f"openai/{DEFAULT_MODEL}/medium".encode(), start=end)
     end = child.send_wait(b"\x03", b"turn interrupted")
+    # Explicit queued work advances after cancellation; automatic goals stay paused.
+    end = child.wait(b"haha", start=end)
     child.exit_cleanly(end)
     sid = child.session_id()
     log = events(sid)
     assert one(log, "future_turn_edited")["data"]["read_only"] is True
+    starts = [event for event in log if event["type"] == "turn_started"]
+    assert len(starts) == 2 and one(log, "turn_interrupted")["seq"] < starts[1]["seq"]
     child = Child(["--resume", sid])
-    end = child.wait(b"queued future turns are paused")
-    child.wait_idle_prompt(start=end)
+    child.wait_idle_prompt()
     end = child.send_wait(b"/goal slow goal\r", GOAL_SET)
-    # Existing explicit goal start arms retained FIFO work before the goal.
-    end = child.wait(b"haha", start=end)
     end = child.wait(b"goal done", start=end, timeout=10.0)
     child.exit_cleanly(end)
     log = events(sid)
