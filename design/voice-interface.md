@@ -41,6 +41,123 @@ abrupt WebSocket EOF also renew. Classified capacity recovery rebuilds recent
 history under a new connection identity. Remaining transport-cause classification,
 proactive 32k renewal and older semantic continuity remain open.
 
+## Native stream redesign
+
+Status: implementation direction; qualification is in progress. The source map
+below is verified at `3fe1189c`. The ownership description in the following
+section still describes the deployed implementation until this redesign lands.
+
+The native connection will carry continuous microphone and reply streams. The
+device owns echo cancellation, capture privacy and playback timing. The native
+provider owns conversational turn-taking. Captions and work requests remain
+observations and control messages alongside those streams. They do not decide
+which microphone or reply samples survive.
+
+The present native speech classifier has three effects: it admits microphone
+samples, flushes queued playback and discards new decoded reply samples. A quiet
+question can fail its playback-interruption threshold and disappear from input.
+Speaker echo can pass the same threshold and destroy the answer. These effects
+belong to different owners and must be separated.
+
+### Responsibilities
+
+| Module | Owns | Interface to the next owner |
+| --- | --- | --- |
+| Audio device | Capture and render clocks, actual rendered echo reference, echo processing, rings, mute acknowledgement | Timestamped microphone PCM and queued reply PCM |
+| Native media transport | Opus packetization, RTP sample clock, packet reordering and decoding | Continuous media, independent of control-socket writes |
+| Voice protocol | Provider events, source identity, captions, delegation correlation and provider-specific interruption controls | Typed notices and correlated results |
+| Session owner | Journal, user-input admission, working-model execution and durable work outcomes | Existing bounded mailboxes to the connection owner |
+
+The existing device callback, connection thread and session owner remain. This
+change needs no new thread, helper model, device, provider connection or user
+setting. The existing native and public transports are the two concrete protocol
+implementations; their different media contracts remain explicit.
+
+### Media contract
+
+Every captured native sample passes through device processing to the native
+packetizer while capture is enabled. Microphone amplitude, local speech
+classification and reply playback cannot replace that stream with silence.
+Capture permission, explicit mute, attachment loss and connection lifecycle
+remain authoritative. Echo processing continues to use actual rendered samples.
+
+Every decoded native reply sample enters playback once. A local speech estimate,
+input transcript or assistant transcript completion cannot flush or suppress it.
+The provider can alter its generated stream in response to speech. Explicit stop,
+detach and transport failure retain their existing local discard semantics.
+Playback backpressure remains an explicit failure rather than a successful
+return that silently drops audio.
+
+The initial comparison retains the existing 180 ms capture delay to isolate
+ownership changes. The implementation removes that classifier look-back and its
+24-to-8 kHz resampler when no consumer needs them. The device's 20 ms echo-processing
+delay remains. Device sample positions continue through packetization; removing
+a fixed delay does not introduce timestamp gaps or replay buffered input.
+
+Native RTP has no client-visible per-response audio identity. Sideband transcript
+IDs therefore cannot safely identify a prefix to discard from its media queue.
+The redesign preserves queued audio instead of speculatively pausing and deleting
+it. Native remote cancellation and heard-position truncation remain unverified
+capabilities. Public Realtime retains its explicit response cancellation and item
+truncation path. Both paths report only the outcome their protocol establishes.
+
+### Control and work contract
+
+| Input | Effect |
+| --- | --- |
+| Capture mute | Stop microphone forwarding and clear retained microphone/encoder state; reply playback stays independent |
+| Voice off or terminal detach | Stop capture, close the connection and discard queued playback |
+| Native user transcript or delta | Retain source/caption state; preserve its identity and incompleteness |
+| Native assistant transcript completion | Finalize transcript presentation; keep remaining media playable |
+| Correlated work result | Deliver to its existing call even if final input ASR is still pending |
+| Background state or standalone output | Coalesce unchanged updates and wait for the existing input/output boundary |
+| Connection replacement | Retire old transport IDs and media; retain accepted work and source-labelled history |
+
+The protocol exposes readiness for a correlated result separately from readiness
+for unsolicited context. The owner must not infer both from a generic
+`user_speaking` flag. A native delegation can need its result before the provider
+finishes ASR. Background updates still wait for open input and playback to settle.
+The session owner remains the only authority for admitting or executing work.
+
+### Implementation and acceptance
+
+The first change removes native PCM classification from the protocol module and
+connects the existing device and media interfaces directly. It deletes native
+listening/input-open state, the classifier delay and unused dependency plumbing.
+It keeps protocol bookkeeping for background scheduling and separates result
+readiness from media state. A larger transport framework or replacement echo
+library would add scope without addressing these ownership faults.
+
+| Source area | Affected responsibility |
+| --- | --- |
+| `src/app_voice.c`: `owner_capture`, `owner_play`, `owner_interrupt`, result dequeue | Direct media routing, explicit discard and result/context scheduling |
+| `src/audio_device.c`, `src/pcm.c` | Existing echo processing, clock continuity, mute and playback queue contracts |
+| `src/voice.c`, `src/voice.h` | Remove native acoustic decisions; retain provider-specific control and source correlation |
+| `src/voice_rtc.c` | Preserve encoder reset, RTP timing, reorder and explicit flush behavior |
+| Build/dependency recipes | Remove the unused classifier without removing Speex echo processing |
+| Transport tests and voice evaluation tools | Assert media preservation and conversational outcomes through actual callers |
+
+Permanent tests must fail the current quiet-overlap loss and local self-interruption
+before the change. They must also cover fragmented callbacks, mute/unmute privacy,
+missing input ASR, late transcript completion, result-before-final-ASR, pending
+control writes, explicit stop, packet loss and connection replacement. Existing
+public-protocol interruption and source/secret protections remain covered.
+Tests of the removed gate are replaced by these observable contracts; echo
+measurements remain diagnostics and are not relabelled as conversational proof.
+
+Configured-provider qualification covers continuous rendered speaker feedback,
+quiet speech during a reply, simultaneous near speech and echo, and keyboard/noise
+without a user turn. It measures false user turns, unintended delegations, locally
+discarded reply samples and complete request/result flow. Synthetic feedback does
+not establish physical-room performance. Unknown native interruption behavior
+remains a qualification gap until exercised on the configured route.
+
+Delivery uses the existing development-build and rollback procedure. Increased
+false turns, lost request source, muted-input leakage, reply loss or blocking of
+correlated results rejects the candidate. No session-owner restart or provider
+configuration change is part of migration. Installed processes adopt the new
+behavior only when subsequently started from the new executable.
+
 ## Ownership and lifetime
 
 Duplex capture uses SpeexDSP's adaptive echo filter and residual echo and noise
