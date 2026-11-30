@@ -326,11 +326,14 @@ rows show a display-cell-bounded suffix so new words remain visible at the curre
 terminal width. The speaker label remains where it fits; narrow rows prioritize
 the latest words. UTF-8 boundaries and the typed draft are preserved.
 
-A new protocol instance suppresses unsolicited assistant captions and media until
-fresh user speech or a new working-model result arrives. A new result clears
-stale queued media and waits for its fresh assistant turn. Native input remains
-muted during preparation. Current native speech already belongs to the provider
-conversation and is not recursively forwarded as a new observation.
+Native reply audio and assistant transcripts are independent of input ASR. The
+service can answer quiet spoken questions without emitting an input transcript;
+waiting for that event would discard the complete reply. Host feedback preserves
+queued media instead of clearing it when the first result arrives. Startup sends
+historical context without requesting speech, and the voice instructions require
+silent restoration. Native input remains muted during preparation. Current native
+speech already belongs to the provider conversation and is not recursively
+forwarded as a new observation.
 
 Capacity recovery renews the voice connection from the same bounded recent-history
 preview used at startup. The session owner retains original dialogue and working

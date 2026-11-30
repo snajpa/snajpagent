@@ -71,7 +71,7 @@ struct snag_voice {
 #endif
     int audio_index;
     bool began, ready, muted, waiting, responding, interrupted, allow_ask, result_ready, failed,
-        audio_finished, native, native_output_expected;
+        audio_finished, native;
 };
 
 static bool
@@ -696,10 +696,6 @@ voice_feedback(struct snag_voice *s, const char *call, const char *result, bool 
     if (s->native) {
         bool speakable = final || !call;
         const char *channel = speakable ? "speakable" : "developer";
-        if (speakable && !s->native_output_expected) {
-            s->io.interrupt(s->opaque);
-            s->native_output_expected = true;
-        }
         json_t *event = final && call
             ? json_pack("{s:s,s:s,s:s,s:[{s:s,s:s}]}", "type", "delegation.context.append",
                   "delegation_item_id", call, "channel", channel, "content", "type",
@@ -765,7 +761,7 @@ native_listen(struct snag_voice *s)
 {
     if (s->native_listening) return 0;
     s->native_listening = true;
-    if (!s->native_output_expected) return 0;
+    /* Media may precede assistant metadata, including on the first reply. */
     s->io.interrupt(s->opaque);
     return notice(s, json_pack("{s:s,s:s,s:s}", "type", "voice_interrupted", "response_id",
         s->response, "reason", "user_speech"));
@@ -791,8 +787,7 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
             !snag_utf8_valid((const unsigned char *)text, strlen(text), true)) {
             return fail(s, error, size, "Invalid native transcript segment");
         }
-        if (user ? s->muted : !s->native_output_expected) return 0;
-        if (user && *text) s->native_output_expected = true;
+        if (user && s->muted) return 0;
         /* These are deltas without an utterance identity. */
         return notice(
             s, json_pack("{s:s,s:s,s:s,s:s,s:b,s:I}", "type", "voice_caption", "speaker",
@@ -806,8 +801,7 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
         if (!id_valid(id) || !text || strlen(text) >= VOICE_TEXT)
             return fail(s, error, size, "Invalid native voice caption");
         if (in ? s->muted || in->discarded || in->finished
-               : !s->native_output_expected || strcmp(id, s->response) ||
-                     !strcmp(id, s->last_response)) {
+               : strcmp(id, s->response) || !strcmp(id, s->last_response)) {
             return 0;
         }
         if (in && (!snag_utf8_valid((const unsigned char *)text, strlen(text), true) ||
@@ -825,10 +819,6 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
         bool done = !strcmp(type, "turn.done"), user = role && !strcmp(role, "user");
         if (!id_valid(id) || !role || (!user && strcmp(role, "assistant")))
             return fail(s, error, size, "Invalid native voice turn");
-        if (!user && !s->native_output_expected) {
-            strcpy(s->last_response, id);
-            return 0;
-        }
         struct voice_input *in = user ? input_find(s, id, true) : NULL;
         if (user && !in) return fail(s, error, size, "Native voice input backlog is full");
         if (!done) {
@@ -837,10 +827,7 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
                 if (in->committed) return 0;
                 in->committed = true;
                 in->discarded = s->muted;
-                if (!s->muted) {
-                    s->native_output_expected = true;
-                    strcpy(s->speaking, id);
-                }
+                if (!s->muted) strcpy(s->speaking, id);
             } else {
                 if (!strcmp(id, s->response)) return 0;
                 strcpy(s->response, id);
@@ -871,7 +858,6 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
                 in->failed = true;
                 return input_settle(s, in, error, size);
             }
-            s->native_output_expected = true;
             free(in->text);
             in->text = snag_strdup_checked(text, VOICE_TEXT - 1u);
             if (!in->text) return -1;
@@ -1085,9 +1071,10 @@ snag_voice_native_output(struct snag_voice *s, const int16_t *pcm, uint32_t fram
         energy += (uint64_t)(sample * sample);
     }
     if (frames && energy / frames >= 32u * 32u) s->native_output_activity = true;
-    /* Continue draining RTP while confirmed local speech owns playback.
-     * Ordinary transcript boundaries still cannot end or flush the stream. */
-    if (!s->native_output_expected || s->native_listening) return 0;
+    /* The native service can answer quiet speech without publishing input ASR.
+     * Its media stream must not depend on a separate transcript arriving.
+     * Continue draining RTP while confirmed local speech owns playback. */
+    if (s->native_listening) return 0;
     return s->io.play(s->opaque, "native-output", pcm, frames);
 }
 
@@ -1113,8 +1100,7 @@ snag_voice_background_ready(struct snag_voice *s, uint32_t pending_frames, uint6
                 (!in->finished || in->asr_pending)) return false;
         }
     }
-    if (!s->native || !s->native_output_expected ||
-        (!s->response[0] && !s->last_response[0])) return true;
+    if (!s->native || (!s->response[0] && !s->last_response[0])) return true;
     if (s->responding) return false;
     /* Snapshot queued/device latency after the last activity. Recomputing from
      * a shrinking queue could admit updates while its audible tail remains. */

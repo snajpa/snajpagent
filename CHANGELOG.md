@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Play native replies and retain their captions independently of input ASR,
+  including when the provider answers without emitting an input transcript.
+  Preserve queued reply audio when the first working-model result arrives.
 - Dispatch fresh voice steering when its retained working turn is idle, including
   saved input that has not entered a request before resume. Preserve paused-goal
   automation and explain policy-stopped or paused-goal turns that remain idle.

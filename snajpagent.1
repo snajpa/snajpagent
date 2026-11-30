@@ -3732,7 +3732,9 @@ trusted network.
 Native voice resolves credentials at startup and uses the same credential for
 call setup and attachment. A configured gateway key needs no separate login.
 Native audio playback follows the provider's continuous media stream independently
-of caption timing. A local speech detector interrupts queued playback after
+of input transcription and caption timing. A reply remains audible when the
+provider omits the separate input transcript. A local speech detector interrupts
+queued playback after
 100 ms of qualifying echo-cancelled speech above a -50 dBFS RMS floor.
 It does not wait for provider transcription or a word count. Quiet residue and
 brief clicks do not qualify. Playback stays suppressed until 700 ms without
@@ -3802,7 +3804,8 @@ handoffs. At capacity, native voice reports that a new handoff was not submitted
 public Realtime temporarily withholds the session tool. Conversation and accepted
 work continue. A slow result consumer delays delivery without stopping voice.
 [audio] settings are optional overrides.
-The prompt identifies microphone capture. Starting voice is silent. Voice
+The prompt identifies microphone capture. Startup sends historical context without
+requesting a spoken response. Voice
 loads a recent conversation preview with current working state. Native voice
 receives its fixed contract separately from the host context. The startup
 snapshot is sent as host context rather than a new user message. Historical
@@ -3816,7 +3819,8 @@ retains its speaker label and source. The complete
 history remains in the session and can be inspected by the working model.
 This avoids native calls that connect but fail to use a large history payload.
 Unfinished working replies are labelled separately from completed output.
-Voice waits for fresh speech or new working-model output before playing a reply.
+Voice instructions call for waiting for fresh speech or new working-model output
+before replying. Native replies stream as they arrive, including before input ASR.
 If preparation exceeds the native request capacity, voice stays off and retains
 the session history. A native sideband attachment error means call creation
 succeeded but the follow-up connection failed; voice stays off.
