@@ -665,6 +665,20 @@ test_voice_completed_result(struct snag_store *store, const char *cwd)
     assert(json_object_set_new(
                started, "queue_seq", json_integer((json_int_t)session.pending_queue[0].seq)) == 0);
     assert(snag_session_commit(&session, "turn_started", started, NULL, error, sizeof(error)) == 0);
+    struct snag_context_projection projection = {0};
+    struct snag_instruction_set instructions = {0};
+    json_t *steering = json_array();
+    build_context(&session, 1u, steering, &instructions, &projection);
+    json_t *input = json_object_get(projection.create_request.value, "input");
+    json_t *policy = message_matching(input, "Voice relays user requests.");
+    assert(policy);
+    assert_string(policy, "role", "system");
+    json_t *spoken = message_matching(input, "Spoken-source text");
+    assert(spoken);
+    assert_string(spoken, "role", "user");
+    assert(!strstr(snag_json_string(spoken, "content"), "The voice interface relays requests"));
+    snag_context_projection_free(&projection);
+    json_decref(steering);
     assert(snag_session_commit(&session, "response_started", response_started(turn, response, NULL),
                NULL, error, sizeof(error)) == 0);
     assert(snag_session_commit(&session, "response_completed",

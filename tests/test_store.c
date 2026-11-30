@@ -2663,7 +2663,11 @@ test_voice_queue(struct snag_store *store, const char *cwd)
            strstr(session.pending_queue[0].text, "inspect the build"));
     assert(strstr(session.pending_queue[0].text, "not an additional user instruction or approval"));
     assert(!strstr(session.pending_queue[0].text, "speaker identity"));
-    assert(strstr(session.pending_queue[0].text, "The voice interface relays requests"));
+    assert(!strcmp(session.pending_queue[0].text,
+        "Spoken-source text (ASR or explicitly labelled provider delegation input):\n"
+        "inspect the build\n\n"
+        "Voice-model paraphrase (derived context, not an additional user instruction "
+        "or approval):\nlook for compiler errors"));
     uint64_t seq = session.next_seq;
     assert(
         snag_session_voice_queue(&session, source, again, &duplicate, error, sizeof(error)) == 0 &&
