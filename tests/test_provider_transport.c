@@ -11841,7 +11841,9 @@ static int
 idle_voice_owner(char *config_path, const char *path, const char *mode)
 {
     bool paused = strcmp(mode, "resume-direct") != 0;
-    bool input = !strcmp(mode, "paused-input");
+    bool admitted_input = !strcmp(mode, "paused-restored-admitted");
+    bool restore_input = admitted_input || !strcmp(mode, "paused-restored-input");
+    bool input = restore_input || !strcmp(mode, "paused-input");
     assert(input || !strcmp(mode, "paused-idle") || !strcmp(mode, "resume-direct"));
     struct snag_config config;
     struct snag_cli cli;
@@ -11899,6 +11901,23 @@ idle_voice_owner(char *config_path, const char *path, const char *mode)
         json_t *admission = snag_app_voice_fixture_result(&app);
         assert(admission && json_is_false(json_object_get(admission, "final")));
         json_decref(admission);
+    }
+    if (restore_input) {
+        if (admitted_input) {
+            assert(!snag_session_commit(&app.session, "input_admitted",
+                json_pack("{s:[s],s:I,s:s}", "steering_ids",
+                    app.session.pending_steering[0].steering_id, "time_ms",
+                    (json_int_t)snag_time_ms(), "turn_id", app.session.active_turn_id),
+                NULL, error, sizeof(error)));
+        }
+        snag_app_voice_close(&app);
+        assert(!snag_session_checkpoint(&app.session, error, sizeof(error)));
+        snag_session_close(&app.session);
+        snag_session_init(&app.session);
+        assert(!snag_session_open(&app.store, &app.session, session_id, error, sizeof(error)));
+        app.steering_requested = false;
+        assert(app.session.pending_steering_count == 1u);
+        assert(!!app.session.pending_steering[0].first_context_ms == admitted_input);
     }
     fprintf(stderr, "IDLE_SESSION %s\n", app.session.id);
     int rc = snag_app_fixture_interactive_loop(&app);

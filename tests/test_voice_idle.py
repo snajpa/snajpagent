@@ -120,6 +120,30 @@ class IdleVoiceTests(unittest.TestCase):
         self.assertIn(ANSWER, results[0]['text'])
         self.assertIn(b'steering=0 goal=2 active=0', self.output)
 
+    def test_saved_voice_steering_dispatches_after_another_resume(self):
+        self.start('paused-restored-input')
+        self.wait_event('turn_completed')
+        self.until(b'idle: goal paused')
+        self.pump(.3)
+        events = self.finish()
+        self.assertEqual(len(self.provider.requests), 1)
+        self.assertIn("So what's the status?", json.dumps(self.provider.requests[0]['body']))
+        self.assertEqual(sum(e['type'] == 'steering_added' for e in events), 1)
+        self.assertEqual(sum(e['type'] == 'input_admitted' for e in events), 1)
+        self.assertEqual(sum(e['type'] == 'turn_completed' for e in events), 1)
+        self.assertFalse(any(e['type'] == 'goal_resumed' for e in events))
+        self.assertIn(b'steering=0 goal=2 active=0', self.output)
+
+    def test_already_admitted_steering_is_not_replayed_for_a_paused_goal(self):
+        self.start('paused-restored-admitted')
+        self.until(b'Retained turn is idle because its goal is paused or blocked.')
+        self.pump(.3)
+        events = self.finish()
+        self.assertEqual(self.provider.requests, [])
+        self.assertEqual(sum(e['type'] == 'input_admitted' for e in events), 1)
+        self.assertFalse(any(e['type'] in ('response_started', 'goal_resumed') for e in events))
+        self.assertIn(b'steering=1 goal=2 active=1', self.output)
+
     def test_paused_retained_turn_without_fresh_input_stays_idle_and_explains_why(self):
         self.start('paused-idle')
         self.until(b'Retained turn is idle because its goal is paused or blocked.')
