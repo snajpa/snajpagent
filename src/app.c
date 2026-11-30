@@ -7778,13 +7778,20 @@ interactive_loop(struct app_state *app, const char *initial)
          * Service that user input like a typed submission; the goal itself
          * stays paused and its automatic continuation remains unarmed. */
         if (!prompt && !app->automatic_work_held && snag_app_model_enabled(app) &&
-            app->session.active_turn &&
-            app->steering_requested && app->session.pending_steering_count &&
+            app->session.active_turn && !app->session.policy_stopped &&
+            app->session.pending_steering_count &&
             !app->session.steering_deferred && !app->session.active_compact_id[0]) {
-            rc = run_tracked_turn(app, app->session.active_prompt, NULL,
-                app->session.active_goal, app->session.active_read_only, NULL, false);
-            if (rc == 3 || rc == 6) goto operation_failed;
-            continue;
+            bool fresh = app->steering_requested;
+            /* The durable admission marker survives owner replacement; the
+             * wake flag does not. Do not replay an already admitted request. */
+            for (size_t i = 0u; !fresh && i < app->session.pending_steering_count; ++i)
+                fresh = !app->session.pending_steering[i].first_context_ms;
+            if (fresh) {
+                rc = run_tracked_turn(app, app->session.active_prompt, NULL,
+                    app->session.active_goal, app->session.active_read_only, NULL, false);
+                if (rc == 3 || rc == 6) goto operation_failed;
+                continue;
+            }
         }
         if (!prompt && !app->automatic_work_held && snag_app_model_enabled(app) &&
             !snag_ui_leaving(&app->ui) &&

@@ -3849,6 +3849,8 @@ Fresh voice steering also starts a working-model request when the retained turn
 is idle. If its goal is paused, the new input is serviced while automatic goal
 continuation stays paused. Resuming a policy-stopped or paused-goal turn alone
 sends no request; the prompt explains why the retained turn is waiting.
+Saved steering that has not entered a model request is also dispatched after
+resume. Previously admitted input does not restart a paused goal.
 Queued work is also acknowledged separately from completed results. Missing public
 Realtime ASR or missing native delegation source text prevents action admission. Turning voice off leaves accepted work
 under the session's existing controls. Raw microphone PCM is not journalled.

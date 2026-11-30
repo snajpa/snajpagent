@@ -420,6 +420,9 @@ and paused goals stay idle and publish an explanation. The idle-owner regression
 uses a checkpointed retained turn, fixture voice admission, the actual interactive
 loop and local provider HTTP; it checks the incorporating request and correlated
 final result rather than manually completing the working turn.
+The owner also checks durable first-context markers after resume, when the
+in-memory wake flag is gone. Unadmitted steering can run; already admitted input
+does not authorize replay of a paused goal's request.
 Newly committed voice steering uses the existing submitted-input rollout path,
 labelled "Voice steer saved". It retains source text and derived interpretation,
 preserves the typed draft, and echoes neither duplicates nor refused requests.
