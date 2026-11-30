@@ -208,27 +208,24 @@ remain open.
 Live probes reproduced failed recall from large initial histories despite successful
 connection, and proved a developer-item canary effective where session.instructions
 was ignored. Local fixtures cover bounded previews and preserved journal history.
-Confirmed native user speech interrupts queued output through local activity
-classification while capture continues. A synthetic live probe cut playback 80 ms
-after injected speech began; provider ASR arrived later. Fixture coverage rejects
-quiet noise and clicks and releases the hold through residual noise. Physical
-acoustic conditions remain unqualified. Live diagnostics also show playback
-underruns independent of host interruption; this detector does not repair those. Audio-clock timestamps clear
-finalized caption previews after ASR corrections without erasing later text.
-Caption rows follow the latest words at terminal width, including narrow and
-wide-character displays. Native uplink waits for 100 ms of confirmed speech and
-sends silence between speech intervals, with a 180 ms look-back and 700 ms release.
-The SpeexDSP patch supplies a residual echo estimate during initial adaptation.
-The integrated cold-echo regression fails the original dependency and gate;
-the patched filter and confirmed gate pass while preserving early near-end speech.
-Permanent tests also cover exact soft-onset/tail preservation, fragmented capture
-and mute clearing. The repeated false user acknowledgements have not been reproduced in
-the synthetic provider probes; physical behavior remains unqualified.
-Working-model speech now waits for confirmed local user speech to end; delayed
-native transcript completion cannot latch that wait. True native response pause
-and audible-position truncation remain unimplemented. The live service rejects
-public cancellation, and text-based control probes did not qualify the requested
-pause/listen/react-or-continue behavior.
+Native microphone and reply media follow continuous streams. The device owns
+echo processing and capture privacy; the provider owns conversational turn-taking.
+The protocol no longer classifies microphone samples, adds an onset delay or
+silently discards reply audio during local speech estimates. The owner regression
+compares processed device samples with actual encoder input during quiet and loud
+overlap, while checking that playback and RTP state remain intact. The previous
+implementation fails that comparison. Mute, packetizer reset, transcript ordering
+and result-before-final-ASR coverage remain in the transport suite.
+Audio-clock timestamps clear finalized caption previews after ASR corrections
+without erasing later text. Caption rows follow the latest words at terminal
+width, including narrow and wide-character displays.
+Correlated work results use their own readiness check; unsolicited context waits
+for open input and playback to settle. Native remote response cancellation and
+heard-position truncation remain unqualified. The live service rejects public
+cancellation, and text-based control probes did not qualify pause/listen/continue.
+The continuous-stream prototype preserved complete replies under synthetic echo
+and recognized quiet questions without local cuts. Recognition during simultaneous
+quiet speech and echo remains incomplete; physical-room performance is unqualified.
 Normal and temporary-service WebSocket closes now use existing reconnection.
 Wire tests cover all accepted close classes and retained fatal framing/policy
 failures. The historical generic error discarded its close code, so its exact

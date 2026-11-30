@@ -1310,12 +1310,6 @@ owner_capture(struct app_voice *v)
     int16_t pcm[480];
     uint32_t position = 0u;
     uint32_t count = snag_audio_capture(v->device, pcm, 480u, &position);
-    bool echo = count && v->rtc &&
-        snag_audio_echo_active(v->device, count + SNAG_VOICE_INPUT_DELAY_FRAMES);
-    if (count && v->rtc && snag_voice_native_capture(v->protocol, pcm, pcm, count, echo) < 0) {
-        snag_secret_clear(pcm, sizeof(pcm));
-        return -1;
-    }
     int rc = count
                  ? (v->rtc ? snag_voice_rtc_input(v->rtc, pcm, count, position)
                            : snag_voice_input(v->protocol, pcm, count, v->error, sizeof(v->error)))
@@ -1905,7 +1899,7 @@ voice_owner(void *opaque)
             snag_voice_background_ready(v->protocol, pending, snag_monotonic_ms());
         pthread_mutex_lock(&v->mutex);
         json_t *result = NULL;
-        if (!snag_voice_user_speaking(v->protocol) &&
+        if (snag_voice_result_ready(v->protocol) &&
             (!json_is_true(json_object_get(v->result, "standalone")) || background_ready)) {
             result = v->result;
             v->result = NULL;

@@ -348,18 +348,6 @@ snag_audio_capture(
     return count;
 }
 
-bool
-snag_audio_echo_active(const struct snag_audio_device *owner, uint32_t lookback_frames)
-{
-    if (!owner || !owner->capture || !owner->playback) return false;
-    uint64_t end = atomic_load_explicit(&owner->capture_base, memory_order_relaxed) +
-        owner->capture_read;
-    uint64_t lookback = (uint64_t)lookback_frames + SNAG_ECHO_FRAMES;
-    uint64_t start = end >= lookback ? end - lookback : 0u;
-    /* Capture can trail a callback. A newer reference conservatively keeps the
-     * older capture protected; sample positions, not wall time, expire the tail. */
-    return start < atomic_load_explicit(&owner->echo_until, memory_order_acquire);
-}
 uint32_t
 snag_audio_play(struct snag_audio_device *owner, const int16_t *samples, uint32_t frames)
 {
@@ -581,13 +569,6 @@ snag_audio_capture(struct snag_audio_device *d, int16_t *p, uint32_t n, uint32_t
     (void)n;
     (void)position;
     return 0u;
-}
-bool
-snag_audio_echo_active(const struct snag_audio_device *d, uint32_t lookback_frames)
-{
-    (void)d;
-    (void)lookback_frames;
-    return false;
 }
 uint32_t
 snag_audio_play(struct snag_audio_device *d, const int16_t *p, uint32_t n)

@@ -23,10 +23,6 @@ void snag_audio_close(struct snag_audio_device *);
 /* Optional first-sample position on the continuous 24 kHz capture clock,
  * modulo 2^32. The clock includes muted samples; an empty read leaves it alone. */
 uint32_t snag_audio_capture(struct snag_audio_device *, int16_t *, uint32_t, uint32_t *);
-/* After capture: rendered reference or its filter tail overlaps this many
- * samples ending at the most recent read, including the device's DSP delay.
- * A newer reference is conservative. */
-bool snag_audio_echo_active(const struct snag_audio_device *, uint32_t lookback_frames);
 uint32_t snag_audio_play(struct snag_audio_device *, const int16_t *, uint32_t);
 void snag_audio_interrupt(struct snag_audio_device *);
 /* Publish the end of a voice audio item so short/tail audio drains promptly. */

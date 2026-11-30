@@ -3,11 +3,6 @@ SPDX-License-Identifier: GPL-2.0-only
 All first-party source, tests, build files, and documentation in this tree are
 licensed GPL-2.0-only, with no later-version option and no linking exception.
 
-`COPYING.FVAD` retains the BSD license and WebRTC patent grant for libfvad,
-which is linked for local speech activity detection. Keep that notice with
-binary distributions containing the library. The pinned dependency is built
-separately; its upstream source is not copied into the first-party source tree.
-
 `nix/uclibc-legacy.patch` contains uClibc-ng library changes and context
 under the upstream LGPL-2.1-or-later terms (COPYING.LIB).
 `nix/uclibc-thread-probe.patch` retains the LinuxThreads LGPL-2.0-or-later terms.

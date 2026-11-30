@@ -15,7 +15,7 @@ Build with device/RTC support and the same dependencies as the candidate:
 make build/voice-eval-driver
 ```
 
-The driver links the product's protocol, capture gate and RTC implementation.
+The driver links the product's protocol and RTC implementation.
 It is development tooling, separate from the installed executable. A build with
 `WITH_AUDIO_DEVICE=0` cannot run native media evaluation.
 
@@ -81,12 +81,12 @@ handoff-result assertions.
 | Silence | Zero input PCM and a background update produce no user transcript, assistant response, delegation or active decoded audio. |
 | Recall | The spoken session question gets one direct answer containing both new context facts, without delegation. |
 | Delegation | The request to inspect project files reaches one host handoff. Voice stays silent until the host returns its synthetic result, then reports the returned battery fact. |
-| Barge | A second spoken request interrupts local output within 500 ms, survives ASR and delegates the complete action once. Only the interrupted answer and the returned-fact answer are allowed; intervening acknowledgements fail. Counters distinguish decoded output from output admitted during local speech. |
+| Barge | A second request spoken during a reply survives ASR and delegates the complete action once. The provider owns turn-taking; the client preserves all decoded audio. Only the initial answer and returned-fact answer are allowed; intervening acknowledgements fail. |
 
 The host first sends a queued-work acknowledgement through the product progress
 path. It waits at least three seconds before returning a canned working-model
-result, and defers both messages while local speech remains active. It executes no
-project action and starts no helper reasoning model. The fixed scenarios also
+result. Correlated native results can be sent before input ASR finishes. It
+executes no project action and starts no helper reasoning model. The fixed scenarios also
 flag a small set of routine filler phrases for review. Those checks are test
 assertions; they do not filter production speech or establish general linguistic
 compliance. Inspect transcripts when a semantic assertion fails before deciding
@@ -94,9 +94,9 @@ whether the product or the assertion needs correction. Retain the failed run.
 
 `passed_behavior_checks` covers only the listed scenario assertions. Review the
 report's limitations even when the process exits zero. Native provider generation
-pause and exact heard-position truncation remain unqualified. Active decoded
-samples during local listening are retained as a diagnostic; local suppression
-alone cannot prove a remote pause. Physical-room echo, speaker timbre, public
+pause and exact heard-position truncation remain unqualified. The checks reject
+local interruptions and any decoded audio missing from the sink. Those counts
+do not establish physical playback. Physical-room echo, speaker timbre, public
 Realtime, working-model execution and durable steering need their own evidence.
 The existing offline acoustic and owner/steering regressions continue to cover
 those host paths where applicable.

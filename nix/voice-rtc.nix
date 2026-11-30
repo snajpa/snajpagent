@@ -1,17 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 { pkgs, target }:
 let
-  vad = target.stdenv.mkDerivation {
-    pname = "libfvad";
-    version = "1.0.1-532ab666";
-    src = pkgs.fetchurl {
-      name = "libfvad-532ab666.tar.gz";
-      url = "https://codeload.github.com/dpirch/libfvad/tar.gz/532ab666c20d3cfda38bca63abbb0f152706c369";
-      hash = "sha256-v2OeSlvDexyQ4EfEJSToCh0M7K3rbgphozWA/KIqAKs=";
-    };
-    nativeBuildInputs = [ pkgs.cmake pkgs.ninja ];
-    cmakeFlags = [ "-DENABLE_EXAMPLES=OFF" ];
-  };
   # Native subscription media needs ICE/DTLS/SRTP. libjuice keeps this closure
   # independent of desktop GLib, GStreamer and UPnP services.
   juice = target.stdenv.mkDerivation {
@@ -56,4 +45,4 @@ let
       "--disable-examples" "--disable-sse" "--disable-neon"
     ];
   });
-in { inherit rtc juice tls srtp speex vad; opus = target.libopus; }
+in { inherit rtc juice tls srtp speex; opus = target.libopus; }

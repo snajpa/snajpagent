@@ -43,9 +43,9 @@ proactive 32k renewal and older semantic continuity remain open.
 
 ## Native stream redesign
 
-Status: implementation direction; qualification is in progress. The source map
-below is verified at `3fe1189c`. The ownership description in the following
-section still describes the deployed implementation until this redesign lands.
+Status: implementation and qualification are in progress. The starting source
+map was verified at `3fe1189c`; the following sections describe the target source
+contract. Deployment evidence remains in the qualification and delivery records.
 
 The native connection will carry continuous microphone and reply streams. The
 device owns echo cancellation, capture privacy and playback timing. The native
@@ -195,21 +195,12 @@ The voice owner continues capture, playback, speech interruption and transcript
 processing while coding is idle, queued, running or awaiting a tool. The session
 owner admits its tool requests and remains the sole journal and execution owner.
 
-Native capture applies the local speech gate only when rendered speaker audio
-can contaminate its input. The callback records render activity above codec
-silence and the 250 ms echo-filter tail on its capture sample clock. The owner
-includes the 480-sample device delay and 4,320-sample onset buffer when checking
-that interval. A queued but unrendered answer cannot close idle microphone input.
-Wider internal capture
-positions preserve this interval across the public 32-bit sample-position wrap.
-During an echo interval, WebRTC VAD mode 2 and the existing -50 dBFS RMS floor
-require five consecutive qualifying frames before opening input. Otherwise the
-raw microphone samples pass unchanged, including soft beginnings and
-short questions below the interruption threshold. The fixed look-back adds
-180 ms to all input after the device's 20 ms delay, preserving sample count and
-RTP timing across transitions.
-Local interruption still follows live capture; its 700 ms release and mute/reset
-behavior are unchanged. Physical noise and echo qualification remains open.
+Native capture goes directly from the device's processed stream to the media
+packetizer. Echo-reference selection stays inside the device; the protocol owns
+no capture classifier, resampler or onset buffer. The device's constant 20 ms
+delay preserves sample count across raw/filtered transitions. Its sample clock
+continues through mute, and explicit mute clears retained microphone and encoder
+state. Physical noise and echo qualification remains open.
 
 The connection owner loads or refreshes credentials while the session owner keeps
 servicing input and coding work. It publishes the completed credential and waits
@@ -424,21 +415,15 @@ startup boundary. New work output continues through the existing bounded mailbox
 A completed socket write establishes local delivery only; it does not establish
 remote model adoption.
 
-Confirmed local speech has playback priority. Native capture classifies the
-echo-cancelled signal locally with libfvad in aggressive mode 2.
-SpeexDSP resamples 24 kHz PCM to the detector's 8 kHz input. Five consecutive
-20 ms speech frames above a -50 dBFS RMS floor interrupt queued output, without
-waiting for provider ASR. Low-energy residue and brief clicks do not qualify.
-The owner continues draining RTP without playback until 700 ms without qualifying
-speech. Transcripts cannot trigger or prolong the hold. Microphone mute resets
-the detector; interruption leaves capture and working-model work running.
-Working-model speech waits behind the same local hold, independently of delayed
-transcript finalization. The provider still owns semantic speech recognition and
-reply generation. The native service rejects public Realtime `response.cancel`;
-its accepted input pause/resume controls do not establish output cancellation.
-Text-feedback and developer-channel pause probes have not qualified reliable
-pause/listen/react-or-continue behavior or truncation at the audible position.
-Local playback suppression therefore remains distinct from pausing generation.
+The native provider owns conversational turn-taking over continuous media.
+Every decoded reply sample reaches playback without a local speech hold.
+Correlated results can reach the provider before final input ASR; unsolicited
+context uses the separate open-input and playback-boundary checks. Native RTP
+carries no per-response audio identity that a caption can authorize discarding.
+The native service rejects public Realtime `response.cancel`; accepted input
+pause/resume controls do not establish output cancellation. Native generation
+pause and truncation at the audible position remain unqualified. Explicit stop
+and transport failure retain their local media-discard behavior.
 
 Native partial and final transcripts carry audio-clock timestamps. The owner
 tracks those timestamps within its existing bounded caption preview. A final
@@ -859,9 +844,9 @@ Use the existing synthetic device fixtures, then qualify the corrected Mac build
 ### Opt-in diagnostics
 
 The [native voice evaluation suite](../tools/voice-evaluation.md) drives the real
-protocol, capture gate and RTC media with synthetic PCM. It checks background
-silence, updated-context recall, silent handoffs and local interruption, retaining
-decoded-versus-played counters. Provider generation pause remains a separate,
+protocol and RTC media with synthetic PCM. It checks background silence,
+updated-context recall, silent handoffs and requests spoken during a reply,
+retaining decoded-versus-played counters. Provider generation pause remains a separate,
 unqualified capability. The suite opens no audio devices or real session journals.
 
 `--debug` enables detailed voice journal events for the current owner process.

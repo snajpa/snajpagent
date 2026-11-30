@@ -7,10 +7,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
-#if SNAJPAGENT_AUDIO_DEVICE
-#include <fvad.h>
-#include <speex/speex_resampler.h>
-#endif
 
 /* Only unfinished asynchronous ASR/response inputs live here. A bounded set
  * prevents a stalled transcript stream growing RAM or silently reassigning an
@@ -57,18 +53,8 @@ struct snag_voice {
     } completed[SNAG_VOICE_HANDOFFS];
     size_t completed_next;
     uint64_t audio_frames;
-    uint64_t native_capture_frames, native_voiced_at;
-    uint32_t native_voiced_frames;
     uint64_t native_background_at;
     bool native_output_activity;
-    bool native_listening, native_input_open;
-#if SNAJPAGENT_AUDIO_DEVICE
-    Fvad *native_vad;
-    SpeexResamplerState *native_resampler;
-    int16_t native_vad_pcm[160];
-    int16_t native_lookback[SNAG_VOICE_INPUT_DELAY_FRAMES];
-    uint32_t native_vad_count, native_lookback_at;
-#endif
     int audio_index;
     bool began, ready, muted, waiting, responding, interrupted, allow_ask, result_ready, failed,
         audio_finished, native;
@@ -263,15 +249,6 @@ snag_voice_free(struct snag_voice *s)
     if (s->pcm.data) snag_secret_clear(s->pcm.data, s->pcm.len);
     snag_buf_free(&s->pcm);
     json_decref(s->history);
-#if SNAJPAGENT_AUDIO_DEVICE
-    if (s->native_vad) fvad_free(s->native_vad);
-    if (s->native_resampler) {
-        speex_resampler_reset_mem(s->native_resampler);
-        speex_resampler_destroy(s->native_resampler);
-    }
-    snag_secret_clear(s->native_vad_pcm, sizeof(s->native_vad_pcm));
-    snag_secret_clear(s->native_lookback, sizeof(s->native_lookback));
-#endif
     free(s);
 }
 bool
@@ -367,16 +344,6 @@ snag_voice_native_session(struct snag_voice *s)
 {
     if (!s || s->began) return NULL;
     s->native = true;
-#if SNAJPAGENT_AUDIO_DEVICE
-    if (!s->native_vad) s->native_vad = fvad_new();
-    int error = 0;
-    if (!s->native_resampler) {
-        s->native_resampler = speex_resampler_init(1u, 24000u, 8000u, 3, &error);
-    }
-    if (!s->native_vad || !s->native_resampler || error || fvad_set_mode(s->native_vad, 2)) {
-        return NULL;
-    }
-#endif
     json_t *instructions = session_instructions(s);
     /* The native call route accepts session.instructions without reliably
      * applying it. Its developer item is the effective instruction channel.
@@ -659,22 +626,6 @@ snag_voice_mute(struct snag_voice *s, bool mute, char *error, size_t size)
     if (!s || s->failed) return -1;
     if (s->muted == mute) return 0;
     s->muted = mute;
-    if (mute && s->native) {
-        s->native_voiced_frames = 0u;
-        s->native_listening = false;
-        s->native_input_open = false;
-#if SNAJPAGENT_AUDIO_DEVICE
-        s->native_vad_count = 0u;
-        s->native_lookback_at = 0u;
-        snag_secret_clear(s->native_lookback, sizeof(s->native_lookback));
-        snag_secret_clear(s->native_vad_pcm, sizeof(s->native_vad_pcm));
-        if (s->native_vad) {
-            fvad_reset(s->native_vad);
-            if (fvad_set_mode(s->native_vad, 2)) return -1;
-        }
-        if (s->native_resampler) speex_resampler_reset_mem(s->native_resampler);
-#endif
-    }
     if (mute && s->speaking[0]) {
         if (discard_input(s, s->speaking, error, size) < 0) return -1;
         s->speaking[0] = 0;
@@ -754,19 +705,6 @@ snag_voice_output(struct snag_voice *s, const char *text, char *error, size_t si
 {
     return voice_feedback(s, NULL, text, false, error, size);
 }
-
-#if SNAJPAGENT_AUDIO_DEVICE
-static int
-native_listen(struct snag_voice *s)
-{
-    if (s->native_listening) return 0;
-    s->native_listening = true;
-    /* Media may precede assistant metadata, including on the first reply. */
-    s->io.interrupt(s->opaque);
-    return notice(s, json_pack("{s:s,s:s,s:s}", "type", "voice_interrupted", "response_id",
-        s->response, "reason", "user_speech"));
-}
-#endif
 
 static int
 native_event(struct snag_voice *s, const json_t *event, const char *type, char *error, size_t size)
@@ -992,74 +930,6 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
 }
 
 int
-snag_voice_native_capture(
-    struct snag_voice *s, const int16_t *pcm, int16_t *filtered, uint32_t frames, bool echo_active)
-{
-    if (!s || !s->native || !snag_voice_ready(s) || (!pcm && frames)) return -1;
-    if (s->muted) {
-        if (filtered) memset(filtered, 0, frames * sizeof(*filtered));
-        return 0;
-    }
-#if SNAJPAGENT_AUDIO_DEVICE
-    if (!s->native_vad || !s->native_resampler) return -1;
-    while (frames) {
-        spx_uint32_t input = frames;
-        spx_uint32_t output = 160u - s->native_vad_count;
-        if (speex_resampler_process_int(s->native_resampler, 0u, pcm, &input,
-                s->native_vad_pcm + s->native_vad_count, &output) || (!input && !output)) {
-            return -1;
-        }
-        s->native_vad_count += output;
-        if (s->native_vad_count == 160u) {
-            s->native_vad_count = 0u;
-            s->native_capture_frames += 480u;
-            int active = fvad_process(s->native_vad, s->native_vad_pcm, 160u);
-            if (active < 0) return -1;
-            uint64_t energy = 0u;
-            for (size_t i = 0u; i < 160u; ++i) {
-                int64_t sample = s->native_vad_pcm[i];
-                energy += (uint64_t)(sample * sample);
-            }
-            /* Confirm speech before admitting echo-contaminated input or
-             * interrupting playback. Idle microphone input stays intact.
-             * A single residual echo or click must not open a long input tail.
-             * The look-back retains onset while confirmation is pending. */
-            if (active && energy / 160u >= 100u * 100u) {
-                s->native_voiced_at = s->native_capture_frames;
-                if (s->native_voiced_frames < 2400u) s->native_voiced_frames += 480u;
-                if (s->native_listening || s->native_voiced_frames >= 2400u) {
-                    s->native_input_open = true;
-                    if (native_listen(s) < 0) return -1;
-                }
-            } else {
-                s->native_voiced_frames = 0u;
-            }
-            if (s->native_capture_frames - s->native_voiced_at >= 16800u) {
-                s->native_listening = false;
-                s->native_input_open = false;
-            }
-        }
-        /* Keep a fixed sample timeline, including silence: packet timestamps
-         * must not skip or replay audio when the gate changes. The look-back
-         * retains soft onset consonants; the release interval retains tails. */
-        for (spx_uint32_t i = 0u; i < input; ++i) {
-            int16_t old = s->native_lookback[s->native_lookback_at];
-            s->native_lookback[s->native_lookback_at] = pcm[i];
-            s->native_lookback_at = (s->native_lookback_at + 1u) % SNAG_VOICE_INPUT_DELAY_FRAMES;
-            if (filtered) filtered[i] = !echo_active || s->native_input_open ? old : 0;
-        }
-        pcm += input;
-        if (filtered) filtered += input;
-        frames -= input;
-    }
-    return 0;
-#else
-    (void)echo_active;
-    return -1;
-#endif
-}
-
-int
 snag_voice_native_output(struct snag_voice *s, const int16_t *pcm, uint32_t frames)
 {
     if (!s || !s->native || !snag_voice_ready(s) || (!pcm && frames)) return -1;
@@ -1071,28 +941,24 @@ snag_voice_native_output(struct snag_voice *s, const int16_t *pcm, uint32_t fram
         energy += (uint64_t)(sample * sample);
     }
     if (frames && energy / frames >= 32u * 32u) s->native_output_activity = true;
-    /* The native service can answer quiet speech without publishing input ASR.
-     * Its media stream must not depend on a separate transcript arriving.
-     * Continue draining RTP while confirmed local speech owns playback. */
-    if (s->native_listening) return 0;
+    /* Native media is continuous; captions and microphone activity cannot
+     * identify reply samples to discard from its independent RTP stream. */
     return s->io.play(s->opaque, "native-output", pcm, frames);
 }
 
 bool
-snag_voice_user_speaking(const struct snag_voice *s)
+snag_voice_result_ready(const struct snag_voice *s)
 {
-    /* Native transcript completion can wait for a client result. Defer that
-     * result only for confirmed local speech, whose quiet release is independent. */
-    return s && (s->native ? s->native_listening : s->speaking[0] != '\0');
+    /* Native input ASR can await the result of its client delegation. */
+    return snag_voice_ready(s) && (s->native || !s->speaking[0]);
 }
 
 bool
 snag_voice_background_ready(struct snag_voice *s, uint32_t pending_frames, uint64_t now)
 {
-    if (!snag_voice_ready(s) || snag_voice_user_speaking(s)) return false;
-    /* Local quiet can precede the provider's handoff or final transcript. Keep
-     * background appends out of that open exchange; correlated results use the
-     * separate local-speech gate and can release a provider waiting for them. */
+    if (!snag_voice_result_ready(s)) return false;
+    /* Open input holds unsolicited context. Correlated results use their own
+     * readiness check and can release a provider waiting for them. */
     if (s->native) {
         for (size_t i = 0u; i < VOICE_INPUTS; ++i) {
             const struct voice_input *in = &s->inputs[i];

@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- Give the native voice provider conversational turn ownership while streaming
+  processed microphone and reply audio continuously. Remove the local speech
+  gate, destructive reply hold and extra 180 ms classifier delay. Keep capture
+  privacy and echo processing, and deliver correlated work results independently
+  of delayed final input transcription.
+
 - Preserve raw duplex microphone samples while the speaker and echo tail are
   idle, so capture filtering cannot suppress quiet first questions. Keep echo
   processing during playback and preserve the same audio delay across transitions.
@@ -19,9 +25,6 @@
   observations and working-document path lists as JSON.
 - Send native startup snapshots as host context rather than fresh user input,
   preserving the original speaker roles inside quoted history.
-- Preserve quiet native questions while the speaker is idle. Limit the local
-  microphone speech gate to rendered-audio echo intervals instead of clipping
-  soft beginnings or suppressing whole questions below the interruption floor.
 - Defer native background updates while an identified input awaits completion,
   including the quiet interval before its first answer. Correlated work results
   remain serviceable when final transcription depends on them.

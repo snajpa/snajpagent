@@ -3731,30 +3731,21 @@ voice control traffic without TLS; use HTTPS or a secure tunnel outside a
 trusted network.
 Native voice resolves credentials at startup and uses the same credential for
 call setup and attachment. A configured gateway key needs no separate login.
-Native audio playback follows the provider's continuous media stream independently
-of input transcription and caption timing. A reply remains audible when the
-provider omits the separate input transcript. A local speech detector interrupts
-queued playback after
-100 ms of qualifying echo-cancelled speech above a -50 dBFS RMS floor.
-It does not wait for provider transcription or a word count. Quiet residue and
-brief clicks do not qualify. Playback stays suppressed until 700 ms without
-qualifying speech; capture and working-model work continue. Working-model spoken
-results wait for that local speech hold to end. The native transport currently
-has no qualified response-cancel or played-position truncation operation. Local
-suppression does not pause remote generation; words generated during the hold
-may remain unheard.
+Native voice streams microphone audio and reply audio continuously. The provider
+owns conversational turn-taking. Captions and input transcription are independent
+of playback; a reply remains playable when the provider omits the input transcript.
+Local speech classification does not mute microphone input, interrupt queued
+replies or discard decoded audio. Correlated working-model results remain
+serviceable before final input transcription when the provider awaits them.
 Duplex capture preserves raw microphone samples while the speaker and its echo
 tail are silent. During rendered speaker audio and its 250 ms tail, capture uses
 echo cancellation and residual suppression. Both paths retain the same 20 ms
-processing delay. Native input forwards idle capture without waiting for local
-interruption confirmation. During speaker activity and its echo-filter tail,
-the uplink uses the same 100 ms speech confirmation to suppress residual echo.
-A fixed 180 ms look-back preserves onset through confirmation; the 700 ms release
-preserves soft endings. This adds 180 ms after device processing; local playback
-interruption still follows live capture. The provider owns speech recognition
-and turn completion, including at levels below the local interruption threshold.
-Mute clears the retained input. Explicit stop discards pending output and retires
-received media sequence numbers. Generated text can include words not played.
+processing delay. The native packetizer receives that processed capture directly.
+Mute clears retained microphone and encoder input while reply playback continues.
+Explicit stop discards pending output and retires received media sequence numbers.
+The native transport has no qualified response-cancel or played-position truncation
+operation. Generated text can include words not played, and speech recognition
+and interruption behavior depend on the selected provider and acoustic conditions.
 Native ASR and generated captions update as transcript segments arrive, with a
 separate preview for each speaker. A preview follows the newest words within the
 terminal width, with an ellipsis when earlier text is outside the visible row.

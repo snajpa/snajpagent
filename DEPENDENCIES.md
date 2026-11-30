@@ -203,12 +203,8 @@ uses BSD redistribution terms. Apply `nix/speexdsp-cold-residual.patch` to Speex
 current estimate during initial filter adaptation. Both portable voice recipes
 apply it. Native builds must use the patched library for the same cold-start
 behavior. `AEC_CFLAGS`/`AEC_LIBS` select nonstandard paths; the default uses
-`speexdsp` and `libfvad` pkg-config metadata. Native interruption
-uses libfvad's WebRTC activity classifier, pinned at commit
-`532ab666c20d3cfda38bca63abbb0f152706c369`, with SpeexDSP resampling.
-Its BSD license and patent grant are retained in `COPYING.FVAD`. Portable recipes
-build libfvad with CMake and SpeexDSP with the existing Autoconf builders and
-scalar DSP for the supported CPU baselines.
+`speexdsp` pkg-config metadata. Portable recipes build SpeexDSP with the
+existing Autoconf builders and scalar DSP for the supported CPU baselines.
 Cross-platform Speex builds regenerate Autotools files after applying source
 patches. The generated libtool installation command omits OpenBSD ranlib's
 timestamp-only `-t` option because LLVM ranlib rebuilds the archive index.

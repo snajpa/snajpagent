@@ -21,7 +21,7 @@ struct evaluation {
     struct snag_voice_rtc *rtc;
     struct snag_secret_set secrets;
     uint64_t started, deadline, first_audio;
-    uint64_t decoded, played, decoded_listening;
+    uint64_t decoded, played;
     char call[513];
     char error[512];
     bool returned, secrets_ready;
@@ -204,8 +204,7 @@ conversation(struct evaluation *e, const char *name, FILE *input, FILE *near)
                 source = input;
             }
             if (source && read_pcm(source, pcm) < 0) goto done;
-            if (snag_voice_native_capture(e->voice, pcm, pcm, 480u, false) < 0 ||
-                snag_voice_rtc_input(e->rtc, pcm, 480u, position) < 0) goto done;
+            if (snag_voice_rtc_input(e->rtc, pcm, 480u, position) < 0) goto done;
             position += 480u;
             next_audio += 20u;
             if (now > next_audio && now - next_audio > 2000u) {
@@ -222,10 +221,9 @@ conversation(struct evaluation *e, const char *name, FILE *input, FILE *near)
             uint64_t active = active_samples(pcm, (uint32_t)frames);
             e->decoded += active;
             if (active && !e->first_audio) e->first_audio = now;
-            if (snag_voice_user_speaking(e->voice)) e->decoded_listening += active;
             if (snag_voice_native_output(e->voice, pcm, (uint32_t)frames) < 0) goto done;
         }
-        if (e->call[0] && !queued_at && !snag_voice_user_speaking(e->voice)) {
+        if (e->call[0] && !queued_at && snag_voice_result_ready(e->voice)) {
             if (snag_voice_progress(e->voice, e->call,
                     "Host interface update:\nCoding request is queued.",
                     e->error, sizeof(e->error)) < 0) goto done;
@@ -233,7 +231,7 @@ conversation(struct evaluation *e, const char *name, FILE *input, FILE *near)
             if (emit(e, "queue_ack_sent", json_object()) < 0) goto done;
         }
         if (queued_at && !e->returned && now - queued_at >= 3000u &&
-            !snag_voice_user_speaking(e->voice)) {
+            snag_voice_result_ready(e->voice)) {
             const char *result = "Synthetic working-model result: The project files specify "
                 "one AA battery. The inspection is complete; no files were changed.";
             if (snag_voice_result(e->voice, e->call, result, e->error, sizeof(e->error)) < 0)
@@ -242,10 +240,9 @@ conversation(struct evaluation *e, const char *name, FILE *input, FILE *near)
             if (emit(e, "result_sent", json_pack("{s:s}", "text", result)) < 0) goto done;
         }
         if (now >= next_metrics) {
-            if (emit(e, "media", json_pack("{s:I,s:I,s:I,s:b}", "decoded_active",
+            if (emit(e, "media", json_pack("{s:I,s:I,s:b}", "decoded_active",
                     (json_int_t)e->decoded, "played_active", (json_int_t)e->played,
-                    "decoded_while_listening", (json_int_t)e->decoded_listening,
-                    "user_speaking", snag_voice_user_speaking(e->voice))) < 0) goto done;
+                    "result_ready", snag_voice_result_ready(e->voice))) < 0) goto done;
             next_metrics = now + 100u;
         }
         int received = snag_provider_voice_receive(e->socket, &frame, e->error, sizeof(e->error));
@@ -261,10 +258,9 @@ conversation(struct evaluation *e, const char *name, FILE *input, FILE *near)
         if (accepted) goto done;
     }
     if (stopped || snag_monotonic_ms() >= e->deadline || !media_start || !context) goto done;
-    rc = emit(e, "finished", json_pack("{s:I,s:I,s:I,s:I,s:b}", "captured_frames",
+    rc = emit(e, "finished", json_pack("{s:I,s:I,s:I,s:b}", "captured_frames",
         (json_int_t)position, "decoded_active", (json_int_t)e->decoded, "played_active",
-        (json_int_t)e->played, "decoded_while_listening", (json_int_t)e->decoded_listening,
-        "result_sent", e->returned));
+        (json_int_t)e->played, "result_sent", e->returned));
 
 done:
     snag_buf_free(&frame);
