@@ -37,7 +37,8 @@ struct snag_audio_device {
     SpeexEchoState *echo;
     SpeexPreprocessState *preprocess;
     uint32_t echo_frames;
-    int16_t echo_capture[SNAG_ECHO_FRAMES];
+    int16_t echo_capture[2][SNAG_ECHO_FRAMES];
+    unsigned int echo_capture_slot;
     int16_t echo_render[2u * SNAG_ECHO_FRAMES];
     bool context_ready, device_ready, capture, playback;
 };
@@ -53,10 +54,12 @@ capture_pcm(
                    : -1;
     }
     if (!output) return -1;
+    uint64_t position = owner->capture_clock - frames - owner->echo_frames;
     while (frames) {
+        int16_t *capture = owner->echo_capture[owner->echo_capture_slot];
         uint32_t count = SNAG_ECHO_FRAMES - owner->echo_frames;
         if (count > frames) count = frames;
-        memcpy(owner->echo_capture + owner->echo_frames, input, count * sizeof(*input));
+        memcpy(capture + owner->echo_frames, input, count * sizeof(*input));
         memcpy(owner->echo_render + owner->echo_frames * owner->channels, output,
             count * owner->channels * sizeof(*output));
         owner->echo_frames += count;
@@ -66,12 +69,19 @@ capture_pcm(
         if (owner->echo_frames == SNAG_ECHO_FRAMES) {
             int16_t filtered[SNAG_ECHO_FRAMES];
             owner->echo_frames = 0u;
-            speex_echo_cancellation(owner->echo, owner->echo_capture, owner->echo_render, filtered);
+            speex_echo_cancellation(owner->echo, capture, owner->echo_render, filtered);
             (void)speex_preprocess_run(owner->preprocess, filtered);
+            /* Idle filtering can obscure quiet speech. Keep it running for
+             * echo transitions, but preserve raw input with the same frame delay. */
+            uint64_t delayed = position >= SNAG_ECHO_FRAMES ? position - SNAG_ECHO_FRAMES : 0u;
+            const int16_t *captured = delayed <
+                atomic_load_explicit(&owner->echo_until, memory_order_relaxed)
+                ? filtered : owner->echo_capture[owner->echo_capture_slot ^ 1u];
+            position += SNAG_ECHO_FRAMES;
             if (atomic_load_explicit(&owner->debug, memory_order_relaxed)) {
                 uint64_t raw = 0u, clean = 0u, reference = 0u;
                 for (size_t i = 0u; i < SNAG_ECHO_FRAMES; ++i) {
-                    int64_t a = owner->echo_capture[i], b = filtered[i];
+                    int64_t a = capture[i], b = captured[i];
                     int64_t c = owner->echo_render[i * owner->channels];
                     raw += (uint64_t)(a * a);
                     clean += (uint64_t)(b * b);
@@ -85,9 +95,10 @@ capture_pcm(
                     &owner->reference_energy, reference, memory_order_relaxed);
             }
             if (snag_pcm_available(&owner->input) > 48000u - SNAG_ECHO_FRAMES ||
-                snag_pcm_write(&owner->input, filtered, SNAG_ECHO_FRAMES) != SNAG_ECHO_FRAMES) {
+                snag_pcm_write(&owner->input, captured, SNAG_ECHO_FRAMES) != SNAG_ECHO_FRAMES) {
                 return -1;
             }
+            owner->echo_capture_slot ^= 1u;
         }
     }
     return 0;
@@ -343,7 +354,8 @@ snag_audio_echo_active(const struct snag_audio_device *owner, uint32_t lookback_
     if (!owner || !owner->capture || !owner->playback) return false;
     uint64_t end = atomic_load_explicit(&owner->capture_base, memory_order_relaxed) +
         owner->capture_read;
-    uint64_t start = end >= lookback_frames ? end - lookback_frames : 0u;
+    uint64_t lookback = (uint64_t)lookback_frames + SNAG_ECHO_FRAMES;
+    uint64_t start = end >= lookback ? end - lookback : 0u;
     /* Capture can trail a callback. A newer reference conservatively keeps the
      * older capture protected; sample positions, not wall time, expire the tail. */
     return start < atomic_load_explicit(&owner->echo_until, memory_order_acquire);

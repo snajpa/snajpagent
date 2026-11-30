@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Preserve raw duplex microphone samples while the speaker and echo tail are
+  idle, so capture filtering cannot suppress quiet first questions. Keep echo
+  processing during playback and preserve the same audio delay across transitions.
 - Keep voice handoffs focused on spoken source and the labelled paraphrase;
   carry voice role and approval rules in the working model's standing instructions.
 - Play native replies and retain their captions independently of input ASR,

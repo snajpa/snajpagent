@@ -3743,12 +3743,14 @@ results wait for that local speech hold to end. The native transport currently
 has no qualified response-cancel or played-position truncation operation. Local
 suppression does not pause remote generation; words generated during the hold
 may remain unheard.
-Native input preserves quiet speech while the speaker is idle. Echo-cancelled
-microphone audio reaches the provider without waiting for local interruption
-confirmation. During rendered speaker audio and its 250 ms echo-filter tail,
+Duplex capture preserves raw microphone samples while the speaker and its echo
+tail are silent. During rendered speaker audio and its 250 ms tail, capture uses
+echo cancellation and residual suppression. Both paths retain the same 20 ms
+processing delay. Native input forwards idle capture without waiting for local
+interruption confirmation. During speaker activity and its echo-filter tail,
 the uplink uses the same 100 ms speech confirmation to suppress residual echo.
 A fixed 180 ms look-back preserves onset through confirmation; the 700 ms release
-preserves soft endings. This adds 180 ms to outbound audio; local playback
+preserves soft endings. This adds 180 ms after device processing; local playback
 interruption still follows live capture. The provider owns speech recognition
 and turn completion, including at levels below the local interruption threshold.
 Mute clears the retained input. Explicit stop discards pending output and retires
@@ -3955,15 +3957,16 @@ After that deadline, a known burst of lost packets is concealed together;
 each missing packet does not add another wait.
 Once capture is active, queued context or result messages do not pause native
 microphone forwarding: its media transport is separate from the control socket.
-Duplex capture uses rendered audio as the echo reference and suppresses residual
-echo and background noise before forwarding microphone audio. Residual echo
+Duplex capture uses rendered audio as the echo reference. During speaker activity
+and its echo tail, it suppresses residual echo and background noise before
+forwarding microphone audio. Idle capture preserves raw samples. Residual echo
 suppression uses the current echo estimate while the filter is still learning.
 The microphone remains available during replies. Headphones can help when the room or devices
 allow speaker audio to reach speech recognition.
 .TP
 .B /voice mute, /voice unmute
 Pause or resume microphone forwarding. Unmute discards old capture samples,
-including a partial processing frame, and resets the echo filter.
+including partial and retained processing frames, and resets the echo filter.
 Native voice also clears encoder lookahead at mute and preserves the muted
 interval in subsequent audio timestamps. Audio already transmitted
 cannot be recalled. Speaker output and coding work

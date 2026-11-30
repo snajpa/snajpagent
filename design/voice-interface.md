@@ -49,12 +49,16 @@ rendered PCM, including prefill silence. The SpeexDSP source patch supplies the
 current echo estimate to residual suppression during cold adaptation, rather than
 leaving that estimate zero until the filter declares itself adapted.
 Callback sizes adapt to 20 ms frames with a requested 250 ms filter tail for
-device delay and room reflections. Capture and render keep their 24 kHz clock.
+device delay and room reflections. Outside rendered echo and its tail, capture
+preserves the raw microphone samples; idle suppression can obscure quiet speech.
+The filter continues running to retain its state for playback transitions.
+Two alternating capture frames give raw and filtered output the same 20 ms delay
+without another per-frame copy. Capture and render keep their 24 kHz clock.
 The device owner also owns the filter state; processing adds no device, worker
 or provider connection. Standalone dictation and file playback retain their
 existing sample paths. Assistant activity does not gate the microphone, so
 near-end speech can interrupt a reply. While mute is acknowledged, unmute clears
-partial capture, resets the echo filter, and clears the suppressor's overlap
+partial and retained capture, resets the echo filter, and clears the suppressor's overlap
 before admitting fresh samples. Native
 input clearing also resets Opus encoder lookahead, so previously captured
 samples cannot reappear in the next encoded frame. Autoconf dependency recipes
@@ -77,14 +81,16 @@ owner admits its tool requests and remains the sole journal and execution owner.
 Native capture applies the local speech gate only when rendered speaker audio
 can contaminate its input. The callback records render activity above codec
 silence and the 250 ms echo-filter tail on its capture sample clock. The owner
-includes the 4,320-sample onset buffer when checking that interval. A queued but
-unrendered answer cannot close idle microphone input. Wider internal capture
+includes the 480-sample device delay and 4,320-sample onset buffer when checking
+that interval. A queued but unrendered answer cannot close idle microphone input.
+Wider internal capture
 positions preserve this interval across the public 32-bit sample-position wrap.
 During an echo interval, WebRTC VAD mode 2 and the existing -50 dBFS RMS floor
 require five consecutive qualifying frames before opening input. Otherwise the
-echo-cancelled microphone samples pass unchanged, including soft beginnings and
+raw microphone samples pass unchanged, including soft beginnings and
 short questions below the interruption threshold. The fixed look-back adds
-180 ms to all input, preserving sample count and RTP timing across transitions.
+180 ms to all input after the device's 20 ms delay, preserving sample count and
+RTP timing across transitions.
 Local interruption still follows live capture; its 700 ms release and mute/reset
 behavior are unchanged. Physical noise and echo qualification remains open.
 

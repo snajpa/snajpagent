@@ -13,8 +13,9 @@ void snag_audio_debug(struct snag_audio_device *, bool);
 /* Device owner alone calls lifecycle and ring APIs. Callbacks move/filter samples.
  * 24 kHz native s16; capture mono, playback mono or stereo. No capture on open
  * unless capture=true. Duplex voice opens with forwarding muted; its owner
- * explicitly unmutes after UI/control checks. Selection is an exact device
- * name, empty means default. */
+ * explicitly unmutes after UI/control checks. Duplex capture preserves raw
+ * samples outside rendered echo and its tail, with a constant 20 ms DSP delay.
+ * Selection is an exact device name, empty means default. */
 int snag_audio_devices(struct snag_buf *, char *, size_t);
 int snag_audio_open(bool capture, bool playback, unsigned int channels,
                      const char *, const char *, struct snag_audio_device **, char *, size_t);
@@ -23,7 +24,8 @@ void snag_audio_close(struct snag_audio_device *);
  * modulo 2^32. The clock includes muted samples; an empty read leaves it alone. */
 uint32_t snag_audio_capture(struct snag_audio_device *, int16_t *, uint32_t, uint32_t *);
 /* After capture: rendered reference or its filter tail overlaps this many
- * samples ending at the most recent read. A newer reference is conservative. */
+ * samples ending at the most recent read, including the device's DSP delay.
+ * A newer reference is conservative. */
 bool snag_audio_echo_active(const struct snag_audio_device *, uint32_t lookback_frames);
 uint32_t snag_audio_play(struct snag_audio_device *, const int16_t *, uint32_t);
 void snag_audio_interrupt(struct snag_audio_device *);
