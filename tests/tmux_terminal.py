@@ -1692,10 +1692,11 @@ def run_queue_case(binary, root):
         terminal.submit("/queue")
         wait_queue_listing(terminal, ("second active", "fifth"))
 
-        terminal.send_key("C-c")
-        terminal.wait("turn interrupted")
-        wait_idle_prompt_at_bottom(terminal, "/medium   ?% (2) ›")
-        terminal.submit_wait("/queue 1 edit", "    ?% edit 1 › second active")
+        # The editor holds the FIFO while the active turn completes. An
+        # explicit cancellation would advance the queued user requests.
+        terminal.submit_wait("/queue 1 edit", " ◴  ?% edit 1 › second active")
+        wait_event_count(terminal.dotdir, "turn_completed", 1)
+        wait_idle_prompt_at_bottom(terminal, "    ?% edit 1 › second active")
         terminal.send_text(" idle")
         terminal.send_key("Enter")
         wait_event_count(terminal.dotdir, "future_turn_edited", 2)
@@ -1723,7 +1724,10 @@ def run_queue_case(binary, root):
         queued = event_list(events, "future_turn_queued")
         edited = event_list(events, "future_turn_edited")
         cancelled = event_list(events, "future_turn_cancelled")
-        queue_turn = event_list(events, "turn_started")[0]["data"]["turn_id"]
+        starts = event_list(events, "turn_started")
+        assert len(starts) == 1
+        assert [event["data"]["armed"] for event in edited] == [True, False]
+        queue_turn = starts[0]["data"]["turn_id"]
         if [event for event in event_list(events, "steering_added")
                 if event["data"]["turn_id"] == queue_turn]:
             raise AssertionError("Tab queueing was admitted as steering")
