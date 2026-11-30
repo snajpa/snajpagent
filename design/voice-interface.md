@@ -431,6 +431,9 @@ Native partial and final transcripts carry audio-clock timestamps. The owner
 tracks those timestamps within its existing bounded caption preview. A final
 retires covered text independently of ASR spelling corrections and preserves
 later utterances. Late mirrored partials cannot resurrect a completed preview.
+Work admission leaves identified input captions open while final ASR is pending.
+These later updates feed the bounded preview; the admitted source snapshot stays
+unchanged, and the final transcript retains its own completion boundary.
 These live timestamps are consumed before durable transcript encoding. Caption
 rows show a display-cell-bounded suffix so new words remain visible at the current
 terminal width. The speaker label remains where it fits; narrow rows prioritize

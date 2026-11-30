@@ -738,13 +738,16 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
         struct voice_input *in = id_valid(id) ? input_find(s, id, false) : NULL;
         if (!id_valid(id) || !text || strlen(text) >= VOICE_TEXT)
             return fail(s, error, size, "Invalid native voice caption");
-        if (in ? s->muted || in->discarded || in->finished
+        if (in ? s->muted || in->discarded || (in->finished && !in->asr_pending)
                : strcmp(id, s->response) || !strcmp(id, s->last_response)) {
             return 0;
         }
-        if (in && (!snag_utf8_valid((const unsigned char *)text, strlen(text), true) ||
-                      snag_buf_append(&in->partial, text, strlen(text)) < 0 ||
-                      snag_buf_terminate(&in->partial) < 0)) {
+        if (in && !snag_utf8_valid((const unsigned char *)text, strlen(text), true))
+            return fail(s, error, size, "Invalid native voice caption");
+        /* After admission, only the bounded live preview needs these updates.
+         * The final ASR event still owns completion and the full transcript. */
+        if (in && !in->asr_pending && (snag_buf_append(&in->partial, text, strlen(text)) < 0 ||
+                                         snag_buf_terminate(&in->partial) < 0)) {
             return fail(s, error, size, "Cannot retain the identified native transcript");
         }
         return notice(s, json_pack("{s:s,s:s,s:s,s:s}", "type", "voice_caption", "speaker",

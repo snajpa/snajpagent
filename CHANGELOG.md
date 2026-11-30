@@ -37,6 +37,8 @@
   remain serviceable when final transcription depends on them.
 - Preserve identified partial native transcripts at handoff without waiting for
   final ASR or repeating accepted work when the final transcript arrives.
+- Keep identified native captions live between work admission and final ASR,
+  without replaying handoffs or accumulating another partial-source buffer.
 - Filter registered secrets from outbound voice tool replies and work results,
   including escaped values and credentials crossing excerpt boundaries.
 - Keep steering acceptance silent until its working-model outcome, preserving
