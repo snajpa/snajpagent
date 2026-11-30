@@ -6803,7 +6803,7 @@ ws_server(unsigned int mode, int listen_fd, bool native)
         if (mode == 23u) {
             /* A complete control frame can arrive in multiple transport reads. */
             write_all_or_die(fd, (const char *)frame, 3u);
-            usleep(50000u);
+            (void)snag_sleep_ms(50u);
             write_all_or_die(fd, (const char *)frame + 3u, 1u);
         } else {
             write_all_or_die(fd, (const char *)frame, length);
