@@ -8501,6 +8501,10 @@ test_native_voice_partial_source(void)
         assert(delegation && voice_deliver(v, json_incref(delegation)) == 0);
         if (mode == 2u) {
             assert(voice_notice_count(&f, "voice_handoff") == 0u);
+            size_t captions = voice_notice_count(&f, "voice_caption");
+            assert(voice_deliver(v, json_pack("{s:s,s:s,s:s}", "type", "turn.delta",
+                "turn_id", "current-turn", "delta", " discarded continuation")) == 0);
+            assert(voice_notice_count(&f, "voice_caption") == captions);
         } else {
             assert(voice_notice_count(&f, "voice_handoff") == 1u);
             const json_t *handoff = voice_last(f.notices);
@@ -8530,14 +8534,65 @@ test_native_voice_partial_source(void)
                 "How are we doing with the job we discussed?"));
             json_decref(provenance);
             snag_buf_free(&prompt);
+            /* Admission can precede final ASR. Later identified words still
+             * belong in the preview, without submitting the work again. */
+            size_t captions = voice_notice_count(&f, "voice_caption");
+            assert(voice_deliver(v, json_pack("{s:s,s:s,s:s}", "type", "turn.delta",
+                "turn_id", "current-turn", "delta", " Additional captured words.")) == 0);
+            assert(voice_notice_count(&f, "voice_caption") == captions + (mode == 0u));
+            if (mode == 0u) {
+                assert(!strcmp(snag_json_string(voice_last(f.notices), "item_id"),
+                    "current-turn"));
+                assert(!strcmp(snag_json_string(voice_last(f.notices), "speaker"), "user"));
+                assert(!strcmp(snag_json_string(voice_last(f.notices), "text"),
+                    " Additional captured words."));
+                /* Providers can also supply an idless mirrored stream. Check
+                 * the actual owner when only identified captions are present. */
+                json_t *identified = json_array();
+                assert(identified);
+                for (size_t n = 0u; n < json_array_size(f.notices); ++n) {
+                    json_t *event = json_array_get(f.notices, n);
+                    if (!strcmp(snag_json_string(event, "type"), "voice_caption") &&
+                        json_is_true(json_object_get(event, "stream"))) continue;
+                    assert(!json_array_append(identified, event));
+                }
+                json_t *preview = snag_app_voice_fixture_captions(identified);
+                assert(preview && strstr(snag_json_string(preview, "user"),
+                    "How are we doing with the job we discussed? Additional captured words."));
+                json_decref(preview);
+                json_decref(identified);
+            }
+            assert(voice_notice_count(&f, "voice_handoff") == 1u);
             assert(snag_voice_result(v, "current-call", "The job is complete.",
                 error, sizeof(error)) == 0);
             assert(voice_deliver(v, json_incref(delegation)) == 0);
+            captions = voice_notice_count(&f, "voice_caption");
+            assert(voice_deliver(v, json_pack("{s:s,s:s,s:s}", "type", "turn.delta",
+                "turn_id", "current-turn", "delta", " After the work result.")) == 0);
+            assert(voice_notice_count(&f, "voice_caption") == captions + (mode == 0u));
+            if (mode == 0u) {
+                /* Pending captions must not accumulate another source buffer
+                 * after the handoff's immutable snapshot has been admitted. */
+                char *large = malloc(131073u);
+                assert(large);
+                memset(large, 'x', 131072u);
+                large[131072u] = '\0';
+                for (unsigned int n = 0u; n < 3u; ++n) {
+                    assert(voice_deliver(v, json_pack("{s:s,s:s,s:s}", "type", "turn.delta",
+                        "turn_id", "current-turn", "delta", large)) == 0);
+                }
+                free(large);
+                assert(voice_notice_count(&f, "voice_handoff") == 1u);
+            }
             assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done",
                 "turn", "id", "current-turn", "role", "user", "transcript",
                 "How are we doing with the job we discussed? "
                 "That was the end of the message")) == 0);
             assert(voice_notice_count(&f, "voice_handoff") == 1u);
+            captions = voice_notice_count(&f, "voice_caption");
+            assert(voice_deliver(v, json_pack("{s:s,s:s,s:s}", "type", "turn.delta",
+                "turn_id", "current-turn", "delta", " stale after final ASR")) == 0);
+            assert(voice_notice_count(&f, "voice_caption") == captions);
         }
         json_decref(delegation);
         voice_end(v, &f);
