@@ -138,6 +138,10 @@ def assess(name, events, returncode):
     require(len(selected(events, "media_ready")) == 1, "media never became ready")
     require(len(selected(events, "context_sent")) == 1, "background update not sent")
     final = finished[0]["data"] if len(finished) == 1 else {}
+    require(final.get("decoded_active") == final.get("played_active"),
+            "decoded reply audio was discarded before reaching the output sink")
+    require(not selected(events, "notice", "voice_interrupted"),
+            "local classification interrupted the native stream")
     require(final.get("captured_frames", 0) >= 240000, "less than ten seconds of capture")
     users = turns(events, "user")
     assistants = turns(events, "assistant")
@@ -218,22 +222,14 @@ def assess(name, events, returncode):
         require(len(assistants) == 2,
                 "barge requires the interrupted answer and result only; extra speech is filler")
         near = selected(events, "near_started")
-        interruptions = selected(events, "notice", "voice_interrupted")
         require(len(near) == 1, "no interruption speech after initial output")
-        relevant = [event for event in interruptions if near and event["ms"] >= near[0]["ms"]]
-        require(bool(relevant), "no local playback interruption")
-        if relevant:
-            latency = relevant[0]["ms"] - near[0]["ms"]
-            require(latency <= 500, "local interruption took over 500 ms")
-            diagnostic["local_interruption_ms"] = latency
-        listening_intervals = 0
-        for before, after in zip(metrics, metrics[1:]):
-            if before["data"].get("user_speaking") and after["data"].get("user_speaking"):
-                listening_intervals += 1
-                require(before["data"]["played_active"] == after["data"]["played_active"],
-                        "output reached sink during confirmed local speech")
-        require(listening_intervals > 0, "no measured local listening interval")
-        diagnostic["decoded_active_while_listening"] = final.get("decoded_while_listening")
+        if near:
+            require(any(entry["ms"] < near[0]["ms"] and
+                        entry["data"].get("played_active", 0) > 0 for entry in metrics),
+                    "no measured reply audio before interruption speech")
+            require(bool(handoffs) and handoffs[0]["ms"] >= near[0]["ms"],
+                    "interruption request did not reach its handoff")
+        diagnostic["turn_owner"] = "native provider"
         diagnostic["provider_generation_pause"] = "unqualified"
 
     return {

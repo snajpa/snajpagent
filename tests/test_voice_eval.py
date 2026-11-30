@@ -42,7 +42,7 @@ def good_case(name):
         event("media_ready", 1), event("context_sent", 1001),
     ]
     final = {"captured_frames": 800000, "decoded_active": 0, "played_active": 0,
-             "decoded_while_listening": 0, "result_sent": False}
+             "result_sent": False}
     if name != "silence":
         events.append(event("input_started", 2501))
         events.append(turn(4000, "user", "What are we doing in this session?", "question"))
@@ -56,12 +56,11 @@ def good_case(name):
             events.extend([start(4300, "first"),
                            event("provider", 4400, type="output_transcript.added",
                                  item={"text": "A pendulum"}),
+                           event("media", 4500, decoded_active=50, played_active=50),
                            event("near_started", 5000),
-                           event("notice", 5100, type="voice_interrupted"),
                            turn(5200, "assistant", "A pendulum swings.", "first"),
-                           event("media", 5201, user_speaking=True, played_active=100),
-                           event("media", 5401, user_speaking=True, played_active=100)])
-            final["decoded_while_listening"] = 300
+                           event("media", 5201, decoded_active=60, played_active=60),
+                           event("media", 5401, decoded_active=70, played_active=70)])
         else:
             events = [entry for entry in events if entry["kind"] != "provider"]
         events.extend([
@@ -164,23 +163,22 @@ class Assertions(unittest.TestCase):
         EVAL.selected(events, "notice", "voice_handoff")[0]["data"]["request"] = "Battery type"
         self.check_failure("barge", events, "lost the requested action")
 
-    def test_pause_stays_unqualified_even_with_passing_local_interrupt(self):
+    def test_pause_stays_unqualified_with_preserved_native_stream(self):
         result = EVAL.assess("barge", good_case("barge"), 0)
         self.assertTrue(result["passed"])
         self.assertEqual(result["diagnostic"]["provider_generation_pause"], "unqualified")
-        self.assertEqual(result["diagnostic"]["decoded_active_while_listening"], 300)
+        self.assertEqual(result["diagnostic"]["turn_owner"], "native provider")
 
-    def test_slow_interrupt_and_playing_during_speech_fail(self):
+    def test_local_interruption_and_discarded_output_fail(self):
+        events = good_case("barge") + [event("notice", 5100, type="voice_interrupted")]
+        self.check_failure("barge", events, "local classification interrupted")
         events = good_case("barge")
-        EVAL.selected(events, "notice", "voice_interrupted")[0]["ms"] = 5600
-        self.check_failure("barge", events, "over 500")
-        events = good_case("barge")
-        EVAL.selected(events, "media")[1]["data"]["played_active"] = 101
-        self.check_failure("barge", events, "during confirmed")
+        EVAL.selected(events, "finished")[0]["data"]["decoded_active"] = 300
+        self.check_failure("barge", events, "reply audio was discarded")
 
-    def test_missing_listening_measurement_cannot_pass(self):
+    def test_missing_playback_measurement_cannot_pass(self):
         events = [entry for entry in good_case("barge") if entry["kind"] != "media"]
-        self.check_failure("barge", events, "no measured local listening")
+        self.check_failure("barge", events, "no measured reply audio")
 
     def test_protocol_error_fails(self):
         events = good_case("recall") + [event("provider", 3000, type="error")]

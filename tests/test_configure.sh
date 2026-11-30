@@ -143,7 +143,7 @@ grep -Fqx 'HAVE_POPPLER_NEW_API ?= 0' "$tmp/config.mk" ||
 grep -Fqx 'HAVE_POPPLER_SUBSTREAM_UNIQUE_PTR ?= 0' "$tmp/config.mk" ||
 	fail 'Poppler substream API detection did not use the selected target pkg-config'
 
-# Device audio requires echo and speech detection through target metadata.
+# Device audio requires echo processing through target metadata.
 cat >"$tmp/audio-cc" <<'EOF'
 #!/bin/sh
 for argument do
@@ -154,10 +154,6 @@ for argument do
                 case " $* " in *' -I/target-speex '*) ;; *) exit 1 ;; esac
                 case " $* " in *' -L/target-speex -lspeexdsp '*) ;; *) exit 1 ;; esac
             fi
-            grep -q 'fvad_new' "$argument" || exit 1
-            [ "$SPEEX_AVAILABLE" != missing-vad ] || exit 1
-            case " $* " in *' -I/target-vad '*) ;; *) exit 1 ;; esac
-            case " $* " in *' -lfvad '*) ;; *) exit 1 ;; esac
             ;;
     esac
 done
@@ -166,14 +162,14 @@ EOF
 cat >"$tmp/audio-pkg-config" <<'EOF'
 #!/bin/sh
 case "$*" in
-    '--exists speexdsp libfvad') exit 0 ;;
-    '--cflags speexdsp libfvad') printf '%s\n' '-I/target-speex -I/target-vad' ;;
-    '--libs speexdsp libfvad') printf '%s\n' '-L/target-speex -lspeexdsp -L/target-vad -lfvad' ;;
+    '--exists speexdsp') exit 0 ;;
+    '--cflags speexdsp') printf '%s\n' '-I/target-speex' ;;
+    '--libs speexdsp') printf '%s\n' '-L/target-speex -lspeexdsp' ;;
     *) exit 1 ;;
 esac
 EOF
 chmod +x "$tmp/audio-cc" "$tmp/audio-pkg-config"
-for available in yes no missing-vad; do
+for available in yes no; do
     cp "$tmp/pristine.mk" "$tmp/config.mk"
     (cd "$tmp" && unset AEC_CFLAGS AEC_LIBS &&
         CC="$tmp/audio-cc" PKG_CONFIG="$tmp/audio-pkg-config" SPEEX_AVAILABLE="$available" \
@@ -181,10 +177,10 @@ for available in yes no missing-vad; do
         --without-office --without-office-commands >"$tmp/audio-out" 2>&1)
     rc=$?
     if [ "$available" = yes ]; then
-        [ "$rc" = 0 ] || fail 'audio probe did not use target DSP/VAD flags'
+        [ "$rc" = 0 ] || fail 'audio probe did not use target DSP flags'
         grep -Fqx 'WITH_AUDIO_DEVICE ?= 1' "$tmp/config.mk" || fail 'audio was not enabled'
     else
-        [ "$rc" = 1 ] || fail 'required audio accepted missing DSP/VAD'
+        [ "$rc" = 1 ] || fail 'required audio accepted missing DSP'
         cmp -s "$tmp/pristine.mk" "$tmp/config.mk" || fail 'failed audio changed config.mk'
         grep -q SpeexDSP "$tmp/audio-out" || fail 'missing echo dependency was not explained'
     fi

@@ -23,6 +23,7 @@ void snag_voice_rtc_flush(struct snag_voice_rtc *);
 void snag_voice_rtc_close(struct snag_voice_rtc *);
 #if SNAJPAGENT_AUDIO_DEVICE && defined(SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS)
 int snag_voice_rtc_fixture_encode(struct snag_voice_rtc *, const int16_t *, unsigned char *, int);
+uint32_t snag_voice_rtc_fixture_input(struct snag_voice_rtc *, int16_t *, uint32_t);
 void snag_voice_rtc_fixture_packet(struct snag_voice_rtc *, const void *, int, bool);
 #endif
 #endif

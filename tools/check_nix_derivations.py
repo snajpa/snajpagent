@@ -140,16 +140,6 @@ def check_terminal_install_dirs() -> None:
     print("nixcheck: ok (terminal pkg-config installation paths stay relative)")
 
 
-def check_voice_source_archive() -> None:
-    """Codeload URLs end in a revision; unpackPhase needs an archive suffix."""
-    voice = (ROOT / "nix" / "voice-rtc.nix").read_text(encoding="utf-8")
-    source = re.search(r"vad = .*?src = pkgs.fetchurl \{(.*?)\};", voice, re.S)
-    require(source is not None and
-            re.search(r'name = "[^"\n]+\.tar\.gz";', source.group(1)) is not None,
-            "libfvad source needs an explicit .tar.gz archive name for unpackPhase")
-    print("nixcheck: ok (libfvad source has an unpackable archive name)")
-
-
 def main() -> int:
     check_derivations()
     check_device_audio()
@@ -158,7 +148,6 @@ def main() -> int:
 
     check_ppc32_ssp()
     check_terminal_install_dirs()
-    check_voice_source_archive()
     return 0
 
 

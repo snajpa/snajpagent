@@ -242,6 +242,14 @@ void snag_voice_rtc_flush(struct snag_voice_rtc *r)
     pthread_mutex_unlock(&r->mutex);
 }
 #ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+uint32_t
+snag_voice_rtc_fixture_input(struct snag_voice_rtc *r, int16_t *pcm, uint32_t capacity)
+{
+    if (capacity < r->input_count) return 0u;
+    memcpy(pcm, r->input, r->input_count * sizeof(*pcm));
+    return r->input_count;
+}
+
 int
 snag_voice_rtc_fixture_encode(struct snag_voice_rtc *r, const int16_t *pcm,
     unsigned char *packet, int size)
