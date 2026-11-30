@@ -1423,8 +1423,16 @@ def run_queue_transcript_case(binary, root, active=False, resume=False):
         terminal.submit("/q queued-visible-two")
         terminal.wait("queued (/next or /q c) › queued-visible-two")
         if active:
-            terminal.send_key("C-c")
-            wait_event_count(terminal.dotdir, "turn_interrupted", 1)
+            # Keep the queued turns pending while the current turn finishes.
+            # Cancelling it would dispatch those explicit queued requests.
+            terminal.submit("/q 1e")
+            terminal.wait("edit 1 › queued-visible-one")
+            wait_event_count(terminal.dotdir, "turn_completed", 1)
+            terminal.send_key("Enter")
+            edited = wait_event_count(terminal.dotdir, "future_turn_edited", 1)
+            edit = next(e for e in edited if e["type"] == "future_turn_edited")
+            assert edit["data"]["armed"] is False
+            terminal.wait(" ›")
         time.sleep(1.1)  # Queue receipt and dispatch must be observably distinct.
         terminal.submit("/model gpt-5.6-luna/high")
         terminal.wait("gpt-5.6-luna / high")
@@ -1439,7 +1447,7 @@ def run_queue_transcript_case(binary, root, active=False, resume=False):
         try:
             before = time.time()
             terminal.submit("/next")
-            log = wait_event_count(terminal.dotdir, "turn_completed", 2)
+            log = wait_event_count(terminal.dotdir, "turn_completed", 3 if active else 2)
             terminal.wait("fixture answer")
             screen = terminal.capture(join_wrapped=True)
             for text in ("queued-visible-one", "queued-visible-two"):

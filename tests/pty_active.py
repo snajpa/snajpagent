@@ -3546,11 +3546,17 @@ def test_queue_mutation_commands():
     child.wait(b"second", start=edit_start)
     child.send_wait(b" active\r", "› second active".encode(), start=edit_start)
 
-    child.send_wait(b"fourth\t", b"queued (/next or /q c) " + PROMPT + b"fourth")
-    interrupted_end = child.send_wait_idle(b"\x03", b"turn interrupted")
-
-    edit_start = child.send_wait(b"/queue 1 edit\r", "edit 1 › ".encode(), start=interrupted_end)
+    end = child.send_wait(b"fourth\t", b"queued (/next or /q c) " + PROMPT + b"fourth")
+    # Holding the editor pauses FIFO dispatch. Ctrl-C would advance that explicit
+    # queue, so let the active turn finish before testing an idle edit/resume.
+    edit_start = child.send_wait(b"/queue 1 edit\r", "edit 1 › ".encode(), start=end)
     child.wait(b"second active", start=edit_start)
+    child.wait(b"slow complete", start=edit_start)
+    sid = child.session_id()
+    deadline = time.monotonic() + MIN_WAIT_S
+    while not any(event["type"] == "turn_completed" for event in events(sid)):
+        assert time.monotonic() < deadline, "active turn did not finish while editing"
+        child.read_once(.02)
     child.send_wait(b" idle\r", "› second active idle".encode(), start=edit_start)
 
     child.send(b"/exit\r")
@@ -3583,6 +3589,8 @@ def test_queue_mutation_commands():
     ]
     assert all(item["data"]["queue_id"] == queued[1]["data"]["queue_id"]
                for item in edited)
+    assert [item["data"]["armed"] for item in edited] == [True, False]
+    assert len([item for item in log if item["type"] == "turn_started"]) == 1
     assert cancelled[0]["data"]["queue_ids"] == [
         queued[2]["data"]["queue_id"]
     ]
@@ -5590,6 +5598,8 @@ def test_network_resume_roles():
     assert "── history replayed ──".encode() not in resumed_server.buf
     row = "@firstpeer › retained room message".encode()
     assert row not in resumed_server.buf
+    # The restored prompt can precede the operator connection's channel binding.
+    resumed_server.wait(b"@serverop connected", start=header)
     start = len(resumed_server.buf)
     resumed_server.send_wait(b"/history\r", b"IRC history:", start=start)
     resumed_server.wait(chat_prompt("serverop"), start=start)
