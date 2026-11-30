@@ -2,6 +2,7 @@
 #include "checked_json.h"
 #include "base.h"
 #include "app_internal.h"
+#include "cli.h"
 #include "config.h"
 #include "credential.h"
 #include "fixture_store_legacy.h"
@@ -11834,9 +11835,90 @@ test_output_commit_survives_presentation_failure(void)
     }
 }
 
+/* The PTY regression drives the real idle loop, provider HTTP and journal.
+ * Only the microphone/provider handoff is injected; no audio device opens. */
+static int
+idle_voice_owner(char *config_path, const char *path, const char *mode)
+{
+    bool paused = strcmp(mode, "resume-direct") != 0;
+    bool input = !strcmp(mode, "paused-input");
+    assert(input || !strcmp(mode, "paused-idle") || !strcmp(mode, "resume-direct"));
+    struct snag_config config;
+    struct snag_cli cli;
+    struct app_state app = {0};
+    char error[512] = "", turn[SNAG_ID_HEX_LEN + 1u];
+    (void)alarm(20u);
+    snag_config_init(&config);
+    snag_cli_init(&cli);
+    assert(!snag_config_load(&config, config_path, path, error, sizeof(error)));
+    app.config = &config;
+    app.cli = &cli;
+    app.config_path = config_path;
+    app.turn_provider = &config.providers[0];
+    app.turn_model = "host-model";
+    app.turn_effort = "medium";
+    snag_store_init(&app.store);
+    snag_session_init(&app.session);
+    assert(!snag_store_open(&app.store, path, error, sizeof(error)));
+    assert(!snag_session_create(&app.store, &app.session, path,
+        config.providers[0].name, "host-model", "medium", error, sizeof(error)));
+    assert(!snag_ui_init(&app.ui));
+    assert(!snag_ui_open(&app.ui, error, sizeof(error)));
+    if (paused) {
+        assert(!snag_session_commit(&app.session, "goal_started",
+            json_pack("{s:s,s:s}", "goal_id", "12345678901234567890123456789012",
+                "prompt", "Inspect the synthetic clock."), NULL, error, sizeof(error)));
+    }
+    assert(!snag_random_id(turn));
+    json_t *started = json_pack("{s:{s:i,s:s,s:n,s:s,s:s,s:i,s:i,s:i,s:i,s:b},s:s,"
+        "s:b,s:o,s:n,s:n,s:s,s:s,s:I,s:s}",
+        "config", "capability_version", SNAJPAGENT_CAPABILITY_VERSION, "effort", "medium",
+        "max_output_tokens", "model", "host-model", "provider", config.providers[0].name,
+        "prompt_schema", 1, "replay_schema", 1, "tool_schema", 1, "max_parallel_commands", 4,
+        "parallel_tool_calls", 1, "input_kind", paused ? "goal" : "direct", "read_only", 0,
+        "instructions", json_array(), "queue_id", "queue_seq", "text",
+        paused ? SNAG_GOAL_CONTINUATION_TEXT : "Inspect the synthetic clock.",
+        "turn_id", turn, "turn_number", (json_int_t)1, "cwd", path);
+    assert(started && !snag_session_commit(&app.session, "turn_started", started,
+        NULL, error, sizeof(error)));
+    if (paused) assert(!snag_app_goal_pause(&app, "user", error, sizeof(error)));
+    char session_id[SNAG_ID_HEX_LEN + 1u];
+    strcpy(session_id, app.session.id);
+    assert(!snag_session_checkpoint(&app.session, error, sizeof(error)));
+    snag_session_close(&app.session);
+    snag_session_init(&app.session);
+    assert(!snag_session_open(&app.store, &app.session, session_id, error, sizeof(error)));
+    if (input) {
+        json_t *events = json_pack("[{s:s,s:s,s:s,s:s,s:s,s:s}]", "type", "voice_handoff",
+            "input_id", "fresh-idle-input", "response_id", "fresh-idle-response",
+            "call_id", "fresh-idle-call", "transcript", "So what's the status?",
+            "request", "So what's the status?");
+        assert(events && !snag_app_voice_fixture(&app, events, false));
+        json_decref(events);
+        assert(!snag_app_voice_service(&app));
+        json_t *admission = snag_app_voice_fixture_result(&app);
+        assert(admission && json_is_false(json_object_get(admission, "final")));
+        json_decref(admission);
+    }
+    fprintf(stderr, "IDLE_SESSION %s\n", app.session.id);
+    int rc = snag_app_fixture_interactive_loop(&app);
+    fprintf(stderr, "IDLE_RESULT rc=%d steering=%zu goal=%d active=%d\n", rc,
+        app.session.pending_steering_count, snag_goals_status(&app.session),
+        app.session.active_turn);
+    snag_app_voice_close(&app);
+    snag_ui_free(&app.ui);
+    snag_session_close(&app.session);
+    snag_store_close(&app.store);
+    snag_cli_free(&cli);
+    snag_config_free(&config);
+    return rc;
+}
+
 int
 main(int argc, char **argv)
 {
+    if (argc == 5 && !strcmp(argv[1], "--idle-voice-owner"))
+        return idle_voice_owner(argv[2], argv[3], argv[4]);
     if (argc == 2 && !strcmp(argv[1], "--voice-socket")) {
         test_voice_socket();
         puts("test_provider_transport voice socket: ok");

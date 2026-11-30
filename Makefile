@@ -572,6 +572,7 @@ endif
 	python3 tests/test_store_optimization.py ./$(BIN)
 	./tests/test_provider_retry
 	./tests/test_provider_transport
+	python3 tests/test_voice_idle.py ./tests/test_provider_transport
 	python3 tests/test_native_context_frames.py ./$(BIN)
 	python3 tests/test_native_context_frames.py ./tests/snajpagent-transport
 	python3 tests/test_access_token.py ./tests/snajpagent-transport
