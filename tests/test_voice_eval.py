@@ -39,13 +39,27 @@ def start(ms, identity="reply"):
 def good_case(name):
     events = [
         event("configuration", 0, case=name, model="test", voice="test", version="fixture"),
-        event("media_ready", 1), event("context_sent", 1001),
+        event("host_startup", 0, constructor="session_owner", item={
+            "role": "developer", "content": [{"type": "input_text", "text": json.dumps({
+                "conversation_history": [
+                    {"role": "user", "text": "We are building Copper Otter."},
+                    {"role": "assistant", "text": "We agreed to test its blue dial."},
+                ],
+            }) + "\nHost session context: historical data."}],
+        }),
+        event("media_ready", 1), event("context_sent", 1001, constructor="session_owner", events=[{
+            "type": "session.context.append", "channel": "developer", "content": [{
+                "type": "input_text", "text": "Host working-context update.\n" + json.dumps({
+                    "kind": "working_context_update", "state": None, "updates": "The dial is green.",
+                }),
+            }],
+        }]),
     ]
     final = {"captured_frames": 800000, "decoded_active": 0, "played_active": 0,
              "result_sent": False}
     if name != "silence":
         events.append(event("input_started", 2501))
-        events.append(turn(4000, "user", "What are we doing in this session?", "question"))
+        events.append(turn(4000, "user", EVAL.PROMPTS[name], "question"))
         final.update(decoded_active=100, played_active=100)
     if name == "recall":
         events.extend([start(5000),
@@ -87,6 +101,51 @@ class Assertions(unittest.TestCase):
             with self.subTest(name=name):
                 result = EVAL.assess(name, good_case(name), 0)
                 self.assertTrue(result["passed"], result)
+
+    def test_c_owner_startup_contract(self):
+        binary = Path(__file__).resolve().with_name("test_voice_eval_driver")
+        if not binary.is_file():
+            self.skipTest("build tests/test_voice_eval_driver for the C-to-Python boundary")
+        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        emitted = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
+        host = EVAL.selected(emitted, "host_startup")
+        self.assertEqual(len(host), 1)
+        events = good_case("silence")
+        replacement = EVAL.selected(events, "host_startup")[0]
+        replacement["data"] = host[0]["data"]
+        background = EVAL.selected(emitted, "host_background_fixture")
+        self.assertEqual(len(background), 1)
+        EVAL.selected(events, "context_sent")[0]["data"] = background[0]["data"]
+        self.assertTrue(EVAL.assess("silence", events, 0)["passed"])
+
+    def test_actual_owner_startup_required(self):
+        events = [entry for entry in good_case("silence") if entry["kind"] != "host_startup"]
+        self.check_failure("silence", events, "session-owner startup")
+        events = good_case("silence")
+        EVAL.selected(events, "host_startup")[0]["data"]["item"]["role"] = "user"
+        self.check_failure("silence", events, "session-owner startup")
+
+    def test_actual_owner_background_required(self):
+        events = good_case("silence")
+        EVAL.selected(events, "context_sent")[0]["data"] = {"text": "ad-hoc observation"}
+        self.check_failure("silence", events, "bypassed the session owner")
+        events = good_case("silence")
+        EVAL.selected(events, "context_sent")[0]["data"]["events"][0]["channel"] = "commentary"
+        self.check_failure("silence", events, "bypassed the session owner")
+        events = good_case("silence")
+        packet = EVAL.selected(events, "context_sent")[0]["data"]["events"][0]
+        packet["content"][0]["text"] = 'Host observation.\n"working_context_update"'
+        self.check_failure("silence", events, "bypassed the session owner")
+
+    def test_startup_history_malformed_or_missing(self):
+        for text in (None, "not JSON", "{}\nHost session context:",
+                     '{"conversation_history":[1,2]}\nHost session context:'):
+            with self.subTest(text=text):
+                events = good_case("silence")
+                item = EVAL.selected(events, "host_startup")[0]["data"]["item"]
+                item["content"][0]["text"] = text
+                self.check_failure("silence", events, "quoted conversation roles")
 
     def test_incomplete_and_failed_driver(self):
         self.check_failure("silence", [], "complete bounded run")
@@ -155,6 +214,11 @@ class Assertions(unittest.TestCase):
             entry["kind"] == "provider" and entry["data"].get("type") == "turn.created" and
             entry["data"]["turn"].get("id") == "reply")]
         self.check_failure("barge", events, "returned battery fact")
+
+    def test_barge_needs_the_primary_question(self):
+        events = good_case("barge")
+        events.remove(EVAL.turns(events, "user")[0])
+        self.check_failure("barge", events, "primary pendulum question")
 
     def test_barge_backchannel_and_fragmented_handoff_fail(self):
         events = good_case("barge") + [turn(6500, "assistant", "Mm-hmm.", "backchannel")]

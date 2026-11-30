@@ -61,11 +61,160 @@ pcm_fixture(void)
     fclose(file);
 }
 
+static int
+cancel_frames(void *opaque, unsigned int wait)
+{
+    unsigned int *calls = opaque;
+    assert(!wait);
+    ++*calls;
+    return 1;
+}
+
+static void
+host_startup(void)
+{
+    struct evaluation e = {0};
+    e.started = snag_monotonic_ms();
+    struct snag_voice_io io = {send_event, notice, play, interrupt};
+    json_t *tools = json_array();
+    e.voice = snag_voice_new(&io, &e, "fixture", "asr", "cove", tools);
+    json_decref(tools);
+    assert(e.voice);
+    json_t *session = snag_voice_native_session(e.voice);
+    char directory[4096], state[4096];
+    const char *tmp = getenv("TMPDIR");
+    assert(snprintf(directory, sizeof(directory), "%s/snajpagent-voice-eval-XXXXXX",
+        tmp ? tmp : "/tmp") > 0 && mkdtemp(directory));
+    assert(snprintf(state, sizeof(state), "%s/state", directory) > 0);
+    assert(session && !host_prepare(&e, session, state));
+    json_t *items = json_object_get(session, "initial_items");
+    assert(json_array_size(items) == 2u);
+    const json_t *host = json_array_get(items, 1u);
+    assert(!strcmp(snag_json_string(host, "role"), "developer"));
+    const char *text = snag_json_string(json_array_get(json_object_get(host, "content"), 0u),
+        "text");
+    assert(text && strstr(text, "conversation_history") && strstr(text, "Copper Otter"));
+    const char *end = strstr(text, "\nHost session context:");
+    assert(end);
+    json_t *snapshot = json_loadb(text, (size_t)(end - text), JSON_REJECT_DUPLICATES, NULL);
+    assert(snapshot && json_is_array(json_object_get(snapshot, "conversation_history")));
+    assert(json_is_true(json_object_get(snapshot, "startup_history_complete")));
+    assert(e.host.session.active_turn && !e.host.session.pending_queue_count &&
+        !e.host.session.pending_steering_count && !e.host.session.usage_totals.responses);
+    json_decref(snapshot);
+    struct evaluation occupied = {0};
+    assert(host_prepare(&occupied, session, state) < 0 && !occupied.host_initialized);
+    assert(strstr(occupied.error, "Cannot create fresh synthetic state"));
+    assert(!snag_app_voice_fixture_context(&e.host));
+    int queued = queue_context(&e);
+    if (queued) fprintf(stderr, "Synthetic progress: %s\n", e.error);
+    assert(!queued);
+    json_t *events = snag_app_voice_fixture_background(&e.host, false);
+    assert(events && !json_array_size(events));
+    json_decref(events);
+    events = snag_app_voice_fixture_background(&e.host, true);
+    assert(events && json_array_size(events) == 1u);
+    char *wire = json_dumps(events, JSON_COMPACT);
+    assert(wire && strstr(wire, "working_context_update") && strstr(wire, "green") &&
+        strstr(wire, "battery"));
+    free(wire);
+    assert(!emit(&e, "host_background_fixture", json_pack("{s:s,s:O}",
+        "constructor", "session_owner", "events", events)));
+    unsigned int calls = 0u;
+    assert(snag_app_voice_fixture_frames(&e.host, NULL, NULL,
+        cancel_frames, &calls) < 0 && calls == 1u);
+    json_decref(events);
+    json_decref(session);
+    snag_voice_free(e.voice);
+    host_close(&e);
+    assert(!e.host_initialized && !e.host_ready);
+}
+
+static void
+barge_source_order(void)
+{
+    struct evaluation e = {0};
+    e.started = snag_monotonic_ms();
+    struct snag_voice_io io = {send_event, notice, play, interrupt};
+    json_t *tools = json_array();
+    e.voice = snag_voice_new(&io, &e, "fixture", "asr", "cove", tools);
+    json_decref(tools);
+    assert(e.voice);
+    json_decref(snag_voice_native_session(e.voice));
+    assert(!snag_voice_begin(e.voice, e.error, sizeof(e.error)));
+    int16_t pcm[480];
+    for (size_t i = 0u; i < 480u; ++i) pcm[i] = 1200;
+    assert(!decoded_output(&e, pcm, 480u, false, 1800u));
+    assert(!e.first_audio && e.decoded == 480u && e.played == 480u);
+    FILE *input = tmpfile(), *near = tmpfile(), *source = NULL;
+    assert(input && near && fputc(1, input) == 1 && fputc(0, input) == 0);
+    assert(fputc(2, near) == 2 && fputc(0, near) == 0);
+    rewind(input);
+    rewind(near);
+    assert(!fixture_source(&e, input, near, 1000u, 2000u, &source) && !source);
+    assert(!e.input_started && !e.near_started);
+    assert(!fixture_source(&e, input, near, 2500u, 3500u, &source) && source == input);
+    assert(!read_pcm(source, pcm) && pcm[0] == 1 && feof(input));
+    assert(e.input_started && !e.near_started);
+    for (size_t i = 0u; i < 480u; ++i) pcm[i] = 1200;
+    assert(!decoded_output(&e, pcm, 480u, true, 4000u));
+    assert(e.first_audio == 4000u && e.decoded == 960u && e.played == 960u);
+    assert(!fixture_source(&e, input, near, 3599u, 4599u, &source) && source == input);
+    assert(!fixture_source(&e, input, near, 3600u, 4600u, &source) && source == near);
+    assert(!read_pcm(source, pcm) && pcm[0] == 2 && e.near_started);
+    fclose(input);
+    fclose(near);
+    snag_voice_free(e.voice);
+}
+
+static uint64_t acknowledgement_sent;
+
+static int
+delayed_progress(void *opaque, const json_t *event)
+{
+    (void)opaque;
+    assert(!strcmp(snag_json_string(event, "type"), "session.context.append"));
+    assert(!snag_sleep_ms(5u));
+    acknowledgement_sent = snag_monotonic_ms();
+    return 0;
+}
+
+static void
+acknowledgement_clock(void)
+{
+    struct evaluation e = {0};
+    e.started = snag_monotonic_ms();
+    struct snag_voice_io io = {delayed_progress, notice, play, interrupt};
+    json_t *tools = json_array();
+    e.voice = snag_voice_new(&io, &e, "fixture", "asr", "cove", tools);
+    json_decref(tools);
+    assert(e.voice);
+    json_decref(snag_voice_native_session(e.voice));
+    assert(!snag_voice_begin(e.voice, e.error, sizeof(e.error)));
+    json_t *event = json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "input", "role", "user", "transcript", "Inspect the clock");
+    assert(event && !snag_voice_event(e.voice, event, e.error, sizeof(e.error)));
+    json_decref(event);
+    event = json_pack("{s:s,s:{s:s,s:s,s:s,s:[{s:s,s:s}]}}", "type", "delegation.created",
+        "item", "id", "call", "target", "client", "user_bidi_turn_id", "input",
+        "content", "type", "input_text", "text", "Inspect the clock");
+    assert(event && !snag_voice_event(e.voice, event, e.error, sizeof(e.error)));
+    json_decref(event);
+    assert(!strcmp(e.call, "call"));
+    uint64_t queued_at = 0u;
+    assert(!send_queued(&e, &queued_at));
+    assert(acknowledgement_sent && queued_at >= acknowledgement_sent);
+    snag_voice_free(e.voice);
+}
+
 int
 main(void)
 {
     evidence_redaction();
     pcm_fixture();
-    puts("voice eval driver: redaction and PCM fixtures pass");
+    host_startup();
+    barge_source_order();
+    acknowledgement_clock();
+    puts("voice eval driver: redaction, PCM, owner framing and cancellation pass");
     return 0;
 }
