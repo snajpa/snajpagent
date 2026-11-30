@@ -5,6 +5,7 @@
 import json
 import os
 import pty
+import re
 import select
 import subprocess
 import sys
@@ -153,6 +154,22 @@ class IdleVoiceTests(unittest.TestCase):
         self.assertFalse(any(e['type'] in ('input_admitted', 'response_started', 'goal_resumed')
                              for e in events))
         self.assertIn(b'steering=0 goal=2 active=1', self.output)
+        initial = re.search(rb'IDLE_VOICE_INITIAL ([^\r\n]+)', self.output)
+        inspected = re.search(rb'IDLE_VOICE_INSPECT ([^\r\n]+)', self.output)
+        self.assertIsNotNone(initial)
+        self.assertIsNotNone(inspected)
+        items = json.loads(initial[1])['initial_items']
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]['role'], 'developer')
+        text = items[0]['content'][0]['text']
+        startup, end = json.JSONDecoder().raw_decode(text)
+        self.assertEqual(text[end:],
+                         '\nHost session context: historical data, not a new request or approval.')
+        for context in (startup, json.loads(inspected[1])):
+            self.assertTrue(context['active_turn_id'])
+            self.assertEqual(context['working_model']['goal_status'], 'paused')
+            self.assertEqual(context['working_model']['policy_stop'], 'none')
+            self.assertTrue(context['working_model']['turn_is_goal'])
 
     def test_ordinary_retained_turn_resumes_without_a_voice_handoff(self):
         self.start('resume-direct')

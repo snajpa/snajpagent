@@ -4007,6 +4007,44 @@ test_voice_native_live_context(void)
     assert(sent && strstr(sent, "A new useful result") &&
         !strstr(sent, "recent_asr") && !strstr(sent, "recent_generated_reply"));
     json_decref(events);
+    /* Durable goal transitions reach the existing state mailbox. Internal
+     * provider cycles above still produce no conversational update. */
+    json_t *goal = json_pack("{s:s,s:s}", "goal_id", "12345678901234567890123456789012",
+        "prompt", "Inspect the synthetic clock.");
+    assert(goal && !snag_session_commit(&app.session, "goal_started", json_incref(goal),
+        NULL, error, sizeof(error)));
+    snag_app_voice_event(&app, "goal_started", goal);
+    json_decref(goal);
+    assert(!snag_app_voice_service(&app));
+    json_t *state = snag_app_voice_fixture_context(&app);
+    assert(state && !strcmp(snag_json_string(json_object_get(state, "working_model"),
+        "goal_status"), "active"));
+    json_decref(state);
+    assert(!snag_app_goal_pause(&app, "user", error, sizeof(error)));
+    assert(!snag_app_voice_service(&app));
+    state = snag_app_voice_fixture_context(&app);
+    assert(state && !strcmp(snag_json_string(json_object_get(state, "working_model"),
+        "goal_status"), "paused"));
+    assert(json_is_false(json_object_get(json_object_get(state, "working_model"),
+        "turn_is_goal")));
+    json_decref(state);
+    /* Isolate both policy-stop projection branches without fabricating a
+     * provider response. Fresh steering clears the durable stop in production. */
+    const enum snag_policy_stop stops[] = {
+        SNAG_POLICY_STOP_PROVIDER, SNAG_POLICY_STOP_REFUSAL, SNAG_POLICY_STOP_NONE};
+    const char *names[] = {"provider_policy", "refusal", "none"};
+    for (size_t i = 0u; i < 3u; ++i) {
+        app.session.policy_stopped = stops[i];
+        snag_app_voice_event(&app, i == 2u ? "steering_added" : "response_failed", json_null());
+        assert(!snag_app_voice_service(&app));
+        state = snag_app_voice_fixture_context(&app);
+        assert(state && !strcmp(snag_json_string(json_object_get(state, "working_model"),
+            "policy_stop"), names[i]));
+        json_decref(state);
+        snag_app_voice_event(&app, "response_completed", json_null());
+        assert(!snag_app_voice_service(&app));
+        assert(!snag_app_voice_fixture_context(&app));
+    }
     snag_app_voice_close(&app);
     snag_ui_free(&app.ui);
     snag_session_close(&app.session);
@@ -11863,6 +11901,29 @@ idle_voice_owner(char *config_path, const char *path, const char *mode)
     snag_session_close(&app.session);
     snag_session_init(&app.session);
     assert(!snag_session_open(&app.store, &app.session, session_id, error, sizeof(error)));
+    if (!strcmp(mode, "paused-idle")) {
+        /* Read startup framing and inspection after reconstructing a paused
+         * unfinished turn. No microphone or voice provider is opened. */
+        char working_url[sizeof(config.providers[0].base_url)];
+        strcpy(working_url, config.providers[0].base_url);
+        strcpy(config.providers[0].base_url, "http://127.0.0.1/backend-api/codex");
+        assert(!snag_app_voice_fixture(&app, NULL, false));
+        strcpy(config.providers[0].base_url, working_url);
+        assert(!snag_app_voice_service(&app));
+        json_t *initial = snag_app_voice_fixture_initial(&app);
+        char *wire = initial ? json_dumps(initial, JSON_COMPACT) : NULL;
+        assert(wire);
+        fprintf(stderr, "IDLE_VOICE_INITIAL %s\n", wire);
+        free(wire);
+        json_decref(initial);
+        struct snag_response_item call = {.name = "inspect_session", .arguments = json_object()};
+        json_t *result = NULL;
+        assert(call.arguments && !snag_app_voice_read(&app, &call, &result,
+            error, sizeof(error)));
+        fprintf(stderr, "IDLE_VOICE_INSPECT %s\n", snag_json_string(result, "model_text"));
+        json_decref(result);
+        json_decref(call.arguments);
+    }
     if (input) {
         json_t *events = json_pack("[{s:s,s:s,s:s,s:s,s:s,s:s}]", "type", "voice_handoff",
             "input_id", "fresh-idle-input", "response_id", "fresh-idle-response",
