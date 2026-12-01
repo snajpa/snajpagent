@@ -2190,9 +2190,8 @@ voice_transport_retryable(CURLcode code)
 }
 
 int
-snag_provider_voice_call(const struct snag_config *config,
-    const struct snag_provider_config *provider, const struct snag_credential *credential,
-    const char *sdp, const json_t *session, snag_provider_pump_fn pump, void *opaque,
+snag_provider_voice_call(const struct snag_provider_connection *connection,
+    const char *sdp, const json_t *session,
     struct snag_buf *answer, char call[257], struct snag_provider_failure *failure, char *error,
     size_t size)
 {
@@ -2200,12 +2199,11 @@ snag_provider_voice_call(const struct snag_config *config,
     char location[1024] = {0};
     int rc = -1;
     if (failure) memset(failure, 0, sizeof(*failure));
-    if (!snag_provider_native_audio(provider) || !sdp || !json_is_object(session)) return -1;
+    if (!connection || !connection->credential ||
+        !snag_provider_native_audio(connection->provider) || !sdp || !json_is_object(session))
+        return -1;
     /* Initial state shares the native voice-message staging budget. */
-    provider_ctx_init(&ctx,
-        &(struct snag_provider_connection){
-            config, provider, credential, NULL, pump, opaque, NULL, 0, NULL, NULL, NULL, NULL},
-        2u * 1024u * 1024u, 65536u);
+    provider_ctx_init(&ctx, connection, 2u * 1024u * 1024u, 65536u);
     /* The caller resolves credentials before starting voice. Keep that same
      * snapshot for the call and WebSocket attachment. The session owner protects
      * this credential before permitting the connection to send context. */

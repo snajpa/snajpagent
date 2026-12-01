@@ -7319,8 +7319,10 @@ test_voice_socket(void)
                 char call[257] = {0};
                 json_t *session = json_pack("{s:s}", "model", "gpt-live-1-codex");
                 assert(session);
-                rc = snag_provider_voice_call(NULL, &provider, &credential, "v=0\r\n", session,
-                    NULL, NULL, &answer, call, NULL, error, sizeof(error));
+                const struct snag_provider_connection connection = {
+                    .provider = &provider, .credential = &credential};
+                rc = snag_provider_voice_call(&connection, "v=0\r\n", session,
+                    &answer, call, NULL, error, sizeof(error));
                 assert(rc == SNAG_PROVIDER_VOICE_RETRY && !call[0] && !answer.len);
                 json_decref(session);
                 snag_buf_free(&answer);
@@ -9410,8 +9412,9 @@ test_native_voice_credential_snapshot(void)
      * No login file exists for a provider authenticated by a configured key. */
     snag_secret_source_free(&config.providers[0].api_key);
     json_t *session = json_pack("{s:s}", "model", "gpt-live-1-codex");
-    int rc = snag_provider_voice_call(NULL, conn.provider, &credential, "v=0\r\n", session, NULL,
-        NULL, &output, call, NULL, error, sizeof(error));
+    conn.config = NULL;
+    int rc = snag_provider_voice_call(&conn, "v=0\r\n", session,
+        &output, call, NULL, error, sizeof(error));
     bool valid = rc == 0 && !strcmp(call, "rtc_native") && output.len != 0u;
     bool unchanged =
         credential.root_fd == store.root_fd && !strcmp(credential.value, "transport-secret");
@@ -9454,8 +9457,8 @@ test_native_voice_transport(void)
             } else {
                 json_t *session = json_pack("{s:s}", "model", "gpt-live-1-codex");
                 struct snag_provider_failure failure;
-                rc = snag_provider_voice_call(&config, conn.provider, &credential, "v=0\r\n",
-                    session, NULL, NULL, &output, call, &failure, error, sizeof(error));
+                rc = snag_provider_voice_call(&conn, "v=0\r\n", session,
+                    &output, call, &failure, error, sizeof(error));
                 json_decref(session);
                 if (mode == MODEL_NATIVE_CALL)
                     assert(!rc && !strcmp(call, "rtc_native") && output.len);

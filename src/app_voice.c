@@ -159,7 +159,8 @@ struct app_voice {
     uint64_t send_deadline, start_ms, drained_ms, expires_ms;
     const struct snag_ui *ui;
     uint64_t attachment;
-    char connection[33], error[256], audio_item[SNAG_MAX_PROVIDER_ID + 1u];
+    char connection[33], session_id[SNAG_ID_HEX_LEN + 1u];
+    char error[256], audio_item[SNAG_MAX_PROVIDER_ID + 1u];
     uint32_t audio_base, gaps;
     bool debug;
     uint64_t diagnostic_at, diagnostic_dropped, loop_last, loop_max;
@@ -958,6 +959,7 @@ snag_app_voice_fixture(struct app_state *app, const json_t *notices, bool done)
     v->ui = &app->ui;
     v->attachment = snag_ui_session_attachment(&app->ui);
     strcpy(v->connection, "0123456789abcdef0123456789abcdef");
+    memcpy(v->session_id, app->session.id, sizeof(v->session_id));
     strcpy(v->config.provider, "default");
     strcpy(v->config.realtime_model, "fixture");
     strcpy(v->config.transcribe_model, "asr");
@@ -1922,8 +1924,11 @@ voice_owner(void *opaque)
             goto native_done;
         }
         struct snag_provider_failure failure;
-        rc = snag_provider_voice_call(NULL, &v->provider, &v->credential, (char *)offer.data,
-            session, owner_controls, v, &answer, call, &failure, v->error, sizeof(v->error));
+        const struct snag_provider_connection connection = {
+            .provider = &v->provider, .credential = &v->credential,
+            .session_id = v->session_id, .pump = owner_controls, .pump_opaque = v};
+        rc = snag_provider_voice_call(&connection, (char *)offer.data, session,
+            &answer, call, &failure, v->error, sizeof(v->error));
         if (rc < 0 && failure.http_status) {
             int reported = connection_failure(v, &failure);
             rc = reported == SNAG_VOICE_RETRY || reported == SNAG_VOICE_CAPACITY
@@ -4098,6 +4103,8 @@ voice_start(struct app_state *app, bool muted, uint64_t attachment)
     v->provider.models = NULL;
     v->provider.model_count = 0;
     v->config = *cfg;
+    /* Physical connections renew; routing still belongs to this session. */
+    memcpy(v->session_id, app->session.id, sizeof(v->session_id));
     /* Configuration reload is excluded while voice owns this borrowed source. */
     v->root_fd = app->store.root_fd;
     snag_credential_clear(&v->credential);

@@ -3826,6 +3826,11 @@ before replying. Native replies stream as they arrive, including before input AS
 If preparation exceeds the native request capacity, voice stays off and retains
 the session history. A native sideband attachment error means call creation
 succeeded but the follow-up connection failed; voice stays off.
+Native call creation sends the owning session's routing identity to the configured
+provider, including after connection renewal and /voice off followed by /voice on.
+Providers that support session affinity can use it to keep routing consistent.
+The provider controls account eligibility and reassignment; this identity does not
+guarantee the same model or voice across connections.
 The microphone stays off while the startup snapshot, connection and devices are
 prepared. /voice unmute requests capture after preparation; /voice mute keeps it
 paused. Keyboard input remains available. /voice off cancels preparation while

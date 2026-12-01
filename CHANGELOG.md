@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Preserve the owning session's routing identity when creating or renewing native
+  voice calls, so providers can apply their existing session-affinity policy.
+
 - Stop local voice audio before completing native session shutdown, retain the
   finalization receipt and usage, and report unconfirmed remote closure without
   admitting late speech or work during cleanup.

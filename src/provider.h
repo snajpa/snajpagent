@@ -98,10 +98,9 @@ struct snag_voice_socket;
  * credential snapshot; neither resolves the provider's secret source again.
  * Optional call failure contains complete, validated HTTP rejection facts;
  * its message passes through the transport's credential filter. */
-int snag_provider_voice_call(const struct snag_config *, const struct snag_provider_config *,
-    const struct snag_credential *, const char *sdp, const json_t *session, snag_provider_pump_fn,
-    void *, struct snag_buf *answer, char call[257], struct snag_provider_failure *, char *,
-    size_t);
+int snag_provider_voice_call(const struct snag_provider_connection *, const char *sdp,
+    const json_t *session, struct snag_buf *answer, char call[257], struct snag_provider_failure *,
+    char *, size_t);
 int snag_provider_voice_attach(const struct snag_provider_config *, const struct snag_credential *,
     const char *call, snag_provider_pump_fn, void *, struct snag_voice_socket **, char *, size_t);
 int snag_provider_voice_open(const struct snag_provider_config *, const struct snag_credential *,

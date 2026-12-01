@@ -556,8 +556,11 @@ main(int argc, char **argv)
     phase = "call_creation";
     char call[257];
     struct snag_provider_failure failure = {0};
-    if (snag_provider_voice_call(&config, provider, &credential, (char *)offer.data, session,
-            pump, &e, &answer, call, &failure, e.error, sizeof(e.error))) {
+    const struct snag_provider_connection connection = {
+        .config = &config, .provider = provider, .credential = &credential,
+        .session_id = e.host.session.id, .pump = pump, .pump_opaque = &e};
+    if (snag_provider_voice_call(&connection, (char *)offer.data, session,
+            &answer, call, &failure, e.error, sizeof(e.error))) {
         emit(&e, "call_failure", json_pack("{s:I,s:s,s:s}", "http_status",
             (json_int_t)failure.http_status, "code", failure.code, "type", failure.type));
         goto done;

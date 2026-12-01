@@ -41,6 +41,14 @@ abrupt WebSocket EOF also renew. Classified capacity recovery rebuilds recent
 history under a new connection identity. Remaining transport-cause classification,
 proactive 32k renewal and older semantic continuity remain open.
 
+Native call creation carries the owning session ID through the existing provider
+connection metadata. The ID survives physical renewal and off/on in that session;
+a new session has its own ID. The session owner copies it before starting the
+connection thread. Per-connection diagnostics keep their separate identity, and
+the sideband still attaches by its returned call ID. The gateway's existing
+affinity policy controls routing; the client neither names an account nor
+guarantees an effective model or voice identity.
+
 Native `session.closed` is a terminal application event. The protocol stops
 accepting input/results and retains the reason and final usage in a
 `provider_session_closed` notice. The connection owner stops capture and
