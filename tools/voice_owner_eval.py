@@ -80,7 +80,10 @@ def assess(records, requests, exit_code, output_bytes, active_frames):
         failures.append("correlated working result was not returned to voice")
     result_index = events.index(matched[0]) if matched else len(events)
     if not any(e.get("type") == "voice_transcript" and e.get("speaker") == "assistant" and
-               "cr2032" in e.get("text", "").lower() for e in events[result_index + 1:]):
+               re.search(r"\bc\s*r[\s-]*(2032|twenty[\s-]+thirty[\s-]+two|"
+                         r"two[\s-]+zero[\s-]+three[\s-]+two)\b",
+                         e.get("text", ""), re.IGNORECASE)
+               for e in events[result_index + 1:]):
         failures.append("voice did not report the returned battery fact")
     request = handoffs[0].get("source", {}).get("request", "").lower() if handoffs else ""
     if not all(word in request for word in ("copper", "otter", "battery")):
