@@ -677,7 +677,18 @@ releasecheck:
 livecheck: $(BIN)
 	python3 ./tools/live_provider_check.py ./$(BIN)
 
-VOICE_EVAL_OBJ = $(filter-out src/app_voice.o,$(COMMON_OBJ)) build/voice-eval-app-voice.o
+VOICE_EVAL_OBJ = $(filter-out src/app_voice.o src/audio_device.o,$(COMMON_OBJ)) \
+    build/voice-eval-app-voice.o build/voice-eval-audio.o build/voice-eval-main.o
+
+build/voice-eval-audio.o: tools/voice_eval_audio.c src/audio_device.c $(HEADERS) $(BUILD_INPUTS)
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CURL_CFLAGS) $(CFLAGS) \
+		-DSNAJPAGENT_TEST_TRANSPORT_ENDPOINTS -Isrc -c -o $@ $<
+
+build/voice-eval-main.o: src/main.c $(HEADERS) $(BUILD_INPUTS)
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CURL_CFLAGS) $(CFLAGS) \
+		-Dmain=snag_voice_eval_cli -Isrc -c -o $@ $<
 
 build/voice-eval-app-voice.o: src/app_voice.c $(HEADERS) $(BUILD_INPUTS)
 	@mkdir -p build

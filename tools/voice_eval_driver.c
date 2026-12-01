@@ -473,9 +473,14 @@ host_prepare(struct evaluation *e, json_t *session, const char *path)
     return rc;
 }
 
+int snag_voice_eval_cli(int, char **);
+
 int
 main(int argc, char **argv)
 {
+    /* Re-executed owner/frontends inherit this explicit evaluation opt-in. */
+    const char *owner = getenv("SNAG_VOICE_EVAL_OWNER");
+    if (owner && !strcmp(owner, "allow-live")) return snag_voice_eval_cli(argc, argv);
     if (argc != 9 || strcmp(argv[1], "--allow-live") ||
         (strcmp(argv[5], "silence") && strcmp(argv[5], "recall") &&
             strcmp(argv[5], "delegation") && strcmp(argv[5], "barge"))) {

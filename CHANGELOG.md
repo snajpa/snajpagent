@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Add an opt-in full-application voice replay through the real idle scheduler and
+  working HTTP result path, with synthetic file audio and retained private evidence.
+
 - Preserve native reply audio received before playback starts, and connect the
   control socket before starting native media.
 - Decline empty native delegations without ending voice or submitting work.

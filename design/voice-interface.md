@@ -877,6 +877,13 @@ Use the existing synthetic device fixtures, then qualify the corrected Mac build
 
 ### Opt-in diagnostics
 
+The full-application `owner` evaluation also runs the normal CLI scheduler and
+correlated working HTTP result path with synthetic speech. Its test-only audio
+device retains the production callback, DSP and rings while using paced files.
+The working endpoint returns fixture text and executes no tools. The private
+report distinguishes admission, actual working turns, result correlation and
+rendered media; it makes no physical-audibility claim.
+
 The [native voice evaluation suite](../tools/voice-evaluation.md) drives the real
 protocol and RTC media with synthetic PCM. It checks background silence,
 updated-context recall, silent handoffs and requests spoken during a reply,

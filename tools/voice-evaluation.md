@@ -114,3 +114,43 @@ do not establish physical playback. Physical-room echo, speaker timbre, public
 Realtime, working-model execution and durable steering need their own evidence.
 The existing offline acoustic and owner/steering regressions continue to cover
 those host paths where applicable.
+
+## Replay through the complete application owner
+
+The `owner` case runs the normal CLI, capture callback, echo processing, native
+connection thread, idle scheduler and correlated result delivery. Its working
+HTTP service returns a deterministic battery-inspection result without executing
+tools. The same evaluation driver replaces physical audio with paced file input
+and rendered PCM output; the installed executable has no replay mode.
+
+```sh
+make build/voice-eval-driver tests/test_store
+python3 tools/voice_eval.py owner --allow-live \
+    --config "$HOME/.snajpagent/config.ini" \
+    --fixtures build/voice-eval-fixtures \
+    --output build/voice-owner-run-1
+```
+
+Use the same device-enabled build flags and dependencies as the candidate.
+This case uses the synthetic delegation sentence from `prepare`, after one
+second of silence. The selected provider must use an environment or file key
+reference; stored-login and literal-key configurations are unsupported here.
+The fresh application state contains no existing conversation or working files.
+The private generated configuration retains the key reference, never its value.
+
+The runner observes 35 seconds after the file-backed device opens, then sends
+`/voice off` and `/exit`. Setup and cleanup have separate bounded waits; Ctrl-C
+terminates and reaps its child. It performs no diagnostic retries. The normal
+owner's retry policy remains active, and multiple observed connections fail the
+case. Existing evidence directories and output waveforms are never overwritten.
+
+Success requires one delegation with the requested subject, one subsequent
+working HTTP request and working turn, a matching completed result, and a later
+assistant transcript containing the returned battery fact. Admission alone and
+an older assistant answer cannot satisfy those checks. `report.json`, the
+synthetic journal, working HTTP requests, uplink and rendered PCM remain private
+in the output directory. Copies of the driver and canonical journal reader pin
+the tested consumers even if another build replaces the original test binaries.
+Rendered byte counts establish file output only; review its content separately.
+This check does not establish physical audibility or reliable recognition across
+other inputs, and a provider recognition failure remains a failed case.

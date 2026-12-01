@@ -380,6 +380,14 @@ def main():
     live.add_argument("--fixtures", type=Path, required=True)
     live.add_argument("--output", type=Path, required=True, help="new private evidence directory")
     live.add_argument("--case", choices=CASES, help="run one case instead of all four")
+    owner = sub.add_parser("owner", help="one full CLI replay with a synthetic working service")
+    owner.add_argument("--allow-live", action="store_true")
+    owner.add_argument("--driver", type=Path, default=Path("build/voice-eval-driver"))
+    owner.add_argument("--reader", type=Path, default=Path("tests/test_store"))
+    owner.add_argument("--config", type=Path, required=True)
+    owner.add_argument("--provider", default="-")
+    owner.add_argument("--fixtures", type=Path, required=True)
+    owner.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     os.umask(0o077)
     signal.signal(signal.SIGTERM, cancel)
@@ -388,6 +396,10 @@ def main():
             prepare(args.directory)
             print(f"voiceeval: synthetic fixtures written to {args.directory}")
             return 0
+        if args.command == "owner":
+            import voice_owner_eval
+
+            return voice_owner_eval.run(args)
         return run(args)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"voiceeval: {error}", file=sys.stderr)
