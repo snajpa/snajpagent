@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Stop local voice audio before completing native session shutdown, retain the
+  finalization receipt and usage, and report unconfirmed remote closure without
+  admitting late speech or work during cleanup.
+
 - Add an opt-in full-application voice replay through the real idle scheduler and
   working HTTP result path, with synthetic file audio and retained private evidence.
 

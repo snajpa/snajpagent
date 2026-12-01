@@ -131,6 +131,7 @@ struct app_voice {
     bool conversation_used; /* Session-owner-only progress since connection creation. */
     bool background_appended; /* Socket-owner-only; session owner reads after join. */
     bool terminal_policy; /* A terminal content-policy stop discards queued output. */
+    bool finalization_record_failed; /* Read after the connection owner joins. */
     uint64_t reconnect_at;
     unsigned int reconnects;
     uint32_t retry_after_ms; /* Published with done; positive bounded provider hint. */
@@ -1484,6 +1485,28 @@ connection_finished(struct app_voice *v)
     if (voice_attachment_lost(v)) strcpy(v->error, lost_terminal);
     snag_audio_close(v->device);
     v->device = NULL;
+    if (v->rtc) snag_voice_rtc_finish(v->rtc);
+    /* Input and output have stopped. Allow the same three-second native close
+     * handshake budget used by live evaluation before releasing the transport. */
+    struct snag_voice_finalization final = {0};
+    char final_error[256] = "";
+    int finalized = snag_provider_voice_finalize(v->socket, &v->receive, 3000u, &final,
+        final_error, sizeof(final_error));
+    json_t *notice = NULL;
+    if (finalized > 0) {
+        const json_t *usage = json_object_get(final.event, "usage");
+        notice = json_pack("{s:s,s:s,s:s,s:O}", "type", "voice_response", "operation",
+            "provider_session_closed", "reason", snag_json_string(final.event, "reason"),
+            "usage", usage ? usage : json_null());
+    } else if (finalized < 0) {
+        notice = json_pack("{s:s,s:s,s:{s:s,s:b,s:s},s:s}", "type", "voice_response", "operation",
+            "local_notice", "notice", "type", "voice_finalization_unconfirmed",
+            "close_sent", final.close_sent, "error", final_error, "text",
+            "Voice devices stopped; remote session finalization was not confirmed.");
+    }
+    if (finalized && (!notice || owner_notice(v, notice))) v->finalization_record_failed = true;
+    json_decref(notice);
+    json_decref(final.event);
     snag_provider_voice_close(v->socket);
     v->socket = NULL;
     snag_voice_rtc_close(v->rtc);
@@ -1504,6 +1527,28 @@ connection_failure(struct app_voice *v, const struct snag_provider_failure *fail
 }
 
 #ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+int
+snag_app_voice_fixture_stop_connection(struct app_state *app, struct snag_voice_socket *socket,
+    bool partial)
+{
+    struct app_voice *v = app->voice;
+    if (!v || v->thread_started || v->socket || v->device) return -1;
+    v->socket = socket;
+    if (partial) {
+        uint64_t deadline = snag_monotonic_ms() + 2000u;
+        while (!v->receive.len && snag_monotonic_ms() < deadline) {
+            if (snag_provider_voice_receive(socket, &v->receive, v->error, sizeof(v->error))) {
+                return -1;
+            }
+            snag_provider_voice_wait(socket, false, 1u);
+        }
+        if (!v->receive.len) return -1;
+    }
+    atomic_store(&v->stop, true);
+    connection_finished(v);
+    return snag_app_voice_service(app);
+}
+
 int
 snag_app_voice_fixture_failure(
     struct app_state *app, const json_t *event, const struct snag_provider_failure *failure)
@@ -2133,6 +2178,7 @@ connection_reset(struct app_state *app)
     v->error[0] = '\0';
     v->retryable = false;
     v->terminal_policy = false;
+    v->finalization_record_failed = false;
     v->reconnect_at = 0u;
     v->conversation_used = false;
     v->background_appended = false;
@@ -2177,7 +2223,7 @@ snag_app_voice_close(struct app_state *app)
      * as /voice off. Closing never accepts a previously unaccepted handoff. */
     bool protected = atomic_load(&v->credential_accepted) ||
                      snag_secret_set_build(&v->secrets, NULL, &v->credential, NULL, 0u) == 0;
-    bool failed = !protected;
+    bool failed = !protected || v->finalization_record_failed;
     if (protected && json_is_true(json_object_get(v->result, "standalone")) &&
         voice_record(app, v,
             json_pack("{s:s,s:s,s:s}", "type", "voice_response", "operation",
@@ -3782,6 +3828,16 @@ snag_app_voice_service(struct app_state *app)
             }
             handoff->admitted = true;
             v->context_dirty = true;
+        } else if (!strcmp(type, "voice_response") &&
+            snag_string_in(snag_json_string(event, "operation"), "local_notice") &&
+            snag_string_in(snag_json_string(json_object_get(event, "notice"), "type"),
+                "voice_finalization_unconfirmed")) {
+            if (voice_record(app, v, json_incref(event)) < 0 ||
+                snag_ui_text(&app->ui, SNAG_UI_NOTICE,
+                    "Voice devices stopped; remote session finalization was not confirmed.") < 0) {
+                json_decref(event);
+                goto failed;
+            }
         } else if (snag_string_in(type, "voice_expiring voice_buffering")) {
             /* Keep local transport notices visible and durable. The ordinary
              * host-text observer feeds working context back to voice. */

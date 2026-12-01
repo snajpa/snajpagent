@@ -2281,7 +2281,7 @@ struct snag_voice_socket {
     CURL *curl;
     CURLM *multi;
     struct curl_slist *headers;
-    bool global, added, closed, native, connected, sending, finalized;
+    bool global, added, closed, native, connected, sending, finalized, closing;
     curl_off_t receive_offset;
     unsigned char close_payload[125]; /* RFC 6455 control-frame payload bound. */
     size_t close_bytes;
@@ -2300,7 +2300,7 @@ snag_provider_voice_close(struct snag_voice_socket *voice)
     if (!voice) return;
 #if LIBCURL_VERSION_NUM >= 0x075600
     if (voice->native && voice->connected && !voice->closed && !voice->sending &&
-        !voice->finalized) {
+        !voice->finalized && !voice->closing) {
         static const char close_session[] = "{\"type\":\"session.close\"}";
         size_t sent = 0;
         (void)curl_ws_send(
@@ -2650,4 +2650,69 @@ snag_provider_voice_wait(struct snag_voice_socket *voice, bool writing, unsigned
         .fd = voice->socket, .events = SNAG_NET_READ | (writing ? SNAG_NET_WRITE : 0)};
     int rc = snag_socket_poll(&event, 1u, timeout > 20u ? 20 : (int)timeout);
     return rc < 0 && errno != EINTR ? -1 : 0;
+}
+
+int
+snag_provider_voice_finalize(struct snag_voice_socket *voice, struct snag_buf *frame,
+    uint32_t timeout_ms,
+    struct snag_voice_finalization *result, char *error, size_t size)
+{
+    memset(result, 0, sizeof(*result));
+    if (!voice || !voice->native || voice->finalized) return 0;
+    if (voice->closing) {
+        snag_errorf(error, size, "Native session finalization was already attempted");
+        return -1;
+    }
+    voice->closing = true;
+    if (!voice->connected || voice->closed || voice->sending) {
+        snag_errorf(error, size, "Native session finalization unavailable on this transport");
+        return -1;
+    }
+    const char command[] = "{\"type\":\"session.close\"}";
+    uint64_t deadline = snag_monotonic_ms() + timeout_ms;
+    size_t offset = 0u;
+    while (offset < sizeof(command) - 1u && snag_monotonic_ms() < deadline) {
+        if (snag_provider_voice_send(voice, command, sizeof(command) - 1u, &offset,
+                error, size) < 0) return -1;
+        if (offset < sizeof(command) - 1u &&
+            snag_provider_voice_wait(voice, true, 10u) < 0) return -1;
+    }
+    result->close_sent = offset == sizeof(command) - 1u;
+    if (!result->close_sent) {
+        snag_errorf(error, size, "Native session close could not be sent before cleanup");
+        return -1;
+    }
+    int rc = -1;
+    snag_errorf(error, size, "Native session close acknowledgement timed out");
+    while (snag_monotonic_ms() < deadline) {
+        int received = snag_provider_voice_receive(voice, frame, error, size);
+        if (received < 0) break;
+        if (!received) {
+            if (snag_provider_voice_wait(voice, false, 10u) < 0) break;
+            continue;
+        }
+        json_t *event = snag_json_load_strict(frame->data, frame->len, frame->max, error, size);
+        if (!event) break;
+        const char *type = snag_json_string(event, "type");
+        if (type && !strcmp(type, "session.closed")) {
+            const char *reason = snag_json_string(event, "reason");
+            const json_t *usage = json_object_get(event, "usage");
+            if (!reason || !*reason || strlen(reason) > 512u ||
+                !snag_utf8_valid((const unsigned char *)reason, strlen(reason), true) ||
+                (usage && !json_is_object(usage))) {
+                json_decref(event);
+                snag_errorf(error, size, "Invalid native session close acknowledgement");
+                break;
+            }
+            voice->finalized = true;
+            result->event = event;
+            if (error && size) error[0] = '\0';
+            rc = 1;
+            break;
+        }
+        /* Cleanup never admits a late delegation or restarts local playback. */
+        json_decref(event);
+        snag_buf_reset(frame);
+    }
+    return rc;
 }

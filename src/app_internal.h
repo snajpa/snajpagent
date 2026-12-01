@@ -279,6 +279,7 @@ int snag_app_voice_fixture_checkpoint(struct app_state *);
 struct snag_voice_socket;
 int snag_app_voice_fixture_terminal(struct app_state *, struct snag_voice_socket *,
     struct snag_audio_device *, struct snag_voice_rtc *);
+int snag_app_voice_fixture_stop_connection(struct app_state *, struct snag_voice_socket *, bool);
 int snag_app_voice_fixture_frames(struct app_state *, struct snag_voice_socket *, const json_t *,
     snag_provider_pump_fn, void *);
 #endif

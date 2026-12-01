@@ -114,6 +114,18 @@ void snag_provider_voice_close(struct snag_voice_socket *);
 /* A validated session.closed ended native application traffic. Cleanup still
  * closes the WebSocket, without sending session.close a second time. */
 void snag_provider_voice_finish(struct snag_voice_socket *);
+struct snag_voice_finalization {
+    /* Local transport acceptance, distinct from the validated remote event. */
+    bool close_sent;
+    json_t *event;
+};
+/* Stop media before calling. Only a validated session.closed confirms the
+ * remote application end; unrelated late content is discarded. Returns 1 with
+ * an owned event, 0 when unnecessary, or -1 when unconfirmed. Always close the
+ * transport afterwards. Supply the owner's in-progress receive buffer and
+ * bounded cleanup budget; an interrupted frame must retain its prefix. */
+int snag_provider_voice_finalize(struct snag_voice_socket *, struct snag_buf *, uint32_t,
+    struct snag_voice_finalization *, char *, size_t);
 
 /* Fixed-issuer auth transport: bounded, cancellable, and never body-logged. */
 int snag_provider_auth_get(const char *issuer, const char *path,

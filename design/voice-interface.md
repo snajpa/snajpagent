@@ -53,6 +53,16 @@ incomplete drains are diagnostic events. Content-policy closure and explicit
 stop/detach discard pending output. Accepted working-model actions retain their
 own lifecycle; terminal voice closure does not replay or cancel them.
 
+For a locally initiated stop, the owner closes the audio device and stops RTP
+admission before finalizing the native session. The transport completes one
+`session.close` write under backpressure and waits within a three-second cleanup
+budget for a validated `session.closed`. It reuses the owner's receive buffer so
+a partially read frame keeps its prefix. Unrelated late events cannot produce
+speech or admit work. A confirmed receipt retains reason and usage; timeout,
+invalid receipt, unfinished outgoing message or earlier transport closure records
+unconfirmed finalization. Cleanup always releases the transport and never retries
+the application close. The unconfirmed notice stays local and out of voice context.
+
 
 ## Native stream redesign
 

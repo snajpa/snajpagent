@@ -4019,6 +4019,13 @@ closure, explicit voice-off and terminal detach discard queued playback.
 Use /voice on to start another voice session. Accepted working-model work keeps
 its existing execution and cancellation policy.
 Final notices already received are saved on shutdown and connection failure.
+Local voice shutdown stops capture and playback before waiting up to three
+seconds for a native session-finalization receipt. The journal retains the
+confirmed reason and final usage. If the receipt is missing or invalid, a local
+notice reports unconfirmed remote finalization; cleanup still releases the
+transport. This wait never admits late speech or a new handoff, and it does not
+retry the close request. Local voice-off and transport closure alone do not
+confirm the provider's final usage.
 Turning voice off does not accept a handoff that has not yet entered the coding
 queue. A journal write failure is reported; unsaved notices cannot be recovered.
 Repeated handoffs for an accepted utterance retain the original queue and turn
