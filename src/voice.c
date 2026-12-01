@@ -714,6 +714,21 @@ snag_voice_output(struct snag_voice *s, const char *text, char *error, size_t si
 }
 
 static int
+native_handoff_refuse(struct snag_voice *s, const char *id, const char *input,
+    const char *reason, const char *text, char *error, size_t size)
+{
+    if (send_event(s, json_pack("{s:s,s:s,s:s,s:[{s:s,s:s}]}", "type",
+            "delegation.context.append", "delegation_item_id", id, "channel", "speakable",
+            "content", "type", "input_text", "text", text)) < 0 ||
+        notice(s, json_pack("{s:s,s:s,s:s,s:s,s:s}", "type", "voice_response", "call_id", id,
+            "input_id", input, "status", "refused", "reason", reason)) < 0) {
+        return fail(s, error, size, "Cannot report native voice handoff refusal");
+    }
+    call_remember(s, id, input);
+    return 0;
+}
+
+static int
 native_event(struct snag_voice *s, const json_t *event, const char *type, char *error, size_t size)
 {
     if (!strcmp(type, "session.closed")) {
@@ -877,25 +892,24 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
                 return fail(s, error, size, "Invalid native voice delegation text");
             }
         }
-        if (!request.len || snag_buf_terminate(&request) < 0) {
+        if (!request.len) {
             snag_buf_free(&request);
-            return -1;
+            /* A provider can delegate without supplying a request. Decline
+             * that identity once; neither unrelated speech nor old context
+             * can authorize substitute work. Keep the conversation available. */
+            return native_handoff_refuse(s, id, input, "empty_request",
+                "Request not submitted: the voice service supplied no request text.",
+                error, size);
+        }
+        if (snag_buf_terminate(&request) < 0) {
+            snag_buf_free(&request);
+            return fail(s, error, size, "Cannot retain native voice delegation text");
         }
         pending = call_find(s, "");
         if (!pending) {
             snag_buf_free(&request);
-            const char *text = "Request not submitted: the coding handoff buffer is full.";
-            if (send_event(s, json_pack("{s:s,s:s,s:s,s:[{s:s,s:s}]}", "type",
-                                  "delegation.context.append", "delegation_item_id", id, "channel",
-                                  "speakable", "content", "type", "input_text", "text", text)) <
-                    0 ||
-                notice(s, json_pack("{s:s,s:s,s:s,s:s,s:s}", "type", "voice_response", "call_id",
-                              id, "input_id", input, "status", "refused", "reason",
-                              "handoff_capacity")) < 0) {
-                return fail(s, error, size, "Cannot report native voice handoff capacity");
-            }
-            call_remember(s, id, input);
-            return 0;
+            return native_handoff_refuse(s, id, input, "handoff_capacity",
+                "Request not submitted: the coding handoff buffer is full.", error, size);
         }
         struct voice_input *in = input_find(s, input, true);
         if (!in) {

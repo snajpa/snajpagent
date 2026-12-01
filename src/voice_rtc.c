@@ -25,7 +25,7 @@ struct snag_voice_rtc {
     uint32_t input_position;
     uint32_t frame_size;
     uint64_t due;
-    bool receiving,output_started,finishing;
+    bool receiving, finishing;
     int16_t input[480];
     uint32_t input_count;
     struct snag_voice_rtc_metrics metrics;
@@ -63,11 +63,8 @@ static void received(int id,const char *message,int size,void *opaque)
     r->metrics.sequence = seq;
     r->metrics.timestamp = (uint32_t)be16(p + 4u) << 16u | be16(p + 6u);
     r->metrics.ssrc = (uint32_t)be16(p + 8u) << 16u | be16(p + 10u);
-    if (!r->output_started) {
-        ++r->metrics.startup_discarded;
-        pthread_mutex_unlock(&r->mutex);
-        return;
-    }
+    /* A reply can begin before the first consumer poll. Retain its prefix in
+     * the same bounded queue as later media instead of silently cutting it. */
     if (!r->receiving) {r->next=seq;r->receiving=true;r->due=snag_monotonic_ms()+60u;}
     int16_t distance=(int16_t)(seq-r->next);
     if (distance>=0 && distance<(int)RTP_SLOTS) {
@@ -202,7 +199,6 @@ int snag_voice_rtc_output(struct snag_voice_rtc *r,int16_t *pcm,uint32_t capacit
         return -1;
     }
     int count=0;
-    r->output_started=true;
     if (r->receiving) {
         struct rtc_packet *p=&r->packets[r->next%RTP_SLOTS];
         bool present=p->size && p->seq==r->next;

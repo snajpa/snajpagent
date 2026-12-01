@@ -1821,6 +1821,7 @@ snag_app_voice_fixture_terminal(struct app_state *app, struct snag_voice_socket 
     int rc = 0;
     while (!rc && snag_monotonic_ms() < deadline) {
         rc = owner_receive(v, snag_monotonic_ms());
+        if (!rc) rc = owner_flush(v);
         if (!rc) snag_provider_voice_wait(socket, false, 1u);
     }
     if (rc == SNAG_VOICE_CLOSED) owner_terminal(v);
@@ -1886,14 +1887,17 @@ voice_owner(void *opaque)
         }
         if (rc) goto native_done;
         owner_diagnostic(v, "native_call_created", NULL);
+        /* Starting media before the blocking sideband handshake can fill its
+         * bounded queue before this owner is available to consume a reply. */
+        rc = snag_provider_voice_attach(&v->provider, &v->credential, call, owner_controls, v,
+            &v->socket, v->error, sizeof(v->error));
+        if (rc) goto native_done;
+        owner_diagnostic(v, "native_sideband_attached", NULL);
         if (snag_voice_rtc_answer(v->rtc, (char *)answer.data) < 0) {
             rc = -1;
             strcpy(v->error, "Native voice media answer could not be applied");
             goto native_done;
         }
-        rc = snag_provider_voice_attach(&v->provider, &v->credential, call, owner_controls, v,
-            &v->socket, v->error, sizeof(v->error));
-        if (!rc) owner_diagnostic(v, "native_sideband_attached", NULL);
     native_done:
         json_decref(session);
         snag_buf_free(&offer);
@@ -3093,6 +3097,8 @@ history_observation(const struct app_voice *v, uint64_t seq, const char *type, c
     if (!record_type) return false;
     const char *operation = snag_json_string(json_object_get(data, "event"), "operation");
     if (!strcmp(record_type, "voice_response") && operation &&
+        !strcmp(operation, "local_notice")) return false;
+    if (!strcmp(record_type, "voice_response") && operation &&
         !strcmp(operation, "ui_observation")) {
         const char *presentation =
             snag_json_string(json_object_get(data, "event"), "presentation");
@@ -3776,17 +3782,16 @@ snag_app_voice_service(struct app_state *app)
             }
             handoff->admitted = true;
             v->context_dirty = true;
-        } else if (!strcmp(type, "voice_expiring")) {
-            if (snag_ui_text(&app->ui, SNAG_UI_HOST,
-                    "Voice connection expires within one minute and will renew automatically. "
-                    "/voice off cancels renewal.") < 0) {
-                json_decref(event);
-                goto failed;
-            }
-        } else if (!strcmp(type, "voice_buffering")) {
-            if (snag_ui_text(&app->ui, SNAG_UI_HOST,
-                    "Voice audio arrived late; playback prefill adjusted. /voice off stops "
-                    "voice.") < 0) {
+        } else if (snag_string_in(type, "voice_expiring voice_buffering")) {
+            /* Keep local transport notices visible and durable. The ordinary
+             * host-text observer feeds working context back to voice. */
+            const char *text = !strcmp(type, "voice_expiring")
+                ? "Voice connection expires within one minute and will renew automatically. "
+                  "/voice off cancels renewal."
+                : "Voice audio arrived late; playback prefill adjusted. /voice off stops voice.";
+            if (voice_record(app, v, json_pack("{s:s,s:s,s:O,s:s}", "type", "voice_response",
+                    "operation", "local_notice", "notice", event, "text", text)) < 0 ||
+                snag_ui_text(&app->ui, SNAG_UI_NOTICE, text) < 0) {
                 json_decref(event);
                 goto failed;
             }

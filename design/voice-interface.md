@@ -88,6 +88,12 @@ implementations; their different media contracts remain explicit.
 
 ### Media contract
 
+The native owner attaches the control socket before applying the remote media
+answer. Incoming RTP enters the existing bounded queue immediately, including
+before the first consumer poll. Device activation does not gate received media.
+Queue overflow remains an explicit transport failure. Microphone activation
+still waits for the terminal and initial-history boundary.
+
 Every captured native sample passes through device processing to the native
 packetizer while capture is enabled. Microphone amplitude, local speech
 classification and reply playback cannot replace that stream with silence.
@@ -122,6 +128,8 @@ truncation path. Both paths report only the outcome their protocol establishes.
 | Voice off or terminal detach | Stop capture, close the connection and discard queued playback |
 | Native user transcript or delta | Retain source/caption state; preserve its identity and incompleteness |
 | Native assistant transcript completion | Finalize transcript presentation; keep remaining media playable |
+| Native delegation with no request text | Send a correlated refusal and retain its identity; admit no work and keep voice available |
+| Local buffering or expiry notice | Display it and retain the typed journal event; leave it out of the voice context feed |
 | Correlated work result | Deliver to its existing call even if final input ASR is still pending |
 | Background state or standalone output | Coalesce unchanged updates and wait for the existing input/output boundary |
 | Connection replacement | Retire old transport IDs and media; retain accepted work and source-labelled history |

@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- Preserve native reply audio received before playback starts, and connect the
+  control socket before starting native media.
+- Decline empty native delegations without ending voice or submitting work.
+- Keep buffering and expiry notices in the UI and journal, without feeding them
+  back into the voice conversation as working-model updates.
 - Honor native voice session closure immediately, retain its final reason and
   usage, and stop further input or automatic reconnects from that closed session.
   Preserve queued reply audio on normal closure and discard it on policy stops.
