@@ -59,6 +59,10 @@ SDP, complete configuration or real conversation history enter the report.
 `make voiceeval VOICE_EVAL_ARGS='--allow-live ...'` builds the driver and runs the
 same command. Neither the default build nor `make check`, `make releasecheck`
 or help starts live calls. Offline evaluator regressions run in `make check`.
+The native routing regression uses the full CLI against local HTTP fixtures. It
+checks the owning session ID across automatic renewal, off/on and a new session.
+Fixtures reject call creation before any media device opens. Audio-disabled
+builds explicitly skip that RTC-dependent case.
 
 Each case creates at most one call. There are no automatic retries or repeats.
 Conversation observation lasts 12 seconds for silence and 35 seconds for each
