@@ -104,7 +104,7 @@ class NativeAffinityTests(unittest.TestCase):
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
         env = os.environ | {
-            "TERM": "xterm-256color", "SNAG_VOICE_EVAL_OWNER": "allow-live",
+            "HOME": str(root), "TERM": "xterm-256color", "SNAG_VOICE_EVAL_OWNER": "allow-live",
             "SNAG_VOICE_EVAL_INPUT": str(pcm), "SNAG_VOICE_EVAL_OUTPUT": str(rendered),
             "SNAG_VOICE_EVAL_UPLINK": str(root / "uplink.pcm"),
             "SNAG_TEST_WORKING_KEY": "working-fixture-key", "SNAG_TEST_NATIVE_KEY": "native-fixture-key",
