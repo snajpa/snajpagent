@@ -7526,7 +7526,7 @@ static void
 test_native_voice_terminal(void)
 {
     const char *reasons[] = {"client_request", "close_requested", "expired", "content",
-        "connection_lost", "new_reason"};
+        "connection_lost", "remote_hangup", "new_reason", "reflected-private-credential"};
     for (size_t i = 0u; i < sizeof(reasons) / sizeof(reasons[0]); ++i) {
         struct voice_fixture f = {.sent = json_array(), .notices = json_array()};
         struct snag_voice_io io = {voice_send, voice_notice, voice_play, voice_interrupt};
@@ -7547,7 +7547,8 @@ test_native_voice_terminal(void)
         assert(!strcmp(snag_json_string(report, "reason"), reasons[i]));
         assert(json_integer_value(json_object_get(json_object_get(report, "usage"),
             "audio_duration_ms")) == 12000);
-        assert(strstr(error, reasons[i]));
+        if (i < 6u) assert(strstr(error, reasons[i]));
+        else assert(strstr(error, "provider request") && !strstr(error, reasons[i]));
         size_t notices = json_array_size(f.notices), sent = json_array_size(f.sent);
         assert(snag_voice_event(voice, event, error, sizeof(error)) == rc);
         assert(json_array_size(f.notices) == notices && !f.interrupts);

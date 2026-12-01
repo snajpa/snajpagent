@@ -723,7 +723,12 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
             return fail(s, error, size, "Invalid native voice session closure");
         s->closed = true;
         s->ready = false;
-        snag_errorf(error, size, "Native voice session closed: %s", reason);
+        /* Full provider text is retained through the secret-filtered journal.
+         * Display only known reason labels; unknown text can reflect credentials. */
+        const char *label = snag_string_in(reason,
+            "client_request close_requested expired content remote_hangup connection_lost")
+                                ? reason : "provider request";
+        snag_errorf(error, size, "Native voice session closed: %s", label);
         if (notice(s, json_pack("{s:s,s:s,s:s,s:O}", "type", "voice_response", "operation",
                 "provider_session_closed", "reason", reason, "usage",
                 usage ? usage : json_null())) < 0)
