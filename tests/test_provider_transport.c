@@ -6962,6 +6962,71 @@ ws_server(unsigned int mode, int listen_fd, bool native)
         close(fd);
         _Exit(0);
     }
+    if (mode >= 28u && mode <= 33u) {
+        /* The normal owner stop must receive the application close receipt
+         * before tearing down the transport, even when it arrives later. */
+        unsigned char h[2], mask[4];
+        char text[128];
+        if (mode == 33u) {
+            const char prefix[] = "{\"type\":\"session.usage.updated\",\"usage\":";
+            const unsigned char header[] = {0x01, sizeof(prefix) - 1u};
+            write_all_or_die(fd, (const char *)header, sizeof(header));
+            write_all_or_die(fd, prefix, sizeof(prefix) - 1u);
+        }
+        ws_read_full(fd, h, sizeof(h));
+        assert(h[0] == 0x81 && (h[1] & 0x80u));
+        size_t length = h[1] & 127u;
+        assert(length < sizeof(text));
+        ws_read_full(fd, mask, sizeof(mask));
+        ws_read_full(fd, text, length);
+        for (size_t i = 0u; i < length; ++i) text[i] ^= mask[i % 4u];
+        text[length] = '\0';
+        json_t *request = json_loads(text, JSON_REJECT_DUPLICATES, NULL);
+        assert(request && !strcmp(snag_json_string(request, "type"), "session.close"));
+        json_decref(request);
+        struct pollfd pending = {.fd = fd, .events = POLLIN};
+        if (poll(&pending, 1u, 50) > 0) {
+            server_fail("voice transport closed before the session finalization receipt");
+        }
+        if (mode == 31u) {
+            const unsigned char close_frame[] = {0x88, 2u, 3u, 232u};
+            write_all_or_die(fd, (const char *)close_frame, sizeof(close_frame));
+            char byte;
+            while (read(fd, &byte, 1u) > 0) {}
+            close(fd);
+            _Exit(0);
+        }
+        if (mode == 32u) {
+            const char late[] = "{\"type\":\"turn.done\",\"turn\":{\"id\":\"late\","
+                                "\"role\":\"user\",\"transcript\":"
+                                "\"Do not run this late request\"}}";
+            const unsigned char header[] = {0x81, sizeof(late) - 1u};
+            assert(sizeof(late) - 1u < 126u);
+            write_all_or_die(fd, (const char *)header, sizeof(header));
+            write_all_or_die(fd, late, sizeof(late) - 1u);
+        }
+        if (mode != 29u) {
+            if (mode == 33u) {
+                const char suffix[] = "{\"audio_duration_ms\":50}}";
+                const unsigned char header[] = {0x80, sizeof(suffix) - 1u};
+                write_all_or_die(fd, (const char *)header, sizeof(header));
+                write_all_or_die(fd, suffix, sizeof(suffix) - 1u);
+            }
+            const char *body = mode == 30u
+                ? "{\"type\":\"session.closed\",\"reason\":\"\",\"usage\":7}"
+                : "{\"type\":\"session.closed\",\"reason\":\"client_request\","
+                  "\"usage\":{\"audio_duration_ms\":100}}";
+            size_t length = strlen(body);
+            const unsigned char header[] = {0x81, (unsigned char)length};
+            assert(length < 126u);
+            write_all_or_die(fd, (const char *)header, sizeof(header));
+            write_all_or_die(fd, body, length);
+        }
+        ws_read_full(fd, h, sizeof(h));
+        assert((h[0] & 15u) == 8u);
+        close(fd);
+        _Exit(0);
+    }
     if (mode == 7u) {
         /* Server frames must not be masked. libcurl reports RECV_ERROR here. */
         const unsigned char invalid[] = {0x81, 0x81, 0, 0, 0, 0, 'x'};
@@ -7605,6 +7670,89 @@ test_native_terminal_owner(void)
         snag_ui_free(&app.ui); snag_session_close(&app.session); snag_store_close(&app.store);
         snag_config_free(&config);
     }
+}
+
+static int
+voice_close_retained(void *opaque, const struct snag_session *session, uint64_t seq,
+    const char *type, const json_t *data, char *error, size_t size)
+{
+    (void)session; (void)seq; (void)error; (void)size;
+    if (strcmp(type, "voice_event")) return 0;
+    const json_t *event = json_object_get(data, "event");
+    const char *operation = snag_json_string(event, "operation");
+    unsigned int *counts = opaque;
+    if (!strcmp(snag_json_string(event, "type"), "voice_transcript")) ++counts[2];
+    if (operation && !strcmp(operation, "local_notice") &&
+        snag_string_in(snag_json_string(json_object_get(event, "notice"), "type"),
+            "voice_finalization_unconfirmed")) ++counts[1];
+    if (!operation || strcmp(operation, "provider_session_closed")) return 0;
+    assert(!strcmp(snag_json_string(event, "reason"), "client_request"));
+    assert(json_integer_value(json_object_get(json_object_get(event, "usage"),
+        "audio_duration_ms")) == 100);
+    ++counts[0];
+    return 0;
+}
+
+static void
+test_native_local_stop_case(unsigned int mode)
+{
+    if (!websocket_supported()) return;
+    char path[4096], error[256];
+    const char *tmp = getenv("TMPDIR");
+    assert(snprintf(path, sizeof(path), "%s/snajpagent-native-stop-XXXXXX",
+        tmp ? tmp : "/tmp") > 0 && mkdtemp(path));
+    struct app_state app = {0};
+    struct snag_config config;
+    snag_config_init(&config); app.config = &config;
+    snag_store_init(&app.store); snag_session_init(&app.session);
+    assert(!snag_store_open(&app.store, path, error, sizeof(error)));
+    assert(!snag_ui_init(&app.ui));
+    assert(!snag_session_create(&app.store, &app.session, path, "default", "fixture", "medium",
+        error, sizeof(error)));
+    assert(!snag_app_voice_fixture(&app, NULL, false));
+    struct sockaddr_in address = {.sin_family = AF_INET};
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int listener = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listener >= 0 && !bind(listener, (struct sockaddr *)&address, sizeof(address)));
+    socklen_t address_size = sizeof(address);
+    assert(!getsockname(listener, (struct sockaddr *)&address, &address_size));
+    assert(!listen(listener, 1));
+    pid_t child = fork(); assert(child >= 0);
+    if (!child) ws_server(mode, listener, true);
+    close(listener);
+    struct snag_provider_config provider;
+    struct snag_credential credential;
+    snag_config_provider_init(&provider, "default"); snag_credential_clear(&credential);
+    provider.auth = SNAG_AUTH_API_KEY; provider.connect_timeout_ms = 2000u;
+    snprintf(provider.base_url, sizeof(provider.base_url), "http://127.0.0.1:%u/backend-api/codex",
+        ntohs(address.sin_port));
+    strcpy(provider.openrouter_referer, "https://github.com/snajpa/snajpagent");
+    strcpy(provider.openrouter_title, "snajpagent");
+    strcpy(credential.value, "transport-secret"); credential.len = strlen(credential.value);
+    struct snag_voice_socket *socket = NULL;
+    assert(!snag_provider_voice_attach(&provider, &credential, "rtc_native", NULL, NULL,
+        &socket, error, sizeof(error)));
+    uint64_t started = snag_monotonic_ms();
+    assert(!snag_app_voice_fixture_stop_connection(&app, socket, mode == 33u));
+    assert(snag_monotonic_ms() - started < 4000u);
+    unsigned int receipts[3] = {0};
+    struct snag_journal_cursor cursor = {0};
+    assert(!snag_session_each_event_forward(&app.session, &cursor, 1024u * 1024u,
+        voice_close_retained, receipts, error, sizeof(error)));
+    int status; assert(waitpid(child, &status, 0) == child);
+    assert(WIFEXITED(status) && !WEXITSTATUS(status));
+    bool confirmed = mode == 28u || mode == 32u || mode == 33u;
+    assert(receipts[0] == (confirmed ? 1u : 0u));
+    assert(receipts[1] == (confirmed ? 0u : 1u) && receipts[2] == 0u);
+    snag_app_voice_close(&app);
+    snag_ui_free(&app.ui); snag_session_close(&app.session); snag_store_close(&app.store);
+    snag_config_free(&config);
+}
+
+static void
+test_native_local_stop(void)
+{
+    for (unsigned int mode = 28u; mode <= 33u; ++mode) test_native_local_stop_case(mode);
 }
 
 static void
@@ -12385,6 +12533,11 @@ main(int argc, char **argv)
         puts("test_provider_transport voice recovery: ok");
         return 0;
     }
+    if (argc == 2 && !strcmp(argv[1], "--voice-finalize")) {
+        test_native_local_stop();
+        puts("test_provider_transport native local stop: ok");
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--voice-control")) {
         test_voice_owner_mute();
         test_voice_control_plane();
@@ -12511,6 +12664,7 @@ main(int argc, char **argv)
     test_voice_protocol();
     test_native_voice_terminal();
     test_native_terminal_owner();
+    test_native_local_stop();
     test_voice_provider_errors();
     test_voice_concurrent_results();
     test_voice_async_asr();
