@@ -3812,6 +3812,22 @@ voice_ui_packet(struct app_state *app, uint64_t seq)
     return event;
 }
 
+static int
+voice_status_retained(void *opaque, const struct snag_session *session, uint64_t seq,
+    const char *type, const json_t *data, char *error, size_t size)
+{
+    (void)session; (void)seq; (void)error; (void)size;
+    if (strcmp(type, "voice_event")) return 0;
+    unsigned int *counts = opaque;
+    const json_t *event = json_object_get(data, "event");
+    const char *operation = snag_json_string(event, "operation");
+    if (!operation || strcmp(operation, "local_notice")) return 0;
+    const char *notice = snag_json_string(json_object_get(event, "notice"), "type");
+    if (notice && !strcmp(notice, "voice_buffering")) ++counts[0];
+    if (notice && !strcmp(notice, "voice_expiring")) ++counts[1];
+    return 0;
+}
+
 static void
 test_voice_live_work_observation(void)
 {
@@ -4007,7 +4023,43 @@ test_voice_native_live_context(void)
         json_array_get(json_object_get(event, "content"), 0u), "text");
     assert(sent && strstr(sent, "A new useful result") &&
         !strstr(sent, "recent_asr") && !strstr(sent, "recent_generated_reply"));
+    json_t *sent_before_notices = json_incref(events);
     json_decref(events);
+    /* Local voice transport notices remain visible and durable without being
+     * fed back as new working-model context to the same voice conversation. */
+    const char *statuses[] = {"voice_buffering", "voice_expiring"};
+    for (size_t i = 0u; i < 2u; ++i) {
+        json_t *status = json_pack("{s:s}", "type", statuses[i]);
+        assert(status && !snag_app_voice_fixture_notice(&app, status));
+        json_decref(status);
+    }
+    assert(!snag_app_voice_service(&app));
+    /* UI observation happens during notice rendering. The next owner step
+     * publishes those newly retained events to the connection mailbox. */
+    assert(!snag_app_voice_service(&app));
+    assert(!snag_app_voice_fixture_observation(&app));
+    events = snag_app_voice_fixture_background(&app, true);
+    /* The fixture retains queued frames; compare against its previous queue. */
+    assert(events && json_equal(events, sent_before_notices));
+    json_decref(events);
+    unsigned int statuses_retained[2] = {0};
+    assert(!snag_session_each_event(&app.session, voice_status_retained, statuses_retained,
+        error, sizeof(error)));
+    assert(statuses_retained[0] == 1u && statuses_retained[1] == 1u);
+    json_t *old_notice = json_pack("{s:s,s:s,s:s,s:{s:s,s:s,s:{s:s},s:s}}",
+        "connection_id", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "provider", "native",
+        "model", "fixture", "event", "type", "voice_response", "operation", "local_notice",
+        "notice", "type", "voice_buffering", "text", "Retired local transport notice.");
+    assert(old_notice && !snag_session_commit(&app.session, "voice_event", json_incref(old_notice),
+        NULL, error, sizeof(error)));
+    snag_app_voice_event(&app, "voice_event", old_notice);
+    json_decref(old_notice);
+    assert(!snag_app_voice_service(&app));
+    assert(!snag_app_voice_fixture_observation(&app));
+    events = snag_app_voice_fixture_background(&app, true);
+    assert(events && json_equal(events, sent_before_notices));
+    json_decref(events);
+    json_decref(sent_before_notices);
     /* Durable goal transitions reach the existing state mailbox. Internal
      * provider cycles above still produce no conversational update. */
     json_t *goal = json_pack("{s:s,s:s}", "goal_id", "12345678901234567890123456789012",
@@ -6856,7 +6908,40 @@ ws_server(unsigned int mode, int listen_fd, bool native)
         "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"
         "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n";
     write_all_or_die(fd, upgrade, strlen(upgrade));
-    if (mode >= 24u && mode <= 26u) {
+    if (mode >= 24u && mode <= 27u) {
+        if (mode == 27u) {
+            const char *empty = "{\"type\":\"delegation.created\",\"item\":{\"id\":\"empty-call\","
+                "\"type\":\"delegation\",\"target\":\"client\","
+                "\"user_bidi_turn_id\":\"empty-user\","
+                "\"content\":[{\"type\":\"input_text\",\"text\":\"\"}]}}";
+            size_t length = strlen(empty);
+            unsigned char header[4] = {0x81, 126, (unsigned char)(length >> 8u),
+                (unsigned char)length};
+            write_all_or_die(fd, (const char *)header, sizeof(header));
+            write_all_or_die(fd, empty, length);
+            unsigned char h[2], extended[2], mask[4];
+            char text[1024];
+            ws_read_full(fd, h, sizeof(h));
+            assert(h[0] == 0x81 && (h[1] & 0x80u));
+            length = h[1] & 127u;
+            if (length == 126u) {
+                ws_read_full(fd, extended, sizeof(extended));
+                length = (size_t)extended[0] * 256u + extended[1];
+            } else assert(length < 126u);
+            assert(length < sizeof(text));
+            ws_read_full(fd, mask, sizeof(mask));
+            ws_read_full(fd, text, length);
+            for (size_t i = 0u; i < length; ++i) text[i] ^= mask[i % 4u];
+            text[length] = '\0';
+            json_t *reply = json_loads(text, JSON_REJECT_DUPLICATES, NULL);
+            assert(reply && !strcmp(snag_json_string(reply, "type"),
+                "delegation.context.append"));
+            assert(!strcmp(snag_json_string(reply, "delegation_item_id"), "empty-call"));
+            const char *refusal = snag_json_string(
+                json_array_get(json_object_get(reply, "content"), 0u), "text");
+            assert(refusal && strstr(refusal, "Request not submitted"));
+            json_decref(reply);
+        }
         char body[126];
         int length = snprintf(body, sizeof(body),
             "{\"type\":\"session.closed\",\"reason\":\"%s\",\"usage\":{\"audio_duration_ms\":50}}",
@@ -7425,7 +7510,7 @@ static void
 test_native_terminal_owner(void)
 {
     if (!websocket_supported()) return;
-    for (unsigned int mode = 24u; mode <= 26u; ++mode) {
+    for (unsigned int mode = 24u; mode <= 27u; ++mode) {
         char path[4096], error[256];
         const char *tmp = getenv("TMPDIR");
         assert(snprintf(path, sizeof(path), "%s/snajpagent-native-terminal-XXXXXX",
@@ -7468,7 +7553,7 @@ test_native_terminal_owner(void)
 #if SNAJPAGENT_AUDIO_DEVICE
         struct terminal_audio_fixture audio = {0}; pthread_t thread;
         atomic_init(&audio.stop, false);
-        if (mode != 24u) {
+        if (mode == 25u || mode == 26u) {
             device = snag_audio_fixture_duplex(); assert(device);
             snag_audio_fixture_period(device, 480u);
             audio.device = device;
@@ -7519,6 +7604,51 @@ test_native_terminal_owner(void)
         assert(WIFEXITED(status) && !WEXITSTATUS(status));
         snag_ui_free(&app.ui); snag_session_close(&app.session); snag_store_close(&app.store);
         snag_config_free(&config);
+    }
+}
+
+static void
+test_native_voice_empty_delegation(void)
+{
+    for (unsigned int shape = 0u; shape < 2u; ++shape) {
+        struct voice_fixture f = {.sent = json_array(), .notices = json_array()};
+        struct snag_voice_io io = {voice_send, voice_notice, voice_play, voice_interrupt};
+        struct snag_voice *voice = voice_fixture_new(&io, &f, "fixture", "asr", "voice");
+        char error[256] = {0};
+        json_decref(snag_voice_native_session(voice));
+        assert(!snag_voice_begin(voice, error, sizeof(error)));
+        json_t *event = json_pack("{s:s,s:{s:s,s:s,s:s,s:s,s:[{s:s,s:s}]}}",
+            "type", "delegation.created", "item", "id", "empty-call", "type", "delegation",
+            "target", "client", "user_bidi_turn_id", "empty-user", "content",
+            "type", "input_text", "text", "");
+        json_t *item = json_object_get(event, "item");
+        json_t *content = json_object_get(item, "content");
+        if (shape) assert(!json_array_clear(content));
+        assert(!snag_voice_event(voice, event, error, sizeof(error)));
+        assert(snag_voice_ready(voice) && snag_voice_result_ready(voice));
+        assert(voice_notice_count(&f, "voice_handoff") == 0u);
+        assert(json_array_size(f.sent) == 1u);
+        assert(!strcmp(snag_json_string(voice_last(f.sent), "delegation_item_id"), "empty-call"));
+        assert(!strcmp(snag_json_string(voice_last(f.notices), "reason"), "empty_request"));
+        size_t notices = json_array_size(f.notices);
+        /* Duplicate empty delegations cannot repeat the refusal or invent work. */
+        assert(!snag_voice_event(voice, event, error, sizeof(error)));
+        assert(json_array_size(f.sent) == 1u && json_array_size(f.notices) == notices);
+        assert(!json_object_set_new(item, "id", json_string("valid-call")));
+        assert(!json_object_set_new(item, "user_bidi_turn_id", json_string("valid-user")));
+        assert(!json_array_clear(content));
+        assert(!json_array_append_new(content, json_pack("{s:s,s:s}", "type", "input_text",
+            "text", "Check the Copper Otter status.")));
+        assert(!snag_voice_event(voice, event, error, sizeof(error)));
+        assert(voice_notice_count(&f, "voice_handoff") == 1u);
+        assert(!strcmp(snag_json_string(voice_last(f.notices), "request"),
+            "Check the Copper Otter status."));
+        assert(!snag_voice_result(voice, "valid-call", "Synthetic result.", error, sizeof(error)));
+        /* Reusing the refused identity for another source remains invalid. */
+        assert(!json_object_set_new(item, "id", json_string("empty-call")));
+        assert(snag_voice_event(voice, event, error, sizeof(error)) < 0);
+        json_decref(event);
+        snag_voice_free(voice); json_decref(f.sent); json_decref(f.notices);
     }
 }
 
@@ -9501,6 +9631,54 @@ test_duplex_echo(void)
     assert(snag_audio_fault(device) == 0);
     free(result);
     snag_audio_close(device);
+}
+
+static void
+test_native_media_startup(void)
+{
+    struct snag_voice_rtc *media = NULL;
+    char error[256] = {0};
+    assert(snag_voice_rtc_open(&media, error, sizeof(error)) == 0);
+    int code;
+    OpusEncoder *encoder = opus_encoder_create(24000, 1, OPUS_APPLICATION_VOIP, &code);
+    assert(encoder && code == OPUS_OK);
+    OpusDecoder *reference = opus_decoder_create(24000, 1, &code);
+    assert(reference && code == OPUS_OK);
+    int16_t input[480];
+    int16_t expected[3][480];
+    int16_t output[2880];
+    for (size_t i = 0u; i < 480u; ++i) input[i] = i % 48u < 24u ? 8000 : -8000;
+    unsigned char packet[1512] = {0x80, 111, 0, 100};
+    /* Media can arrive while the control connection or device is opening.
+     * The first output poll must consume that prefix, not establish permission
+     * to retain only subsequently received packets. */
+    for (unsigned int i = 0u; i < 3u; ++i) {
+        packet[3] = (unsigned char)(100u + i);
+        uint32_t timestamp = i * 960u;
+        packet[6] = (unsigned char)(timestamp >> 8u);
+        packet[7] = (unsigned char)timestamp;
+        int bytes = opus_encode(encoder, input, 480, packet + 12u, 1500);
+        assert(bytes > 0);
+        assert(opus_decode(reference, packet + 12u, bytes, expected[i], 480, 0) == 480);
+        snag_voice_rtc_fixture_packet(media, packet, bytes + 12, false);
+    }
+    struct snag_voice_rtc_metrics metrics;
+    snag_voice_rtc_metrics(media, &metrics);
+    assert(metrics.packets == 3u);
+    assert(metrics.queued == 3u);
+    assert(metrics.startup_discarded == 0u);
+    /* A close before the first poll still preserves the received prefix. */
+    snag_voice_rtc_finish(media);
+    for (unsigned int i = 0u; i < 3u; ++i) {
+        assert(snag_voice_rtc_output(media, output, 2880u) == 480);
+        assert(!memcmp(output, expected[i], sizeof(expected[i])));
+    }
+    assert(snag_voice_rtc_output(media, output, 2880u) == 0);
+    snag_voice_rtc_metrics(media, &metrics);
+    assert(metrics.decoded_frames == 1440u && metrics.concealed == 0u);
+    opus_decoder_destroy(reference);
+    opus_encoder_destroy(encoder);
+    snag_voice_rtc_close(media);
 }
 
 static void
@@ -12161,6 +12339,12 @@ main(int argc, char **argv)
 {
     if (argc == 5 && !strcmp(argv[1], "--idle-voice-owner"))
         return idle_voice_owner(argv[2], argv[3], argv[4]);
+    if (argc == 2 && !strcmp(argv[1], "--voice-empty-delegation")) {
+        test_native_voice_empty_delegation();
+        test_native_terminal_owner();
+        puts("test_provider_transport empty native delegation: ok");
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--voice-terminal-owner")) {
         test_native_terminal_owner();
         return 0;
@@ -12185,6 +12369,7 @@ main(int argc, char **argv)
     }
     if (argc == 2 && !strcmp(argv[1], "--voice-native-handoff")) {
         test_voice_context_labels();
+        test_native_voice_empty_delegation();
         test_native_voice_protocol();
         puts("test_provider_transport native handoff: ok");
         return 0;
@@ -12227,6 +12412,7 @@ main(int argc, char **argv)
         test_native_media_transcript_boundaries();
         test_native_background_boundary();
         test_native_pending_input_background();
+        test_native_media_startup();
         test_native_media_loss_burst();
         test_native_voice_caption_mirrors();
         test_native_voice_caption_timing();
@@ -12279,6 +12465,7 @@ main(int argc, char **argv)
     test_native_voice_caption_timing();
     test_native_voice_transcript_events();
 #if SNAJPAGENT_AUDIO_DEVICE
+    test_native_media_startup();
     test_native_media_loss_burst();
     test_native_input_reset();
     test_duplex_idle_capture();
@@ -12297,6 +12484,7 @@ main(int argc, char **argv)
     test_http_continue();
     test_audio_provider_selection();
     test_voice_context_labels();
+    test_native_voice_empty_delegation();
     test_native_voice_protocol();
     test_native_voice_concurrency();
     test_native_media_transcript_boundaries();
