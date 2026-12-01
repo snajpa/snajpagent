@@ -4,6 +4,59 @@
 #undef main
 
 #include <assert.h>
+#include "audio_device.h"
+
+static void
+file_audio(void)
+{
+    struct snag_audio_device *device = NULL;
+    char error[256] = "";
+    assert(unsetenv("SNAG_VOICE_EVAL_OWNER") == 0);
+    assert(snag_audio_open(true, true, 1u, NULL, NULL, &device, error, sizeof(error)) < 0);
+    assert(!device);
+#if SNAJPAGENT_AUDIO_DEVICE
+    char directory[] = "/tmp/snag-owner-audio-XXXXXX";
+    assert(mkdtemp(directory));
+    char input[256], output[256], uplink[256];
+    snprintf(input, sizeof(input), "%s/input.pcm", directory);
+    snprintf(output, sizeof(output), "%s/output.pcm", directory);
+    snprintf(uplink, sizeof(uplink), "%s/uplink.pcm", directory);
+    FILE *source = fopen(input, "wb");
+    assert(source);
+    int16_t samples[2400];
+    for (size_t i = 0u; i < 2400u; ++i) samples[i] = 300;
+    assert(fwrite(samples, sizeof(*samples), 2400u, source) == 2400u);
+    assert(!fclose(source));
+    assert(!setenv("SNAG_VOICE_EVAL_OWNER", "allow-live", 1));
+    assert(!setenv("SNAG_VOICE_EVAL_INPUT", input, 1));
+    assert(!setenv("SNAG_VOICE_EVAL_OUTPUT", output, 1));
+    assert(!setenv("SNAG_VOICE_EVAL_UPLINK", uplink, 1));
+    assert(!snag_audio_open(true, true, 1u, NULL, NULL, &device, error, sizeof(error)));
+    uint64_t deadline = snag_monotonic_ms() + 2000u;
+    while (snag_audio_mute(device, false) == 1 && snag_monotonic_ms() < deadline) {
+        snag_sleep_ms(1u);
+    }
+    bool captured = false;
+    while (!captured && snag_monotonic_ms() < deadline) {
+        uint32_t count = snag_audio_capture(device, samples, 2400u, NULL);
+        for (size_t i = 0u; i < count; ++i) captured |= samples[i] == 300;
+        if (!captured) snag_sleep_ms(1u);
+    }
+    assert(captured && !snag_audio_fault(device));
+    snag_audio_close(device);
+    source = fopen(uplink, "rb");
+    assert(source && fread(samples, sizeof(*samples), 2400u, source) >= 480u);
+    assert(!fclose(source));
+    /* A second connection must not overwrite the retained first waveform. */
+    assert(snag_audio_open(true, true, 1u, NULL, NULL, &device, error, sizeof(error)) < 0);
+    assert(!device);
+    assert(!unlink(input) && !unlink(output) && !unlink(uplink) && !rmdir(directory));
+    assert(!unsetenv("SNAG_VOICE_EVAL_OWNER"));
+    assert(!unsetenv("SNAG_VOICE_EVAL_INPUT"));
+    assert(!unsetenv("SNAG_VOICE_EVAL_OUTPUT"));
+    assert(!unsetenv("SNAG_VOICE_EVAL_UPLINK"));
+#endif /* SNAJPAGENT_AUDIO_DEVICE */
+}
 
 static void
 evidence_redaction(void)
@@ -210,6 +263,7 @@ acknowledgement_clock(void)
 int
 main(void)
 {
+    file_audio();
     evidence_redaction();
     pcm_fixture();
     host_startup();

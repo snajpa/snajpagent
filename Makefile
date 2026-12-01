@@ -470,6 +470,7 @@ tests/test_store:
 
 check: $(BIN) $(TEST_BIN)
 	python3 tests/test_voice_eval.py
+	python3 tests/test_voice_owner_eval.py
 	./tests/test_voice_eval_driver
 	./tests/test_base
 	./tests/test_config
