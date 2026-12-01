@@ -35,6 +35,7 @@
 #include <inttypes.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdatomic.h>
@@ -6855,6 +6856,23 @@ ws_server(unsigned int mode, int listen_fd, bool native)
         "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"
         "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n";
     write_all_or_die(fd, upgrade, strlen(upgrade));
+    if (mode >= 24u && mode <= 26u) {
+        char body[126];
+        int length = snprintf(body, sizeof(body),
+            "{\"type\":\"session.closed\",\"reason\":\"%s\",\"usage\":{\"audio_duration_ms\":50}}",
+            mode == 26u ? "content" : "remote_hangup");
+        assert(length > 0 && length < 126);
+        unsigned char header[2] = {0x81, (unsigned char)length};
+        write_all_or_die(fd, (const char *)header, sizeof(header));
+        write_all_or_die(fd, body, (size_t)length);
+        /* Keep the transport open: only the terminal event can stop the owner. */
+        unsigned char h[2];
+        ssize_t got = read(fd, h, sizeof(h));
+        if (got > 0 && (h[0] & 15u) != 8u)
+            server_fail("terminal session received a new application frame");
+        close(fd);
+        _Exit(0);
+    }
     if (mode == 6u) {
         close(fd);
         _Exit(0);
@@ -7381,6 +7399,164 @@ voice_error_record(void *opaque, const struct snag_session *session, uint64_t se
     assert(json_integer_value(json_object_get(failure, "input_tokens")) == 12346);
     ++*(unsigned int *)opaque;
     return 0;
+}
+
+#if SNAJPAGENT_AUDIO_DEVICE
+struct terminal_audio_fixture {
+    struct snag_audio_device *device;
+    atomic_bool stop;
+    uint64_t active;
+};
+static void *
+terminal_audio_run(void *opaque)
+{
+    struct terminal_audio_fixture *f = opaque;
+    int16_t input[480] = {0}, output[480];
+    while (!atomic_load(&f->stop)) {
+        snag_audio_fixture_io(f->device, output, input, 480u);
+        for (size_t i = 0u; i < 480u; ++i) f->active += output[i] != 0;
+        snag_sleep_ms(20u);
+    }
+    return NULL;
+}
+#endif
+
+static void
+test_native_terminal_owner(void)
+{
+    if (!websocket_supported()) return;
+    for (unsigned int mode = 24u; mode <= 26u; ++mode) {
+        char path[4096], error[256];
+        const char *tmp = getenv("TMPDIR");
+        assert(snprintf(path, sizeof(path), "%s/snajpagent-native-terminal-XXXXXX",
+            tmp ? tmp : "/tmp") > 0);
+        assert(mkdtemp(path));
+        struct app_state app = {0};
+        struct snag_config config;
+        snag_config_init(&config); app.config = &config;
+        snag_store_init(&app.store); snag_session_init(&app.session);
+        assert(!snag_store_open(&app.store, path, error, sizeof(error)));
+        assert(!snag_ui_init(&app.ui));
+        assert(!snag_session_create(&app.store, &app.session, path, "default", "fixture", "medium",
+            error, sizeof(error)));
+        assert(!snag_app_voice_fixture(&app, NULL, false));
+        struct sockaddr_in address = {.sin_family = AF_INET};
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        int listener = socket(AF_INET, SOCK_STREAM, 0);
+        assert(listener >= 0 && !bind(listener, (struct sockaddr *)&address, sizeof(address)));
+        socklen_t address_size = sizeof(address);
+        assert(!getsockname(listener, (struct sockaddr *)&address, &address_size));
+        assert(!listen(listener, 1));
+        pid_t child = fork(); assert(child >= 0);
+        if (!child) ws_server(mode, listener, true);
+        close(listener);
+        struct snag_provider_config provider;
+        struct snag_credential credential;
+        snag_config_provider_init(&provider, "default"); snag_credential_clear(&credential);
+        provider.auth = SNAG_AUTH_API_KEY; provider.connect_timeout_ms = 2000u;
+        strcpy(provider.openrouter_referer, "https://github.com/snajpa/snajpagent");
+        strcpy(provider.openrouter_title, "snajpagent");
+        snprintf(provider.base_url, sizeof(provider.base_url),
+            "http://127.0.0.1:%u/backend-api/codex",
+            ntohs(address.sin_port));
+        strcpy(credential.value, "transport-secret"); credential.len = strlen(credential.value);
+        struct snag_voice_socket *socket = NULL;
+        assert(!snag_provider_voice_attach(&provider, &credential, "rtc_native", NULL, NULL,
+            &socket, error, sizeof(error)));
+        struct snag_audio_device *device = NULL;
+        struct snag_voice_rtc *rtc = NULL;
+#if SNAJPAGENT_AUDIO_DEVICE
+        struct terminal_audio_fixture audio = {0}; pthread_t thread;
+        atomic_init(&audio.stop, false);
+        if (mode != 24u) {
+            device = snag_audio_fixture_duplex(); assert(device);
+            snag_audio_fixture_period(device, 480u);
+            audio.device = device;
+            int16_t pcm[960];
+            for (size_t i = 0u; i < 960u; ++i) pcm[i] = 1000;
+            assert(snag_audio_play(device, pcm, 960u) == 960u);
+            if (mode == 25u) {
+                assert(!snag_voice_rtc_open(&rtc, error, sizeof(error)));
+                int16_t decoded[2880];
+                assert(!snag_voice_rtc_output(rtc, decoded, 2880u));
+                unsigned char packet[1512] = {0x80, 111, 0, 100};
+                int bytes = snag_voice_rtc_fixture_encode(rtc, pcm, packet + 12u, 1500);
+                assert(bytes > 0);
+                snag_voice_rtc_fixture_packet(rtc, packet, bytes + 12, false);
+                ++packet[3];
+                snag_voice_rtc_fixture_packet(rtc, packet, bytes + 12, false);
+            }
+            if (mode == 25u) assert(!pthread_create(&thread, NULL, terminal_audio_run, &audio));
+        }
+#endif
+        uint64_t started = snag_monotonic_ms();
+        assert(snag_app_voice_fixture_terminal(&app, socket, device, rtc) == SNAG_VOICE_CLOSED);
+        assert(snag_monotonic_ms() - started < 1000u);
+#if SNAJPAGENT_AUDIO_DEVICE
+        if (device) {
+            if (mode == 25u) {
+                atomic_store(&audio.stop, true);
+                assert(!pthread_join(thread, NULL));
+            }
+            fprintf(stderr, "terminal mode%u active=%llu pending=%u delivered=%u\n", mode,
+                (unsigned long long)audio.active, snag_audio_pending(device),
+                snag_audio_delivered(device));
+            assert(mode == 25u ? audio.active >= 960u : !audio.active);
+            assert(snag_audio_delivered(device) == (mode == 25u ? 1920u : 0u));
+            if (mode == 26u) {
+                /* The consumer acknowledges flush without playing stale audio. */
+                int16_t input[480] = {0}, output[480];
+                snag_audio_fixture_io(device, output, input, 480u);
+                for (size_t i = 0u; i < 480u; ++i) assert(!output[i]);
+            }
+            assert(!snag_audio_pending(device));
+            snag_audio_close(device);
+            snag_voice_rtc_close(rtc);
+        }
+#endif
+        assert(!snag_app_voice_service(&app) && !app.voice);
+        int status; assert(waitpid(child, &status, 0) == child);
+        assert(WIFEXITED(status) && !WEXITSTATUS(status));
+        snag_ui_free(&app.ui); snag_session_close(&app.session); snag_store_close(&app.store);
+        snag_config_free(&config);
+    }
+}
+
+static void
+test_native_voice_terminal(void)
+{
+    const char *reasons[] = {"client_request", "close_requested", "expired", "content",
+        "connection_lost", "new_reason"};
+    for (size_t i = 0u; i < sizeof(reasons) / sizeof(reasons[0]); ++i) {
+        struct voice_fixture f = {.sent = json_array(), .notices = json_array()};
+        struct snag_voice_io io = {voice_send, voice_notice, voice_play, voice_interrupt};
+        struct snag_voice *voice = voice_fixture_new(&io, &f, "fixture", "asr", "voice");
+        char error[256] = {0};
+        json_decref(snag_voice_native_session(voice));
+        assert(!snag_voice_begin(voice, error, sizeof(error)));
+        assert(snag_voice_ready(voice));
+        json_t *event = json_pack("{s:s,s:s,s:{s:i,s:[]}}", "type", "session.closed",
+            "reason", reasons[i], "usage", "audio_duration_ms", 12000, "backend_model_usage");
+        int rc = snag_voice_event(voice, event, error, sizeof(error));
+        /* A terminal session cannot remain usable while its WebSocket stays open. */
+        assert(rc == SNAG_VOICE_CLOSED);
+        assert(!snag_voice_ready(voice) && !snag_voice_result_ready(voice));
+        assert(!f.interrupts && !f.frames && !f.ends);
+        const json_t *report = voice_last(f.notices);
+        assert(!strcmp(snag_json_string(report, "operation"), "provider_session_closed"));
+        assert(!strcmp(snag_json_string(report, "reason"), reasons[i]));
+        assert(json_integer_value(json_object_get(json_object_get(report, "usage"),
+            "audio_duration_ms")) == 12000);
+        assert(strstr(error, reasons[i]));
+        size_t notices = json_array_size(f.notices), sent = json_array_size(f.sent);
+        assert(snag_voice_event(voice, event, error, sizeof(error)) == rc);
+        assert(json_array_size(f.notices) == notices && !f.interrupts);
+        assert(snag_voice_output(voice, "late result", error, sizeof(error)) < 0);
+        assert(json_array_size(f.sent) == sent && !f.interrupts);
+        assert(!snag_voice_background_ready(voice, 0u, UINT64_MAX));
+        json_decref(event);
+        snag_voice_free(voice); json_decref(f.sent); json_decref(f.notices);
+    }
 }
 
 static void
@@ -9389,6 +9565,18 @@ test_native_media_loss_burst(void)
     assert(snag_voice_rtc_output(media, output, 2880u) == 480);
     assert(snag_voice_rtc_output(media, output, 2880u) == 480);
     assert(snag_voice_rtc_output(media, output, 2880u) == 0);
+    /* Finalization retains only the received suffix and refuses later packets. */
+    struct snag_voice_rtc_metrics terminal;
+    snag_voice_rtc_metrics(media, &terminal);
+    uint16_t sequence = (uint16_t)terminal.next_sequence;
+    packet[2] = (unsigned char)(sequence >> 8u); packet[3] = (unsigned char)sequence;
+    snag_voice_rtc_fixture_packet(media, packet, bytes + 12, false);
+    snag_voice_rtc_finish(media);
+    ++sequence;
+    packet[2] = (unsigned char)(sequence >> 8u); packet[3] = (unsigned char)sequence;
+    snag_voice_rtc_fixture_packet(media, packet, bytes + 12, false);
+    assert(snag_voice_rtc_output(media, output, 2880u) == 480);
+    assert(!snag_voice_rtc_output(media, output, 2880u));
     opus_encoder_destroy(encoder);
     snag_voice_rtc_close(media);
 }
@@ -11972,6 +12160,16 @@ main(int argc, char **argv)
 {
     if (argc == 5 && !strcmp(argv[1], "--idle-voice-owner"))
         return idle_voice_owner(argv[2], argv[3], argv[4]);
+    if (argc == 2 && !strcmp(argv[1], "--voice-terminal-owner")) {
+        test_native_terminal_owner();
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--voice-terminal")) {
+        test_native_voice_terminal();
+        test_native_terminal_owner();
+        puts("test_provider_transport native terminal: ok");
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--voice-socket")) {
         test_voice_socket();
         puts("test_provider_transport voice socket: ok");
@@ -12122,6 +12320,8 @@ main(int argc, char **argv)
 #endif
     test_voice_typed_controls();
     test_voice_protocol();
+    test_native_voice_terminal();
+    test_native_terminal_owner();
     test_voice_provider_errors();
     test_voice_concurrent_results();
     test_voice_async_asr();
