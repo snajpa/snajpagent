@@ -36,6 +36,17 @@ class OwnerEvaluationTests(unittest.TestCase):
         report = owner.assess(complete(), [{}, {}], 0, 9600, 1200)
         self.assertTrue(report["passed"], report)
 
+    def test_spoken_battery_formatting_preserves_fact(self):
+        for text, accepted in (("CR 2032", True), ("CR-2032", True), ("cr2032", True),
+                               ("CR twenty thirty-two", True), ("C R two zero three two", True),
+                               ("CR20320", False), ("CR2025", False),
+                               ("CR twenty thirty-five", False)):
+            with self.subTest(text=text):
+                records = complete()
+                records[-1]["data"]["event"]["text"] = "It uses a " + text + " battery."
+                self.assertEqual(owner.assess(records, [{}, {}], 0, 9600, 1200)["passed"],
+                                 accepted)
+
     def test_admission_without_http_is_not_completion(self):
         records = complete()
         records.pop(3)
