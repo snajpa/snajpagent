@@ -1771,7 +1771,8 @@ owner_terminal(struct app_voice *v)
             int frames = snag_voice_rtc_output(v->rtc, pcm, 2880u);
             if (frames < 0 || (frames && owner_play(v, "native-output", pcm, (uint32_t)frames))) {
                 owner_diagnostic(v, "terminal_media_incomplete", NULL);
-                strcpy(v->error, "Native voice session closed; queued reply media could not drain.");
+                strcpy(v->error,
+                    "Native voice session closed; queued reply media could not drain.");
                 break;
             }
             if (!frames) snag_sleep_ms(1u);
