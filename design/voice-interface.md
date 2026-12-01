@@ -41,6 +41,19 @@ abrupt WebSocket EOF also renew. Classified capacity recovery rebuilds recent
 history under a new connection identity. Remaining transport-cause classification,
 proactive 32k renewal and older semantic continuity remain open.
 
+Native `session.closed` is a terminal application event. The protocol stops
+accepting input/results and retains the reason and final usage in a
+`provider_session_closed` notice. The connection owner stops capture and
+application writes immediately, without waiting for a WebSocket close or
+classifying a later close code as a retry. The transport sends no redundant
+`session.close` after confirmed finalization. Normal closure freezes the received
+RTP suffix and drains it together with device-queued output. The finite playback
+duration and device latency bound cleanup when callbacks stop progressing;
+incomplete drains are diagnostic events. Content-policy closure and explicit
+stop/detach discard pending output. Accepted working-model actions retain their
+own lifecycle; terminal voice closure does not replay or cancel them.
+
+
 ## Native stream redesign
 
 Status: implementation and qualification are in progress. The starting source
@@ -224,7 +237,8 @@ and an actionable recovery path. Voice-off cancels pending reconnect work.
 
 WebSocket close codes distinguish normal or temporary service completion from
 terminal failures. Empty closes and codes 1000, 1001, 1011, 1012 and 1013 use the
-existing replacement path. Policy, protocol and unknown codes remain terminal.
+existing replacement path unless a native session.closed event has already finalized
+the application session. Policy, protocol and unknown codes remain terminal.
 Close payloads are bounded by the 125-byte control-frame limit and validated before
 classification. Diagnostics include the numeric code without remote reason text;
 invalid data frames name their failing constraint. Unclassified libcurl receive

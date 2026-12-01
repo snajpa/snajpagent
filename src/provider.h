@@ -111,6 +111,9 @@ int snag_provider_voice_send(
 int snag_provider_voice_receive(struct snag_voice_socket *, struct snag_buf *, char *, size_t);
 int snag_provider_voice_wait(struct snag_voice_socket *, bool writing, unsigned int timeout);
 void snag_provider_voice_close(struct snag_voice_socket *);
+/* A validated session.closed ended native application traffic. Cleanup still
+ * closes the WebSocket, without sending session.close a second time. */
+void snag_provider_voice_finish(struct snag_voice_socket *);
 
 /* Fixed-issuer auth transport: bounded, cancellable, and never body-logged. */
 int snag_provider_auth_get(const char *issuer, const char *path,

@@ -25,7 +25,7 @@ struct snag_voice_rtc {
     uint32_t input_position;
     uint32_t frame_size;
     uint64_t due;
-    bool receiving,output_started;
+    bool receiving,output_started,finishing;
     int16_t input[480];
     uint32_t input_count;
     struct snag_voice_rtc_metrics metrics;
@@ -56,6 +56,7 @@ static void received(int id,const char *message,int size,void *opaque)
     if (off>=end || end-off>OPUS_PACKET || (p[1]&127u)!=111u)return;
     uint16_t seq=be16(p+2u);
     pthread_mutex_lock(&r->mutex);
+    if (r->finishing) { pthread_mutex_unlock(&r->mutex); return; }
     ++r->metrics.packets;
     r->metrics.bytes += end - off;
     r->metrics.received_ms = snag_monotonic_ms();
@@ -195,8 +196,11 @@ snag_voice_rtc_input(struct snag_voice_rtc *r, const int16_t *pcm, uint32_t fram
 }
 int snag_voice_rtc_output(struct snag_voice_rtc *r,int16_t *pcm,uint32_t capacity)
 {
-    if (atomic_load(&r->failed))return -1;
     pthread_mutex_lock(&r->mutex);
+    if (atomic_load(&r->failed) && !r->finishing) {
+        pthread_mutex_unlock(&r->mutex);
+        return -1;
+    }
     int count=0;
     r->output_started=true;
     if (r->receiving) {
@@ -221,6 +225,12 @@ int snag_voice_rtc_output(struct snag_voice_rtc *r,int16_t *pcm,uint32_t capacit
         }
     }
     pthread_mutex_unlock(&r->mutex);return count;
+}
+void snag_voice_rtc_finish(struct snag_voice_rtc *r)
+{
+    pthread_mutex_lock(&r->mutex);
+    r->finishing = true;
+    pthread_mutex_unlock(&r->mutex);
 }
 void snag_voice_rtc_flush(struct snag_voice_rtc *r)
 {
@@ -299,6 +309,7 @@ int snag_voice_rtc_output(struct snag_voice_rtc *r,int16_t *p,uint32_t n)
 {
     (void)r;(void)p;(void)n;return -1;
 }
+void snag_voice_rtc_finish(struct snag_voice_rtc *r) {(void)r;}
 void snag_voice_rtc_flush(struct snag_voice_rtc *r) {(void)r;}
 void snag_voice_rtc_close(struct snag_voice_rtc *r) {(void)r;}
 #endif

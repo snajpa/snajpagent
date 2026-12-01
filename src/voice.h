@@ -14,6 +14,9 @@
 /* A verified capacity rejection requires a smaller historical prefix before
  * replacing the connection; retrying unchanged history is insufficient. */
 #define SNAG_VOICE_CAPACITY (-3)
+/* A native terminal event ended the session. Stop sending, retain final usage,
+ * and let already received output drain; this is not a request to reconnect. */
+#define SNAG_VOICE_CLOSED (-4)
 
 /* Realtime protocol state has one owner and no device, journal, UI or executor.
  * Hooks borrow their inputs. The desktop owner queues notices to the existing

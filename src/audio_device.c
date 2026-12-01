@@ -412,6 +412,14 @@ snag_audio_fixture_duplex(void)
 }
 
 void
+snag_audio_fixture_period(struct snag_audio_device *owner, uint32_t frames)
+{
+    owner->device.playback.internalSampleRate = 24000u;
+    owner->device.playback.internalPeriodSizeInFrames = frames;
+    owner->device.playback.internalPeriods = 2u;
+}
+
+void
 snag_audio_fixture_io(
     struct snag_audio_device *owner, int16_t *out, const int16_t *in, uint32_t frames)
 {

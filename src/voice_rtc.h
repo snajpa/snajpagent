@@ -19,6 +19,9 @@ bool snag_voice_rtc_ready(struct snag_voice_rtc *);
 int snag_voice_rtc_input(struct snag_voice_rtc *, const int16_t *, uint32_t, uint32_t);
 /* Native media uses 48 kHz RTP timestamps and 24 kHz mono device PCM. */
 int snag_voice_rtc_output(struct snag_voice_rtc *, int16_t *, uint32_t);
+/* Stop admitting media after a terminal session event; queued RTP remains
+ * available to the owner for decoding before transport cleanup. */
+void snag_voice_rtc_finish(struct snag_voice_rtc *);
 void snag_voice_rtc_flush(struct snag_voice_rtc *);
 void snag_voice_rtc_close(struct snag_voice_rtc *);
 #if SNAJPAGENT_AUDIO_DEVICE && defined(SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS)

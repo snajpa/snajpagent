@@ -130,6 +130,7 @@ struct app_voice {
     bool ui_observation_failed;   /* Owner-only; retention failure must not fail the UI command. */
     bool conversation_used; /* Session-owner-only progress since connection creation. */
     bool background_appended; /* Socket-owner-only; session owner reads after join. */
+    bool terminal_policy; /* A terminal content-policy stop discards queued output. */
     uint64_t reconnect_at;
     unsigned int reconnects;
     uint32_t retry_after_ms; /* Published with done; positive bounded provider hint. */
@@ -1683,6 +1684,153 @@ snag_app_voice_fixture_background(struct app_state *app, bool ready)
 }
 #endif /* SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS */
 
+/* The connection owner consumes protocol events before admitting more capture,
+ * results or background updates. A terminal event wins over a later socket close. */
+static int
+owner_receive(struct app_voice *v, uint64_t now)
+{
+    for (unsigned int i = 0; i < 16u; ++i) {
+        int rc =
+            snag_provider_voice_receive(v->socket, &v->receive, v->error, sizeof(v->error));
+        if (rc < 0) {
+            v->retryable = rc == SNAG_PROVIDER_VOICE_RETRY;
+            return rc;
+        }
+        if (!rc) break;
+        json_t *event = snag_json_load_strict(
+            v->receive.data, v->receive.len, VOICE_MESSAGE, v->error, sizeof(v->error));
+        if (!event) return -1;
+        ++v->receive_messages;
+        v->receive_bytes += v->receive.len;
+        const char *type = snag_json_string(event, "type");
+        if (v->debug && snag_string_in(type,
+                "turn.created turn.done delegation.created session.started session.closed "
+                "error response.created response.done input_audio_buffer.speech_started "
+                "input_audio_buffer.speech_stopped")) {
+            const json_t *turn = json_object_get(event, "turn");
+            const json_t *item = json_object_get(event, "item");
+            json_t *detail = json_pack("{s:s}", "event", type);
+            const char *keys[] = {"id", "role", "start_ms", "end_ms"};
+            for (size_t i = 0u; detail && i < 4u; ++i) {
+                json_t *value = json_object_get(turn ? turn : item, keys[i]);
+                if (json_is_string(value) || json_is_integer(value))
+                    json_object_set(detail, keys[i], value);
+            }
+            owner_diagnostic(v, "provider_event", detail);
+            json_decref(detail);
+        }
+        if (type && (!strcmp(type, "session.created") || !strcmp(type, "session.started"))) {
+            uint64_t expires;
+            if (!snag_json_integer_u64(
+                    json_object_get(event, "session"), "expires_at", &expires)) {
+                uint64_t seconds = (uint64_t)time(NULL);
+                if (expires <= seconds || expires - seconds > (UINT64_MAX - now) / 1000u) {
+                    json_decref(event);
+                    return snag_errorf(v->error, sizeof(v->error), "Invalid voice session expiry");
+                }
+                v->expires_ms = now + (expires - seconds) * 1000u;
+            }
+        }
+        rc = snag_voice_event(v->protocol, event, v->error, sizeof(v->error));
+        if (rc == SNAG_VOICE_CLOSED)
+            v->terminal_policy = !strcmp(snag_json_string(event, "reason"), "content");
+        json_decref(event);
+        snag_secret_clear(v->receive.data, v->receive.len);
+        snag_buf_reset(&v->receive);
+        if (rc == SNAG_VOICE_CLOSED) return rc;
+        if (rc < 0) {
+            v->capacity_pending = rc == SNAG_VOICE_CAPACITY;
+            v->retryable = v->capacity_pending || rc == SNAG_VOICE_RETRY;
+            return rc;
+        }
+    }
+    return 0;
+}
+
+static void
+owner_terminal(struct app_voice *v)
+{
+    v->retryable = false;
+    snag_provider_voice_finish(v->socket);
+    atomic_store(&v->output_ready, false);
+    if (!v->device) return;
+    snag_audio_mute(v->device, true);
+    if (v->terminal_policy) {
+        owner_interrupt(v);
+        return;
+    }
+    if (v->rtc) {
+        /* Freeze the already received RTP suffix, preserving its reorder window.
+         * A terminal session cannot add another reply to this finite queue. */
+        snag_voice_rtc_finish(v->rtc);
+        while (!owner_controls(v, 0u)) {
+            struct snag_voice_rtc_metrics media;
+            snag_voice_rtc_metrics(v->rtc, &media);
+            if (!media.queued) break;
+            int16_t pcm[2880];
+            int frames = snag_voice_rtc_output(v->rtc, pcm, 2880u);
+            if (frames < 0 || (frames && owner_play(v, "native-output", pcm, (uint32_t)frames))) {
+                owner_diagnostic(v, "terminal_media_incomplete", NULL);
+                strcpy(v->error, "Native voice session closed; queued reply media could not drain.");
+                break;
+            }
+            if (!frames) snag_sleep_ms(1u);
+        }
+    }
+    snag_audio_finish(v->device);
+    uint64_t now = snag_monotonic_ms(), drained = 0u;
+    uint64_t latency = snag_audio_latency_ms(v->device);
+    /* The finite queued duration plus two device periods bounds a failed drain.
+     * A device stop notification or explicit user stop ends it immediately. */
+    uint64_t deadline = now + ((uint64_t)snag_audio_pending(v->device) + 23u) / 24u + 2u * latency;
+    while (!owner_controls(v, 0u)) {
+        now = snag_monotonic_ms();
+        if (snag_audio_fault(v->device)) break;
+        if (!snag_audio_pending(v->device)) {
+            if (!drained) drained = now;
+            if (now - drained >= latency) return;
+        }
+        if (now >= deadline) break;
+        snag_sleep_ms(1u);
+    }
+    owner_diagnostic(v, "terminal_playback_incomplete", NULL);
+    if (!atomic_load(&v->stop))
+        strcpy(v->error, "Native voice session closed; queued reply playback could not finish.");
+}
+
+#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+int
+snag_app_voice_fixture_terminal(struct app_state *app, struct snag_voice_socket *socket,
+    struct snag_audio_device *device, struct snag_voice_rtc *rtc)
+{
+    struct app_voice *v = app->voice;
+    if (!v || v->thread_started || v->protocol || v->device || v->socket) return -1;
+    struct snag_voice_io io = {owner_send, owner_notice, owner_play, owner_interrupt};
+    json_t *tools = json_array();
+    v->protocol = snag_voice_new(&io, v, "fixture", "asr", "voice", tools);
+    json_decref(tools);
+    if (!v->protocol) return -1;
+    json_decref(snag_voice_native_session(v->protocol));
+    if (snag_voice_begin(v->protocol, v->error, sizeof(v->error))) return -1;
+    v->socket = socket;
+    v->device = device;
+    v->rtc = rtc;
+    if (device) strcpy(v->audio_item, "native-output");
+    uint64_t deadline = snag_monotonic_ms() + 2000u;
+    int rc = 0;
+    while (!rc && snag_monotonic_ms() < deadline) {
+        rc = owner_receive(v, snag_monotonic_ms());
+        if (!rc) snag_provider_voice_wait(socket, false, 1u);
+    }
+    if (rc == SNAG_VOICE_CLOSED) owner_terminal(v);
+    /* The test owns its callback thread and must join it before device cleanup. */
+    v->device = NULL;
+    v->rtc = NULL;
+    connection_finished(v);
+    return rc;
+}
+#endif
+
 static void *
 voice_owner(void *opaque)
 {
@@ -1793,58 +1941,12 @@ voice_owner(void *opaque)
         }
         if (owner_mute(v) < 0) goto failed;
         if (owner_flush(v) < 0) break;
-        for (unsigned int i = 0; i < 16u; ++i) {
-            int rc =
-                snag_provider_voice_receive(v->socket, &v->receive, v->error, sizeof(v->error));
-            if (rc < 0) {
-                v->retryable = rc == SNAG_PROVIDER_VOICE_RETRY;
-                goto done;
-            }
-            if (!rc) break;
-            json_t *event = snag_json_load_strict(
-                v->receive.data, v->receive.len, VOICE_MESSAGE, v->error, sizeof(v->error));
-            if (!event) goto done;
-            ++v->receive_messages;
-            v->receive_bytes += v->receive.len;
-            const char *type = snag_json_string(event, "type");
-            if (v->debug && snag_string_in(type,
-                    "turn.created turn.done delegation.created session.started "
-                    "error response.created response.done input_audio_buffer.speech_started "
-                    "input_audio_buffer.speech_stopped")) {
-                const json_t *turn = json_object_get(event, "turn");
-                const json_t *item = json_object_get(event, "item");
-                json_t *detail = json_pack("{s:s}", "event", type);
-                const char *keys[] = {"id", "role", "start_ms", "end_ms"};
-                for (size_t i = 0u; detail && i < 4u; ++i) {
-                    json_t *value = json_object_get(turn ? turn : item, keys[i]);
-                    if (json_is_string(value) || json_is_integer(value))
-                        json_object_set(detail, keys[i], value);
-                }
-                owner_diagnostic(v, "provider_event", detail);
-                json_decref(detail);
-            }
-            if (type && (!strcmp(type, "session.created") || !strcmp(type, "session.started"))) {
-                uint64_t expires;
-                if (!snag_json_integer_u64(
-                        json_object_get(event, "session"), "expires_at", &expires)) {
-                    uint64_t seconds = (uint64_t)time(NULL);
-                    if (expires <= seconds || expires - seconds > (UINT64_MAX - now) / 1000u) {
-                        json_decref(event);
-                        goto failed;
-                    }
-                    v->expires_ms = now + (expires - seconds) * 1000u;
-                }
-            }
-            rc = snag_voice_event(v->protocol, event, v->error, sizeof(v->error));
-            json_decref(event);
-            snag_secret_clear(v->receive.data, v->receive.len);
-            snag_buf_reset(&v->receive);
-            if (rc < 0) {
-                v->capacity_pending = rc == SNAG_VOICE_CAPACITY;
-                v->retryable = v->capacity_pending || rc == SNAG_VOICE_RETRY;
-                goto done;
-            }
+        int received = owner_receive(v, now);
+        if (received == SNAG_VOICE_CLOSED) {
+            owner_terminal(v);
+            goto done;
         }
+        if (received < 0) goto done;
         if (snag_voice_ready(v->protocol) && (!v->rtc || snag_voice_rtc_ready(v->rtc)) &&
             !v->announced) {
             json_t *event = json_pack("{s:s}", "type", "voice_ready");
@@ -2025,6 +2127,7 @@ connection_reset(struct app_state *app)
     strcpy(v->connection, connection);
     v->error[0] = '\0';
     v->retryable = false;
+    v->terminal_policy = false;
     v->reconnect_at = 0u;
     v->conversation_used = false;
     v->background_appended = false;

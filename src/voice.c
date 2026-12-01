@@ -57,7 +57,7 @@ struct snag_voice {
     bool native_output_activity;
     int audio_index;
     bool began, ready, muted, waiting, responding, interrupted, allow_ask, result_ready, failed,
-        audio_finished, native;
+        audio_finished, native, closed;
 };
 
 static bool
@@ -254,7 +254,7 @@ snag_voice_free(struct snag_voice *s)
 bool
 snag_voice_ready(const struct snag_voice *s)
 {
-    return s && s->ready && !s->failed;
+    return s && s->ready && !s->failed && !s->closed;
 }
 
 static const char voice_instructions[] =
@@ -455,7 +455,7 @@ history_add(struct snag_voice *s, const char *id)
 int
 snag_voice_context(struct snag_voice *s, const json_t *context, char *error, size_t size)
 {
-    if (!s || !json_is_object(context)) return -1;
+    if (!s || s->closed || !json_is_object(context)) return -1;
     struct snag_buf text;
     snag_buf_init(&text, VOICE_TEXT);
     int rc = s->native ? snag_buf_printf(&text,
@@ -504,7 +504,7 @@ snag_voice_context(struct snag_voice *s, const json_t *context, char *error, siz
 int
 snag_voice_observe(struct snag_voice *s, const json_t *observation, char *error, size_t size)
 {
-    if (!s || !json_is_object(observation)) return -1;
+    if (!s || s->closed || !json_is_object(observation)) return -1;
     if (s->native) {
         const char *body = snag_json_string(observation, "text");
         struct snag_buf text = {.max = VOICE_TEXT};
@@ -629,7 +629,7 @@ discard_input(struct snag_voice *s, const char *id, char *error, size_t size)
 int
 snag_voice_mute(struct snag_voice *s, bool mute, char *error, size_t size)
 {
-    if (!s || s->failed) return -1;
+    if (!s || s->failed || s->closed) return -1;
     if (s->muted == mute) return 0;
     s->muted = mute;
     if (mute && s->speaking[0]) {
@@ -645,6 +645,7 @@ static int
 voice_feedback(struct snag_voice *s, const char *call, const char *result, bool final, char *error,
     size_t size)
 {
+    if (s && s->closed) return -1;
     struct voice_call *pending = s && call && *call ? call_find(s, call) : NULL;
     if (!snag_voice_ready(s) || (call && (!pending || pending->request)) || !result ||
         strlen(result) >= VOICE_TEXT) {
@@ -715,6 +716,20 @@ snag_voice_output(struct snag_voice *s, const char *text, char *error, size_t si
 static int
 native_event(struct snag_voice *s, const json_t *event, const char *type, char *error, size_t size)
 {
+    if (!strcmp(type, "session.closed")) {
+        const char *reason = snag_json_string(event, "reason");
+        const json_t *usage = json_object_get(event, "usage");
+        if (!id_valid(reason) || (usage && !json_is_object(usage)))
+            return fail(s, error, size, "Invalid native voice session closure");
+        s->closed = true;
+        s->ready = false;
+        snag_errorf(error, size, "Native voice session closed: %s", reason);
+        if (notice(s, json_pack("{s:s,s:s,s:s,s:O}", "type", "voice_response", "operation",
+                "provider_session_closed", "reason", reason, "usage",
+                usage ? usage : json_null())) < 0)
+            return -1;
+        return SNAG_VOICE_CLOSED;
+    }
     if (!strcmp(type, "session.started")) {
         const json_t *session = json_object_get(event, "session");
         if (!id_valid(snag_json_string(session, "id")))
@@ -1038,6 +1053,7 @@ snag_voice_event(struct snag_voice *s, const json_t *event, char *error, size_t 
 {
     if (!s || s->failed) return -1;
     const char *type = snag_json_string(event, "type");
+    if (s->closed) return type && !strcmp(type, "session.closed") ? SNAG_VOICE_CLOSED : -1;
     if (!type) return fail(s, error, size, "Realtime event has no type");
     if (!strcmp(type, "error")) return provider_error(s, event, error, size);
     if (s->native) return native_event(s, event, type, error, size);

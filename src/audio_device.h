@@ -37,6 +37,7 @@ uint32_t snag_audio_delivered(const struct snag_audio_device *);
 uint32_t snag_audio_latency_ms(const struct snag_audio_device *);
 #ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
 struct snag_audio_device *snag_audio_fixture_duplex(void);
+void snag_audio_fixture_period(struct snag_audio_device *, uint32_t);
 void snag_audio_fixture_io(struct snag_audio_device *, int16_t *, const int16_t *, uint32_t);
 int snag_audio_fixture_capture(void);
 #endif

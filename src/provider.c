@@ -2281,7 +2281,7 @@ struct snag_voice_socket {
     CURL *curl;
     CURLM *multi;
     struct curl_slist *headers;
-    bool global, added, closed, native, connected, sending;
+    bool global, added, closed, native, connected, sending, finalized;
     curl_off_t receive_offset;
     unsigned char close_payload[125]; /* RFC 6455 control-frame payload bound. */
     size_t close_bytes;
@@ -2289,11 +2289,18 @@ struct snag_voice_socket {
 };
 
 void
+snag_provider_voice_finish(struct snag_voice_socket *voice)
+{
+    if (voice) voice->finalized = true;
+}
+
+void
 snag_provider_voice_close(struct snag_voice_socket *voice)
 {
     if (!voice) return;
 #if LIBCURL_VERSION_NUM >= 0x075600
-    if (voice->native && voice->connected && !voice->closed && !voice->sending) {
+    if (voice->native && voice->connected && !voice->closed && !voice->sending &&
+        !voice->finalized) {
         static const char close_session[] = "{\"type\":\"session.close\"}";
         size_t sent = 0;
         (void)curl_ws_send(
@@ -2520,7 +2527,9 @@ snag_provider_voice_send(struct snag_voice_socket *voice, const void *bytes, siz
 {
     int status = -1;
 #if LIBCURL_VERSION_NUM >= 0x075600
-    if (!voice || voice->closed || !bytes || !length || !offset || *offset > length) goto failed;
+    if (!voice || voice->closed || voice->finalized || !bytes || !length || !offset ||
+        *offset > length)
+        goto failed;
     if (*offset == length) return 0;
     size_t sent = 0;
     CURLcode rc = curl_ws_send(

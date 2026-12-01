@@ -4005,6 +4005,14 @@ discarded. Ordinary reattachment requires an explicit /voice on. An intentional
 mode through the attachment exchange described above.
 When the provider supplies a session expiry time, a warning appears within its
 last minute.
+A native session.closed event ends that voice session immediately, even while the
+WebSocket remains open. Its reason and final usage are retained in the journal.
+No further microphone audio, background context or working results are sent to
+that session, and a later WebSocket close cannot trigger automatic renewal.
+Already received reply audio drains before cleanup; provider content-policy
+closure, explicit voice-off and terminal detach discard queued playback.
+Use /voice on to start another voice session. Accepted working-model work keeps
+its existing execution and cancellation policy.
 Final notices already received are saved on shutdown and connection failure.
 Turning voice off does not accept a handoff that has not yet entered the coding
 queue. A journal write failure is reported; unsaved notices cannot be recovered.

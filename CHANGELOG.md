@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Honor native voice session closure immediately, retain its final reason and
+  usage, and stop further input or automatic reconnects from that closed session.
+  Preserve queued reply audio on normal closure and discard it on policy stops.
+
 - Include paused or blocked goals and policy stops in voice startup and live
   state, so retained unfinished work can be distinguished from running work.
 - Check every macOS universal-binary slice without treating architecture headings
