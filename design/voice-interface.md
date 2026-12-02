@@ -21,6 +21,14 @@ recognition produces no text. Such a draft neither authorizes work nor becomes a
 final user transcript because a background observation arrived. An owner receipt,
 not a model proposal, consumes a submitted source interval.
 
+Consumed audio prefixes are reclaimed at conversation, admission or capture-mute
+boundaries. Sample positions remain absolute. The next partial activity block and
+all uncommitted source remain available; running recognition owns an independent
+snapshot. Relocation occurs when the reclaimable prefix is at least as large as
+the retained tail, so recovering a small prefix does not copy a large pending
+utterance. The allocation is reused. Long idle and uncommitted intervals still
+need duration qualification; activity detection alone never discards source.
+
 Input, retained-playback review and working-result notifications have separate
 pending state. Discarding an obsolete model response preserves an unseen result.
 A resume decision preserves simultaneous working news; result assessment waits

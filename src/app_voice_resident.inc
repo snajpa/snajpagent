@@ -53,7 +53,7 @@ struct resident_voice {
     json_t *working_state, *working_updates;
     size_t missing;
     float *source;
-    size_t count, capacity, inspected, committed, checkpoint, recognized_end;
+    size_t source_base, count, capacity, inspected, committed, checkpoint, recognized_end;
     uint64_t revision, recognized_revision, checkpoint_revision, input_sequence;
     size_t quiet;
     unsigned int pending;
@@ -116,9 +116,10 @@ resident_history(struct resident_voice *r, const char *role, const char *text)
 static int
 resident_append(struct resident_voice *r, const int16_t *pcm, size_t count)
 {
-    if (count > SIZE_MAX / sizeof(float) - r->count) return -1;
-    if (r->count + count > r->capacity) {
-        size_t need = r->count + count;
+    size_t used = r->count - r->source_base;
+    if (count > SIZE_MAX - r->count || count > SIZE_MAX / sizeof(float) - used) return -1;
+    if (used + count > r->capacity) {
+        size_t need = used + count;
         size_t capacity = need <= SIZE_MAX / (2u * sizeof(float)) ? need * 2u : need;
         float *next = realloc(r->source, capacity * sizeof(float));
         if (!next) return -1;
@@ -126,10 +127,36 @@ resident_append(struct resident_voice *r, const int16_t *pcm, size_t count)
         r->capacity = capacity;
     }
     for (size_t i = 0; i < count; ++i)
-        r->source[r->count + i] = pcm[i] / 32768.f;
+        r->source[used + i] = pcm[i] / 32768.f;
     r->count += count;
     if (r->raw && fwrite(pcm, sizeof(*pcm), count, r->raw) != count) return -1;
     return 0;
+}
+
+static const float *
+resident_samples(const struct resident_voice *r, size_t first)
+{
+    return r->source + (first - r->source_base);
+}
+
+static int
+resident_commit(struct resident_voice *r, size_t through, const char *reason)
+{
+    if (through < r->committed || through > r->count) return -1;
+    r->committed = through;
+    /* Reclaim at semantic/control boundaries, never on a frame or VAD guess.
+     * Keep an incomplete activity block. ASR jobs own independent snapshots. */
+    size_t first = through < r->inspected ? through : r->inspected;
+    size_t consumed = first - r->source_base, retained = r->count - first;
+    /* Amortize relocation: do not copy a large tail to recover a tiny prefix. */
+    if (!consumed || consumed < retained) return 0;
+    if (retained) memmove(r->source, resident_samples(r, first), retained * sizeof(float));
+    r->source_base = first;
+    return resident_trace(r, json_pack("{s:s,s:s,s:I,s:I,s:I,s:I}", "kind", "source_reclaimed",
+                                       "reason", reason, "first_sample", (json_int_t)first,
+                                       "through_sample", (json_int_t)r->count, "retained_samples",
+                                       (json_int_t)retained, "capacity_samples",
+                                       (json_int_t)r->capacity));
 }
 
 static int
@@ -163,8 +190,8 @@ resident_controls(struct resident_voice *r)
     bool mute = atomic_load(&v->muted) || r->mute_latched;
     if (mute && !r->input_invalidated) {
         if (r->asr_job.started) atomic_store(&r->asr_job.cancel, true);
-        r->committed = r->count;
         r->inspected = r->count;
+        if (resident_commit(r, r->count, "capture_muted")) return -1;
         r->active = r->dirty = r->recognize = false;
         ++r->revision;
         atomic_store(&v->resident_revision, r->revision);
@@ -220,7 +247,7 @@ resident_ingest(struct resident_voice *r)
                                         (json_int_t)position, "frames", (int)got)))
             return -1;
         while (r->inspected + 512u <= r->count) {
-            if (!whisper_vad_detect_speech_no_reset(r->vad, r->source + r->inspected, 512) ||
+            if (!whisper_vad_detect_speech_no_reset(r->vad, resident_samples(r, r->inspected), 512) ||
                 whisper_vad_n_probs(r->vad) != 1)
                 return -1;
             float probability = whisper_vad_probs(r->vad)[0];
@@ -369,7 +396,7 @@ resident_recognize(struct resident_voice *r)
     job->began = snag_monotonic_ms();
     job->input = malloc((end - start) * sizeof(float));
     if (!job->input) return -1;
-    memcpy(job->input, r->source + start, (end - start) * sizeof(float));
+    memcpy(job->input, resident_samples(r, start), (end - start) * sizeof(float));
     if (resident_trace(r, json_pack("{s:s,s:I,s:I}", "kind", "asr_started", "first_sample",
                                     (json_int_t)start, "through_sample", (json_int_t)end)) ||
         pthread_create(&job->thread, NULL, resident_asr_work, job)) {
@@ -1065,7 +1092,8 @@ resident_model(struct resident_voice *r)
                                          "user", "item_id", r->input_id, "text", r->transcript));
         /* A tool decision proposes a handoff; only a correlated owner receipt
          * consumes its source. Rejection leaves it available for corrections. */
-        if (item.kind != SNAG_ITEM_TOOL_CALL) r->committed = r->recognized_end;
+        if (item.kind != SNAG_ITEM_TOOL_CALL)
+            rc = resident_commit(r, r->recognized_end, "conversation_complete");
         r->has_pending_user = false;
         r->user_chain = true;
     }
@@ -1158,7 +1186,7 @@ resident_mailbox(struct resident_voice *r)
                     (size_t)json_integer_value(json_object_get(pending, "through_sample"));
                 if (json_is_true(json_object_get(result, "source_consumed")) &&
                     through > r->committed) {
-                    r->committed = through;
+                    rc = resident_commit(r, through, "owner_receipt");
                     if (r->checkpoint > through && r->checkpoint_revision == r->revision)
                         r->recognize = true;
                     if (r->asr_job.started && r->asr_job.first < through)

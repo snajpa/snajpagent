@@ -3740,6 +3740,10 @@ Resume keeps the original PCM rather than generating the unheard part again.
 Capture mute releases an activity-induced pause after capture is gated; explicit
 off discards output. Playback positions describe device-backend delivery, not
 confirmed hearing or exact word boundaries. Normal operation writes no PCM files.
+Recognized audio remains in memory until conversation completion, a correlated
+admission receipt or capture mute permits reclamation. Uncommitted corrections
+remain available. Long idle or incomplete inputs can still grow the retained
+source; the context-token budget below does not bound audio memory.
 Working context uses a current state snapshot and a rolling 8 KiB text preview;
 complete working history remains available through the voice history tools.
 Resident input targets a 32,000-token budget. It uses exact preflight counts when
