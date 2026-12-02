@@ -137,6 +137,13 @@ let
     ])
     []).overrideAttrs (_: {
       cmakeBuildType = "Release";
+      # The new ILP64 CBLAS entrypoints require macOS 13.3. Keep Accelerate's
+      # original CBLAS ABI for the macOS 11 deployment target.
+      postPatch = ''
+        substituteInPlace ggml/src/ggml-blas/CMakeLists.txt \
+          --replace-fail 'add_compile_definitions(ACCELERATE_NEW_LAPACK)' "" \
+          --replace-fail 'add_compile_definitions(ACCELERATE_LAPACK_ILP64)' ""
+      '';
       postInstall = ''
         mkdir -p "$out/share/licenses/whisper"
         cp ../LICENSE "$out/share/licenses/whisper/"

@@ -357,7 +357,8 @@ bundle; see [native/speech/README.md](native/speech/README.md).
 Whisper revision `79b11911d9d38c4be2fc7dc8b4efeff3324c090f` and its GGML backend
 are built statically under the upstream MIT notice. Cross-builds disable host-specific
 instruction selection, GPU backends, downloads and OpenMP. Mac builds use
-Accelerate. `nix/whisper-source.nix` pins the archive, and
+Accelerate's original CBLAS ABI to retain macOS 11 compatibility; its newer ILP64
+entrypoints require macOS 13.3. `nix/whisper-source.nix` pins the archive, and
 `nix/whisper-flags.nix` records the common feature selection.
 
 The speech library uses the pinned Rust compiler and standard-library archives in
