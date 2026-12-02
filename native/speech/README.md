@@ -88,8 +88,15 @@ make WITH_AUDIO_DEVICE=1 WITH_RESIDENT_VOICE=1 resident-voice-check \
 The check generates synthetic input and uses local HTTP fixtures for the voice
 and working models. It runs the actual CLI, scheduler and file audio device,
 retaining its journals and PCM under `build/`. It makes no external provider calls.
-Portable binary dependency integration remains under development; see
-`design/voice-interface.md` for current scope.
+The portable Linux x86-64 and macOS 11 Intel, Apple Silicon and universal recipes
+include resident voice support. Other portable targets retain their existing voice
+backends. These builds use the pinned Rust toolchain, locked offline Cargo sources
+and static Whisper libraries. Model files and runtime selection remain explicit.
+
+Each target's Nix output retains speech dependency notices under
+`share/snajpagent`; the universal output includes both architecture inventories.
+Release staging carries this directory in a matching notices archive. Keep it with
+distributed binaries. See `design/voice-interface.md` for qualification limits.
 
 ## Model files and errors
 

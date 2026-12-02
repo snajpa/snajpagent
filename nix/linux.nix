@@ -156,6 +156,21 @@ let
     ];
   });
   voice = import ./voice-rtc.nix { inherit pkgs; target = staticFixed; };
+  residentVoice = musl.stdenv.hostPlatform.isx86_64;
+  whisper = musl.stdenv.mkDerivation ((import ./whisper-source.nix { inherit pkgs; }) // {
+    nativeBuildInputs = [ pkgs.cmake pkgs.ninja ];
+    cmakeBuildType = "Release";
+    cmakeFlags = (import ./whisper-flags.nix) ++ [
+      "-DGGML_BLAS=OFF"
+      "-DCMAKE_INSTALL_LIBDIR=lib"
+    ];
+    dontStrip = true;
+    postInstall = ''
+      mkdir -p "$out/share/licenses/whisper"
+      cp ../LICENSE "$out/share/licenses/whisper/"
+      cp ../ggml/LICENSE "$out/share/licenses/whisper/ggml-LICENSE"
+    '';
+  });
   terminalLibrary = source: musl.stdenv.mkDerivation ((import ./libvterm-source.nix { inherit pkgs; }) // {
       nativeBuildInputs = [ musl.buildPackages.cmake musl.buildPackages.ninja ];
       cmakeFlags = [
@@ -167,10 +182,15 @@ let
     });
 in {
   static = staticFixed;
-  inherit tls curl av pdf office fontconfig alsa pulse;
+  inherit tls curl av pdf office fontconfig alsa pulse whisper;
   application = { source, packageName, version, revision, debug ? false,
                   updateBase ? "", updateTarget ? "" }:
-    let vterm = terminalLibrary source;
+    let
+      vterm = terminalLibrary source;
+      speech = import ./resident-speech.nix {
+        inherit pkgs source;
+        target = "x86_64-unknown-linux-musl";
+      };
     in musl.stdenv.mkDerivation {
     pname = packageName;
     inherit version;
@@ -194,6 +214,12 @@ in {
         ${pkgs.lib.optionalString (updateBase != "") "'UPDATE_BASE_URL=${updateBase}' 'UPDATE_TARGET=${updateTarget}'"}
         'TARGET_OS=Linux'
         'WITH_AUDIO_DEVICE=1'
+        ${pkgs.lib.optionalString residentVoice ''
+        'WITH_RESIDENT_VOICE=1'
+        'RESIDENT_SPEECH_LIB=${speech}/lib/libsnajpagent_speech.a'
+        'WHISPER_CFLAGS=-I${whisper}/include'
+        'WHISPER_LIBS=${whisper}/lib/libwhisper.a ${whisper}/lib/libggml.a ${whisper}/lib/libggml-cpu.a ${whisper}/lib/libggml-base.a -lstdc++'
+        ''}
         # Release artifacts must not bundle LibreOffice: the standing rule is
         # installed runtimes only, never bundled on any platform, and the linked
         # Office dependency in this closure would be pulled into the artifact as
@@ -239,6 +265,11 @@ in {
       cp ${packageName} "$out/bin/"
       cp ${if debug then "${packageName}" else "debug-${packageName}"} "$debug/"
       ln -s "$debug" "$out/bin/.debug"
+      ${pkgs.lib.optionalString residentVoice ''
+      mkdir -p "$out/share/snajpagent"
+      cp -R ${speech}/share/snajpagent-speech "$out/share/snajpagent/"
+      cp -R ${whisper}/share/licenses "$out/share/snajpagent/"
+      ''}
       runHook postInstall
     '';
   };

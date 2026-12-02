@@ -300,7 +300,9 @@ For an explicitly versioned custom build, use `--version VERSION --revision
 REVISION --release HTTPS_PREFIX`; development suffixes must identify that commit.
 Each staged release includes the matrix at its source revision; older channels
 retain their original targets when a newer release adds a platform.
-Add dependency notices and checksums to the stage;
+Target outputs with `share/snajpagent` also produce a matching `-notices.tar.gz`
+archive. Preserve these resident-speech inventories with the distributed binaries.
+Add the remaining dependency notices and checksums to the stage;
 publish those immutable files, then copy the descriptors to `www/latest/` or
 `www/latest-dev/`. Update the downloads page and run the manual Pages workflow.
 `python3 tools/release.py pages` performs the same channel materialization locally.

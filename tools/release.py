@@ -114,6 +114,11 @@ def stage(args):
         with tarfile.open(args.output / f"snajpagent-{version}-{target}-symbols.tar.gz", "w:gz",
                           dereference=True) as archive:
             archive.add(symbols, arcname=symbols.name)
+        notices = args.matrix / target / "share/snajpagent"
+        if notices.is_dir():
+            with tarfile.open(args.output / f"snajpagent-{version}-{target}-notices.tar.gz", "w:gz",
+                              dereference=True) as archive:
+                archive.add(notices, arcname="snajpagent")
     load_channel(descriptions, required)
     for name in ("COPYING", "COPYING.UNICODE", "LICENSE_SCOPE", "snajpagent.1", "RELEASE.md", "RELEASE-NOTES.md", "DEPENDENCIES.md"):
         (args.output / name).write_text(git_text(revision, name))

@@ -127,6 +127,17 @@ let
   voiceRtc = import ./voice-rtc-cross.nix {
     inherit pkgs cmakeLibrary autotoolsLibrary tls; sourcePkgs = sourcePkgs;
   };
+  residentVoice = arch != "i386" && !lib.versionOlder deployment "11.0";
+  whisper = (cmakeLibrary (import ./whisper-source.nix { inherit pkgs; })
+    ((import ./whisper-flags.nix) ++ [ "-DGGML_BLAS=ON" "-DGGML_BLAS_VENDOR=Apple" ])
+    []).overrideAttrs (_: {
+      cmakeBuildType = "Release";
+      postInstall = ''
+        mkdir -p "$out/share/licenses/whisper"
+        cp ../LICENSE "$out/share/licenses/whisper/"
+        cp ../ggml/LICENSE "$out/share/licenses/whisper/ggml-LICENSE"
+      '';
+    });
   libyaml = cmakeLibrary sourcePkgs.libyaml [
     "-DBUILD_SHARED_LIBS=OFF" "-DBUILD_TESTING=OFF"
   ] [];
@@ -325,11 +336,16 @@ let
     patches = (old.patches or []) ++ [ ./curl-mbedtls-write.patch ];
   });
 in {
-  inherit sdk target compiler tools cflags ldflags jansson tls curl av pdf xml archive iconv zlib;
+  inherit sdk target compiler tools cflags ldflags jansson tls curl av pdf xml archive iconv zlib whisper;
   application = { source, packageName, version, revision, debug ? false,
                   updateBase ? "", updateTarget ? "" }:
-    let vterm = cmakeLibrary (import ./libvterm-source.nix { inherit pkgs; })
-      [ "-DSNAG_UNICODE_HEADER=${source}/src/unicode.h" ] [];
+    let
+      vterm = cmakeLibrary (import ./libvterm-source.nix { inherit pkgs; })
+        [ "-DSNAG_UNICODE_HEADER=${source}/src/unicode.h" ] [];
+      speech = import ./resident-speech.nix {
+        inherit pkgs source;
+        target = if arch == "arm64" then "aarch64-apple-darwin" else "x86_64-apple-darwin";
+      };
     in pkgs.stdenvNoCC.mkDerivation {
       pname = "${packageName}-macos-${arch}";
       inherit version;
@@ -351,6 +367,12 @@ in {
         ${pkgs.lib.optionalString (updateBase != "") "'UPDATE_BASE_URL=${updateBase}' 'UPDATE_TARGET=${updateTarget}'"}
           'TARGET_OS=Darwin'
           'WITH_AUDIO_DEVICE=1'
+          ${lib.optionalString residentVoice ''
+          'WITH_RESIDENT_VOICE=1'
+          'RESIDENT_SPEECH_LIB=${speech}/lib/libsnajpagent_speech.a'
+          'WHISPER_CFLAGS=-I${whisper}/include'
+          'WHISPER_LIBS=${whisper}/lib/libwhisper.a ${whisper}/lib/libggml.a ${whisper}/lib/libggml-cpu.a ${whisper}/lib/libggml-blas.a ${whisper}/lib/libggml-base.a -lc++ -framework Accelerate'
+          ''}
           'WITH_OFFICE=0' 'WITH_OFFICE_COMMANDS=1'
           # The pinned macOS Poppler is 25.10: only makeSubStream has the
           # unique_ptr return type; its other APIs retain the legacy shape.
@@ -392,6 +414,11 @@ in {
         ${lib.optionalString debug "${tools}/dsymutil ${packageName} -o ${packageName}.dSYM"}
         cp -R ${packageName}.dSYM "$debug/"
         ln -s "$debug/${packageName}.dSYM" "$out/bin/${packageName}.dSYM"
+        ${lib.optionalString residentVoice ''
+        mkdir -p "$out/share/snajpagent"
+        cp -R ${speech}/share/snajpagent-speech "$out/share/snajpagent/"
+        cp -R ${whisper}/share/licenses "$out/share/snajpagent/"
+        ''}
         runHook postInstall
       '';
     };

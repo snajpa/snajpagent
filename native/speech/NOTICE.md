@@ -15,11 +15,16 @@ The numerical engine is fetched separately at build time:
 | `gradium-ai/xn-ptts` | `7efa26973f81bba42cf2ace8da2c1eb9b605d54d` | MIT offering |
 | `xn` crate | `0.2.11` | MIT offering |
 
-The source preparation script verifies the two archive hashes and preserves their
-license files. It changes tensor dependencies to `native/tensor-file`, and the
+The source preparation script verifies the two archive hashes. It changes tensor
+dependencies to `native/tensor-file`, and the
 adapter uses `native/speech-tokenizer`. The Apache-only reference tensor and
 tokenizer implementations are not part of this runtime dependency path.
 
-`Cargo.lock` records the remaining Rust dependencies. Their notices, along with
-model and preset asset notices, belong in any distributed binary package. This
-source notice does not replace that package inventory.
+`Cargo.lock` records the remaining Rust dependencies. The portable build collects
+license texts from its target-filtered Cargo graph and the Rust standard library's
+copyright inventory. Four crate archives omit their license texts; `licenses/`
+supplies the MIT texts from the commits recorded in their crate provenance files.
+`licenses/sources.json` records those sources and hashes.
+
+The resulting notices, along with model and preset asset notices, belong in any
+distributed binary package. This source notice does not replace that inventory.

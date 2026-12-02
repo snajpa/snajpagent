@@ -51,6 +51,9 @@ in assert buildRevision == null || buildRevision == revision; rec {
       ${universalIntel.debug}/${packageName}.dSYM/Contents/Resources/DWARF/${packageName} \
       -output "$debug/${packageName}.dSYM/Contents/Resources/DWARF/${packageName}"
     ln -s "$debug/${packageName}.dSYM" "$out/bin/${packageName}.dSYM"
+    mkdir -p "$out/share/snajpagent"
+    cp -R ${universalArm}/share/snajpagent "$out/share/snajpagent/arm64"
+    cp -R ${universalIntel}/share/snajpagent "$out/share/snajpagent/x86_64"
   '';
   linux-x86_64 = x86.application (args "linux-x86_64");
   linux-i686 = (linux pkgs.pkgsCross.musl32).application (args "linux-i686");

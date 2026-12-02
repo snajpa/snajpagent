@@ -9,11 +9,20 @@ strict EOS completion and a borrowed-PCM C interface. Its pinned numerical engin
 uses the repository's tensor-file I/O and selected-model tokenizer. Build and
 file-only media checks are documented in `native/speech/README.md`.
 
-The resident conversation owner is an explicit, experimental build and configuration
-choice. `WITH_RESIDENT_VOICE=1` links recognition and synthesis; an audio
+The resident conversation owner remains experimental. Portable Linux x86-64 and
+macOS 11 recipes link recognition and synthesis; custom builds use
+`WITH_RESIDENT_VOICE=1`. An explicit audio
 `conversation_model` and prepared `voice_assets` directory select the configured
 Responses route. The existing session owner remains the only executor. The library
 build alone changes neither `/voice` selection nor the installed configuration.
+
+The portable dependencies use a pinned Rust compiler and standard libraries,
+offline locked Cargo sources and static Whisper. Accelerate supplies the Mac
+numerical backend. Generic CPU builds avoid assuming build-host instruction sets.
+Older x86 CPUs remain a throughput limit: the tested E5-2650 v2 generates speech
+more slowly than playback. Numerical experiments are separate from these recipes.
+Target-specific source notices accompany each output. Cross-compilation alone
+does not qualify recognition, synthesis speed or final application linkage.
 
 `tools/native_voice_assets.py` prepares a digest-checked public bundle with source
 and license records. Speech weights, tokenizer and Alba state come from the same

@@ -16,19 +16,7 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 DESTINATION = ROOT / "build/native-voice-deps"
-SOURCES = {
-    "ptts": {
-        "url": "https://codeload.github.com/gradium-ai/xn-ptts/tar.gz/"
-               "7efa26973f81bba42cf2ace8da2c1eb9b605d54d",
-        "sha256": "0738ab30df9669b02d3497866f6fc3cae9c383a371e5b0736714face3bf746f9",
-        "prefix": "xn-ptts-7efa26973f81bba42cf2ace8da2c1eb9b605d54d",
-    },
-    "xn": {
-        "url": "https://static.crates.io/crates/xn/xn-0.2.11.crate",
-        "sha256": "0f0498e2301d24e347fd391df00eda2d33b2529e9b32e1ba9ce215cfc5f1fd36",
-        "prefix": "xn-0.2.11",
-    },
-}
+SOURCES = json.loads((ROOT / "native/speech/sources.json").read_text())
 
 
 def digest(path):

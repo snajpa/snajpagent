@@ -1,0 +1,26 @@
+[
+  {
+    "package": "xn-0.2.11",
+    "url": "https://raw.githubusercontent.com/LaurentMazare/xn/878928e6bc9e10686b3bcd5dd422ae81f54c24cb/LICENSE-MIT",
+    "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+    "bytes": 1023
+  },
+  {
+    "package": "dasp_frame-0.11.0",
+    "url": "https://raw.githubusercontent.com/rustaudio/dasp/221b81038c528bf3fc364a8ab5cc4b2e52f7dbfc/LICENSE-MIT",
+    "sha256": "b1d6df41ed3aa96806e74c729444d7c121d90e6660a6aed01d298e03fde475a0",
+    "bytes": 1087
+  },
+  {
+    "package": "dasp_sample-0.11.0",
+    "url": "https://raw.githubusercontent.com/rustaudio/sample/97c3bb9b2363c0b46ac1633858bf1054fd02a980/LICENSE-MIT",
+    "sha256": "b1d6df41ed3aa96806e74c729444d7c121d90e6660a6aed01d298e03fde475a0",
+    "bytes": 1087
+  },
+  {
+    "package": "pulp-wasm-simd-flag-0.1.1",
+    "url": "https://raw.githubusercontent.com/sarah-quinones/pulp/5eb07fd7b68edf0a5e19f71737d315f72a510295/LICENSE",
+    "sha256": "d64f878c89bd5f1e5ada7e4aad57690b122727cf5229b7b87ea1980c188da1d9",
+    "bytes": 1062
+  }
+]

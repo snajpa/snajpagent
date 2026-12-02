@@ -347,6 +347,34 @@ The linked/runtime dependencies for a normal provider-capable build are:
 | libcurl backend closure | not vendored | TLS, resolver, compression, HTTP, and other backends selected by the system libcurl build |
 | tmux | not vendored; test-only | optional rendered-screen regression in `make check`; required by `make tmuxcheck` and `make terminallivecheck` |
 
+## Resident recognition and speech
+
+Portable Linux x86-64 and macOS 11 builds include the experimental resident voice
+owner. Custom native builds select it with `WITH_RESIDENT_VOICE=1`. Runtime use
+also requires an explicit conversation model and a separately prepared asset
+bundle; see [native/speech/README.md](native/speech/README.md).
+
+Whisper revision `79b11911d9d38c4be2fc7dc8b4efeff3324c090f` and its GGML backend
+are built statically under their MIT notices. Cross-builds disable host-specific
+instruction selection, GPU backends, downloads and OpenMP. Mac builds use
+Accelerate. `nix/whisper-source.nix` pins the archive, and
+`nix/whisper-flags.nix` records the common feature selection.
+
+The speech library uses the pinned Rust compiler and standard-library archives in
+`nix/rust-binary-sources.json`. Cargo builds offline from the committed lock file
+and checksum-verified sources. Local and portable preparations share
+`native/speech/sources.json`. The adapter uses first-party tensor I/O and tokenizer
+implementations; the reference Apache-only tensor and tokenizer crates are excluded.
+
+Each target retains the resolved dependency graph, crate license texts and Rust
+standard-library copyright inventory under `share/snajpagent`. Four upstream crate
+archives omit their license texts; pinned supplements and provenance are under
+`native/speech/licenses`. The notice collector rejects absent texts, changed
+supplements and license paths outside their package. Universal Mac outputs retain
+both architecture inventories. Release staging creates a target-specific notices
+archive alongside the binary and symbols. Include that archive with distribution;
+model and preset notices accompany the separately prepared assets.
+
 ## Multimodal development adapters
 
 Audio/video decoding links FFmpeg libraries through `pkg-config` (libavformat,
