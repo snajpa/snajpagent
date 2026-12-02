@@ -1,0 +1,77 @@
+{
+  "engine": {
+    "flow_lm": {
+      "d_model": 1024,
+      "num_heads": 16,
+      "num_layers": 6,
+      "dim_feedforward": 4096,
+      "max_period": 10000.0,
+      "n_bins": 4000,
+      "lut_dim": 1024,
+      "flow_dim": 512,
+      "flow_depth": 6,
+      "ldim": 32,
+      "time_rms_norm": "rms_var",
+      "flow_type": "lsd"
+    },
+    "mimi": {
+      "channels": 1,
+      "sample_rate": 24000,
+      "frame_rate": 12.5,
+      "dimension": 512,
+      "quantizer_dimension": 32,
+      "quantizer_output_dimension": 512,
+      "n_filters": 64,
+      "n_residual_layers": 1,
+      "ratios": [
+        6,
+        5,
+        4
+      ],
+      "kernel_size": 7,
+      "last_kernel_size": 3,
+      "residual_kernel_size": 3,
+      "dilation_base": 2,
+      "compress": 2,
+      "transformer_d_model": 512,
+      "transformer_num_heads": 8,
+      "transformer_num_layers": 2,
+      "transformer_layer_scale": 0.01,
+      "transformer_context": 249,
+      "transformer_max_period": 10000.0,
+      "transformer_dim_feedforward": 2048,
+      "downsample_channel_wise": false,
+      "inner_dim": 32
+    },
+    "lsd_decode_steps": 1,
+    "eos_threshold": -4.0,
+    "model_id": null,
+    "audio_prompt_min_duration": 10.0,
+    "audio_prompt_max_duration": 10.0,
+    "cfg_null_audio_empty": true,
+    "cfg_null_text_empty": false,
+    "prefix_sinks": {
+      "speaker_wavs": {
+        "dropped_token": false
+      }
+    },
+    "speaker_mimi": null,
+    "conditioners": [],
+    "fuser": null,
+    "voices": [],
+    "languages": [],
+    "embeddings_ext": null
+  },
+  "temperature": 0.3,
+  "frames_after_eos": null,
+  "text": {
+    "pad_with_spaces_for_short_inputs": false,
+    "remove_semicolons": false,
+    "append_terminal_punctuation": true,
+    "capitalize_first_letter": true,
+    "replace_characters": {
+      "\u2019": "'",
+      "\u2018": "'"
+    }
+  }
+}

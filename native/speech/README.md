@@ -33,11 +33,31 @@ make native-speech-check
 requiring Rust. The native targets are opt-in during resident-owner integration;
 building the library does not select it for `/voice`.
 
-For a file-only media check, provide a prepared directory containing `config.json`,
-`model.safetensors`, `tokenizer.json` and the public `alba.safetensors` preset:
+Prepare the pinned bundle from a source checkout:
 
 ```sh
-make native-speech-media-check NATIVE_SPEECH_ASSETS=/absolute/path/to/model
+python3 tools/native_voice_assets.py "$HOME/.local/share/snajpagent/voice-english-2026-10"
+```
+
+The command downloads about 714 MB of public model data and includes configuration,
+source records and license notices. It selects multilingual Whisper small,
+Silero VAD 6.2.0 and English Pocket TTS with Alba. Speech weights, tokenizer and
+preset share one immutable checkpoint directory. A compatible tensor shape alone
+does not establish that a cached voice state belongs to the selected weights.
+
+The destination must be new or an intact bundle with the matching manifest.
+Repeating the command verifies every file and rejects unexpected files or symlinks.
+`--source /path/to/another/bundle` reuses matching local files; a wrong digest
+fails rather than substituting or overwriting them. A failed preparation retains
+its partial files without a completion manifest. Use a new destination and the
+failed directory as `--source` to reuse completed files. The command changes no
+application configuration and opens no audio device.
+
+For a file-only media check, use the bundle's `speech` subdirectory:
+
+```sh
+make native-speech-media-check \
+  NATIVE_SPEECH_ASSETS="$HOME/.local/share/snajpagent/voice-english-2026-10/speech"
 ```
 
 This check writes synthetic PCM under a printed `build/native-speech-check.*`
@@ -68,8 +88,8 @@ make WITH_AUDIO_DEVICE=1 WITH_RESIDENT_VOICE=1 resident-voice-check \
 The check generates synthetic input and uses local HTTP fixtures for the voice
 and working models. It runs the actual CLI, scheduler and file audio device,
 retaining its journals and PCM under `build/`. It makes no external provider calls.
-Asset installation and portable package integration
-remain under development; see `design/voice-interface.md` for current scope.
+Portable binary dependency integration remains under development; see
+`design/voice-interface.md` for current scope.
 
 ## Model files and errors
 

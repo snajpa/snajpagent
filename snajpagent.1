@@ -5460,6 +5460,21 @@ microphone capture; it does not switch to a remote audio route.
 The asset directory contains ggml-small.bin, ggml-silero.bin and speech/config.json,
 speech/model.safetensors, speech/tokenizer.json and speech/alba.safetensors.
 The resident preset is independent of the remote voice identifier below.
+From a source checkout, prepare the pinned public bundle with:
+.RS
+.nf
+python3 tools/native_voice_assets.py \e
+  "$HOME/.local/share/snajpagent/voice-english-2026-10"
+.fi
+.RE
+It contains about 714 MB of model data, plus configuration and license notices.
+Recognition uses multilingual Whisper small and Silero VAD; synthesis uses
+the English Pocket TTS checkpoint and its matching Alba voice cache.
+The destination must be new or match the complete manifest. Running the command
+again verifies its files without changing them. Add --source DIRECTORY to reuse
+verified local files. Failed preparation leaves partial files without a completion
+manifest; use a new destination and the failed directory as --source to reuse
+completed files. The command changes no application settings and opens no device.
 .TP
 .B speech_model
 Speech-generation model for speak_text. Set together with voice.

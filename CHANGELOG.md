@@ -19,6 +19,8 @@
 
 - Add opt-in native speech library builds and file-only lifecycle checks, with
   pinned engine sources, local tensor I/O and selected-model tokenization.
+  Add a pinned public asset preparation command with matching model and voice
+  state, checksum verification, source records and license notices.
 
 - Continue with automatic token accounting when the optional Responses count
   endpoint returns a structured HTTP 404, including DeepSeek's error format.

@@ -15,6 +15,13 @@ choice. `WITH_RESIDENT_VOICE=1` links recognition and synthesis; an audio
 Responses route. The existing session owner remains the only executor. The library
 build alone changes neither `/voice` selection nor the installed configuration.
 
+`tools/native_voice_assets.py` prepares a digest-checked public bundle with source
+and license records. Speech weights, tokenizer and Alba state come from the same
+English October 2026 checkpoint directory. Precomputed state belongs to its
+training checkpoint, even when another cache has compatible dimensions.
+The preparer rejects mismatched cached files and verifies an existing bundle
+without overwriting it. Runtime asset loading remains local and explicit.
+
 The owner keeps recognition's source revision separate from a model request's
 revision. Later activity invalidates earlier unadmitted words even if a subsequent
 recognition produces no text. Such a draft neither authorizes work nor becomes a
@@ -57,7 +64,7 @@ and working history remain in the journal. Compaction adds no action authority.
 
 Normal source includes file-only CLI regressions for these contracts. Exact
 accounting on routes without a count endpoint, long-duration source retention,
-portable dependency and asset delivery, Linux synthesis performance and broader
+portable binary dependency delivery, Linux synthesis performance and broader
 acoustic qualification remain unfinished. The resident path is not a new default.
 
 ## Required behavior

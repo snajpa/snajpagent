@@ -1,0 +1,95 @@
+{
+  "format": 1,
+  "speech_base": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/a7056f505a4a8ca72d8b5fb1440071d6f1a35739/languages/english_2026-10",
+  "speech_language": "English",
+  "preset": "Alba",
+  "files": [
+    {
+      "name": "speech/alba.safetensors",
+      "speech_path": "embeddings/alba.safetensors",
+      "bytes": 6244152,
+      "sha256": "5850f417028fb2bf6de31e5e395e56ee7a21ac0e52ef31aebd4a6a2847d72e9c",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "name": "speech/model.safetensors",
+      "speech_path": "model.safetensors",
+      "bytes": 219029196,
+      "sha256": "4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "name": "speech/tokenizer.json",
+      "speech_path": "tokenizer.json",
+      "bytes": 245020,
+      "sha256": "f498428e1eafee50492f7be13dc9bfafcfc12e508cd0eb1b01c92ecd5d8c6687",
+      "license": "CC-BY-4.0"
+    },
+    {
+      "name": "ggml-small.bin",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin",
+      "bytes": 487601967,
+      "sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+      "license": "MIT"
+    },
+    {
+      "name": "ggml-silero.bin",
+      "url": "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin",
+      "bytes": 885098,
+      "sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
+      "license": "MIT"
+    },
+    {
+      "name": "speech/config.json",
+      "local": "native/voice-assets/speech-config.json",
+      "bytes": 1852,
+      "sha256": "1b0915dff01a522d044f08153fc66369e2fe496287983793193379fc5dd72547",
+      "license": "GPL-2.0-only"
+    },
+    {
+      "name": "NOTICE.md",
+      "local": "native/voice-assets/NOTICE.md",
+      "bytes": 2295,
+      "sha256": "0cbf384de53d61c5a032d63c2223462a644079a5a0ddc4ea28685abb35d68067",
+      "license": "GPL-2.0-only"
+    },
+    {
+      "name": "licenses/Application-GPL-2.0.txt",
+      "local": "native/voice-assets/licenses/Application-GPL-2.0.txt",
+      "bytes": 17921,
+      "sha256": "fbc60c2fb7b597a6c5873fa0cb29ef4393e0a8390eae26fdc6ca713becfe702e",
+      "role": "license notice"
+    },
+    {
+      "name": "licenses/CC-BY-4.0.txt",
+      "local": "native/voice-assets/licenses/CC-BY-4.0.txt",
+      "bytes": 17023,
+      "sha256": "d557539df68e771cc1eedcc91d13f70fca930e508d11eedcafa4b15db49e3744",
+      "role": "license notice",
+      "upstream": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/CC-BY-4.0.txt"
+    },
+    {
+      "name": "licenses/Pocket-TTS-MIT.txt",
+      "local": "native/voice-assets/licenses/Pocket-TTS-MIT.txt",
+      "bytes": 1023,
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+      "role": "license notice"
+    },
+    {
+      "name": "licenses/Silero-MIT.txt",
+      "local": "native/voice-assets/licenses/Silero-MIT.txt",
+      "bytes": 1075,
+      "sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
+      "role": "license notice",
+      "upstream": "https://raw.githubusercontent.com/snakers4/silero-vad/446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4/LICENSE"
+    },
+    {
+      "name": "licenses/Whisper-MIT.txt",
+      "local": "native/voice-assets/licenses/Whisper-MIT.txt",
+      "bytes": 1063,
+      "sha256": "b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d",
+      "role": "license notice",
+      "upstream": "https://raw.githubusercontent.com/openai/whisper/86098128c0b4f24f0e2aa2994de830614b474227/LICENSE"
+    }
+  ]
+}
