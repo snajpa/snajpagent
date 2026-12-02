@@ -9846,6 +9846,27 @@ test_duplex_echo(void)
     snag_audio_close(device);
 }
 
+struct playback_interrupt_fixture {
+    struct snag_audio_device *device;
+    bool called;
+};
+
+static void
+playback_during_interrupt(void *opaque)
+{
+    struct playback_interrupt_fixture *fixture = opaque;
+    struct snag_audio_device *device = fixture->device;
+    assert(!fixture->called);
+    fixture->called = true;
+    int16_t output[480], input[480] = {0};
+    uint32_t before = snag_audio_delivered(device);
+    /* Force the old snapshot/flush race without relying on thread scheduling.
+     * The real callback must return silence while the interrupt owns playback. */
+    snag_audio_fixture_io(device, output, input, 480u);
+    assert(snag_audio_delivered(device) == before);
+    for (size_t i = 0u; i < 480u; ++i) assert(output[i] == 0);
+}
+
 static void
 test_playback_interrupt_fence(void)
 {
@@ -9865,7 +9886,11 @@ test_playback_interrupt_fence(void)
             if (output[i]) rendered[saved++] = output[i];
     }
     uint32_t cursor = 0u;
+    struct playback_interrupt_fixture fixture = {.device = device};
+    snag_audio_fixture_interrupt_hook(device, playback_during_interrupt, &fixture);
     assert(snag_audio_interrupt(device, &cursor) == 0);
+    snag_audio_fixture_interrupt_hook(device, NULL, NULL);
+    assert(fixture.called);
     assert(cursor == snag_audio_delivered(device) && cursor == saved);
     snag_audio_fixture_io(device, output, silence, 480u);
     for (size_t i = 0u; i < 480u; ++i) assert(output[i] == 0);
@@ -10286,6 +10311,27 @@ test_voice_concurrent_results(void)
     assert(receipt && !strcmp(snag_json_string(receipt, "call_id"), "call-2"));
     assert(!strcmp(snag_json_string(receipt, "text"), "request accepted"));
     json_decref(receipt);
+    /* The existing text limit applies before JSON quoting. A receipt must not
+     * fail merely because its correlation envelope or escaping adds bytes. */
+    size_t length = 256u * 1024u - 1u;
+    char *large = malloc(length + 1u);
+    assert(large);
+    const char fills[] = {'x', '"', '\\', '\1'};
+    for (size_t i = 0u; i < sizeof(fills); ++i) {
+        memset(large, fills[i], length);
+        large[length] = '\0';
+        assert(snag_voice_progress(voice, "call-2", large, error, sizeof(error)) == 0);
+        item = json_object_get(voice_last(f.sent), "item");
+        receipt = json_loads(snag_json_string(
+            json_array_get(json_object_get(item, "content"), 0u), "text"), 0, NULL);
+        assert(receipt && !strcmp(snag_json_string(receipt, "call_id"), "call-2"));
+        assert(!strcmp(snag_json_string(receipt, "text"), large));
+        struct snag_buf wire = {.max = 2u * 1024u * 1024u};
+        assert(snag_json_canonical(voice_last(f.sent), &wire) == 0);
+        snag_buf_free(&wire);
+        json_decref(receipt);
+    }
+    free(large);
     size_t after_progress = json_array_size(f.sent);
     assert(snag_voice_respond(voice, true, error, sizeof(error)) == 0);
     assert(json_array_size(f.sent) == after_progress);

@@ -42,6 +42,10 @@ struct snag_audio_device {
     unsigned int echo_capture_slot;
     int16_t echo_render[2u * SNAG_ECHO_FRAMES];
     bool context_ready, device_ready, capture, playback;
+#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+    void (*interrupt_hook)(void *);
+    void *interrupt_opaque;
+#endif
 };
 
 static int
@@ -374,6 +378,9 @@ snag_audio_interrupt(struct snag_audio_device *owner, uint32_t *cursor)
         (void)snag_sleep_ms(1u);
     }
     if (cursor) *cursor = atomic_load_explicit(&owner->delivered, memory_order_relaxed);
+#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+    if (owner->interrupt_hook) owner->interrupt_hook(owner->interrupt_opaque);
+#endif
     snag_pcm_flush(&owner->output);
     snag_audio_finish(owner);
     atomic_flag_clear_explicit(&owner->playback_gate, memory_order_release);
@@ -438,6 +445,14 @@ snag_audio_fixture_io(
     struct snag_audio_device *owner, int16_t *out, const int16_t *in, uint32_t frames)
 {
     callback(&owner->device, out, in, frames);
+}
+
+void
+snag_audio_fixture_interrupt_hook(
+    struct snag_audio_device *owner, void (*hook)(void *), void *opaque)
+{
+    owner->interrupt_hook = hook;
+    owner->interrupt_opaque = opaque;
 }
 
 /* Exercise the actual callback/gate without initializing any backend. */

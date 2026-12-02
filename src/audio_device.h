@@ -41,6 +41,8 @@ uint32_t snag_audio_latency_ms(const struct snag_audio_device *);
 struct snag_audio_device *snag_audio_fixture_duplex(void);
 void snag_audio_fixture_period(struct snag_audio_device *, uint32_t);
 void snag_audio_fixture_io(struct snag_audio_device *, int16_t *, const int16_t *, uint32_t);
+/* Inject a callback between the interrupt cursor snapshot and queue flush. */
+void snag_audio_fixture_interrupt_hook(struct snag_audio_device *, void (*)(void *), void *);
 int snag_audio_fixture_capture(void);
 #endif
 #endif
