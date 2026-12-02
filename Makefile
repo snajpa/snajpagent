@@ -728,6 +728,15 @@ native-voice-prepare:
 native-voice-build-check:
 	python3 tests/test_native_voice_build.py
 
+build/test-native-recognition: tests/test_native_recognition.cpp $(BUILD_INPUTS) FORCE
+	@test -n "$(WHISPER_LIBS)" || { echo 'Set WHISPER_CFLAGS and WHISPER_LIBS' >&2; exit 1; }
+	$(CXX) -std=c++17 -Wall -Wextra -Werror $(WHISPER_CFLAGS) \
+		tests/test_native_recognition.cpp $(WHISPER_LIBS) -o $@
+
+native-recognition-check: build/test-native-recognition
+	@test -n "$(RESIDENT_VOICE_ASSETS)" || { echo 'Set RESIDENT_VOICE_ASSETS' >&2; exit 1; }
+	./build/test-native-recognition "$(RESIDENT_VOICE_ASSETS)/ggml-small.bin"
+
 native-speech: build/native-speech/release/libsnajpagent_speech.a
 
 build/native-speech/release/libsnajpagent_speech.a: native-voice-prepare \
@@ -766,8 +775,9 @@ native-speech-media-check: build/test-native-speech
 		"$(NATIVE_SPEECH_ASSETS)/alba.safetensors" "$$out"
 	python3 tests/test_native_speech_assets.py ./build/test-native-speech "$(NATIVE_SPEECH_ASSETS)"
 
-resident-voice-check: build/voice-eval-driver build/test-native-speech tests/test_store tests/test_voice_eval_driver
+resident-voice-check: build/voice-eval-driver build/test-native-speech build/test-native-recognition tests/test_store tests/test_voice_eval_driver
 	@test "$(WITH_RESIDENT_VOICE)" = 1 && test -n "$(RESIDENT_VOICE_ASSETS)" || { echo 'Set WITH_RESIDENT_VOICE=1 and RESIDENT_VOICE_ASSETS' >&2; exit 1; }
+	./build/test-native-recognition "$(RESIDENT_VOICE_ASSETS)/ggml-small.bin"
 	TMPDIR=$$(cd "$${TMPDIR:-/tmp}" && pwd -P) ./tests/test_voice_eval_driver
 	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
 		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)"
@@ -1025,5 +1035,6 @@ updatecheck: tests/update-old tests/update-new tests/update-local tests/update-s
 .PHONY: updatecheck
 .PHONY: voiceeval
 .PHONY: native-voice-prepare native-voice-build-check native-speech native-speech-check
+.PHONY: native-recognition-check
 .PHONY: native-speech-media-check
 .PHONY: resident-voice-check
