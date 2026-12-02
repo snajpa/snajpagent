@@ -7,6 +7,9 @@
 
 enum resident_pending { RESIDENT_INPUT = 1u, RESIDENT_RESULT = 2u, RESIDENT_MEDIA = 4u };
 
+/* Requested voice input window. Estimates are labelled separately from counts. */
+#define RESIDENT_CONTEXT_TOKENS 32000u
+
 struct resident_asr_job {
     pthread_t thread;
     atomic_bool done, cancel;
@@ -57,7 +60,7 @@ struct resident_voice {
     bool active, dirty, recognize, paused, output_finished, output_started, user_chain;
     bool mute_latched, input_invalidated, media_review;
 #ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
-    bool fixture_empty;
+    bool fixture_empty, fixture_compacted;
 #endif
     int16_t *output;
     size_t output_count, output_capacity, output_offset, sent;
@@ -67,6 +70,8 @@ struct resident_voice {
     size_t pending_user_index;
     bool has_pending_user;
     unsigned int model_calls;
+    bool count_unsupported;
+    struct snag_token_calibration calibration;
     FILE *trace, *raw;
     const char *directory;
 };
@@ -730,6 +735,143 @@ resident_unanswered(struct resident_voice *r)
 }
 
 static int
+resident_count(struct resident_voice *r, const struct snag_provider_connection *connection,
+               const json_t *request, bool compacted, size_t *bytes, uint64_t *tokens, bool *exact)
+{
+    struct app_voice *v = r->owner;
+    json_t *count = snag_context_count_request(request);
+    if (!count) return -1;
+    int rc = snag_json_digest_bounded(count, SNAG_CONTEXT_MAX_REQUEST, NULL, bytes);
+    *exact = false;
+    *tokens = 0u;
+    if (!rc && snag_app_exact_count_enabled(v->provider.exact_token_count,
+                                            r->count_unsupported ? SNAG_COUNT_UNSUPPORTED
+                                                                 : SNAG_COUNT_UNKNOWN)) {
+        bool unsupported = false;
+        rc = snag_provider_responses_count(connection, count, tokens, &unsupported, v->error,
+                                           sizeof(v->error), NULL);
+        if (!rc)
+            *exact = true;
+        else if (unsupported && v->provider.exact_token_count != SNAG_TOKEN_COUNT_STRICT) {
+            r->count_unsupported = true;
+            v->error[0] = 0;
+            rc = 0;
+        }
+    }
+    if (!rc && !*exact)
+        *tokens = snag_token_estimate(*bytes, compacted ? (struct snag_token_calibration){0}
+                                                        : r->calibration);
+    json_decref(count);
+    return rc;
+}
+
+static int
+resident_context(struct resident_voice *r, const struct snag_provider_connection *connection,
+                 json_t **request, size_t *bytes, uint64_t *tokens, bool *exact)
+{
+    struct app_voice *v = r->owner;
+    uint64_t revision = r->revision;
+    int rc = resident_count(r, connection, *request, false, bytes, tokens, exact);
+    bool force_compact = false;
+#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+    force_compact = r->output_count && r->output_finished && !r->fixture_compacted &&
+                    getenv("SNAG_TEST_RESIDENT_COMPACT_AFTER_REPLY");
+#endif
+    if (rc || revision != r->revision || r->active ||
+        (*tokens <= RESIDENT_CONTEXT_TOKENS && !force_compact))
+        return rc;
+    if (!v->provider.native_compaction)
+        return snag_errorf(
+            v->error, sizeof(v->error),
+            "Resident voice reached its 32k input budget; native compaction is disabled");
+    /* A provisional transcript stays verbatim outside the compacted prefix. */
+    size_t before = json_array_size(r->history);
+    size_t prefix = r->has_pending_user ? r->pending_user_index : before;
+    if (!prefix)
+        return snag_errorf(
+            v->error, sizeof(v->error),
+            "Resident input exceeds the 32k budget; no completed history can compact");
+    json_t *input = json_array(), *compact = NULL, *history = NULL, *candidate = NULL;
+    struct snag_json_document output = {0};
+    uint64_t old_tokens = *tokens;
+    bool old_exact = *exact;
+    if (!input) return -1;
+    rc = 0;
+    for (size_t i = 0u; !rc && i < prefix; ++i)
+        rc = json_array_append(input, json_array_get(r->history, i));
+    if (!rc)
+        compact =
+            json_pack("{s:s,s:O,s:s}", "model", snag_json_string(*request, "model"), "input", input,
+                      "instructions",
+                      "Preserve conversational referents, corrections, user intent and exact "
+                      "pending action/result identities. Completed work must not be replayed. "
+                      "This is the same voice conversation; no new work is authorized.");
+    if (!compact) rc = -1;
+    if (!rc && snag_auth_uses_codex(v->provider.auth)) {
+        json_t *policy = json_pack("{s:s,s:s}", "role", "developer", "content",
+                                   snag_json_string(compact, "instructions"));
+        if (!policy || json_array_insert_new(input, 0u, policy) ||
+            snag_context_codex_compact_request(compact))
+            rc = -1;
+    }
+    if (!rc)
+        rc = snag_provider_responses_compact(connection, compact, &output, v->error,
+                                             sizeof(v->error), NULL);
+    if (rc || revision != r->revision || r->active) goto done;
+    history = json_copy(output.value);
+    if (!history) {
+        rc = -1;
+        goto done;
+    }
+    for (size_t i = prefix; !rc && i < before; ++i)
+        rc = json_array_append(history, json_array_get(r->history, i));
+    json_t *next = !rc ? json_copy(history) : NULL;
+    const json_t *original = json_object_get(*request, "input");
+    if (!next) {
+        rc = -1;
+        goto done;
+    }
+    for (size_t i = before; !rc && i < json_array_size(original); ++i)
+        rc = json_array_append(next, json_array_get(original, i));
+    candidate = !rc ? json_copy(*request) : NULL;
+    if (!candidate || json_object_set(candidate, "input", next)) rc = -1;
+    json_decref(next);
+    if (!rc) rc = resident_count(r, connection, candidate, true, bytes, tokens, exact);
+    if (rc || revision != r->revision || r->active) goto done;
+    if (*tokens > RESIDENT_CONTEXT_TOKENS) {
+        rc = snag_errorf(v->error, sizeof(v->error),
+                         "Compacted voice history still exceeds the 32k input budget");
+        goto done;
+    }
+    rc = resident_notice(r, json_pack("{s:s,s:s,s:I,s:I,s:b,s:b,s:I,s:I,s:b}", "type", "voice_response",
+                                      "operation", "resident_context_compacted", "before_tokens",
+                                      (json_int_t)old_tokens, "after_tokens", (json_int_t)*tokens,
+                                      "exact_before", old_exact, "exact_after", *exact,
+                                      "source_items", (json_int_t)prefix,
+                                      "output_items", (json_int_t)json_array_size(output.value),
+                                      "fixture_forced", force_compact));
+    if (rc) goto done;
+    if (r->has_pending_user) r->pending_user_index = json_array_size(output.value);
+    json_decref(r->history);
+    r->history = history;
+    history = NULL;
+    json_decref(*request);
+    *request = candidate;
+    candidate = NULL;
+    r->calibration = (struct snag_token_calibration){0};
+#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+    r->fixture_compacted = true;
+#endif
+done:
+    json_decref(input);
+    json_decref(compact);
+    json_decref(history);
+    json_decref(candidate);
+    snag_json_document_free(&output);
+    return rc;
+}
+
+static int
 resident_model(struct resident_voice *r)
 {
     static const char contract[] =
@@ -855,10 +997,26 @@ resident_model(struct resident_voice *r)
     struct snag_response_graph graph = {0};
     struct snag_provider_failure failure = {0};
     unsigned int retries = 0;
-    int rc = snag_provider_responses_create(&connection, request, resident_emit, r, NULL, NULL,
+    size_t request_bytes = 0u;
+    uint64_t input_tokens = 0u;
+    bool exact = false;
+    int rc = resident_context(r, &connection, &request, &request_bytes, &input_tokens, &exact);
+    bool ready = !rc && revision == r->revision && !r->active;
+    if (ready)
+        rc = snag_provider_responses_create(&connection, request, resident_emit, r, NULL, NULL,
                                             NULL, NULL, &graph, &failure, &v->secrets, v->error,
                                             sizeof(v->error), &retries);
     json_decref(request);
+    if (!rc && ready) {
+        if (graph.usage.input_known)
+            snag_token_calibration_add(&r->calibration, request_bytes, graph.usage.input_tokens);
+        rc = resident_notice(r, json_pack("{s:s,s:s,s:i,s:I,s:I,s:b,s:o}", "type", "voice_response",
+                                          "operation", "resident_context_usage", "input_budget_tokens",
+                                          (int)RESIDENT_CONTEXT_TOKENS, "request_bytes",
+                                          (json_int_t)request_bytes, "preflight_tokens",
+                                          (json_int_t)input_tokens, "exact_preflight", exact,
+                                          "usage", snag_response_usage_json(&graph.usage)));
+    }
     if (!rc) rc = resident_ingest(r);
     bool current = revision == r->revision && !r->active;
     resident_trace(r, json_pack("{s:s,s:i,s:b,s:I,s:i,s:o}", "kind", "voice_decision", "status", rc,

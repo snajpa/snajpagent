@@ -34,8 +34,21 @@ token fragments; repeated full-state projections and the connection's own voice
 transcripts are excluded from updates. Correlated tool receipts and later results
 remain chronological conversation items. Full working records remain pageable.
 
-Normal source includes file-only CLI regressions for these contracts. The 32k
-request window, long-duration source retention,
+The resident input budget is 32,000 tokens. Preflight uses the configured count
+endpoint when available. Otherwise it estimates from encoded request bytes and
+reported input usage; this estimate does not enforce an exact provider-token
+ceiling. Journal records distinguish preflight estimates, exact counts and actual
+response usage. Generation and hidden reasoning have no additional local token cap.
+
+When a request exceeds the budget, configured native compaction reduces the
+completed history through the same provider and model. The current provisional
+transcript remains verbatim outside that prefix. The returned history replaces
+the old prefix only after validation and a second budget check. An unavailable,
+failed or still-oversized compaction stops voice with an error; full public dialogue
+and working history remain in the journal. Compaction adds no action authority.
+
+Normal source includes file-only CLI regressions for these contracts. Exact
+accounting on routes without a count endpoint, long-duration source retention,
 portable dependency and asset delivery, Linux synthesis performance and broader
 acoustic qualification remain unfinished. The resident path is not a new default.
 

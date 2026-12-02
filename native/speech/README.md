@@ -61,7 +61,7 @@ make WITH_AUDIO_DEVICE=1 WITH_RESIDENT_VOICE=1 resident-voice-check \
 The check generates synthetic input and uses local HTTP fixtures for the voice
 and working models. It runs the actual CLI, scheduler and file audio device,
 retaining its journals and PCM under `build/`. It makes no external provider calls.
-Asset installation, context-window management and portable package integration
+Asset installation and portable package integration
 remain under development; see `design/voice-interface.md` for current scope.
 
 ## Model files and errors

@@ -10,6 +10,8 @@
   Retain unheard PCM across interruption and capture mute, preserve pending work
   results, and reject superseded recognized source without inventing final input.
   Keep working updates in a bounded rolling view beside the retained voice dialogue.
+  Add a 32k input budget with labelled exact or estimated accounting and same-model
+  native compaction of completed history, preserving provisional input verbatim.
 
 - Add opt-in native speech library builds and file-only lifecycle checks, with
   pinned engine sources, local tensor I/O and selected-model tokenization.

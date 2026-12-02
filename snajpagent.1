@@ -3742,6 +3742,15 @@ off discards output. Playback positions describe device-backend delivery, not
 confirmed hearing or exact word boundaries. Normal operation writes no PCM files.
 Working context uses a current state snapshot and a rolling 8 KiB text preview;
 complete working history remains available through the voice history tools.
+Resident input targets a 32,000-token budget. It uses exact preflight counts when
+the configured provider supports them, otherwise an estimate calibrated from
+reported usage. Estimates are not an exact provider-token ceiling; the journal
+records their status and actual returned usage. Output and hidden reasoning are
+not limited by this input budget.
+Above the budget, native_compaction must be enabled and supported. Compaction
+uses the same provider and model, preserving the current provisional input
+verbatim. If compaction fails or remains too large, voice stops with an error;
+the full public conversation remains in history.
 See the audio configuration section for the required local bundle.
 .PP
 Native voice resolves credentials at startup and uses the same credential for
