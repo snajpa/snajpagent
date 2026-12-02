@@ -670,7 +670,9 @@ voice_feedback(struct snag_voice *s, const char *call, const char *result, bool 
     char result_id[48];
     snprintf(
         result_id, sizeof(result_id), "sj_result_%llu", (unsigned long long)++s->result_number);
-    struct snag_buf receipt = {.max = VOICE_TEXT};
+    /* Each text/ID byte can expand to six JSON bytes. A second ID allowance
+     * covers the bounded tool name and fixed envelope without shrinking text. */
+    struct snag_buf receipt = {.max = 6u * (VOICE_TEXT + 2u * VOICE_ID)};
     if (!final && pending) {
         json_t *framed = json_pack("{s:s,s:s,s:s,s:b,s:s}", "kind", "voice_tool_receipt",
             "call_id", call, "tool", pending->tool, "terminal", false, "text", result);
