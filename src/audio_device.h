@@ -24,7 +24,9 @@ void snag_audio_close(struct snag_audio_device *);
  * modulo 2^32. The clock includes muted samples; an empty read leaves it alone. */
 uint32_t snag_audio_capture(struct snag_audio_device *, int16_t *, uint32_t, uint32_t *);
 uint32_t snag_audio_play(struct snag_audio_device *, const int16_t *, uint32_t);
-void snag_audio_interrupt(struct snag_audio_device *);
+/* Stop queued playback at one callback boundary. The optional cursor counts
+ * frames handed to the device backend; it is not an acoustic heard position. */
+int snag_audio_interrupt(struct snag_audio_device *, uint32_t *cursor);
 /* Publish the end of a voice audio item so short/tail audio drains promptly. */
 void snag_audio_finish(struct snag_audio_device *);
 uint32_t snag_audio_gaps(const struct snag_audio_device *);

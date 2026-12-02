@@ -1192,13 +1192,16 @@ owner_interrupt(void *opaque)
     owner_diagnostic(v, "playback_interrupt", NULL);
     if (v->rtc) snag_voice_rtc_flush(v->rtc);
     if (!v->device) return 0;
-    /* Read before flush, so callback progress racing the flush cannot be
-     * attributed to audio heard by the user. Subtract device pipeline latency. */
-    uint32_t frames = snag_audio_delivered(v->device) - v->audio_base;
-    uint32_t ms = frames / 24u, latency = snag_audio_latency_ms(v->device);
-    snag_audio_interrupt(v->device);
+    uint32_t cursor = 0u;
+    if (snag_audio_interrupt(v->device, &cursor) < 0) {
+        snag_errorf(v->error, sizeof(v->error), "Cannot fence interrupted voice playback");
+        atomic_store(&v->stop, true);
+        return 0u;
+    }
     v->drained_ms = 0;
-    return ms > latency ? ms - latency : 0;
+    /* This is the irreversible device-delivery boundary. Backend buffering
+     * prevents an exact physical heard-word claim. */
+    return (cursor - v->audio_base) / 24u;
 }
 static int
 owner_controls(void *opaque, unsigned int timeout)

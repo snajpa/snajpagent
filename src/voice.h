@@ -29,7 +29,7 @@ struct snag_voice_io {
     int (*notice)(void *,const json_t *);
     /* Zero frames marks audio end; release a short prefill without waiting. */
     int (*play)(void *,const char *item,const int16_t *,uint32_t);
-    /* Stop output first; return conservative played ms of its current item. */
+    /* Stop output first; return irreversible device-delivery ms for its item. */
     uint32_t (*interrupt)(void *);
 };
 struct snag_voice *snag_voice_new(const struct snag_voice_io *,void *,const char *model,

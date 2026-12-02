@@ -26,6 +26,7 @@ struct snag_audio_device {
     struct snag_pcm_playout playout;
     int16_t *input_samples, *output_samples;
     atomic_uint mute, silenced, fault, delivered;
+    atomic_flag playback_gate;
     atomic_uint_fast64_t capture_base, echo_until;
     atomic_bool debug;
     atomic_uint_fast64_t callbacks, callback_ms, capture_frames;
@@ -117,13 +118,18 @@ callback(ma_device *device, void *output, const void *input, ma_uint32 frames)
     if (owner->playback && output) {
         uint32_t count = frames * owner->channels;
         memset(output, 0, (size_t)count * sizeof(int16_t));
-        if (atomic_load_explicit(&owner->fault, memory_order_acquire)) {
-            snag_pcm_discard(&owner->output);
-        } else {
-            uint32_t n = owner->capture
-                             ? snag_pcm_playout_read(&owner->playout, &owner->output, output, count)
-                             : snag_pcm_read(&owner->output, output, count);
-            atomic_fetch_add_explicit(&owner->delivered, n / owner->channels, memory_order_relaxed);
+        bool held = atomic_flag_test_and_set_explicit(&owner->playback_gate, memory_order_acquire);
+        if (!held) {
+            if (atomic_load_explicit(&owner->fault, memory_order_acquire)) {
+                snag_pcm_discard(&owner->output);
+            } else {
+                uint32_t n = owner->capture ? snag_pcm_playout_read(
+                                                   &owner->playout, &owner->output, output, count)
+                                            : snag_pcm_read(&owner->output, output, count);
+                atomic_fetch_add_explicit(
+                    &owner->delivered, n / owner->channels, memory_order_relaxed);
+            }
+            atomic_flag_clear_explicit(&owner->playback_gate, memory_order_release);
         }
         if (owner->capture && count) {
             const int16_t *samples = output;
@@ -244,6 +250,7 @@ audio_buffers(bool capture, bool playback, unsigned int channels)
     atomic_init(&owner->silenced, 0u);
     atomic_init(&owner->fault, 0u);
     atomic_init(&owner->delivered, 0u);
+    atomic_flag_clear(&owner->playback_gate);
     atomic_init(&owner->capture_base, 0u);
     atomic_init(&owner->echo_until, 0u);
     atomic_init(&owner->debug, false);
@@ -357,13 +364,20 @@ snag_audio_play(struct snag_audio_device *owner, const int16_t *samples, uint32_
     if (frames > 720000u - pending) frames = 720000u - pending;
     return snag_pcm_write(&owner->output, samples, frames * owner->channels) / owner->channels;
 }
-void
-snag_audio_interrupt(struct snag_audio_device *owner)
+int
+snag_audio_interrupt(struct snag_audio_device *owner, uint32_t *cursor)
 {
-    if (owner->playback) {
-        snag_pcm_flush(&owner->output);
-        snag_audio_finish(owner);
+    if (!owner || !owner->playback) return -1;
+    uint64_t deadline = snag_monotonic_ms() + 1000u;
+    while (atomic_flag_test_and_set_explicit(&owner->playback_gate, memory_order_acquire)) {
+        if (snag_monotonic_ms() >= deadline) return -1;
+        (void)snag_sleep_ms(1u);
     }
+    if (cursor) *cursor = atomic_load_explicit(&owner->delivered, memory_order_relaxed);
+    snag_pcm_flush(&owner->output);
+    snag_audio_finish(owner);
+    atomic_flag_clear_explicit(&owner->playback_gate, memory_order_release);
+    return 0;
 }
 void
 snag_audio_finish(struct snag_audio_device *owner)
@@ -586,10 +600,12 @@ snag_audio_play(struct snag_audio_device *d, const int16_t *p, uint32_t n)
     (void)n;
     return 0;
 }
-void
-snag_audio_interrupt(struct snag_audio_device *d)
+int
+snag_audio_interrupt(struct snag_audio_device *d, uint32_t *cursor)
 {
     (void)d;
+    (void)cursor;
+    return -1;
 }
 void
 snag_audio_finish(struct snag_audio_device *d)

@@ -136,7 +136,11 @@ IDs therefore cannot safely identify a prefix to discard from its media queue.
 The redesign preserves queued audio instead of speculatively pausing and deleting
 it. Native remote cancellation and heard-position truncation remain unverified
 capabilities. Public Realtime retains its explicit response cancellation and item
-truncation path. Both paths report only the outcome their protocol establishes.
+truncation path. Its device owner fences interruption at one callback boundary,
+then reports the irreversible device-delivery cursor. Retained audio can resume
+after that cursor without replaying handed-off frames. Device buffering prevents
+an exact acoustic heard-word claim. Both paths report only the outcome their
+protocol establishes.
 
 ### Control and work contract
 

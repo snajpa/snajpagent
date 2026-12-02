@@ -3958,7 +3958,9 @@ still produce silence. Received captions do not prove the corresponding sound
 was heard. Native voice plays a continuous media stream whose speech timing is
 controlled by the provider. Transcript message boundaries neither clear queued
 playback nor mark audio completion. Public Realtime speech interruption clears
-queued playback and reports a conservative played position to the provider.
+queued playback at one device callback boundary and reports the frames already
+handed to the device. Audio buffered by the device may not yet be physically
+heard, so this boundary is not an exact heard-word position.
 Native media waits up to 60 ms for a missing packet to arrive out of order.
 After that deadline, a known burst of lost packets is concealed together;
 each missing packet does not add another wait.
