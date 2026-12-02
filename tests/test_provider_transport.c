@@ -127,12 +127,14 @@ enum model_fixture {
     MODEL_OPENROUTER_SEARCH,
     MODEL_CREATE_RETRY,
     MODEL_COUNT_404,
+    MODEL_COUNT_STRUCTURED_404,
     MODEL_COUNT_405,
     MODEL_COUNT_501,
     MODEL_COUNT_401,
     MODEL_COUNT_403,
     MODEL_COUNT_OK,
     MODEL_COUNT_MODEL_404,
+    MODEL_COUNT_MODEL_TYPE_404,
     MODEL_COUNT_OVERFLOW,
     MODEL_COMPACT_404,
     MODEL_COMPACT_502,
@@ -1722,18 +1724,25 @@ server_child(int listen_fd, enum model_fixture models, bool transport)
         _exit(0);
     }
     if (models >= MODEL_COUNT_404) {
-        unsigned int status = models == MODEL_COUNT_404         ? 404u
+        unsigned int status = models == MODEL_COUNT_404 ||
+                                      models == MODEL_COUNT_STRUCTURED_404 ? 404u
                               : models == MODEL_COUNT_405       ? 405u
                               : models == MODEL_COUNT_401       ? 401u
                               : models == MODEL_COUNT_403       ? 403u
                               : models == MODEL_COUNT_OK        ? 200u
-                              : models == MODEL_COUNT_MODEL_404 ? 404u
+                              : models == MODEL_COUNT_MODEL_404 ||
+                                      models == MODEL_COUNT_MODEL_TYPE_404 ? 404u
                               : models == MODEL_COUNT_OVERFLOW  ? 400u
                                                                 : 501u;
         const char *body =
             models == MODEL_COUNT_OK ? "{\"object\":\"response.input_tokens\",\"input_tokens\":42}"
+            : models == MODEL_COUNT_STRUCTURED_404
+                ? "{\"error\":{\"code\":\"invalid_request_error\",\"message\":\"Not Found\","
+                  "\"param\":null,\"type\":\"not_found_error\"}}"
             : models == MODEL_COUNT_MODEL_404
                 ? "{\"error\":{\"code\":\"model_not_found\",\"message\":\"no such model\"}}"
+            : models == MODEL_COUNT_MODEL_TYPE_404
+                ? "{\"error\":{\"type\":\"model_not_found\",\"message\":\"no such model\"}}"
             : models == MODEL_COUNT_OVERFLOW ? "{\"error\":{\"code\":400,\"type\":\"exceed_context_"
                                                "size_error\",\"n_ctx\":10,\"n_prompt_tokens\":12}}"
                                              : "{\"error\":{\"message\":\"not available\"}}";
@@ -2598,7 +2607,8 @@ test_policy_clarification_after_reasoning(void)
 static void
 test_count_capability_statuses(void)
 {
-    const enum model_fixture fixtures[] = {MODEL_COUNT_404, MODEL_COUNT_405, MODEL_COUNT_501};
+    const enum model_fixture fixtures[] = {
+        MODEL_COUNT_404, MODEL_COUNT_STRUCTURED_404, MODEL_COUNT_405, MODEL_COUNT_501};
     for (size_t i = 0; i < sizeof(fixtures) / sizeof(fixtures[0]); ++i) {
         struct local_server server;
         struct snag_config config;
@@ -2634,12 +2644,19 @@ test_count_modes(void)
         {MODEL_COUNT_405, SNAG_TOKEN_COUNT_STRICT, -1, SNAG_COUNT_UNSUPPORTED, false, false},
         {MODEL_COUNT_404, SNAG_TOKEN_COUNT_AUTO, SNAG_APP_COUNT_SKIPPED, SNAG_COUNT_UNSUPPORTED,
             false, false},
+        {MODEL_COUNT_STRUCTURED_404, SNAG_TOKEN_COUNT_AUTO, SNAG_APP_COUNT_SKIPPED,
+            SNAG_COUNT_UNSUPPORTED, false, false},
+        {MODEL_COUNT_STRUCTURED_404, SNAG_TOKEN_COUNT_STRICT, -1, SNAG_COUNT_UNSUPPORTED,
+            false, false},
+        {MODEL_COUNT_STRUCTURED_404, SNAG_TOKEN_COUNT_AUTO, SNAG_APP_COUNT_SKIPPED,
+            SNAG_COUNT_UNSUPPORTED, false, true},
         {MODEL_COUNT_404, SNAG_TOKEN_COUNT_AUTO, SNAG_APP_COUNT_SKIPPED, SNAG_COUNT_UNSUPPORTED,
             true, false},
         {MODEL_COUNT_404, SNAG_TOKEN_COUNT_STRICT, -1, SNAG_COUNT_UNSUPPORTED, true, false},
         {MODEL_COUNT_401, SNAG_TOKEN_COUNT_AUTO, -1, SNAG_COUNT_UNKNOWN, true, false},
         {MODEL_COUNT_403, SNAG_TOKEN_COUNT_AUTO, -1, SNAG_COUNT_UNKNOWN, true, false},
         {MODEL_COUNT_MODEL_404, SNAG_TOKEN_COUNT_AUTO, -1, SNAG_COUNT_UNKNOWN, false, false},
+        {MODEL_COUNT_MODEL_TYPE_404, SNAG_TOKEN_COUNT_AUTO, -1, SNAG_COUNT_UNKNOWN, false, false},
         {MODEL_COUNT_OVERFLOW, SNAG_TOKEN_COUNT_AUTO, SNAG_PROVIDER_CONTEXT_OVERFLOW,
             SNAG_COUNT_UNKNOWN, false, false},
         {MODEL_COUNT_OK, SNAG_TOKEN_COUNT_AUTO, 0, SNAG_COUNT_SUPPORTED, false, false},
@@ -2698,6 +2715,7 @@ test_count_modes(void)
             &app, request, &credential, &tokens, &method, error, sizeof(error));
         assert((cases[i].result < 0 && rc < 0) || rc == cases[i].result);
         assert(app.turn_capacity.count_capability == cases[i].capability);
+        if (rc == SNAG_APP_COUNT_SKIPPED) assert(!error[0]);
         if (cases[i].images && rc == SNAG_APP_COUNT_SKIPPED)
             assert(tokens == expected && !strcmp(method, "media_upper_bound"));
         else if (cases[i].fixture == MODEL_COUNT_OK)
@@ -12763,6 +12781,13 @@ main(int argc, char **argv)
         test_native_voice_history_routing();
         test_voice_diagnostic_priority();
         puts("test_provider_transport direct voice: ok");
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--count-modes")) {
+        (void)signal(SIGTERM, fixture_stop);
+        test_count_capability_statuses();
+        test_count_modes();
+        puts("test_provider_transport count modes: ok");
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--codex-compaction")) {

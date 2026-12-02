@@ -125,7 +125,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         assert len(self.rfile.read(size)) == size
         self.server.requests.append((self.command, self.path, self.request_version))
         if self.path == "/v1/responses/input_tokens":
-            self.reply(200, b'{"object":"response.input_tokens","input_tokens":7}')
+            if self.server.mode.startswith("count-404"):
+                self.reply(404, b'{"error":{"code":"invalid_request_error",'
+                           b'"message":"Not Found","param":null,"type":"not_found_error"}}')
+            else:
+                self.reply(200, b'{"object":"response.input_tokens","input_tokens":7}')
             return
         assert self.path == "/v1/responses", self.path
         mode = self.server.mode
@@ -155,8 +159,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 body += b'data: {"type":'
             self.reply(200, body, "text/event-stream", truncated=True)
             return
-        body = tool_response(attempt) if mode.startswith("reuse-") and attempt < 2 else response(
-            mode == "partial")
+        tool = (mode.startswith("reuse-") and attempt < 2 or
+                mode == "count-404-auto" and attempt == 0)
+        body = tool_response(attempt) if tool else response(mode == "partial")
         if mode == "broken-trailer":
             body += b'data: {"type":'
         elif mode == "late-event":
@@ -213,6 +218,7 @@ def check(binary):
         try:
             for name in ("persistent-ca", "persistent-ca-invalid", "persistent-ca-other",
                          "persistent-ca-env", "persistent-ca-hostname",
+                         "count-404-auto", "count-404-strict",
                          "complete", "partial", "untrusted", "reasoning",
                          "complete-cutoff", "chunked-complete", "broken-trailer", "late-event",
                          "reasoning-tool", "reasoning-hosted", "reasoning-unknown",
@@ -242,6 +248,12 @@ def check(binary):
                         case_config.write_text(case_config.read_text().replace(
                             "https://localhost:", "https://127.0.0.1:"))
                     case_config.chmod(0o600)
+                elif name.startswith("count-404"):
+                    case_config = root / (name + ".ini")
+                    case_config.write_text(config.read_text().replace(
+                        "exact_token_count=false", "exact_token_count=" +
+                        ("auto" if name.endswith("auto") else "true")))
+                    case_config.chmod(0o600)
                 elif name == "reuse-accepted-close":
                     case_config = root / (name + ".ini")
                     case_config.write_text(config.read_text().replace(
@@ -258,6 +270,16 @@ def check(binary):
                     assert result.stdout.strip() == "HTTPS answer once", result.stdout
                     assert [r[1] for r in requests] == [
                         "/v1/responses/input_tokens", "/v1/responses"], requests
+                elif name.startswith("count-404"):
+                    expected = ["/v1/responses/input_tokens"]
+                    if name.endswith("auto"):
+                        assert result.returncode == 0, result.stderr
+                        assert result.stdout.strip() == "HTTPS answer once", result.stdout
+                        expected.extend(["/v1/responses", "/v1/responses"])
+                    else:
+                        assert result.returncode != 0, result
+                        assert "HTTP 404" in result.stderr, result.stderr
+                    assert [r[1] for r in requests] == expected, requests
                 elif name in ("persistent-ca-invalid", "persistent-ca-hostname"):
                     assert result.returncode != 0 and not requests, (result, requests)
                     assert "input-token count failed" in result.stderr, result.stderr
