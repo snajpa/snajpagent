@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[package]
+name = "snajpagent-tensor-file"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-2.0-only"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
