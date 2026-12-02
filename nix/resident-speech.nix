@@ -2,14 +2,10 @@
 { pkgs, source, target }:
 let
   lib = pkgs.lib;
-  root = /. + toString source;
-  speechSource = lib.fileset.toSource {
-    inherit root;
-    fileset = lib.fileset.unions (map (path: root + "/${path}") [
-      "COPYING" "native/speech" "native/speech-tokenizer" "native/tensor-file"
-      "tools/native_voice_sources.py" "tools/native_voice_notices.py"
-    ]);
-  };
+  speechSource = lib.sourceByRegex source [
+    "COPYING" "native" "native/(speech|speech-tokenizer|tensor-file)(/.*)?"
+    "tools" "tools/native_voice_(sources|notices)\\.py"
+  ];
   toolchain = import ./rust-binary.nix { inherit pkgs; };
   pins = builtins.fromJSON (builtins.readFile (source + "/native/speech/sources.json"));
   archives = lib.mapAttrs (_: spec: pkgs.fetchurl {

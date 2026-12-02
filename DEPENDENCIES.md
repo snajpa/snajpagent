@@ -367,6 +367,10 @@ and checksum-verified sources. Local and portable preparations share
 `native/speech/sources.json`. The adapter uses first-party tensor I/O and tokenizer
 implementations; the reference Apache-only tensor and tokenizer crates are excluded.
 
+With Nix available, `make native-voice-build-check` verifies dependency source
+selection for both local trees and imported store paths. It checks that application
+prose leaves the speech input unchanged and native source edits invalidate it.
+
 Each target retains the resolved dependency graph, crate license texts and Rust
 standard-library copyright inventory under `share/snajpagent`. Four upstream crate
 archives omit their license texts; pinned supplements and provenance are under
