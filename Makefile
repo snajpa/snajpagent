@@ -779,6 +779,16 @@ resident-voice-check: build/voice-eval-driver build/test-native-speech tests/tes
 		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" no-diagnostics
 	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
 		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" working-window
+	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
+		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" context-budget
+	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
+		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" context-invalid
+	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
+		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" context-still-large
+	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
+		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" context-estimate
+	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
+		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" context-late-result
 
 tmuxcheck: $(BIN) $(FIXTURE_BIN) tests/test_store
 	@command -v tmux >/dev/null 2>&1 || { \

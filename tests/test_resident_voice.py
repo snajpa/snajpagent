@@ -40,13 +40,16 @@ def retained_stream(rendered, generated, events):
 
 
 def run(driver, synthesizer, assets, mode):
+    context_case = mode in ("context-budget", "context-invalid", "context-still-large",
+                           "context-estimate", "context-late-result")
     root = Path(tempfile.mkdtemp(prefix="resident-voice-check.", dir="build")).resolve()
     state = Path(tempfile.mkdtemp(prefix="sjrv.", dir=Path("/tmp").resolve()))
     root.chmod(0o700)
     state.chmod(0o700)
     shutil.copy2(Path(__file__).resolve().with_name("test_store"), root / "history-reader")
     store_history.READER = root / "history-reader"
-    work_case = mode in ("work", "late-result", "stale-source", "unclear-source")
+    work_case = mode in ("work", "late-result", "stale-source", "unclear-source",
+                        "context-late-result")
     question_text = ("Please inspect the clock label and report its battery type."
                      if work_case else "What is two plus two?")
     subprocess.run([str(synthesizer), str(assets / "speech/config.json"),
@@ -62,17 +65,22 @@ def run(driver, synthesizer, assets, mode):
                         "fixture", "Two plus two is four."], check=True, timeout=120)
         expected = (root / "expected/fixture.pcm").read_bytes()
     correction = question
-    if mode in ("stale-source", "unclear-source", "resume-result", "working-window"):
+    if context_case or mode in ("stale-source", "unclear-source", "resume-result", "working-window"):
         (root / "correction").mkdir()
+        correction_text = "Actually, cancel that request. Do not inspect anything."
+        if mode == "context-late-result":
+            correction_text = "What is two plus two?"
+        elif mode == "working-window" or context_case:
+            correction_text = "What was the diagnostic word?"
+        elif mode == "resume-result":
+            correction_text = "Sorry, please continue."
         subprocess.run([str(synthesizer), str(assets / "speech/config.json"),
                         str(assets / "speech/alba.safetensors"), str(root / "correction"),
-                        "fixture", "What was the diagnostic word?" if mode == "working-window" else
-                        "Sorry, please continue." if mode == "resume-result" else
-                        "Actually, cancel that request. Do not inspect anything."],
+                        "fixture", correction_text],
                        check=True, timeout=120)
         correction = (root / "correction/fixture.pcm").read_bytes()
-    input_pcm = bytearray((30 if mode == "working-window" else 18) * 24000 * 2)
-    second_at = (20 if mode == "working-window" else 6) * 24000 * 2
+    input_pcm = bytearray((30 if mode == "working-window" or context_case else 18) * 24000 * 2)
+    second_at = (20 if mode == "working-window" or context_case else 6) * 24000 * 2
     for start in ([0] if mode in ("work", "early-result", "no-diagnostics") else [0, second_at]):
         pcm = correction if start else question
         input_pcm[start:start + len(pcm)] = pcm
@@ -92,9 +100,45 @@ def run(driver, synthesizer, assets, mode):
     failure = None
     fixture_stop = threading.Event()
     overlap_requests = []
+    count_requests, compact_requests = [], []
+
+    def count_reply(handler, request):
+        count_requests.append(request)
+        if mode == "context-estimate":
+            handler.send_response(404)
+            handler.send_header("Content-Length", "0")
+            handler.end_headers()
+            return
+        compacted = any(item.get("type") == "compaction" for item in request.get("input", []))
+        fits = not voice_requests or compacted and mode != "context-still-large"
+        tokens = 1000 if fits else 34000
+        body = json.dumps({"object": "response.input_tokens", "input_tokens": tokens}).encode()
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+
+    def compact_reply(handler, request):
+        compact_requests.append(request)
+        output = [{"type": "compaction", "encrypted_content": "fixture-opaque-saffron"}]
+        if mode == "context-invalid":
+            output = []
+        body = json.dumps({"object": "response.compaction", "output": output}).encode()
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
 
     def working_reply(handler, request, sequence):
         requests.append(request)
+        if mode == "context-late-result" and sequence == 2:
+            while not fixture_stop.is_set() and not any(
+                    event["kind"] == "synthesis_started" for event in trace()):
+                time.sleep(0.01)
+            if fixture_stop.is_set():
+                return
         if mode == "working-window" and sequence > 1:
             text = f"Synthetic progress marker {sequence - 1}. " + ("Retained working detail. " * 300)
             working.reply(handler, working.response_body(sequence, text).encode(), close_header=True)
@@ -118,6 +162,12 @@ def run(driver, synthesizer, assets, mode):
 
     def voice_reply(handler, request, sequence):
         voice_requests.append(request)
+        if mode == "context-late-result" and sequence == 2:
+            decision = {"input_state": "complete", "speech": "Two plus two is four.",
+                        "playback": {"item_id": None, "action": "none"}}
+            voice.reply(handler, voice.response_body(sequence, json.dumps(decision)).encode(),
+                        close_header=True)
+            return
         if work_case:
             if mode in ("stale-source", "unclear-source"):
                 if sequence == 1:
@@ -183,14 +233,14 @@ def run(driver, synthesizer, assets, mode):
                       "the date and keep the original label intact. This is the complete ending.")
             if mode == "no-diagnostics":
                 speech = "Two plus two is four."
-            if mode == "working-window":
+            if mode == "working-window" or context_case:
                 speech = "The diagnostic word is saffron. " + speech
             playback = {"item_id": None, "action": "none"}
         else:
             speech = None
             playback = {"item_id": "resident-output-1", "action": "resume"}
         input_state = "complete"
-        if mode == "working-window" and sequence > 1:
+        if (mode == "working-window" or context_case) and sequence > 1:
             speech = "The diagnostic word was saffron."
             playback = {"item_id": None, "action": "none"}
         if mode in ("early-result", "resume-result") and sequence > 1:
@@ -204,8 +254,11 @@ def run(driver, synthesizer, assets, mode):
                 speech = None
                 playback = {"item_id": "resident-output-1", "action": "keep"}
         decision = {"input_state": input_state, "speech": speech, "playback": playback}
-        voice.reply(handler, voice.response_body(sequence, json.dumps(decision)).encode(),
-                    close_header=True)
+        body = voice.response_body(sequence, json.dumps(decision))
+        if mode == "context-estimate" and sequence == 1:
+            body = body.replace('"input_tokens":1', '"input_tokens":34000').replace(
+                '"total_tokens":2', '"total_tokens":34001')
+        voice.reply(handler, body.encode(), close_header=True)
 
     try:
         working = harness.FakeResponses(credential="resident-working-fixture")
@@ -213,6 +266,8 @@ def run(driver, synthesizer, assets, mode):
         voice.AGENTS = dict(voice.AGENTS, **{"voice-fixture": "voice-fixture"})
         working.runtime_handler = working_reply
         voice.runtime_handler = voice_reply
+        voice.runtime_count_handler = count_reply
+        voice.runtime_compact_handler = compact_reply
         config = configparser.ConfigParser(interpolation=None)
         config["agent"] = {"model": "host-model", "read_agents_md": "false"}
         config["provider working"] = {
@@ -223,6 +278,9 @@ def run(driver, synthesizer, assets, mode):
         config["provider voice"] = {
             "base_url": f"http://127.0.0.1:{voice.port}/v1",
             "api_key": "${SNAG_RESIDENT_VOICE_KEY}", "request_timeout_ms": "30000",
+            "exact_token_count": ("auto" if mode == "context-estimate" else
+                                  "true" if context_case else "false"),
+            "native_compaction": "true" if context_case else "false",
         }
         config["audio"] = {"provider": "voice", "conversation_model": "voice-fixture",
                            "voice_assets": str(assets)}
@@ -239,6 +297,7 @@ def run(driver, synthesizer, assets, mode):
                            SNAG_RESIDENT_VOICE_KEY="resident-voice-fixture")
         for name in ("SNAJPAGENT_DOTDIR", "SNAJPAGENT_TEST_OPENAI_BASE",
                      "SNAG_RESIDENT_INPUT_MANIFEST", "SNAG_TEST_RESIDENT_EMPTY_AFTER_COMMIT",
+                     "SNAG_TEST_RESIDENT_COMPACT_AFTER_REPLY",
                      "SNAG_TEST_RESIDENT_EMPTY_AFTER_RECOGNITION", "SNAG_TEST_RESIDENT_DELAY_SYNTHESIS"):
             environment.pop(name, None)
         if mode == "late-result":
@@ -279,6 +338,12 @@ def run(driver, synthesizer, assets, mode):
                     except OSError:
                         pass
                 events = trace()
+                if mode in ("context-invalid", "context-still-large") and any(
+                        event["kind"] == "owner_exit" and event["status"] for event in events):
+                    if phase != 3:
+                        os.write(master, b"\x15/exit\r")
+                        phase = 3
+                    continue
                 if mode == "working-window" and phase == 1 and progress_sent < 12 and \
                         len(requests) == progress_sent + 1 and time.monotonic() - progress_at > .25 and \
                         any(event["kind"] == "output_started" for event in events):
@@ -325,8 +390,9 @@ def run(driver, synthesizer, assets, mode):
                         raise AssertionError("microphone mute left retained output paused")
                     muted_at = None
                     mode = "mute-checked"
-                expected_deliveries = 2 if mode in (
-                    "early-result", "resume-result", "unclear-source", "working-window") else 1
+                two_outputs = context_case or mode in (
+                    "early-result", "resume-result", "unclear-source", "working-window")
+                expected_deliveries = 2 if two_outputs else 1
                 if phase == 1 and delivered == expected_deliveries:
                     os.write(master, b"\x15/voice off\r")
                     phase = 2
@@ -442,7 +508,8 @@ def run(driver, synthesizer, assets, mode):
                             choices[1:] in (["none"], ["none", "none"]) and exact and
                             any(event["kind"] == "fixture_empty_asr" for event in events) and
                             any(event["kind"] == "output_delivered" for event in events))
-    if mode in ("early-result", "resume-result", "unclear-source", "working-window"):
+    if mode in ("early-result", "resume-result", "unclear-source", "working-window",
+                "context-budget", "context-estimate", "context-late-result"):
         outputs.sort(key=lambda path: int(path.stem.rsplit("-", 1)[-1]))
         position = 0
         exact = len(outputs) == 2
@@ -510,11 +577,48 @@ def run(driver, synthesizer, assets, mode):
                             source_states[0]["capture_revision"] >
                             source_states[0]["recognized_revision"])
     report["assistant_transcript_ids"] = assistant_ids
+    if context_case:
+        report["count_requests"] = len(count_requests)
+        report["compact_requests"] = len(compact_requests)
+        source = compact_requests[0].get("input", []) if compact_requests else []
+        preserved = ("saffron" in json.dumps(source) and
+                     "What was the diagnostic word?" not in json.dumps(source))
+        final_input = voice_requests[-1].get("input", []) if voice_requests else []
+        if mode == "context-late-result":
+            encoded = json.dumps(final_input)
+            results = [event for event in events if event["kind"] == "host_result" and
+                       event["result"].get("call_id") == "resident-clock-request" and
+                       event["result"].get("final") is True]
+            report["terminal_results"] = results
+            report["passed"] = (not failure and report["exit_code"] == 0 and
+                                len(requests) == 2 and len(voice_requests) == 3 and
+                                len(count_requests) == 4 and len(compact_requests) == 1 and
+                                len(results) == 1 and report["exact_pcm"] and
+                                "resident-clock-request" in json.dumps(source) and
+                                "Two plus two is four." in encoded and
+                                "correlated_working_result" in encoded and "CR2032" in encoded)
+        elif mode in ("context-budget", "context-estimate"):
+            users = [item for item in final_input if item.get("role") == "user"]
+            report["passed"] = (not failure and report["exit_code"] == 0 and
+                                len(voice_requests) == 2 and len(compact_requests) == 1 and
+                                len(count_requests) == (1 if mode == "context-estimate" else 3) and
+                                preserved and len(users) == 1 and
+                                "What was the diagnostic word?" in json.dumps(users) and
+                                final_input[0].get("type") == "compaction" and
+                                report["exact_pcm"] and
+                                sum(event["kind"] == "output_delivered" for event in events) == 2)
+        else:
+            report["passed"] = (not failure and report["exit_code"] == 0 and
+                                len(voice_requests) == 1 and len(compact_requests) == 1 and
+                                preserved and len(user_finals) == 1 and report["exact_pcm"] and
+                                any(event["kind"] == "owner_exit" and event["status"]
+                                    for event in events))
     report["passed"] = report["passed"] and len(assistant_ids) == len(set(assistant_ids))
     (root / "journal.json").write_text(json.dumps(records, indent=2) + "\n")
     (root / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-    (root / "requests.json").write_text(json.dumps({"voice": voice_requests,
-                                                   "working": requests}, indent=2) + "\n")
+    retained = {"voice": voice_requests, "working": requests, "counts": count_requests,
+                "compactions": compact_requests}
+    (root / "requests.json").write_text(json.dumps(retained, indent=2) + "\n")
     print(json.dumps(report, indent=2))
     print("Resident owner evidence:", root)
     return 0 if report["passed"] else 1
@@ -524,10 +628,15 @@ if __name__ == "__main__":
     if len(sys.argv) not in (4, 5) or (len(sys.argv) == 5 and
                                     sys.argv[4] not in ("mute", "work", "late-result", "stale-source",
                                                        "early-result", "resume-result", "unclear-source",
-                                                       "no-diagnostics", "working-window")):
+                                                       "no-diagnostics", "working-window",
+                                                       "context-budget",
+                                                       "context-invalid", "context-still-large",
+                                                       "context-estimate", "context-late-result")):
         raise SystemExit("usage: test_resident_voice.py DRIVER SYNTHESIZER ASSET_DIRECTORY "
                          "[mute|work|late-result|stale-source|early-result|resume-result|unclear-source|"
-                         "no-diagnostics|working-window]")
+                         "no-diagnostics|working-window|context-budget|context-invalid|"
+                         "context-still-large|"
+                         "context-estimate|context-late-result]")
     def stop(signum, frame):
         raise KeyboardInterrupt("owned resident fixture stopped")
     signal.signal(signal.SIGTERM, stop)
