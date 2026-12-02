@@ -12,6 +12,7 @@ import shlex
 import shutil
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 from unittest.mock import patch
 
@@ -249,6 +250,9 @@ with tempfile.TemporaryDirectory(prefix="release-", dir=root / "build") as tmp:
             ".debug_info").encode()
     binary.write_bytes(data)
     (symbols / "snajpagent").write_bytes(data)
+    notices = matrix / "linux-x86_64/share/snajpagent/snajpagent-speech/licenses"
+    notices.mkdir(parents=True)
+    (notices / "LICENSE-MIT").write_bytes(b"complete dependency notice\n")
     args = argparse.Namespace(version=version, revision=revision, publisher="https://publisher.test",
                              release=f"https://publisher.test/{version}", changelog="https://publisher.test/#log",
                              output=tmp / "stage", matrix=matrix)
@@ -256,6 +260,10 @@ with tempfile.TemporaryDirectory(prefix="release-", dir=root / "build") as tmp:
         release.stage(args)
         staged = args.output / f"snajpagent-{version}-linux-x86_64"
         assert staged.read_bytes() == data
+        notice_archive = args.output / f"snajpagent-{version}-linux-x86_64-notices.tar.gz"
+        with tarfile.open(notice_archive) as archive:
+            member = archive.extractfile("snajpagent/snajpagent-speech/licenses/LICENSE-MIT")
+            assert member.read() == b"complete dependency notice\n"
         channel = args.output / "latest-dev"
         assert len(release.load_channel(channel)) == 1
         rejected(lambda: release.load_channel(channel, ["linux-x86_64", "freebsd-amd64"]))
