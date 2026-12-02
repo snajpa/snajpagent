@@ -730,7 +730,7 @@ native-voice-build-check:
 
 build/test-native-recognition: tests/test_native_recognition.cpp $(BUILD_INPUTS) FORCE
 	@test -n "$(WHISPER_LIBS)" || { echo 'Set WHISPER_CFLAGS and WHISPER_LIBS' >&2; exit 1; }
-	$(CXX) -std=c++17 -Wall -Wextra -Werror $(WHISPER_CFLAGS) \
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(WHISPER_CFLAGS) \
 		tests/test_native_recognition.cpp $(WHISPER_LIBS) -o $@
 
 native-recognition-check: build/test-native-recognition
