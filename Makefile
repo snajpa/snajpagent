@@ -774,6 +774,10 @@ resident-voice-check: build/voice-eval-driver build/test-native-speech tests/tes
 	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
 		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" mute
 	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
+		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" mute-provider
+	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
+		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" off-provider
+	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
 		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" work
 	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
 		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" late-result

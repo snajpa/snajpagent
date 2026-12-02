@@ -40,6 +40,7 @@ def retained_stream(rendered, generated, events):
 
 
 def run(driver, synthesizer, assets, mode):
+    provider_control = mode in ("mute-provider", "off-provider")
     context_case = mode in ("context-budget", "context-invalid", "context-still-large",
                            "context-estimate", "context-late-result")
     root = Path(tempfile.mkdtemp(prefix="resident-voice-check.", dir="build")).resolve()
@@ -81,7 +82,8 @@ def run(driver, synthesizer, assets, mode):
         correction = (root / "correction/fixture.pcm").read_bytes()
     input_pcm = bytearray((30 if mode == "working-window" or context_case else 18) * 24000 * 2)
     second_at = (20 if mode == "working-window" or context_case else 6) * 24000 * 2
-    for start in ([0] if mode in ("work", "early-result", "no-diagnostics") else [0, second_at]):
+    single_input = provider_control or mode in ("work", "early-result", "no-diagnostics")
+    for start in ([0] if single_input else [0, second_at]):
         pcm = correction if start else question
         input_pcm[start:start + len(pcm)] = pcm
     (root / "input.pcm").write_bytes(input_pcm)
@@ -99,6 +101,8 @@ def run(driver, synthesizer, assets, mode):
     master = slave = -1
     failure = None
     fixture_stop = threading.Event()
+    provider_waiting = threading.Event()
+    control_applied = threading.Event()
     overlap_requests = []
     count_requests, compact_requests = [], []
 
@@ -162,6 +166,16 @@ def run(driver, synthesizer, assets, mode):
 
     def voice_reply(handler, request, sequence):
         voice_requests.append(request)
+        if provider_control:
+            provider_waiting.set()
+            while not fixture_stop.is_set() and not control_applied.wait(0.01):
+                pass
+            if fixture_stop.is_set() or mode == "off-provider":
+                return
+            body = voice.function_body(sequence, "muted-request", "submit_input",
+                                       {"target": "queue", "text": "Inspect the clock label."})
+            voice.reply(handler, body.encode(), close_header=True)
+            return
         if mode == "context-late-result" and sequence == 2:
             decision = {"input_state": "complete", "speech": "Two plus two is four.",
                         "playback": {"item_id": None, "action": "none"}}
@@ -327,6 +341,8 @@ def run(driver, synthesizer, assets, mode):
         first_delivery_at = None
         progress_sent = 0
         progress_at = 0
+        control_sent = None
+        control_index = None
         began = time.monotonic()
         with (root / "terminal.bin").open("wb") as terminal:
             while child.poll() is None:
@@ -338,6 +354,27 @@ def run(driver, synthesizer, assets, mode):
                     except OSError:
                         pass
                 events = trace()
+                if provider_control and phase == 1 and provider_waiting.is_set():
+                    if control_sent is None:
+                        command = b"/voice mute\r" if mode == "mute-provider" else b"/voice off\r"
+                        os.write(master, b"\x15" + command)
+                        control_sent = time.monotonic()
+                    if mode == "mute-provider":
+                        acknowledgements = [i for i, event in enumerate(events)
+                                            if event["kind"] == "capture_gate" and event["muted"]]
+                    else:
+                        acknowledgements = [i for i, event in enumerate(events)
+                                            if event["kind"] == "owner_exit"]
+                    if acknowledgements:
+                        control_index = acknowledgements[-1]
+                        control_applied.set()
+                    elif time.monotonic() - control_sent > 3:
+                        raise AssertionError("voice control waited for the held provider response")
+                    if control_applied.is_set() and (mode == "off-provider" or any(
+                            event["kind"] == "voice_decision" for event in events)):
+                        if mode == "mute-provider":
+                            os.write(master, b"\x15/voice off\r")
+                        phase = 2
                 if mode in ("context-invalid", "context-still-large") and any(
                         event["kind"] == "owner_exit" and event["status"] for event in events):
                     if phase != 3:
@@ -371,6 +408,7 @@ def run(driver, synthesizer, assets, mode):
                     if time.monotonic() - empty_at > 2 and len(voice_requests) < 3:
                         raise AssertionError("interruption silently lost the completed work result")
                 if phase == 0 and requests and time.monotonic() - began > 0.8:
+                    children.remember()
                     os.write(master, b"\x15/voice on\r")
                     phase = 1
                 if mode == "no-diagnostics" and phase == 1 and time.monotonic() - began > 20:
@@ -406,6 +444,8 @@ def run(driver, synthesizer, assets, mode):
         failure = f"{type(error).__name__}: {error}"
     finally:
         fixture_stop.set()
+        if children is not None:
+            children.remember()
         if child and child.poll() is None:
             child.terminate()
             try:
@@ -580,6 +620,24 @@ def run(driver, synthesizer, assets, mode):
                             source_states[0]["capture_revision"] >
                             source_states[0]["recognized_revision"])
     report["assistant_transcript_ids"] = assistant_ids
+    if provider_control:
+        stopped = [event for event in events if event["kind"] == "owner_exit"]
+        decisions = [event for event in events if event["kind"] == "voice_decision"]
+        captures_after = [event for event in events[(control_index or 0) + 1:]
+                          if event["kind"] == "capture"]
+        report["control_acknowledged"] = control_applied.is_set()
+        report["captures_after_control"] = len(captures_after)
+        report["decisions"] = decisions
+        report["passed"] = (not failure and report["exit_code"] == 0 and
+                            control_applied.is_set() and not captures_after and
+                            len(requests) == 1 and len(voice_requests) == 1 and
+                            len(stopped) == 1 and stopped[0]["status"] == 0 and
+                            not assistant_ids and not user_finals and not any(rendered) and
+                            not any(event["kind"] == "source_consumed" for event in events) and
+                            report["journal_models"] == ["voice-fixture"])
+        if mode == "mute-provider":
+            report["passed"] = (report["passed"] and len(decisions) == 1 and
+                                decisions[0]["status"] == 0 and not decisions[0]["current"])
     if context_case:
         report["count_requests"] = len(count_requests)
         report["compact_requests"] = len(compact_requests)
@@ -634,12 +692,14 @@ if __name__ == "__main__":
                                     sys.argv[4] not in ("mute", "work", "late-result", "stale-source",
                                                        "early-result", "resume-result", "unclear-source",
                                                        "no-diagnostics", "working-window",
+                                                       "mute-provider", "off-provider",
                                                        "context-budget",
                                                        "context-invalid", "context-still-large",
                                                        "context-estimate", "context-late-result")):
         raise SystemExit("usage: test_resident_voice.py DRIVER SYNTHESIZER ASSET_DIRECTORY "
                          "[mute|work|late-result|stale-source|early-result|resume-result|unclear-source|"
-                         "no-diagnostics|working-window|context-budget|context-invalid|"
+                         "no-diagnostics|working-window|mute-provider|off-provider|"
+                         "context-budget|context-invalid|"
                          "context-still-large|"
                          "context-estimate|context-late-result]")
     def stop(signum, frame):
