@@ -757,8 +757,9 @@ native-speech-media-check: build/test-native-speech
 		"$(NATIVE_SPEECH_ASSETS)/alba.safetensors" "$$out"
 	python3 tests/test_native_speech_assets.py ./build/test-native-speech "$(NATIVE_SPEECH_ASSETS)"
 
-resident-voice-check: build/voice-eval-driver build/test-native-speech tests/test_store
+resident-voice-check: build/voice-eval-driver build/test-native-speech tests/test_store tests/test_voice_eval_driver
 	@test "$(WITH_RESIDENT_VOICE)" = 1 && test -n "$(RESIDENT_VOICE_ASSETS)" || { echo 'Set WITH_RESIDENT_VOICE=1 and RESIDENT_VOICE_ASSETS' >&2; exit 1; }
+	TMPDIR=$$(cd "$${TMPDIR:-/tmp}" && pwd -P) ./tests/test_voice_eval_driver
 	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
 		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)"
 	python3 tests/test_resident_voice.py ./build/voice-eval-driver \

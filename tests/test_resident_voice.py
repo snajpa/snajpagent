@@ -445,6 +445,8 @@ def run(driver, synthesizer, assets, mode):
                      if row["event"].get("type") == "voice_transcript" and
                      row["event"].get("speaker") == "assistant"]
     report["final_user_transcripts"] = user_finals
+    reclaims = [event for event in events if event["kind"] == "source_reclaimed"]
+    report["source_reclaims"] = reclaims
     report["journal_models"] = sorted({row.get("model") for row in voice_records})
     source_states = []
     if voice_requests:
@@ -503,6 +505,7 @@ def run(driver, synthesizer, assets, mode):
         report["source_consumed"] = consumed
         report["tool_choices"] = choices
         report["passed"] = (not failure and report["exit_code"] == 0 and not consumed and
+                            not reclaims and
                             not user_finals and
                             len(requests) == 2 and choices[0] == "auto" and
                             choices[1:] in (["none"], ["none", "none"]) and exact and
@@ -594,6 +597,8 @@ def run(driver, synthesizer, assets, mode):
                                 len(requests) == 2 and len(voice_requests) == 3 and
                                 len(count_requests) == 4 and len(compact_requests) == 1 and
                                 len(results) == 1 and report["exact_pcm"] and
+                                bool(reclaims) and reclaims[0]["reason"] == "owner_receipt" and
+                                reclaims[0]["first_sample"] == consumed[0]["through_sample"] and
                                 "resident-clock-request" in json.dumps(source) and
                                 "Two plus two is four." in encoded and
                                 "correlated_working_result" in encoded and "CR2032" in encoded)

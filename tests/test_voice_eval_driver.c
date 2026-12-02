@@ -269,6 +269,9 @@ main(void)
     host_startup();
     barge_source_order();
     acknowledgement_clock();
+#if SNAJPAGENT_RESIDENT_VOICE
+    assert(snag_app_voice_fixture_resident_source() == 0);
+#endif
     puts("voice eval driver: redaction, PCM, owner framing and cancellation pass");
     return 0;
 }

@@ -159,6 +159,50 @@ resident_commit(struct resident_voice *r, size_t through, const char *reason)
                                        (json_int_t)r->capacity));
 }
 
+#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+int
+snag_app_voice_fixture_resident_source(void)
+{
+    struct resident_voice r = {0};
+    size_t peak = 0u;
+    int rc = -1;
+    int16_t pcm[320];
+    for (size_t block = 0u; block < 1600u; ++block) {
+        size_t first = r.count;
+        for (size_t i = 0u; i < 320u; ++i) pcm[i] = (int16_t)((first + i) % 2048u);
+        if (resident_append(&r, pcm, 320u)) goto done;
+        if (r.count - r.committed > peak) peak = r.count - r.committed;
+        for (size_t i = r.committed; i < r.count; ++i)
+            if (*resident_samples(&r, i) != (float)(i % 2048u) / 32768.f) goto done;
+        /* Accepted source can end before the next activity block. */
+        r.inspected = r.count / 512u * 512u;
+        if (block % 16u == 15u && resident_commit(&r, r.inspected - 512u, "fixture")) goto done;
+    }
+    fprintf(stderr, "resident source: captured=%zu peak_uncommitted=%zu capacity=%zu\n",
+            r.count, peak, r.capacity);
+    if (r.capacity > 4u * peak) goto done;
+    r.inspected = r.count - 7u;
+    if (resident_commit(&r, r.count, "fixture")) goto done;
+    for (size_t i = r.inspected; i < r.count; ++i)
+        if (*resident_samples(&r, i) != (float)(i % 2048u) / 32768.f) goto done;
+    if (!resident_commit(&r, r.count - 1u, "fixture") ||
+        !resident_commit(&r, r.count + 1u, "fixture"))
+        goto done;
+    r.inspected = r.count;
+    if (resident_commit(&r, r.count, "fixture")) goto done;
+    size_t first = r.count;
+    if (resident_append(&r, pcm, 320u)) goto done;
+    for (size_t i = 0u; i < 320u; ++i)
+        if (*resident_samples(&r, first + i) != (float)pcm[i] / 32768.f) goto done;
+    r.count = r.source_base = SIZE_MAX - 100u;
+    if (!resident_append(&r, pcm, 320u)) goto done;
+    rc = 0;
+done:
+    free(r.source);
+    return rc;
+}
+#endif /* SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS */
+
 static int
 resident_resume_output(struct resident_voice *r)
 {
