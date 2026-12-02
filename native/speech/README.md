@@ -40,6 +40,9 @@ This check writes synthetic PCM under a printed `build/native-speech-check.*`
 directory. It exercises persistent generation, concurrent cancellation, request
 reuse, invalid text, a failed sink and generation after failure. It opens no
 microphone or playback device.
+It also reports model-load time, time to the first PCM callback, generation time
+and generated audio duration. These measurements use an unpaced file consumer;
+they do not measure device delivery or hearing.
 
 ## Application owner
 

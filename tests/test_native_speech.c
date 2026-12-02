@@ -15,6 +15,7 @@ struct capture {
     size_t frames;
     size_t capacity;
     size_t calls;
+    double start_ms, first_ms;
     pthread_mutex_t mutex;
     pthread_cond_t changed;
     bool block;
@@ -22,11 +23,20 @@ struct capture {
     bool release;
 };
 
+static double
+milliseconds(void)
+{
+    struct timespec time;
+    assert(!clock_gettime(CLOCK_MONOTONIC, &time));
+    return time.tv_sec * 1000.0 + time.tv_nsec / 1000000.0;
+}
+
 static int
 sink(void *opaque, const float *pcm, size_t frames, uint32_t rate)
 {
     struct capture *capture = opaque;
     assert(rate == 24000u && frames <= capture->capacity - capture->frames);
+    if (!capture->calls) capture->first_ms = milliseconds() - capture->start_ms;
     for (size_t i = 0u; i < frames; ++i) assert(isfinite(pcm[i]));
     memcpy(capture->pcm + capture->frames, pcm, frames * sizeof(*pcm));
     capture->frames += frames;
@@ -87,10 +97,14 @@ complete(struct Speech *speech, struct capture *capture, const char *text,
 {
     char error[512] = {0};
     capture->frames = capture->calls = 0u;
+    capture->start_ms = milliseconds();
     int status = utterance(speech, text, sink, capture, error, sizeof(error));
+    double elapsed = milliseconds() - capture->start_ms;
     if (status) fprintf(stderr, "generation: %d %s\n", status, error);
     assert(!status && capture->frames && capture->calls);
     save(capture, directory, name);
+    printf("%s first_ms=%.3f generation_ms=%.3f pcm_ms=%.3f\n", name, capture->first_ms,
+           elapsed, capture->frames / 24.0);
 }
 
 struct generation {
@@ -118,7 +132,9 @@ main(int argc, char **argv)
     char error[512] = {0};
     assert(!snag_speech_open(NULL, argv[2], error, sizeof(error)));
     assert(!snag_speech_open("/nonexistent/snajpagent-speech.json", argv[2], error, sizeof(error)));
+    double began = milliseconds();
     struct Speech *speech = snag_speech_open(argv[1], argv[2], error, sizeof(error));
+    double loaded = milliseconds() - began;
     if (argc == 5 && !strcmp(argv[4], "load-error")) {
         assert(!speech && error[0]);
         puts("native speech invalid assets: rejected");
@@ -126,6 +142,7 @@ main(int argc, char **argv)
     }
     if (!speech) fprintf(stderr, "load: %s\n", error);
     assert(speech);
+    printf("load_ms=%.3f\n", loaded);
     struct capture capture = {.capacity = 24000u * 20u};
     capture.pcm = malloc(capture.capacity * sizeof(*capture.pcm));
     assert(capture.pcm);
