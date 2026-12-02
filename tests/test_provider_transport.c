@@ -9925,6 +9925,80 @@ test_playback_interrupt_fence(void)
 }
 
 static void
+test_playback_pause(void)
+{
+    enum { frames = 12001 };
+    struct snag_audio_device *device = snag_audio_fixture_duplex();
+    int16_t source[frames], rendered[frames], output[480], input[480];
+    int16_t captured[480];
+    size_t saved = 0u;
+    assert(device);
+    snag_audio_fixture_period(device, 480u);
+    for (size_t i = 0u; i < frames; ++i) source[i] = (int16_t)(i + 1u);
+    for (size_t i = 0u; i < 480u; ++i) input[i] = (int16_t)(i % 24u * 20u);
+    snag_audio_fixture_io(device, output, input, 480u);
+    assert(snag_audio_mute(device, false) == 0);
+    assert(snag_audio_play(device, source, frames) == frames);
+    snag_audio_finish(device);
+    while (snag_audio_delivered(device) < 960u) {
+        snag_audio_fixture_io(device, output, input, 480u);
+        assert(snag_audio_capture(device, captured, 480u, NULL) == 480u);
+        for (size_t i = 0u; i < 480u; ++i)
+            if (output[i]) rendered[saved++] = output[i];
+    }
+    uint32_t pending = snag_audio_pending(device);
+    uint32_t gaps = snag_audio_gaps(device);
+    uint32_t cursor = 0u;
+    struct playback_interrupt_fixture fixture = {.device = device};
+    snag_audio_fixture_interrupt_hook(device, playback_during_interrupt, &fixture);
+    assert(snag_audio_pause(device, true, &cursor) == 0 && fixture.called);
+    snag_audio_fixture_interrupt_hook(device, NULL, NULL);
+    assert(cursor == saved && snag_audio_pending(device) == pending);
+    assert(snag_audio_capture(device, captured, 480u, NULL) == 480u);
+    for (size_t i = 0u; i < 20u; ++i) {
+        /* Paused output is silence, not a playback underrun or a capture mute. */
+        snag_audio_fixture_io(device, output, input, 480u);
+        for (size_t j = 0u; j < 480u; ++j) assert(output[j] == 0);
+        assert(snag_audio_capture(device, captured, 480u, NULL) == 480u);
+        assert(snag_audio_delivered(device) == cursor);
+        assert(snag_audio_pending(device) == pending && snag_audio_gaps(device) == gaps);
+    }
+    assert(snag_audio_pause(device, true, NULL) == 0);
+    fixture.called = false;
+    snag_audio_fixture_interrupt_hook(device, playback_during_interrupt, &fixture);
+    uint32_t resumed = 0u;
+    assert(snag_audio_pause(device, false, &resumed) == 0 && fixture.called);
+    snag_audio_fixture_interrupt_hook(device, NULL, NULL);
+    assert(resumed == cursor);
+    assert(snag_audio_capture(device, captured, 480u, NULL) == 480u);
+    /* No re-enqueue or repeated finish: the original final one-frame tail drains. */
+    for (size_t n = 0u; n < 30u && snag_audio_pending(device); ++n) {
+        snag_audio_fixture_io(device, output, input, 480u);
+        assert(snag_audio_capture(device, captured, 480u, NULL) == 480u);
+        for (size_t i = 0u; i < 480u; ++i)
+            if (output[i]) {
+                assert(saved < frames);
+                rendered[saved++] = output[i];
+            }
+    }
+    assert(saved == frames && memcmp(source, rendered, sizeof(source)) == 0);
+    assert(snag_audio_delivered(device) == frames && snag_audio_pending(device) == 0u);
+    assert(snag_audio_play(device, source, 480u) == 480u);
+    assert(snag_audio_pause(device, true, NULL) == 0);
+    assert(snag_audio_interrupt(device, &cursor) == 0 && cursor == frames);
+    /* The callback consumes the published flush cutoff. */
+    snag_audio_fixture_io(device, output, input, 480u);
+    for (size_t i = 0u; i < 480u; ++i) assert(output[i] == 0);
+    assert(snag_audio_pending(device) == 0u);
+    /* Discard releases the pause; a subsequent answer needs no separate resume. */
+    assert(snag_audio_play(device, source, 480u) == 480u);
+    snag_audio_finish(device);
+    snag_audio_fixture_io(device, output, input, 480u);
+    assert(memcmp(source, output, sizeof(output)) == 0 && !snag_audio_fault(device));
+    snag_audio_close(device);
+}
+
+static void
 test_native_media_startup(void)
 {
     struct snag_voice_rtc *media = NULL;
@@ -12735,6 +12809,7 @@ main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--voice-acoustic")) {
 #if SNAJPAGENT_AUDIO_DEVICE
         test_playback_interrupt_fence();
+        test_playback_pause();
         test_duplex_idle_capture();
         test_duplex_echo();
         test_duplex_echo_activity();
@@ -12808,6 +12883,7 @@ main(int argc, char **argv)
     test_native_voice_transcript_events();
 #if SNAJPAGENT_AUDIO_DEVICE
     test_playback_interrupt_fence();
+    test_playback_pause();
     test_native_media_startup();
     test_native_media_loss_burst();
     test_native_input_reset();
