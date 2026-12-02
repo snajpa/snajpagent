@@ -9940,12 +9940,13 @@ test_playback_pause(void)
     assert(snag_audio_mute(device, false) == 0);
     assert(snag_audio_play(device, source, frames) == frames);
     snag_audio_finish(device);
-    while (snag_audio_delivered(device) < 960u) {
+    for (size_t n = 0u; n < 10u && snag_audio_delivered(device) < 960u; ++n) {
         snag_audio_fixture_io(device, output, input, 480u);
         assert(snag_audio_capture(device, captured, 480u, NULL) == 480u);
         for (size_t i = 0u; i < 480u; ++i)
             if (output[i]) rendered[saved++] = output[i];
     }
+    assert(snag_audio_delivered(device) == 960u);
     uint32_t pending = snag_audio_pending(device);
     uint32_t gaps = snag_audio_gaps(device);
     uint32_t cursor = 0u;
