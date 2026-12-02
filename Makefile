@@ -469,6 +469,7 @@ tests/test_store:
 		-o $@ $(filter-out src/store_binary_wire.c,$(filter %.c %.o,$^)) $(LDLIBS)
 
 check: $(BIN) $(TEST_BIN) build/voice-eval-driver
+	python3 tests/test_native_voice_sources.py
 	python3 tests/test_voice_eval.py
 	python3 tests/test_voice_owner_eval.py
 	python3 tests/test_voice_affinity.py build/voice-eval-driver tests/test_store
@@ -710,6 +711,37 @@ tests/test_voice_eval_driver: $(VOICE_EVAL_OBJ) tests/test_voice_eval_driver.c t
 voiceeval: build/voice-eval-driver
 	python3 tools/voice_eval.py run --driver ./build/voice-eval-driver $(VOICE_EVAL_ARGS)
 
+CARGO ?= cargo
+NATIVE_SPEECH_FEATURES ?= $(if $(filter Darwin,$(TARGET_OS)),accelerate,)
+NATIVE_SPEECH_FLAGS = $(if $(NATIVE_SPEECH_FEATURES),--features $(NATIVE_SPEECH_FEATURES),)
+NATIVE_SPEECH_LIBS ?= $(if $(filter Darwin,$(TARGET_OS)),-framework Accelerate -framework Security -framework CoreFoundation -liconv,-ldl) -lpthread -lm
+
+native-voice-prepare:
+	python3 tools/native_voice_sources.py
+
+native-speech: native-voice-prepare
+	CARGO_TARGET_DIR="$(CURDIR)/build/native-speech" $(CARGO) build --locked --release \
+		$(NATIVE_SPEECH_FLAGS) --manifest-path native/speech/Cargo.toml
+
+native-speech-check: native-voice-prepare
+	CARGO_TARGET_DIR="$(CURDIR)/build/native-speech" $(CARGO) test --locked \
+		$(NATIVE_SPEECH_FLAGS) --manifest-path native/speech/Cargo.toml
+	CARGO_TARGET_DIR="$(CURDIR)/build/native-speech" $(CARGO) test --locked \
+		--manifest-path native/speech-tokenizer/Cargo.toml
+	CARGO_TARGET_DIR="$(CURDIR)/build/native-speech" $(CARGO) test --locked \
+		--manifest-path native/tensor-file/Cargo.toml
+	python3 tests/test_native_voice_sources.py
+
+native-speech-media-check: native-speech
+	@test -n "$(NATIVE_SPEECH_ASSETS)" || { echo 'Set NATIVE_SPEECH_ASSETS to the prepared model directory' >&2; exit 1; }
+	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -Isrc tests/test_native_speech.c \
+		build/native-speech/release/libsnajpagent_speech.a $(NATIVE_SPEECH_LIBS) \
+		-o build/test-native-speech
+	@out=$$(mktemp -d build/native-speech-check.XXXXXX); echo "PCM evidence: $$out"; \
+		./build/test-native-speech "$(NATIVE_SPEECH_ASSETS)/config.json" \
+		"$(NATIVE_SPEECH_ASSETS)/alba.safetensors" "$$out"
+	python3 tests/test_native_speech_assets.py ./build/test-native-speech "$(NATIVE_SPEECH_ASSETS)"
+
 tmuxcheck: $(BIN) $(FIXTURE_BIN) tests/test_store
 	@command -v tmux >/dev/null 2>&1 || { \
 		printf '%s\n' 'tmuxcheck: tmux is required' >&2; exit 2; \
@@ -920,3 +952,5 @@ updatecheck: tests/update-old tests/update-new tests/update-local tests/update-s
 	python3 tests/update.py $^
 .PHONY: updatecheck
 .PHONY: voiceeval
+.PHONY: native-voice-prepare native-speech native-speech-check
+.PHONY: native-speech-media-check

@@ -2,6 +2,19 @@
 
 # Persistent voice interface
 
+## Resident speech integration
+
+`native/speech` provides a local synthesis library with per-utterance cancellation,
+strict EOS completion and a borrowed-PCM C interface. Its pinned numerical engine
+uses the repository's tensor-file I/O and selected-model tokenizer. Build and
+file-only media checks are documented in `native/speech/README.md`.
+
+The resident conversation owner remains under integration. The library build does
+not change `/voice` selection, the configured provider, capture, or work admission.
+The existing session owner remains the only executor. Integration must preserve
+source revision checks, correlated admission and late results, responsive controls,
+retained output disposition and the requested context budget.
+
 ## Required behavior
 
 Voice is a live input/output interface to the existing coding session. A user can
