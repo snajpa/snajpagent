@@ -725,6 +725,9 @@ NATIVE_SPEECH_LIBS ?= $(if $(filter Darwin,$(TARGET_OS)),-framework Accelerate -
 native-voice-prepare:
 	python3 tools/native_voice_sources.py
 
+native-voice-build-check:
+	python3 tests/test_native_voice_build.py
+
 native-speech: build/native-speech/release/libsnajpagent_speech.a
 
 build/native-speech/release/libsnajpagent_speech.a: native-voice-prepare \
@@ -1007,6 +1010,6 @@ updatecheck: tests/update-old tests/update-new tests/update-local tests/update-s
 	python3 tests/update.py $^
 .PHONY: updatecheck
 .PHONY: voiceeval
-.PHONY: native-voice-prepare native-speech native-speech-check
+.PHONY: native-voice-prepare native-voice-build-check native-speech native-speech-check
 .PHONY: native-speech-media-check
 .PHONY: resident-voice-check
