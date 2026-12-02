@@ -217,7 +217,7 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False,
             tunnel.thread.start()
         output = bytearray()
 
-        def collect(seconds, needle=None):
+        def collect(seconds, needle=None, stop_on_received=True):
             deadline = time.monotonic() + seconds
             while time.monotonic() < deadline:
                 ready, _, _ = select.select([terminal], [], [], .05)
@@ -231,7 +231,7 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False,
                     output.extend(data)
                     if needle and needle in output:
                         break
-                if not needle and server.received.is_set():
+                if stop_on_received and not needle and server.received.is_set():
                     break
 
         try:
@@ -332,7 +332,9 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False,
                 os.write(terminal, b"/voice off\r")
                 collect(4, b"Voice off; coding work remains")
                 os.write(terminal, b"/exit\r")
-                collect(.4)
+                # The earlier context frame is already received. Wait for the
+                # exit/PTY close instead of terminating a still-attached client.
+                collect(4, stop_on_received=False)
             except OSError:
                 pass
             done, _ = os.waitpid(pid, os.WNOHANG)
