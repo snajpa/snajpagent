@@ -735,7 +735,7 @@ ifeq ($(WITH_RESIDENT_VOICE),1)
 $(BIN) $(TEST_BIN) build/voice-eval-driver: $(RESIDENT_SPEECH_LIB)
 endif
 
-native-speech-check: native-voice-prepare
+native-speech-check: native-voice-prepare build/test-native-speech
 	CARGO_TARGET_DIR="$(CURDIR)/build/native-speech" $(CARGO) test --locked \
 		$(NATIVE_SPEECH_FLAGS) --manifest-path native/speech/Cargo.toml
 	CARGO_TARGET_DIR="$(CURDIR)/build/native-speech" $(CARGO) test --locked \
@@ -743,6 +743,8 @@ native-speech-check: native-voice-prepare
 	CARGO_TARGET_DIR="$(CURDIR)/build/native-speech" $(CARGO) test --locked \
 		--manifest-path native/tensor-file/Cargo.toml
 	python3 tests/test_native_voice_sources.py
+	./build/test-native-speech /nonexistent/snajpagent-speech.json \
+		fixture.safetensors /nonexistent load-error
 
 build/test-native-speech: build/native-speech/release/libsnajpagent_speech.a \
 		tests/test_native_speech.c src/speech_native.h

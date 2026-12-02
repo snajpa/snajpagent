@@ -125,16 +125,44 @@ generate(void *opaque)
     return NULL;
 }
 
+static void
+failed_initialization_environment(void)
+{
+    const char *value = getenv("RAYON_NUM_THREADS");
+    char *saved = value ? strdup(value) : NULL;
+    assert(!value || saved);
+    char error[512] = {0};
+    assert(!setenv("RAYON_NUM_THREADS", "7", 1));
+    assert(!snag_speech_open(NULL, "fixture.safetensors", error, sizeof(error)));
+    value = getenv("RAYON_NUM_THREADS");
+    assert(value && !strcmp(value, "7"));
+    assert(!snag_speech_open("/nonexistent/snajpagent-speech.json",
+        "fixture.safetensors", error, sizeof(error)));
+    value = getenv("RAYON_NUM_THREADS");
+    assert(value && !strcmp(value, "7"));
+    assert(!unsetenv("RAYON_NUM_THREADS"));
+    assert(!snag_speech_open("/nonexistent/snajpagent-speech.json",
+        "fixture.safetensors", error, sizeof(error)));
+    assert(!getenv("RAYON_NUM_THREADS"));
+    if (saved) assert(!setenv("RAYON_NUM_THREADS", saved, 1));
+    free(saved);
+}
+
 int
 main(int argc, char **argv)
 {
     assert(argc == 4 || argc == 5 || argc == 6);
+    failed_initialization_environment();
+    const char *threads = getenv("RAYON_NUM_THREADS");
+    char *saved_threads = threads ? strdup(threads) : NULL;
+    assert(!threads || saved_threads);
     char error[512] = {0};
-    assert(!snag_speech_open(NULL, argv[2], error, sizeof(error)));
-    assert(!snag_speech_open("/nonexistent/snajpagent-speech.json", argv[2], error, sizeof(error)));
     double began = milliseconds();
     struct Speech *speech = snag_speech_open(argv[1], argv[2], error, sizeof(error));
     double loaded = milliseconds() - began;
+    threads = getenv("RAYON_NUM_THREADS");
+    assert(saved_threads ? threads && !strcmp(saved_threads, threads) : !threads);
+    free(saved_threads);
     if (argc == 5 && !strcmp(argv[4], "load-error")) {
         assert(!speech && error[0]);
         puts("native speech invalid assets: rejected");
