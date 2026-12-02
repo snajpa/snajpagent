@@ -3722,13 +3722,26 @@ Credential loading and refresh run in the voice connection worker while ordinary
 input and coding work continue. The microphone stays off during startup;
 .B /voice off
 cancels a pending credential wait or connection attempt.
-Direct Codex subscriptions and codex-lb use native subscription voice; compatible
+Unless conversation_model selects resident voice, direct Codex subscriptions and
+codex-lb use native subscription voice; compatible
 BYOK providers use their Realtime API. A codex-lb gateway must use its
 /backend-api/codex base for native voice; a bare /v1 base does not select it.
 Realtime follows the configured URL: HTTPS uses a certificate-verified secure
 WebSocket, and HTTP uses an unencrypted WebSocket. HTTP sends credentials and
 voice control traffic without TLS; use HTTPS or a secure tunnel outside a
 trusted network.
+.PP
+Experimental resident builds can instead use an explicit conversation_model and
+voice_assets directory. Recognition and synthesis run locally; recognized text,
+conversation history and coding observations use the configured Responses route.
+The existing session owner admits work. Activity can pause retained playback while
+the voice model decides whether to continue it or discard it for a new answer.
+Resume keeps the original PCM rather than generating the unheard part again.
+Capture mute releases an activity-induced pause after capture is gated; explicit
+off discards output. Playback positions describe device-backend delivery, not
+confirmed hearing or exact word boundaries. Normal operation writes no PCM files.
+See the audio configuration section for the required local bundle.
+.PP
 Native voice resolves credentials at startup and uses the same credential for
 call setup and attachment. A configured gateway key needs no separate login.
 Native voice streams microphone audio and reply audio continuously. The provider
@@ -5416,8 +5429,20 @@ Transcription model for transcribe_audio, /dictate and public Realtime input cap
 The default is gpt-4o-transcribe. Native voice supplies its own transcripts.
 .TP
 .B realtime_model
-Conversation model for /voice on. Empty selects gpt-live-1-codex for native Codex
+Realtime conversation model for /voice on. Empty selects gpt-live-1-codex for native Codex
 voice or gpt-realtime for public Realtime.
+.TP
+.B conversation_model, voice_assets
+Experimental resident voice, available in builds with resident voice support.
+Set conversation_model to an explicit Responses model and voice_assets to an
+absolute prepared asset directory. Leave realtime_model unset.
+The provider setting selects the conversation endpoint and credentials;
+recognition and synthesis run locally. Only recognized text and coding context
+go to the conversation provider. A missing build feature or asset fails before
+microphone capture; it does not switch to a remote audio route.
+The asset directory contains ggml-small.bin, ggml-silero.bin and speech/config.json,
+speech/model.safetensors, speech/tokenizer.json and speech/alba.safetensors.
+The resident preset is independent of the remote voice identifier below.
 .TP
 .B speech_model
 Speech-generation model for speak_text. Set together with voice.

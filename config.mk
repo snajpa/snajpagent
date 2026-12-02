@@ -92,6 +92,21 @@ endif
 override CPPFLAGS += -DSNAJPAGENT_AUDIO_DEVICE=$(WITH_AUDIO_DEVICE) $(MINIAUDIO_CFLAGS)
 override LDLIBS += $(AUDIO_DEVICE_LIBS)
 
+WITH_RESIDENT_VOICE ?= 0
+ifeq ($(WITH_RESIDENT_VOICE),1)
+ifneq ($(WITH_AUDIO_DEVICE),1)
+$(error resident voice requires WITH_AUDIO_DEVICE=1)
+endif
+WHISPER_CFLAGS ?= $(shell pkg-config --cflags whisper)
+WHISPER_LIBS ?= $(shell pkg-config --libs whisper)
+RESIDENT_SPEECH_LIB ?= build/native-speech/release/libsnajpagent_speech.a
+override CPPFLAGS += $(WHISPER_CFLAGS)
+override LDLIBS += $(WHISPER_LIBS) $(RESIDENT_SPEECH_LIB) $(NATIVE_SPEECH_LIBS)
+else ifneq ($(WITH_RESIDENT_VOICE),0)
+$(error WITH_RESIDENT_VOICE must be 1 or 0)
+endif
+override CPPFLAGS += -DSNAJPAGENT_RESIDENT_VOICE=$(WITH_RESIDENT_VOICE)
+
 WITH_OFFICE ?= 0
 WITH_OFFICE_COMMANDS ?= 1
 ifeq ($(WITH_OFFICE),1)

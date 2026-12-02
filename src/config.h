@@ -175,6 +175,8 @@ struct snag_audio_config {
     char transcribe_model[SNAG_CONFIG_MODEL_MAX];
     char speech_model[SNAG_CONFIG_MODEL_MAX];
     char realtime_model[SNAG_CONFIG_MODEL_MAX];
+    char conversation_model[SNAG_CONFIG_MODEL_MAX];
+    char voice_assets[SNAG_CONFIG_PATH_MAX];
     char voice[128];
     char capture_device[256], playback_device[256];
 };

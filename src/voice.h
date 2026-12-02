@@ -36,6 +36,7 @@ struct snag_voice *snag_voice_new(const struct snag_voice_io *,void *,const char
     const char *transcribe_model, const char *voice, const json_t *tools);
 void snag_voice_free(struct snag_voice *);
 int snag_voice_begin(struct snag_voice *,char *,size_t);
+json_t *snag_voice_instructions(bool native);
 /* Select native call semantics before begin; caller owns the returned session. */
 json_t *snag_voice_native_session(struct snag_voice *);
 int snag_voice_native_output(struct snag_voice *,const int16_t *,uint32_t);

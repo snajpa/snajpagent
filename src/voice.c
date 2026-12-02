@@ -309,8 +309,8 @@ static const char voice_instructions[] =
     "Your interpretation is separate from the original ASR retained by the host. "
     "Generated reply text is not proof of playback. Use the existing session permissions.";
 
-static json_t *
-session_instructions(const struct snag_voice *s)
+json_t *
+snag_voice_instructions(bool native)
 {
     struct snag_buf text = {.max = VOICE_TEXT};
     int rc = snag_buf_append(&text, voice_instructions, sizeof(voice_instructions) - 1u);
@@ -322,11 +322,11 @@ session_instructions(const struct snag_voice *s)
             "stays paused. A policy stop requires task clarification. Inspect current state "
             "rather than promise results from held work or repeat historical running commentary. "
             "\n\n%s to interact with the working model.",
-            s->native ? "Delegate to the client to instruct the existing working model "
+            native ? "Delegate to the client to instruct the existing working model "
                         "in this session"
                       : "Use the working-model interaction tools");
     }
-    if (!rc && s->native) {
+    if (!rc && native) {
         rc = snag_buf_printf(&text,
             "\nThis native transport delegates ordinary text to the existing working model. "
             "If the supplied history preview does not answer the user's question, delegate "
@@ -350,7 +350,7 @@ snag_voice_native_session(struct snag_voice *s)
 {
     if (!s || s->began) return NULL;
     s->native = true;
-    json_t *instructions = session_instructions(s);
+    json_t *instructions = snag_voice_instructions(s->native);
     /* The native call route accepts session.instructions without reliably
      * applying it. Its developer item is the effective instruction channel.
      * Historical user/model text remains separate quoted data, never fresh user input. */
@@ -377,7 +377,8 @@ snag_voice_begin(struct snag_voice *s, char *error, size_t size)
     json_t *session =
         json_pack("{s:s,s:s,s:o,s:[s],s:s,"
                   "s:{s:{s:{s:s,s:i},s:{s:s},s:{s:s,s:b,s:b}},s:{s:{s:s,s:i},s:s}},s:O,s:s}",
-            "type", "realtime", "model", s->model, "instructions", session_instructions(s),
+            "type", "realtime", "model", s->model, "instructions",
+            snag_voice_instructions(s->native),
             "output_modalities", "audio", "truncation", "disabled", "audio", "input", "format",
             "type", "audio/pcm", "rate", 24000, "transcription", "model", s->transcribe,
             "turn_detection", "type", "server_vad", "create_response", 0, "interrupt_response", 0,

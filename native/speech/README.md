@@ -39,8 +39,30 @@ make native-speech-media-check NATIVE_SPEECH_ASSETS=/absolute/path/to/model
 This check writes synthetic PCM under a printed `build/native-speech-check.*`
 directory. It exercises persistent generation, concurrent cancellation, request
 reuse, invalid text, a failed sink and generation after failure. It opens no
-microphone or playback device. The application owner and asset installation are
-separate integration work.
+microphone or playback device.
+
+## Application owner
+
+The experimental resident owner is built with `WITH_RESIDENT_VOICE=1` and
+`WITH_AUDIO_DEVICE=1`. It also links Whisper; use `WHISPER_CFLAGS` and
+`WHISPER_LIBS` when the dependency is not available through `pkg-config`. The
+current consumer uses Whisper revision `79b11911d9d38c4be2fc7dc8b4efeff3324c090f`.
+The normal application selects this path only when `[audio] conversation_model`
+and `voice_assets` are set as described in the manual.
+
+The complete voice bundle contains `ggml-small.bin`, `ggml-silero.bin` and the
+speech files above under a `speech/` subdirectory. With that local bundle, run:
+
+```sh
+make WITH_AUDIO_DEVICE=1 WITH_RESIDENT_VOICE=1 resident-voice-check \
+  RESIDENT_VOICE_ASSETS=/absolute/path/to/voice-bundle
+```
+
+The check generates synthetic input and uses local HTTP fixtures for the voice
+and working models. It runs the actual CLI, scheduler and file audio device,
+retaining its journals and PCM under `build/`. It makes no external provider calls.
+Asset installation, context-window management and portable package integration
+remain under development; see `design/voice-interface.md` for current scope.
 
 ## Model files and errors
 

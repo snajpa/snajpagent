@@ -209,6 +209,10 @@ $(BIN): $(COMMON_OBJ) src/main.o
 
 $(COMMON_OBJ) src/main.o $(TEST_BIN): $(BUILD_INPUTS)
 
+src/app_voice.o build/voice-eval-app-voice.o $(FIXTURE_BIN) \
+		tests/snajpagent-transport tests/test_provider_transport: \
+		src/speech_native.h src/app_voice_resident.inc
+
 $(BUILD_INPUTS): FORCE
 	@mkdir -p build
 	@tmp='$@.tmp'; \
@@ -719,9 +723,17 @@ NATIVE_SPEECH_LIBS ?= $(if $(filter Darwin,$(TARGET_OS)),-framework Accelerate -
 native-voice-prepare:
 	python3 tools/native_voice_sources.py
 
-native-speech: native-voice-prepare
+native-speech: build/native-speech/release/libsnajpagent_speech.a
+
+build/native-speech/release/libsnajpagent_speech.a: native-voice-prepare \
+		native/speech/Cargo.toml native/speech/Cargo.lock $(wildcard native/speech/src/*.rs) \
+		$(wildcard native/speech-tokenizer/src/*.rs) $(wildcard native/tensor-file/src/*.rs)
 	CARGO_TARGET_DIR="$(CURDIR)/build/native-speech" $(CARGO) build --locked --release \
 		$(NATIVE_SPEECH_FLAGS) --manifest-path native/speech/Cargo.toml
+
+ifeq ($(WITH_RESIDENT_VOICE),1)
+$(BIN) $(TEST_BIN) build/voice-eval-driver: $(RESIDENT_SPEECH_LIB)
+endif
 
 native-speech-check: native-voice-prepare
 	CARGO_TARGET_DIR="$(CURDIR)/build/native-speech" $(CARGO) test --locked \
@@ -732,11 +744,14 @@ native-speech-check: native-voice-prepare
 		--manifest-path native/tensor-file/Cargo.toml
 	python3 tests/test_native_voice_sources.py
 
-native-speech-media-check: native-speech
-	@test -n "$(NATIVE_SPEECH_ASSETS)" || { echo 'Set NATIVE_SPEECH_ASSETS to the prepared model directory' >&2; exit 1; }
+build/test-native-speech: build/native-speech/release/libsnajpagent_speech.a \
+		tests/test_native_speech.c src/speech_native.h
 	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -Isrc tests/test_native_speech.c \
 		build/native-speech/release/libsnajpagent_speech.a $(NATIVE_SPEECH_LIBS) \
 		-o build/test-native-speech
+
+native-speech-media-check: build/test-native-speech
+	@test -n "$(NATIVE_SPEECH_ASSETS)" || { echo 'Set NATIVE_SPEECH_ASSETS to the prepared model directory' >&2; exit 1; }
 	@out=$$(mktemp -d build/native-speech-check.XXXXXX); echo "PCM evidence: $$out"; \
 		./build/test-native-speech "$(NATIVE_SPEECH_ASSETS)/config.json" \
 		"$(NATIVE_SPEECH_ASSETS)/alba.safetensors" "$$out"

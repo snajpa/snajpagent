@@ -139,6 +139,8 @@ struct app_voice {
     bool thread_started, announced, applied_mute, device_started, stopped_recorded, expiry_warned;
     struct snag_provider_config provider;
     struct snag_audio_config config;
+    const struct snag_config *root_config;
+    atomic_uint_fast64_t resident_revision;
     struct snag_credential credential;
     struct snag_secret_set secrets;
     struct snag_voice_socket *socket;
@@ -189,6 +191,12 @@ struct app_voice {
     struct snag_voice_archive transfer_archive;
     struct snag_voice_history_root history_root;
 };
+
+static bool
+voice_native(const struct app_voice *v)
+{
+    return !v->config.conversation_model[0] && snag_provider_native_audio(&v->provider);
+}
 
 static void
 observation_start(struct app_voice *v, const struct snag_session *session)
@@ -574,7 +582,7 @@ voice_context_snapshot(
         return -1;
     }
     bool pending = !json_is_true(json_object_get(context, "history_complete"));
-    if (snag_provider_native_audio(&v->provider)) {
+    if (voice_native(v)) {
         json_t *state = json_object();
         const char *keys[] = {"active_turn_id", "active_task", "queued_inputs",
             "pending_steering", "steering_deferred", "cancellation_requested", "working_model"};
@@ -622,7 +630,8 @@ voice_record_at(struct app_state *app, struct app_voice *v, const char *connecti
     if (!safe) return -1;
     return snag_app_commit_event(app, "voice_event",
         json_pack("{s:s,s:s,s:s,s:o}", "connection_id", connection, "provider", v->config.provider,
-            "model", v->config.realtime_model, "event", safe),
+            "model", v->config.conversation_model[0] ? v->config.conversation_model :
+                v->config.realtime_model, "event", safe),
         error, sizeof(error));
 }
 
@@ -1675,7 +1684,7 @@ snag_app_voice_fixture_initial(struct app_state *app)
 static int
 owner_background(struct app_voice *v, bool ready)
 {
-    bool native = snag_provider_native_audio(&v->provider);
+    bool native = voice_native(v);
     bool restoring = !atomic_load(&v->history_sent);
     if ((native && !restoring && !ready) || ((native || restoring) && v->send_count)) return 0;
     pthread_mutex_lock(&v->mutex);
@@ -1883,10 +1892,17 @@ snag_app_voice_fixture_terminal(struct app_state *app, struct snag_voice_socket 
 }
 #endif
 
+#if SNAJPAGENT_RESIDENT_VOICE
+#include "app_voice_resident.inc"
+#endif
+
 static void *
 voice_owner(void *opaque)
 {
     struct app_voice *v = opaque;
+#if SNAJPAGENT_RESIDENT_VOICE
+    if (v->config.conversation_model[0]) return voice_owner_resident(v);
+#endif
     struct snag_voice_io io = {owner_send, owner_notice, owner_play, owner_interrupt};
     if (snag_auth_read(v->root_fd, &v->provider, false, NULL, &v->credential, owner_controls, v,
             v->error, sizeof(v->error)) < 0)
@@ -1907,7 +1923,7 @@ voice_owner(void *opaque)
         v->config.voice, tools);
     json_decref(tools);
     if (!v->protocol) goto done;
-    if (snag_provider_native_audio(&v->provider)) {
+    if (voice_native(v)) {
         struct snag_buf offer = {.max = 32768u}, answer = {.max = 32768u};
         char call[257];
         json_t *session = snag_voice_native_session(v->protocol);
@@ -3026,7 +3042,7 @@ snag_app_voice_event(struct app_state *app, const char *type, const json_t *data
         !strcmp(type, "future_turn_queued") || !strcmp(type, "turn_completed") ||
         !strcmp(type, "turn_completed_silent") || !strcmp(type, "turn_failed") ||
         !strcmp(type, "turn_interrupted") ||
-        (!snag_provider_native_audio(&v->provider) &&
+        (!voice_native(v) &&
             snag_string_in(type, "response_started response_completed")) ||
         (app->session.policy_stopped &&
             snag_string_in(type, "response_failed response_completed")) ||
@@ -3104,7 +3120,8 @@ deliver_result(struct app_voice *v, const char *call, const char *text, bool fin
         return -1;
     }
     json_t *result = json_pack(
-        "{s:s,s:s,s:b}", "call_id", call, "text", (const char *)spoken.data, "final", final);
+        "{s:s,s:s,s:b,s:b}", "call_id", call, "text", (const char *)spoken.data,
+        "final", final, "source_consumed", true);
     snag_buf_free(&spoken);
     json_decref(safe);
     if (!result) return -1;
@@ -3354,7 +3371,7 @@ observation_event(void *opaque, const struct snag_session *state, uint64_t seq, 
 {
     struct app_state *app = opaque;
     struct app_voice *v = app->voice;
-    if (snag_provider_native_audio(&v->provider) && seq < v->native_restore_before) return 0;
+    if (voice_native(v) && seq < v->native_restore_before) return 0;
     (void)state;
     if (!atomic_load(&v->history_sent) && seq >= v->native_restore_before) return 1;
     const char *origin = app->session.id;
@@ -3368,7 +3385,7 @@ observation_event(void *opaque, const struct snag_session *state, uint64_t seq, 
         snag_string_in(type, "tool_started tool_finished process_closed")) {
         return 0;
     }
-    if (snag_provider_native_audio(&v->provider))
+    if (voice_native(v))
         return native_observation(app, seq, type, data, error, size);
     v->observation_record =
         observation_record(app, seq, type, data, origin, origin_seq, error, size);
@@ -3557,7 +3574,7 @@ observation_service(struct app_state *app, char *error, size_t size)
         return 0;
     }
     if (atomic_load(&v->history_queued) && !atomic_load(&v->history_sent)) return 0;
-    if (snag_provider_native_audio(&v->provider)) {
+    if (voice_native(v)) {
         if (v->observation_cursor.next_seq < app->session.next_seq &&
             snag_session_each_event_forward(&app->session, &v->observation_cursor,
                 SNAG_JOURNAL_PAGE_BYTES, observation_event, app, error, size) < 0) return -1;
@@ -3681,6 +3698,10 @@ snag_app_voice_service(struct app_state *app)
         json_t *event = NULL;
         if (v->notice_count) {
             event = v->notices[v->notice_read];
+            if (json_object_get(event, "resident_revision") && v->result) {
+                pthread_mutex_unlock(&v->mutex);
+                break;
+            }
             v->notices[v->notice_read] = NULL;
             v->notice_bytes -= v->notice_size[v->notice_read];
             v->notice_read = (v->notice_read + 1u) % VOICE_NOTICES;
@@ -3716,6 +3737,22 @@ snag_app_voice_service(struct app_state *app)
                 json_decref(event);
                 continue;
             }
+            json_t *revision = json_object_get(event, "resident_revision");
+            if (revision && ((uint64_t)json_integer_value(revision) !=
+                    atomic_load(&v->resident_revision) || atomic_load(&v->muted) ||
+                    atomic_load(&v->mute_pending))) {
+                json_t *rejection = json_pack("{s:s,s:s,s:b,s:b}", "call_id",
+                    snag_json_string(event, "call_id"), "text",
+                    "The source changed before admission; no work was accepted.",
+                    "final", true, "source_consumed", false);
+                atomic_fetch_sub(&v->pending_handoffs, 1u);
+                json_decref(event);
+                if (!rejection) goto failed;
+                pthread_mutex_lock(&v->mutex);
+                v->result = rejection;
+                pthread_mutex_unlock(&v->mutex);
+                continue;
+            }
             struct voice_handoff *handoff = NULL;
             for (size_t i = 0; i < SNAG_VOICE_HANDOFFS; ++i) {
                 if (!v->handoffs[i].call[0]) {
@@ -3731,7 +3768,8 @@ snag_app_voice_service(struct app_state *app)
                 v->connection, "input_id", snag_json_string(event, "input_id"), "response_id",
                 snag_json_string(event, "response_id"), "call_id",
                 snag_json_string(event, "call_id"), "provider", v->config.provider, "model",
-                v->config.realtime_model, "transcript", snag_json_string(event, "transcript"),
+                v->config.conversation_model[0] ? v->config.conversation_model :
+                    v->config.realtime_model, "transcript", snag_json_string(event, "transcript"),
                 "request", snag_json_string(event, "request"));
             const char *text_keys[] = {"transcript", "request"};
             for (size_t i = 0; source && i < 2u; ++i) {
@@ -4085,6 +4123,11 @@ voice_start(struct app_state *app, bool muted, uint64_t attachment)
     const struct snag_audio_config *cfg = &resolved;
     if (!provider)
         return snag_ui_text(&app->ui, SNAG_UI_ERROR, "Selected voice provider is not configured.");
+#if !SNAJPAGENT_RESIDENT_VOICE
+    if (cfg->conversation_model[0])
+        return snag_ui_text(&app->ui, SNAG_UI_ERROR,
+            "This build has no resident voice support; microphone stayed off.");
+#endif
     if (snag_ui_voice(&app->ui, "[voice connecting; mic off; /voice off cancels] ") != 0)
         return snag_ui_text(&app->ui, SNAG_UI_ERROR,
             "Voice requires a raw interactive terminal with a visible capture prompt.");
@@ -4096,7 +4139,11 @@ voice_start(struct app_state *app, bool muted, uint64_t attachment)
         return snag_ui_text(&app->ui, SNAG_UI_ERROR, error);
     }
     snprintf(message, sizeof(message),
-        "Voice sends microphone audio and coding context to %.*s. Use /voice mute or /voice off.",
+        cfg->conversation_model[0] ?
+            "Voice recognizes and synthesizes locally; conversation and coding context go to %.*s. "
+            "Use /voice mute or /voice off." :
+            "Voice sends microphone audio and coding context to %.*s. "
+            "Use /voice mute or /voice off.",
         (int)sizeof(cfg->provider) - 1, cfg->provider);
     if (snag_ui_text(&app->ui, SNAG_UI_HOST, message) < 0) return -1;
     struct app_voice *v = calloc(1, sizeof(*v));
@@ -4106,6 +4153,8 @@ voice_start(struct app_state *app, bool muted, uint64_t attachment)
     v->provider.models = NULL;
     v->provider.model_count = 0;
     v->config = *cfg;
+    v->root_config = app->config;
+    atomic_init(&v->resident_revision, 0u);
     /* Physical connections renew; routing still belongs to this session. */
     memcpy(v->session_id, app->session.id, sizeof(v->session_id));
     /* Configuration reload is excluded while voice owns this borrowed source. */

@@ -9,11 +9,29 @@ strict EOS completion and a borrowed-PCM C interface. Its pinned numerical engin
 uses the repository's tensor-file I/O and selected-model tokenizer. Build and
 file-only media checks are documented in `native/speech/README.md`.
 
-The resident conversation owner remains under integration. The library build does
-not change `/voice` selection, the configured provider, capture, or work admission.
-The existing session owner remains the only executor. Integration must preserve
-source revision checks, correlated admission and late results, responsive controls,
-retained output disposition and the requested context budget.
+The resident conversation owner is an explicit, experimental build and configuration
+choice. `WITH_RESIDENT_VOICE=1` links recognition and synthesis; an audio
+`conversation_model` and prepared `voice_assets` directory select the configured
+Responses route. The existing session owner remains the only executor. The library
+build alone changes neither `/voice` selection nor the installed configuration.
+
+The owner keeps recognition's source revision separate from a model request's
+revision. Later activity invalidates earlier unadmitted words even if a subsequent
+recognition produces no text. Such a draft neither authorizes work nor becomes a
+final user transcript because a background observation arrived. An owner receipt,
+not a model proposal, consumes a submitted source interval.
+
+Input, retained-playback review and working-result notifications have separate
+pending state. Discarding an obsolete model response preserves an unseen result.
+A resume decision preserves simultaneous working news; result assessment waits
+for completed playback. Empty recognition with an uncommitted draft permits a
+clarification decision with work tools disabled. Microphone mute releases an
+activity-induced playback pause after the device acknowledges capture mute.
+
+Normal source includes file-only CLI regressions for these contracts. The 32k
+request window, working-context coalescing, long-duration source retention,
+portable dependency and asset delivery, Linux synthesis performance and broader
+acoustic qualification remain unfinished. The resident path is not a new default.
 
 ## Required behavior
 

@@ -4,9 +4,14 @@
 
 ## Unreleased
 
+- Add an experimental resident voice owner behind explicit build and audio
+  configuration settings. Recognition and synthesis run locally, while the
+  configured voice conversation uses the existing session owner for work.
+  Retain unheard PCM across interruption and capture mute, preserve pending work
+  results, and reject superseded recognized source without inventing final input.
+
 - Add opt-in native speech library builds and file-only lifecycle checks, with
-  pinned engine sources, local tensor I/O and selected-model tokenization. The
-  library remains separate from `/voice` while resident-owner integration proceeds.
+  pinned engine sources, local tensor I/O and selected-model tokenization.
 
 - Continue with automatic token accounting when the optional Responses count
   endpoint returns a structured HTTP 404, including DeepSeek's error format.
