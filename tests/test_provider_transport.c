@@ -9764,7 +9764,7 @@ test_duplex_echo(void)
     assert(remaining < echo_power * 0.1);
     assert(best > 0.5 && near_gain > 0.2);
     /* A partial pre-mute frame must not become fresh input after unmute. */
-    snag_audio_interrupt(device);
+    assert(snag_audio_interrupt(device, NULL) == 0);
     for (size_t i = 0u; i < 480u; ++i) microphone[i] = 9000;
     snag_audio_fixture_io(device, rendered, microphone, 240u);
     assert(snag_audio_capture(device, captured, 480u, NULL) == 0u);
@@ -9781,6 +9781,41 @@ test_duplex_echo(void)
     for (size_t i = 0u; i < 480u; ++i) assert(captured[i] == 0);
     assert(snag_audio_fault(device) == 0);
     free(result);
+    snag_audio_close(device);
+}
+
+static void
+test_playback_interrupt_fence(void)
+{
+    enum { frames = 12000 };
+    struct snag_audio_device *device = snag_audio_fixture_duplex();
+    int16_t source[frames], rendered[frames], output[480], silence[480] = {0};
+    size_t saved = 0u;
+
+    assert(device);
+    snag_audio_fixture_period(device, 480u);
+    for (size_t i = 0u; i < frames; ++i) source[i] = (int16_t)(i % 30000u + 1u);
+    assert(snag_audio_play(device, source, frames) == frames);
+    snag_audio_finish(device);
+    while (snag_audio_delivered(device) < 960u) {
+        snag_audio_fixture_io(device, output, silence, 480u);
+        for (size_t i = 0u; i < 480u; ++i)
+            if (output[i]) rendered[saved++] = output[i];
+    }
+    uint32_t cursor = 0u;
+    assert(snag_audio_interrupt(device, &cursor) == 0);
+    assert(cursor == snag_audio_delivered(device) && cursor == saved);
+    snag_audio_fixture_io(device, output, silence, 480u);
+    for (size_t i = 0u; i < 480u; ++i) assert(output[i] == 0);
+    assert(snag_audio_delivered(device) == cursor);
+    assert(snag_audio_play(device, source + cursor, frames - cursor) == frames - cursor);
+    snag_audio_finish(device);
+    while (snag_audio_delivered(device) < frames) {
+        snag_audio_fixture_io(device, output, silence, 480u);
+        for (size_t i = 0u; i < 480u; ++i)
+            if (output[i]) rendered[saved++] = output[i];
+    }
+    assert(saved == frames && memcmp(source, rendered, sizeof(source)) == 0);
     snag_audio_close(device);
 }
 
@@ -12557,6 +12592,7 @@ main(int argc, char **argv)
     }
     if (argc == 2 && !strcmp(argv[1], "--voice-acoustic")) {
 #if SNAJPAGENT_AUDIO_DEVICE
+        test_playback_interrupt_fence();
         test_duplex_idle_capture();
         test_duplex_echo();
         test_duplex_echo_activity();
@@ -12621,6 +12657,7 @@ main(int argc, char **argv)
     test_native_voice_caption_timing();
     test_native_voice_transcript_events();
 #if SNAJPAGENT_AUDIO_DEVICE
+    test_playback_interrupt_fence();
     test_native_media_startup();
     test_native_media_loss_burst();
     test_native_input_reset();
