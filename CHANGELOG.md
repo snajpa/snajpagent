@@ -6,9 +6,9 @@
 
 - Accept exact gateway keepalive records throughout a Responses stream without
   ending or replaying the response.
-- Fence voice playback interruption at one device callback boundary, so queued
-  audio can stop and resume without replaying frames already handed to the device.
-- Keep nonterminal working-model receipts attached to their originating voice
+- Snapshot delivered frames and clear queued voice playback at one device callback
+  boundary, keeping callback progress consistent with the interruption cursor.
+- Keep public Realtime working-model receipts attached to their originating voice
   tool call while later conversation continues.
 
 - Preserve the owning session's routing identity when creating or renewing native
