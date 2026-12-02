@@ -474,6 +474,7 @@ tests/test_store:
 
 check: $(BIN) $(TEST_BIN) build/voice-eval-driver
 	python3 tests/test_native_voice_sources.py
+	python3 tests/test_native_voice_assets.py
 	python3 tests/test_voice_eval.py
 	python3 tests/test_voice_owner_eval.py
 	python3 tests/test_voice_affinity.py build/voice-eval-driver tests/test_store
@@ -743,6 +744,7 @@ native-speech-check: native-voice-prepare build/test-native-speech
 	CARGO_TARGET_DIR="$(CURDIR)/build/native-speech" $(CARGO) test --locked \
 		--manifest-path native/tensor-file/Cargo.toml
 	python3 tests/test_native_voice_sources.py
+	python3 tests/test_native_voice_assets.py
 	./build/test-native-speech /nonexistent/snajpagent-speech.json \
 		fixture.safetensors /nonexistent load-error
 
