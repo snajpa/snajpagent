@@ -10,6 +10,7 @@ struct SpeechRequest;
 
 typedef int (*snag_speech_sink)(void *, const float *, size_t, uint32_t);
 
+/* Initialization preserves the caller's process environment, including failures. */
 struct Speech *snag_speech_open(const char *, const char *, char *, size_t);
 struct SpeechRequest *snag_speech_request_new(void);
 void snag_speech_request_free(struct SpeechRequest *);

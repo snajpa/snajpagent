@@ -14,6 +14,8 @@
   native compaction of completed history, preserving provisional input verbatim.
   Reuse acknowledged audio storage while preserving pending corrections and
   absolute source positions.
+  Preserve the caller's process environment during speech initialization,
+  including failed model loads.
 
 - Add opt-in native speech library builds and file-only lifecycle checks, with
   pinned engine sources, local tensor I/O and selected-model tokenization.

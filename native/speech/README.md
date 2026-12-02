@@ -13,6 +13,10 @@ freeing either handle. A failed or cancelled generation can have a partial prefi
 only the zero return code establishes end-of-speech completion. A model permits
 one generation at a time.
 
+Initialization preserves the caller's process environment, including on failure.
+The numerical engine reads its worker configuration at first use; speech creation
+does not rewrite `RAYON_NUM_THREADS` or impose a separate worker count.
+
 ## Build and check
 
 Use a Rust toolchain supporting edition 2024 and the dependencies in `Cargo.lock`.

@@ -42,7 +42,6 @@ pub unsafe extern "C" fn snag_speech_open(
         let path = unsafe { string(config_path)? };
         let voice_path = unsafe { string(voice_path)? };
         anyhow::ensure!(voice_path.ends_with(".safetensors"), "Expected precomputed voice state");
-        xn::set_num_threads(2);
         let model = model::TtsModel::<Backend>::load(std::path::Path::new(path))?;
         let voice = model.import_state(std::path::Path::new(voice_path))?;
         Ok(Speech { model, voice, busy: AtomicBool::new(false), failed: AtomicBool::new(false) })
