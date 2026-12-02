@@ -10205,9 +10205,25 @@ test_voice_concurrent_results(void)
     assert(json_object_set_new(item, "call_id", json_string("call-2")) == 0);
     assert(voice_deliver(voice, response) == 0);
     assert(voice_notice_count(&f, "voice_handoff") == 2u);
+    assert(snag_voice_progress(voice, "call-1", "first request queued", error, sizeof(error)) ==
+           0);
+    item = json_object_get(voice_last(f.sent), "item");
+    json_t *receipt = json_loads(snag_json_string(json_array_get(
+        json_object_get(item, "content"), 0u), "text"), 0, NULL);
+    assert(receipt && !strcmp(snag_json_string(receipt, "kind"), "voice_tool_receipt"));
+    assert(!strcmp(snag_json_string(receipt, "call_id"), "call-1"));
+    assert(!strcmp(snag_json_string(receipt, "tool"), "submit_input"));
+    assert(json_is_false(json_object_get(receipt, "terminal")));
+    assert(!strcmp(snag_json_string(receipt, "text"), "first request queued"));
+    json_decref(receipt);
     assert(snag_voice_progress(voice, "call-2", "request accepted", error, sizeof(error)) == 0);
     item = json_object_get(voice_last(f.sent), "item");
     assert(!strcmp(snag_json_string(item, "type"), "message"));
+    receipt = json_loads(snag_json_string(
+        json_array_get(json_object_get(item, "content"), 0u), "text"), 0, NULL);
+    assert(receipt && !strcmp(snag_json_string(receipt, "call_id"), "call-2"));
+    assert(!strcmp(snag_json_string(receipt, "text"), "request accepted"));
+    json_decref(receipt);
     size_t after_progress = json_array_size(f.sent);
     assert(snag_voice_respond(voice, true, error, sizeof(error)) == 0);
     assert(json_array_size(f.sent) == after_progress);
