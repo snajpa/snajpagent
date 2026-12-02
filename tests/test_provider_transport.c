@@ -8185,9 +8185,10 @@ test_native_voice_transcript_events(void)
     voice_preview(&f, "More speech", "Still speaking");
     assert(voice_notice_count(&f, "voice_handoff") == 0u);
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn", "id",
-                                "recovered-input", "role", "user", "transcript", "speech")) == 0);
-    assert(!strcmp(snag_json_string(voice_last(f.notices), "text"), "More speech"));
-    voice_preview(&f, "", "Still speaking");
+                                "final-input", "role", "user", "transcript", "speech")) == 0);
+    assert(!strcmp(snag_json_string(voice_last(f.notices), "text"), "speech"));
+    /* Untimed, unmatched caption text remains only a preview. */
+    voice_preview(&f, "More speech", "Still speaking");
     /* A long UTF-8 segment keeps a valid display tail; its final retires that tail. */
     char long_text[1008];
     memcpy(long_text, "Start ", 6u);
@@ -8944,6 +8945,62 @@ test_voice_result_secrets(void)
         snag_session_close(&app.session);
         snag_store_close(&app.store);
         snag_config_free(&config);
+    }
+}
+
+static void
+test_native_voice_idless_source(void)
+{
+    const char *final = "What time is it?";
+    for (unsigned int mode = 0u; mode < 4u; ++mode) {
+        struct voice_fixture f = {.sent = json_array(), .notices = json_array()};
+        struct snag_voice_io io = {voice_send, voice_notice, voice_play, voice_interrupt};
+        struct snag_voice *v = voice_fixture_new(&io, &f, "fixture", "asr", "voice");
+        char error[256];
+        assert(v);
+        json_decref(snag_voice_native_session(v));
+        assert(snag_voice_begin(v, error, sizeof(error)) == 0);
+        /* Caption order and a matching suffix cannot establish turn ownership.
+         * The preceding words may belong to another utterance or be corrected. */
+        assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "input_transcript.added",
+            "item", "text", "Remove the archive. ")) == 0);
+        if (mode == 2u) {
+            assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done",
+                "turn", "id", "empty-turn", "role", "user", "transcript", "")) == 0);
+        }
+        assert(voice_deliver(v, json_pack("{s:s,s:{s:s}}", "type", "input_transcript.added",
+            "item", "text", final)) == 0);
+        if (mode == 1u || mode == 3u) {
+            assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.created",
+                "turn", "id", "current-turn", "role", "user", "transcript",
+                mode == 1u ? "" : "A draft that the final corrects")) == 0);
+        }
+        assert(voice_notice_count(&f, "voice_handoff") == 0u);
+        assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done",
+            "turn", "id", "current-turn", "role", "user", "transcript", final)) == 0);
+        const json_t *transcript = voice_last(f.notices);
+        assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s,s:[{s:s,s:s}]}}", "type",
+            "delegation.created", "item", "id", "current-call", "target", "client",
+            "user_bidi_turn_id", "current-turn", "content", "type", "input_text",
+            "text", "Read the current time.")) == 0);
+        assert(voice_notice_count(&f, "voice_handoff") == 1u);
+        const json_t *handoff = voice_last(f.notices);
+        struct snag_buf prompt = {.max = SNAG_MAX_QUEUED_TEXT};
+        json_t *provenance = json_pack("{s:s,s:s,s:s,s:s,s:s,s:s,s:s,s:s}", "connection_id",
+            "0123456789abcdef0123456789abcdef", "provider", "fixture", "model", "voice",
+            "input_id", "current-turn", "response_id", "current-turn", "call_id",
+            "current-call", "transcript", snag_json_string(handoff, "transcript"),
+            "request", snag_json_string(handoff, "request"));
+        assert(provenance && snag_session_voice_prompt(provenance, &prompt,
+            error, sizeof(error)) == 0);
+        assert(strstr((char *)prompt.data, final));
+        assert(!strstr((char *)prompt.data, "Remove the archive"));
+        assert(!strstr((char *)prompt.data, "A draft"));
+        assert(!strcmp(snag_json_string(handoff, "transcript"), final));
+        assert(!strcmp(snag_json_string(transcript, "text"), final));
+        json_decref(provenance);
+        snag_buf_free(&prompt);
+        voice_end(v, &f);
     }
 }
 
@@ -12644,6 +12701,7 @@ main(int argc, char **argv)
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--voice-partial-source")) {
+        test_native_voice_idless_source();
         test_native_voice_partial_source();
         puts("test_provider_transport partial native source: ok");
         return 0;
@@ -12747,6 +12805,7 @@ main(int argc, char **argv)
     test_voice_native_initial_history();
     test_voice_history_tools();
     test_native_voice_history_routing();
+    test_native_voice_idless_source();
     test_native_voice_partial_source();
     test_voice_diagnostic_priority();
     test_voice_context_recovery();
