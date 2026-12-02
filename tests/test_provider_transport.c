@@ -8107,6 +8107,7 @@ test_native_voice_caption_timing(void)
     assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s,s:i}}", "type", "turn.done",
         "turn", "id", "corrected", "role", "user", "transcript", "GPU code?",
         "end_ms", 2400)) == 0);
+    assert(!strcmp(snag_json_string(voice_last(f.notices), "text"), "GPU code?"));
     voice_preview(&f, "", "");
     voice_end(v, &f);
 }
@@ -8183,6 +8184,10 @@ test_native_voice_transcript_events(void)
                                 "text", "More speech")) == 0);
     voice_preview(&f, "More speech", "Still speaking");
     assert(voice_notice_count(&f, "voice_handoff") == 0u);
+    assert(voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn", "id",
+                                "recovered-input", "role", "user", "transcript", "speech")) == 0);
+    assert(!strcmp(snag_json_string(voice_last(f.notices), "text"), "More speech"));
+    voice_preview(&f, "", "Still speaking");
     /* A long UTF-8 segment keeps a valid display tail; its final retires that tail. */
     char long_text[1008];
     memcpy(long_text, "Start ", 6u);
