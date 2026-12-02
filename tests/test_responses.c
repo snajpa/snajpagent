@@ -591,6 +591,59 @@ test_structured_keepalives_do_not_end_response(void)
 }
 
 static void
+test_codex_keepalives_do_not_end_response(void)
+{
+    static const char heartbeat[] =
+        "event: codex.keepalive\ndata: {\"type\":\"codex.keepalive\"}\n\n";
+    static const char created[] =
+        "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_heartbeat\","
+        "\"status\":\"in_progress\",\"output\":[]}}\n\n";
+    static const char completed[] =
+        "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_heartbeat\","
+        "\"status\":\"completed\",\"output\":[{\"id\":\"msg_heartbeat\",\"type\":\"message\","
+        "\"role\":\"assistant\",\"phase\":\"final_answer\",\"status\":\"completed\","
+        "\"content\":[{\"type\":\"output_text\",\"text\":\"Ready.\"}]}]}}\n\n";
+    static const char *invalid[] = {
+        "event: codex.other\ndata: {\"type\":\"codex.keepalive\"}\n\n",
+        "event: codex.keepalive\ndata: {\"type\":\"codex.keepalive\",\"text\":\"extra\"}\n\n",
+        "event: codex.keepalive\ndata: {}\n\n",
+        "event: codex.unknown\ndata: {\"type\":\"codex.unknown\"}\n\n",
+    };
+    static const size_t chunks[] = {1u, 7u, 0u};
+
+    for (size_t chunk = 0u; chunk < sizeof(chunks) / sizeof(chunks[0]); ++chunk) {
+        struct snag_buf wire = {.max = 4096u};
+        struct parsed_stream parsed = parsed_new(1024u);
+        assert(snag_buf_printf(&wire, "%s%s%s%s%sdata: {\"type\":\"codex.keepalive\"}\n\n",
+                   heartbeat, created, heartbeat, completed, heartbeat) == 0);
+        assert(snag_buf_terminate(&wire) == 0);
+        assert(parse_stream((char *)wire.data, chunks[chunk], &parsed) == 0);
+        assert(parsed.graph.count == 1u && parsed.calls == 1u);
+        assert(parsed.text.len == 6u && memcmp(parsed.text.data, "Ready.", 6u) == 0);
+        parsed_free(&parsed);
+        snag_buf_free(&wire);
+
+        parsed = parsed_new(1024u);
+        assert(parse_stream(heartbeat, chunks[chunk], &parsed) < 0);
+        assert(!parsed.graph.count && !parsed.calls);
+        parsed_free(&parsed);
+
+        for (size_t bad = 0u; bad < sizeof(invalid) / sizeof(invalid[0]); ++bad) {
+            for (size_t trailing = 0u; trailing < 2u; ++trailing) {
+                wire = (struct snag_buf){.max = 4096u};
+                parsed = parsed_new(1024u);
+                assert(snag_buf_printf(&wire, "%s%s%s", trailing ? created : "",
+                           trailing ? completed : "", invalid[bad]) == 0);
+                assert(snag_buf_terminate(&wire) == 0);
+                assert(parse_stream((char *)wire.data, chunks[chunk], &parsed) < 0);
+                parsed_free(&parsed);
+                snag_buf_free(&wire);
+            }
+        }
+    }
+}
+
+static void
 test_public_stream(size_t which)
 {
     static const struct {
@@ -2394,6 +2447,7 @@ check_partial_usage_totals(void)
 int
 main(void)
 {
+    test_codex_keepalives_do_not_end_response();
     check_partial_usage_totals();
     test_large_completion_reasoning();
     test_message_completion_finalizes_phase();
