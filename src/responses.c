@@ -1296,6 +1296,15 @@ snag_responses_sse_record(void *opaque, const struct snag_sse_record *record)
         return stream_fail(stream, EPROTO, "invalid Responses JSON: %s", json_error);
     }
     type = snag_json_string(root, "type");
+    /* This gateway heartbeat carries no response or action data. */
+    if (type && strcmp(type, "codex.keepalive") == 0) {
+        bool named = !record->event_len ||
+            (record->event_len == sizeof("codex.keepalive") - 1u &&
+                memcmp(record->event, "codex.keepalive", record->event_len) == 0);
+        bool valid = named && snag_json_exact_keys(root, "type");
+        json_decref(root);
+        return valid ? 0 : stream_fail(stream, EPROTO, "invalid gateway keepalive frame");
+    }
     if (!type && json_is_object(root) && record->event_len > 0u &&
         record->event_len < sizeof(fallback)) {
         /* Some relays forward the SSE event name without the JSON type.

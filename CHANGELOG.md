@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Accept exact gateway keepalive records throughout a Responses stream without
+  ending or replaying the response.
+
 - Preserve the owning session's routing identity when creating or renewing native
   voice calls, so providers can apply their existing session-affinity policy.
 
