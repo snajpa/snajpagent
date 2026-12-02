@@ -3744,8 +3744,10 @@ off discards output. Playback positions describe device-backend delivery, not
 confirmed hearing or exact word boundaries. Normal operation writes no PCM files.
 Recognized audio remains in memory until conversation completion, a correlated
 admission receipt or capture mute permits reclamation. Uncommitted corrections
-remain available. Long idle or incomplete inputs can still grow the retained
-source; the context-token budget below does not bound audio memory.
+remain available. Continuing speech cancels an obsolete recognition job while
+keeping its audio for the next complete input. Long idle or incomplete inputs
+can still grow the retained source; the context-token budget below does not bound
+audio memory.
 Speech initialization preserves the process environment and existing numerical
 worker settings.
 Working context uses a current state snapshot and a rolling 8 KiB text preview;

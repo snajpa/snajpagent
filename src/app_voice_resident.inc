@@ -311,6 +311,7 @@ resident_ingest(struct resident_voice *r)
                 if (!r->active) {
                     ++r->revision;
                     atomic_store(&v->resident_revision, r->revision);
+                    if (r->asr_job.started) atomic_store(&r->asr_job.cancel, true);
                     if ((r->output_count || r->tts_job.started) && !r->paused &&
                         !r->output_finished) {
                         uint32_t cursor = 0u;
@@ -395,9 +396,10 @@ resident_asr_work(void *opaque)
     p.token_timestamps = true;
     p.abort_callback = resident_abort;
     p.abort_callback_user_data = job;
-    int rc = whisper_full(job->context, p, job->input, (int)(job->through - job->first));
+    int rc = atomic_load(&job->cancel) ? 0 :
+        whisper_full(job->context, p, job->input, (int)(job->through - job->first));
     struct snag_buf text = {.max = SNAG_MAX_PUBLIC_ITEM};
-    if (!rc) {
+    if (!rc && !atomic_load(&job->cancel)) {
         for (int i = 0; i < whisper_full_n_segments(job->context); ++i) {
             const char *part = whisper_full_get_segment_text(job->context, i);
             if (snag_buf_append(&text, part, strlen(part))) {

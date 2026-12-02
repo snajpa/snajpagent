@@ -31,6 +31,10 @@ training checkpoint, even when another cache has compatible dimensions.
 The preparer rejects mismatched cached files and verifies an existing bundle
 without overwriting it. Runtime asset loading remains local and explicit.
 
+Continuing speech cancels recognition of the superseded source snapshot. The
+worker acknowledges cancellation and joins before the next snapshot starts;
+the uncommitted audio remains available to that next recognition job.
+
 The owner keeps recognition's source revision separate from a model request's
 revision. Later activity invalidates earlier unadmitted words even if a subsequent
 recognition produces no text. Such a draft neither authorizes work nor becomes a

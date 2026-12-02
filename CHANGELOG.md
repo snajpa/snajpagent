@@ -17,6 +17,8 @@
   native compaction of completed history, preserving provisional input verbatim.
   Reuse acknowledged audio storage while preserving pending corrections and
   absolute source positions.
+  Cancel obsolete recognition when speech continues, retaining the complete
+  uncommitted input for the next snapshot.
   Preserve the caller's process environment during speech initialization,
   including failed model loads.
 
