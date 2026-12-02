@@ -41,6 +41,9 @@ def retained_stream(rendered, generated, events):
 
 def run(driver, synthesizer, assets, mode):
     provider_control = mode in ("mute-provider", "off-provider")
+    asr_control = mode in ("mute-asr", "off-asr")
+    synthesis_control = mode in ("mute-synthesis", "off-synthesis")
+    lifecycle_control = provider_control or asr_control or synthesis_control
     context_case = mode in ("context-budget", "context-invalid", "context-still-large",
                            "context-estimate", "context-late-result")
     root = Path(tempfile.mkdtemp(prefix="resident-voice-check.", dir="build")).resolve()
@@ -82,7 +85,7 @@ def run(driver, synthesizer, assets, mode):
         correction = (root / "correction/fixture.pcm").read_bytes()
     input_pcm = bytearray((30 if mode == "working-window" or context_case else 18) * 24000 * 2)
     second_at = (20 if mode == "working-window" or context_case else 6) * 24000 * 2
-    single_input = provider_control or mode in ("work", "early-result", "no-diagnostics")
+    single_input = lifecycle_control or mode in ("work", "early-result", "no-diagnostics")
     for start in ([0] if single_input else [0, second_at]):
         pcm = correction if start else question
         input_pcm[start:start + len(pcm)] = pcm
@@ -245,7 +248,7 @@ def run(driver, synthesizer, assets, mode):
             speech = ("Two plus two is four. The diagnostic answer contains three parts. "
                       "First inspect the label, then read the battery type. Finally check "
                       "the date and keep the original label intact. This is the complete ending.")
-            if mode == "no-diagnostics":
+            if mode == "no-diagnostics" or synthesis_control:
                 speech = "Two plus two is four."
             if mode == "working-window" or context_case:
                 speech = "The diagnostic word is saffron. " + speech
@@ -318,7 +321,7 @@ def run(driver, synthesizer, assets, mode):
             environment["SNAG_TEST_RESIDENT_EMPTY_AFTER_COMMIT"] = "1"
         if mode in ("stale-source", "unclear-source"):
             environment["SNAG_TEST_RESIDENT_EMPTY_AFTER_RECOGNITION"] = "1"
-        if mode == "early-result":
+        if mode == "early-result" or synthesis_control:
             environment["SNAG_TEST_RESIDENT_DELAY_SYNTHESIS"] = "1"
         if mode == "no-diagnostics":
             environment.pop("SNAG_RESIDENT_OUTPUT", None)
@@ -354,12 +357,18 @@ def run(driver, synthesizer, assets, mode):
                     except OSError:
                         pass
                 events = trace()
-                if provider_control and phase == 1 and provider_waiting.is_set():
+                control_ready = (provider_control and provider_waiting.is_set() or
+                                 asr_control and any(event["kind"] == "asr_started" for event in events) or
+                                 synthesis_control and any(event["kind"] == "synthesis_started"
+                                                           for event in events))
+                if lifecycle_control and phase == 1 and control_ready:
                     if control_sent is None:
-                        command = b"/voice mute\r" if mode == "mute-provider" else b"/voice off\r"
+                        if asr_control and any(event["kind"] == "recognition" for event in events):
+                            raise AssertionError("recognition finished before control injection")
+                        command = b"/voice mute\r" if mode.startswith("mute-") else b"/voice off\r"
                         os.write(master, b"\x15" + command)
                         control_sent = time.monotonic()
-                    if mode == "mute-provider":
+                    if mode.startswith("mute-"):
                         acknowledgements = [i for i, event in enumerate(events)
                                             if event["kind"] == "capture_gate" and event["muted"]]
                     else:
@@ -369,10 +378,15 @@ def run(driver, synthesizer, assets, mode):
                         control_index = acknowledgements[-1]
                         control_applied.set()
                     elif time.monotonic() - control_sent > 3:
-                        raise AssertionError("voice control waited for the held provider response")
-                    if control_applied.is_set() and (mode == "off-provider" or any(
-                            event["kind"] == "voice_decision" for event in events)):
-                        if mode == "mute-provider":
+                        raise AssertionError("voice control waited for the pending operation")
+                    collected = (mode.startswith("off-") or
+                                 provider_control and any(event["kind"] == "voice_decision"
+                                                          for event in events) or
+                                 asr_control and any(event["kind"] == "recognition" for event in events) or
+                                 synthesis_control and any(event["kind"] == "output_delivered"
+                                                           for event in events))
+                    if control_applied.is_set() and collected:
+                        if mode.startswith("mute-"):
                             os.write(master, b"\x15/voice off\r")
                         phase = 2
                 if mode in ("context-invalid", "context-still-large") and any(
@@ -620,7 +634,7 @@ def run(driver, synthesizer, assets, mode):
                             source_states[0]["capture_revision"] >
                             source_states[0]["recognized_revision"])
     report["assistant_transcript_ids"] = assistant_ids
-    if provider_control:
+    if lifecycle_control:
         stopped = [event for event in events if event["kind"] == "owner_exit"]
         decisions = [event for event in events if event["kind"] == "voice_decision"]
         captures_after = [event for event in events[(control_index or 0) + 1:]
@@ -630,14 +644,22 @@ def run(driver, synthesizer, assets, mode):
         report["decisions"] = decisions
         report["passed"] = (not failure and report["exit_code"] == 0 and
                             control_applied.is_set() and not captures_after and
-                            len(requests) == 1 and len(voice_requests) == 1 and
+                            len(requests) == 1 and len(voice_requests) == (0 if asr_control else 1) and
                             len(stopped) == 1 and stopped[0]["status"] == 0 and
-                            not assistant_ids and not user_finals and not any(rendered) and
+                            (synthesis_control or not assistant_ids and not user_finals) and
+                            (mode == "mute-synthesis" or not any(rendered)) and
                             not any(event["kind"] == "source_consumed" for event in events) and
                             report["journal_models"] == ["voice-fixture"])
         if mode == "mute-provider":
             report["passed"] = (report["passed"] and len(decisions) == 1 and
                                 decisions[0]["status"] == 0 and not decisions[0]["current"])
+        if mode == "mute-asr":
+            recognitions = [event for event in events if event["kind"] == "recognition"]
+            report["passed"] = (report["passed"] and len(recognitions) == 1 and
+                                recognitions[0]["status"] == 1 and not recognitions[0]["current"])
+        if mode == "mute-synthesis":
+            report["passed"] = (report["passed"] and report["exact_pcm"] and
+                                any(event["kind"] == "output_delivered" for event in events))
     if context_case:
         report["count_requests"] = len(count_requests)
         report["compact_requests"] = len(compact_requests)
@@ -693,12 +715,15 @@ if __name__ == "__main__":
                                                        "early-result", "resume-result", "unclear-source",
                                                        "no-diagnostics", "working-window",
                                                        "mute-provider", "off-provider",
+                                                       "mute-asr", "off-asr",
+                                                       "mute-synthesis", "off-synthesis",
                                                        "context-budget",
                                                        "context-invalid", "context-still-large",
                                                        "context-estimate", "context-late-result")):
         raise SystemExit("usage: test_resident_voice.py DRIVER SYNTHESIZER ASSET_DIRECTORY "
                          "[mute|work|late-result|stale-source|early-result|resume-result|unclear-source|"
                          "no-diagnostics|working-window|mute-provider|off-provider|"
+                         "mute-asr|off-asr|mute-synthesis|off-synthesis|"
                          "context-budget|context-invalid|"
                          "context-still-large|"
                          "context-estimate|context-late-result]")
