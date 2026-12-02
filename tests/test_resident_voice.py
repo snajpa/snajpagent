@@ -62,16 +62,18 @@ def run(driver, synthesizer, assets, mode):
                         "fixture", "Two plus two is four."], check=True, timeout=120)
         expected = (root / "expected/fixture.pcm").read_bytes()
     correction = question
-    if mode in ("stale-source", "unclear-source", "resume-result"):
+    if mode in ("stale-source", "unclear-source", "resume-result", "working-window"):
         (root / "correction").mkdir()
         subprocess.run([str(synthesizer), str(assets / "speech/config.json"),
                         str(assets / "speech/alba.safetensors"), str(root / "correction"),
-                        "fixture", "Actually, cancel that request. Do not inspect anything."
-                        if mode != "resume-result" else "Sorry, please continue."],
+                        "fixture", "What was the diagnostic word?" if mode == "working-window" else
+                        "Sorry, please continue." if mode == "resume-result" else
+                        "Actually, cancel that request. Do not inspect anything."],
                        check=True, timeout=120)
         correction = (root / "correction/fixture.pcm").read_bytes()
-    input_pcm = bytearray(18 * 24000 * 2)
-    for start in ([0] if mode in ("work", "early-result", "no-diagnostics") else [0, 6 * 24000 * 2]):
+    input_pcm = bytearray((30 if mode == "working-window" else 18) * 24000 * 2)
+    second_at = (20 if mode == "working-window" else 6) * 24000 * 2
+    for start in ([0] if mode in ("work", "early-result", "no-diagnostics") else [0, second_at]):
         pcm = correction if start else question
         input_pcm[start:start + len(pcm)] = pcm
     (root / "input.pcm").write_bytes(input_pcm)
@@ -93,6 +95,10 @@ def run(driver, synthesizer, assets, mode):
 
     def working_reply(handler, request, sequence):
         requests.append(request)
+        if mode == "working-window" and sequence > 1:
+            text = f"Synthetic progress marker {sequence - 1}. " + ("Retained working detail. " * 300)
+            working.reply(handler, working.response_body(sequence, text).encode(), close_header=True)
+            return
         if mode in ("stale-source", "unclear-source", "early-result", "resume-result") and sequence == 1:
             trigger = {"stale-source": "fixture_empty_asr", "early-result": "synthesis_started",
                        "unclear-source": "synthesis_started", "resume-result": "output_paused"}[mode]
@@ -177,11 +183,16 @@ def run(driver, synthesizer, assets, mode):
                       "the date and keep the original label intact. This is the complete ending.")
             if mode == "no-diagnostics":
                 speech = "Two plus two is four."
+            if mode == "working-window":
+                speech = "The diagnostic word is saffron. " + speech
             playback = {"item_id": None, "action": "none"}
         else:
             speech = None
             playback = {"item_id": "resident-output-1", "action": "resume"}
         input_state = "complete"
+        if mode == "working-window" and sequence > 1:
+            speech = "The diagnostic word was saffron."
+            playback = {"item_id": None, "action": "none"}
         if mode in ("early-result", "resume-result") and sequence > 1:
             delivered = any(event["kind"] == "output_delivered" for event in trace())
             if delivered:
@@ -255,6 +266,8 @@ def run(driver, synthesizer, assets, mode):
         muted_prefix = None
         empty_at = None
         first_delivery_at = None
+        progress_sent = 0
+        progress_at = 0
         began = time.monotonic()
         with (root / "terminal.bin").open("wb") as terminal:
             while child.poll() is None:
@@ -266,6 +279,12 @@ def run(driver, synthesizer, assets, mode):
                     except OSError:
                         pass
                 events = trace()
+                if mode == "working-window" and phase == 1 and progress_sent < 12 and \
+                        len(requests) == progress_sent + 1 and time.monotonic() - progress_at > .25 and \
+                        any(event["kind"] == "output_started" for event in events):
+                    progress_sent += 1
+                    progress_at = time.monotonic()
+                    os.write(master, f"\x15Synthetic progress {progress_sent}\r".encode())
                 if overlap_requests:
                     raise AssertionError("background assessment overtook pending synthesis")
                 delivered = sum(event["kind"] == "output_delivered" for event in events)
@@ -307,7 +326,7 @@ def run(driver, synthesizer, assets, mode):
                     muted_at = None
                     mode = "mute-checked"
                 expected_deliveries = 2 if mode in (
-                    "early-result", "resume-result", "unclear-source") else 1
+                    "early-result", "resume-result", "unclear-source", "working-window") else 1
                 if phase == 1 and delivered == expected_deliveries:
                     os.write(master, b"\x15/voice off\r")
                     phase = 2
@@ -423,7 +442,7 @@ def run(driver, synthesizer, assets, mode):
                             choices[1:] in (["none"], ["none", "none"]) and exact and
                             any(event["kind"] == "fixture_empty_asr" for event in events) and
                             any(event["kind"] == "output_delivered" for event in events))
-    if mode in ("early-result", "resume-result", "unclear-source"):
+    if mode in ("early-result", "resume-result", "unclear-source", "working-window"):
         outputs.sort(key=lambda path: int(path.stem.rsplit("-", 1)[-1]))
         position = 0
         exact = len(outputs) == 2
@@ -444,6 +463,27 @@ def run(driver, synthesizer, assets, mode):
         report["passed"] = (not failure and report["exit_code"] == 0 and len(requests) == 2 and
                             len(voice_requests) == (2 if mode == "early-result" else 3) and
                             not overlap_requests and exact)
+        if mode == "working-window":
+            items = voice_requests[-1].get("input", []) if voice_requests else []
+            snapshots = []
+            for item in items:
+                for part in item.get("content", []) if isinstance(item.get("content"), list) else []:
+                    try:
+                        value = json.loads(part.get("text", ""))
+                    except ValueError:
+                        continue
+                    if isinstance(value, dict) and value.get("kind") == "working_context_snapshot":
+                        snapshots.append(value)
+            encoded = json.dumps(items)
+            report["request_input_bytes"] = len(encoded.encode())
+            report["working_snapshots"] = snapshots
+            report["passed"] = (not failure and report["exit_code"] == 0 and len(requests) == 13 and
+                                len(voice_requests) == 2 and exact and len(snapshots) == 1 and
+                                len(json.dumps(snapshots).encode()) < 12000 and
+                                "Synthetic progress marker 12." in json.dumps(snapshots) and
+                                "response_output" not in encoded and
+                                sum("saffron" in json.dumps(item) for item in items
+                                    if item.get("role") == "assistant") == 1)
         if mode == "unclear-source":
             consumed = [event for event in events if event["kind"] == "source_consumed"]
             report["source_consumed"] = consumed
@@ -484,10 +524,10 @@ if __name__ == "__main__":
     if len(sys.argv) not in (4, 5) or (len(sys.argv) == 5 and
                                     sys.argv[4] not in ("mute", "work", "late-result", "stale-source",
                                                        "early-result", "resume-result", "unclear-source",
-                                                       "no-diagnostics")):
+                                                       "no-diagnostics", "working-window")):
         raise SystemExit("usage: test_resident_voice.py DRIVER SYNTHESIZER ASSET_DIRECTORY "
                          "[mute|work|late-result|stale-source|early-result|resume-result|unclear-source|"
-                         "no-diagnostics]")
+                         "no-diagnostics|working-window]")
     def stop(signum, frame):
         raise KeyboardInterrupt("owned resident fixture stopped")
     signal.signal(signal.SIGTERM, stop)
