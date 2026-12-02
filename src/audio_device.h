@@ -24,8 +24,13 @@ void snag_audio_close(struct snag_audio_device *);
  * modulo 2^32. The clock includes muted samples; an empty read leaves it alone. */
 uint32_t snag_audio_capture(struct snag_audio_device *, int16_t *, uint32_t, uint32_t *);
 uint32_t snag_audio_play(struct snag_audio_device *, const int16_t *, uint32_t);
+/* Pause rendering at a callback boundary while retaining the queued PCM.
+ * Capture stays active. Resume preserves the exact queue and its end marker.
+ * The optional cursor has the same backend-delivery semantics as interrupt. */
+int snag_audio_pause(struct snag_audio_device *, bool, uint32_t *cursor);
 /* Stop queued playback at one callback boundary. The optional cursor counts
- * frames handed to the device backend; it is not an acoustic heard position. */
+ * frames handed to the device backend; it is not an acoustic heard position.
+ * Discard also clears a playback pause so subsequent output can play. */
 int snag_audio_interrupt(struct snag_audio_device *, uint32_t *cursor);
 /* Publish the end of a voice audio item so short/tail audio drains promptly. */
 void snag_audio_finish(struct snag_audio_device *);
@@ -41,7 +46,7 @@ uint32_t snag_audio_latency_ms(const struct snag_audio_device *);
 struct snag_audio_device *snag_audio_fixture_duplex(void);
 void snag_audio_fixture_period(struct snag_audio_device *, uint32_t);
 void snag_audio_fixture_io(struct snag_audio_device *, int16_t *, const int16_t *, uint32_t);
-/* Inject a callback between the interrupt cursor snapshot and queue flush. */
+/* Inject a callback inside a playback-control boundary. */
 void snag_audio_fixture_interrupt_hook(struct snag_audio_device *, void (*)(void *), void *);
 int snag_audio_fixture_capture(void);
 #endif

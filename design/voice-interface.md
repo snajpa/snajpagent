@@ -138,9 +138,17 @@ it. Native remote cancellation and heard-position truncation remain unverified
 capabilities. Public Realtime retains its explicit response cancellation and item
 truncation path. Its device owner snapshots delivered frames and clears queued
 playback at one callback boundary, then reports that cursor for item truncation.
-Device buffering prevents an exact acoustic heard-word claim. The device API
-supplies no retained-tail playback mechanism. Both paths report only the outcome
-their protocol establishes.
+Device buffering prevents an exact acoustic heard-word claim. Both paths report
+only the outcome their protocol establishes.
+
+The device also exposes a queue-preserving local pause for the resident voice
+replacement under development. Pause and its delivery cursor share the callback
+lock. Paused callbacks render silence and continue capture with that rendered
+reference, leaving queued PCM and the stream-end marker intact. Resume drains
+those same samples. Discard clears the queue and pause together so a replacement
+answer can play. This local control supplies no remote cancellation or word
+alignment; the existing native and public protocol paths keep their respective
+interruption behavior.
 
 ### Control and work contract
 
