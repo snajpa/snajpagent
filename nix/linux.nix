@@ -168,7 +168,6 @@ let
     postInstall = ''
       mkdir -p "$out/share/licenses/whisper"
       cp ../LICENSE "$out/share/licenses/whisper/"
-      cp ../ggml/LICENSE "$out/share/licenses/whisper/ggml-LICENSE"
     '';
   });
   terminalLibrary = source: musl.stdenv.mkDerivation ((import ./libvterm-source.nix { inherit pkgs; }) // {

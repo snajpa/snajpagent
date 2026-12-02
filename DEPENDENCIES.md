@@ -355,7 +355,7 @@ also requires an explicit conversation model and a separately prepared asset
 bundle; see [native/speech/README.md](native/speech/README.md).
 
 Whisper revision `79b11911d9d38c4be2fc7dc8b4efeff3324c090f` and its GGML backend
-are built statically under their MIT notices. Cross-builds disable host-specific
+are built statically under the upstream MIT notice. Cross-builds disable host-specific
 instruction selection, GPU backends, downloads and OpenMP. Mac builds use
 Accelerate. `nix/whisper-source.nix` pins the archive, and
 `nix/whisper-flags.nix` records the common feature selection.
