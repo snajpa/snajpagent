@@ -329,10 +329,12 @@ def run(binary, history_records=0, debug=False, root=None, reject_attach=False,
                   f"in {time.monotonic() - started:.3f}s")
         finally:
             try:
-                os.write(terminal, b"/voice off\r/exit\r")
+                os.write(terminal, b"/voice off\r")
+                collect(4, b"Voice off; coding work remains")
+                os.write(terminal, b"/exit\r")
+                collect(.4)
             except OSError:
                 pass
-            time.sleep(.4)
             done, _ = os.waitpid(pid, os.WNOHANG)
             if not done:
                 os.kill(pid, signal.SIGTERM)
