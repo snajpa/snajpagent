@@ -3957,7 +3957,10 @@ at 200 ms after the first queued sample; prolonged provider or network stalls ca
 still produce silence. Received captions do not prove the corresponding sound
 was heard. Native voice plays a continuous media stream whose speech timing is
 controlled by the provider. Transcript message boundaries neither clear queued
-playback nor mark audio completion. Public Realtime speech interruption clears
+playback nor mark audio completion. An exact idless native transcript stream can
+restore a missing prefix in the next final user transcript while ownership is
+unambiguous. Corrections, mute and overlapping turns discard that stream. Public
+Realtime speech interruption clears
 queued playback at one device callback boundary and reports the frames already
 handed to the device. Audio buffered by the device may not yet be physically
 heard, so this boundary is not an exact heard-word position.

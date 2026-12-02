@@ -10,6 +10,8 @@
   audio can stop and resume without replaying frames already handed to the device.
 - Keep nonterminal working-model receipts attached to their originating voice
   tool call while later conversation continues.
+- Recover an exact missing prefix from an unambiguous native user-transcript
+  stream while keeping corrected finals and overlapping turns authoritative.
 
 - Preserve the owning session's routing identity when creating or renewing native
   voice calls, so providers can apply their existing session-affinity policy.

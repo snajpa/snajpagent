@@ -148,7 +148,7 @@ protocol establishes.
 | --- | --- |
 | Capture mute | Stop microphone forwarding and clear retained microphone/encoder state; reply playback stays independent |
 | Voice off or terminal detach | Stop capture, close the connection and discard queued playback |
-| Native user transcript or delta | Retain source/caption state; preserve its identity and incompleteness |
+| Native user transcript or delta | Retain source/caption state; preserve its identity and incompleteness. An exact idless stream can restore a missing final prefix only while one user turn owns it. |
 | Native assistant transcript completion | Finalize transcript presentation; keep remaining media playable |
 | Native delegation with no request text | Send a correlated refusal and retain its identity; admit no work and keep voice available |
 | Local buffering or expiry notice | Display it and retain the typed journal event; leave it out of the voice context feed |
