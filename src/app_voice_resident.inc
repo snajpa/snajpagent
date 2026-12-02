@@ -389,6 +389,15 @@ static void *
 resident_asr_work(void *opaque)
 {
     struct resident_asr_job *job = opaque;
+#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+    if (getenv("SNAG_TEST_RESIDENT_DELAY_RECOGNITION")) {
+        uint64_t until = snag_monotonic_ms() + 1000u;
+        while (!atomic_load(&job->cancel) && snag_monotonic_ms() < until) {
+            struct timespec delay = {0, 5000000L};
+            nanosleep(&delay, NULL);
+        }
+    }
+#endif /* SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS */
     struct whisper_full_params p = whisper_full_default_params(WHISPER_SAMPLING_BEAM_SEARCH);
     p.n_threads = 4;
     p.language = "auto";

@@ -52,7 +52,7 @@ def run(driver, synthesizer, assets, mode):
     state.chmod(0o700)
     shutil.copy2(Path(__file__).resolve().with_name("test_store"), root / "history-reader")
     store_history.READER = root / "history-reader"
-    work_case = mode in ("work", "late-result", "stale-source", "unclear-source",
+    work_case = mode in ("work", "asr-correction", "late-result", "stale-source", "unclear-source",
                         "context-late-result")
     question_text = ("Please inspect the clock label and report its battery type."
                      if work_case else "What is two plus two?")
@@ -85,7 +85,7 @@ def run(driver, synthesizer, assets, mode):
         correction = (root / "correction/fixture.pcm").read_bytes()
     input_pcm = bytearray((30 if mode == "working-window" or context_case else 18) * 24000 * 2)
     second_at = (20 if mode == "working-window" or context_case else 6) * 24000 * 2
-    single_input = lifecycle_control or mode in ("work", "early-result", "no-diagnostics")
+    single_input = lifecycle_control or mode in ("work", "asr-correction", "early-result", "no-diagnostics")
     for start in ([0] if single_input else [0, second_at]):
         pcm = correction if start else question
         input_pcm[start:start + len(pcm)] = pcm
@@ -314,11 +314,14 @@ def run(driver, synthesizer, assets, mode):
                            SNAG_RESIDENT_VOICE_KEY="resident-voice-fixture")
         for name in ("SNAJPAGENT_DOTDIR", "SNAJPAGENT_TEST_OPENAI_BASE",
                      "SNAG_RESIDENT_INPUT_MANIFEST", "SNAG_TEST_RESIDENT_EMPTY_AFTER_COMMIT",
+                     "SNAG_TEST_RESIDENT_DELAY_RECOGNITION",
                      "SNAG_TEST_RESIDENT_COMPACT_AFTER_REPLY",
                      "SNAG_TEST_RESIDENT_EMPTY_AFTER_RECOGNITION", "SNAG_TEST_RESIDENT_DELAY_SYNTHESIS"):
             environment.pop(name, None)
         if mode == "late-result":
             environment["SNAG_TEST_RESIDENT_EMPTY_AFTER_COMMIT"] = "1"
+        if mode == "asr-correction":
+            environment["SNAG_TEST_RESIDENT_DELAY_RECOGNITION"] = "1"
         if mode in ("stale-source", "unclear-source"):
             environment["SNAG_TEST_RESIDENT_EMPTY_AFTER_RECOGNITION"] = "1"
         if mode == "early-result" or synthesis_control:
@@ -553,6 +556,15 @@ def run(driver, synthesizer, assets, mode):
                             late_empty and
                             not pauses and exact and any(event["kind"] == "output_delivered"
                                                          for event in events))
+        if mode == "asr-correction":
+            obsolete = [event for event in events if event["kind"] == "recognition" and
+                        not event["current"]]
+            report["superseded_recognition"] = obsolete
+            report["passed"] = (report["passed"] and len(obsolete) == 1 and
+                                obsolete[0]["status"] == 1 and
+                                recognized[-1]["first_sample"] == obsolete[0]["first_sample"] == 0 and
+                                recognized[-1]["through_sample"] > obsolete[0]["through_sample"] and
+                                "report its battery type" in spoken_source and len(user_finals) == 1)
     if mode == "stale-source":
         consumed = [event for event in events if event["kind"] == "source_consumed"]
         choices = [request.get("tool_choice") for request in voice_requests]
@@ -712,6 +724,7 @@ def run(driver, synthesizer, assets, mode):
 if __name__ == "__main__":
     if len(sys.argv) not in (4, 5) or (len(sys.argv) == 5 and
                                     sys.argv[4] not in ("mute", "work", "late-result", "stale-source",
+                                                       "asr-correction",
                                                        "early-result", "resume-result", "unclear-source",
                                                        "no-diagnostics", "working-window",
                                                        "mute-provider", "off-provider",
@@ -721,7 +734,7 @@ if __name__ == "__main__":
                                                        "context-invalid", "context-still-large",
                                                        "context-estimate", "context-late-result")):
         raise SystemExit("usage: test_resident_voice.py DRIVER SYNTHESIZER ASSET_DIRECTORY "
-                         "[mute|work|late-result|stale-source|early-result|resume-result|unclear-source|"
+                         "[mute|work|asr-correction|late-result|stale-source|early-result|resume-result|unclear-source|"
                          "no-diagnostics|working-window|mute-provider|off-provider|"
                          "mute-asr|off-asr|mute-synthesis|off-synthesis|"
                          "context-budget|context-invalid|"
