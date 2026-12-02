@@ -36,7 +36,7 @@ struct snag_voice {
     char *model, *transcribe, *voice;
     json_t *tools;
     struct voice_input inputs[VOICE_INPUTS];
-    struct snag_buf pcm, native_input_stream;
+    struct snag_buf pcm;
     json_t *history;
     size_t history_bytes, context_bytes, context_index;
     uint64_t input_order;
@@ -57,7 +57,7 @@ struct snag_voice {
     bool native_output_activity;
     int audio_index;
     bool began, ready, muted, waiting, responding, interrupted, allow_ask, result_ready, failed,
-        audio_finished, native, closed, native_input_ambiguous;
+        audio_finished, native, closed;
 };
 
 static bool
@@ -130,60 +130,6 @@ input_clear(struct voice_input *in)
     free(in->text);
     snag_buf_free(&in->partial);
     memset(in, 0, sizeof(*in));
-}
-
-static void
-native_input_clear(struct snag_voice *s)
-{
-    if (s->native_input_stream.data)
-        snag_secret_clear(s->native_input_stream.data, s->native_input_stream.len);
-    snag_buf_reset(&s->native_input_stream);
-}
-
-static bool
-native_input_overlaps(const struct snag_voice *s, const struct voice_input *current)
-{
-    for (size_t i = 0u; i < VOICE_INPUTS; ++i) {
-        const struct voice_input *in = &s->inputs[i];
-        if (in != current && in->id[0] && in->committed && !in->finished && !in->discarded)
-            return true;
-    }
-    return false;
-}
-
-static char *
-native_input_complete(struct snag_voice *s, const char *final, bool unambiguous)
-{
-    size_t final_len = strlen(final), stream_len = s->native_input_stream.len;
-    char *result = NULL;
-
-    if (unambiguous && final_len && stream_len >= final_len) {
-        const char *stream = (const char *)s->native_input_stream.data;
-        if (!memcmp(stream, final, final_len)) {
-            result = snag_strdup_checked(final, VOICE_TEXT - 1u);
-            memmove(s->native_input_stream.data, s->native_input_stream.data + final_len,
-                stream_len - final_len);
-            s->native_input_stream.len -= final_len;
-            snag_secret_clear(
-                s->native_input_stream.data + s->native_input_stream.len, final_len);
-            (void)snag_buf_terminate(&s->native_input_stream);
-        } else if (stream_len > final_len &&
-                   !memcmp(stream + stream_len - final_len, final, final_len)) {
-            if (strstr(stream, final) == stream + stream_len - final_len) {
-                result = malloc(stream_len + 1u);
-                if (result) {
-                    memcpy(result, stream, stream_len);
-                    result[stream_len] = '\0';
-                }
-            }
-            native_input_clear(s);
-        }
-    }
-    if (!result) {
-        native_input_clear(s);
-        result = snag_strdup_checked(final, VOICE_TEXT - 1u);
-    }
-    return result;
 }
 
 static struct voice_input *
@@ -279,7 +225,6 @@ snag_voice_new(const struct snag_voice_io *io, void *opaque, const char *model,
     s->transcribe = snag_strdup_checked(transcribe, VOICE_ID);
     s->voice = snag_strdup_checked(voice, VOICE_ID);
     snag_buf_init(&s->pcm, 192u * 1024u);
-    snag_buf_init(&s->native_input_stream, VOICE_TEXT);
     s->history = json_array();
     s->tools = json_incref((json_t *)tools);
     if (!s->model || !s->transcribe || !s->voice || !s->history) {
@@ -303,8 +248,6 @@ snag_voice_free(struct snag_voice *s)
     json_decref(s->tools);
     if (s->pcm.data) snag_secret_clear(s->pcm.data, s->pcm.len);
     snag_buf_free(&s->pcm);
-    native_input_clear(s);
-    snag_buf_free(&s->native_input_stream);
     json_decref(s->history);
     free(s);
 }
@@ -693,10 +636,6 @@ snag_voice_mute(struct snag_voice *s, bool mute, char *error, size_t size)
         if (discard_input(s, s->speaking, error, size) < 0) return -1;
         s->speaking[0] = 0;
     }
-    if (mute) {
-        native_input_clear(s);
-        s->native_input_ambiguous = false;
-    }
     if (mute && !s->native &&
         send_event(s, json_pack("{s:s}", "type", "input_audio_buffer.clear")) < 0)
         return fail(s, error, size, "Cannot clear muted realtime input");
@@ -842,15 +781,8 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
             return fail(s, error, size, "Invalid native transcript segment");
         }
         if (user && s->muted) return 0;
-        /* These are chronological deltas without a usable turn identity. Keep
-         * them only while one later final can own the stream unambiguously. */
-        if (user && !s->native_input_ambiguous &&
-            (native_input_overlaps(s, NULL) ||
-                snag_buf_append(&s->native_input_stream, text, strlen(text)) < 0 ||
-                snag_buf_terminate(&s->native_input_stream) < 0)) {
-            native_input_clear(s);
-            s->native_input_ambiguous = true;
-        }
+        /* These deltas have no utterance identity. Matching final text cannot
+         * prove ownership, so retain them as captions only. */
         return notice(
             s, json_pack("{s:s,s:s,s:s,s:s,s:b,s:I}", "type", "voice_caption", "speaker",
                    user ? "user" : "assistant", "item_id", "", "text", text, "stream", true,
@@ -892,10 +824,6 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
                 if (in->committed) return 0;
                 in->committed = true;
                 in->discarded = s->muted;
-                if (native_input_overlaps(s, in)) {
-                    native_input_clear(s);
-                    s->native_input_ambiguous = true;
-                }
                 if (!s->muted) strcpy(s->speaking, id);
             } else {
                 if (!strcmp(id, s->response)) return 0;
@@ -919,7 +847,6 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
             return fail(s, error, size, "Invalid native voice final transcript");
         if (user) {
             if (in->finished && !in->asr_pending) return 0;
-            bool overlaps = native_input_overlaps(s, in);
             in->finished = true;
             in->asr_pending = false;
             snag_buf_free(&in->partial);
@@ -929,16 +856,13 @@ native_event(struct snag_voice *s, const json_t *event, const char *type, char *
                 return input_settle(s, in, error, size);
             }
             free(in->text);
-            in->text = native_input_complete(
-                s, text, !s->native_input_ambiguous && !overlaps && !in->discarded && !s->muted);
-            if (!overlaps) s->native_input_ambiguous = false;
+            in->text = snag_strdup_checked(text, VOICE_TEXT - 1u);
             if (!in->text) return -1;
         } else {
             if (!strcmp(id, s->last_response)) return 0;
         }
-        const char *complete = user ? in->text : text;
         if (notice(s, json_pack("{s:s,s:s,s:s,s:s,s:b,s:I}", "type", "voice_transcript", "speaker",
-                          role, "item_id", id, "text", complete, "stream", true,
+                          role, "item_id", id, "text", text, "stream", true,
                           "end_ms", json_integer_value(json_object_get(turn, "end_ms")))) < 0) {
             return -1;
         }
