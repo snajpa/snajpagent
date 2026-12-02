@@ -163,6 +163,9 @@ finishes ASR. Background updates still wait for open input and playback to settl
 Decoded media establishes playback activity even before the first assistant turn
 has an identity; missing sideband metadata cannot make that interval idle.
 The session owner remains the only authority for admitting or executing work.
+Public Realtime keeps each nonterminal owner receipt labelled with the original
+call ID and tool. The later terminal value remains that call's sole function
+output, including when another spoken turn occurred between acceptance and result.
 
 ### Implementation and acceptance
 

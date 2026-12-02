@@ -8,6 +8,8 @@
   ending or replaying the response.
 - Fence voice playback interruption at one device callback boundary, so queued
   audio can stop and resume without replaying frames already handed to the device.
+- Keep nonterminal working-model receipts attached to their originating voice
+  tool call while later conversation continues.
 
 - Preserve the owning session's routing identity when creating or renewing native
   voice calls, so providers can apply their existing session-affinity policy.

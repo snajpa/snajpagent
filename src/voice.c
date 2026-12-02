@@ -670,11 +670,25 @@ voice_feedback(struct snag_voice *s, const char *call, const char *result, bool 
     char result_id[48];
     snprintf(
         result_id, sizeof(result_id), "sj_result_%llu", (unsigned long long)++s->result_number);
+    struct snag_buf receipt = {.max = VOICE_TEXT};
+    if (!final && pending) {
+        json_t *framed = json_pack("{s:s,s:s,s:s,s:b,s:s}", "kind", "voice_tool_receipt",
+            "call_id", call, "tool", pending->tool, "terminal", false, "text", result);
+        int rc = framed ? snag_json_append(framed, &receipt) : -1;
+        json_decref(framed);
+        if (!rc) rc = snag_buf_terminate(&receipt);
+        if (rc) {
+            snag_buf_free(&receipt);
+            return fail(s, error, size, "Cannot frame correlated voice receipt");
+        }
+        result = (char *)receipt.data;
+    }
     json_t *item =
         final && call ? json_pack("{s:s,s:s,s:s,s:s}", "id", result_id, "type",
                             "function_call_output", "call_id", call, "output", result)
                       : json_pack("{s:s,s:s,s:s,s:[{s:s,s:s}]}", "id", result_id, "type", "message",
                             "role", "user", "content", "type", "input_text", "text", result);
+    snag_buf_free(&receipt);
     if (send_event(s, json_pack("{s:s,s:o}", "type", "conversation.item.create", "item", item)) <
             0 ||
         history_add(s, result_id) < 0) {
