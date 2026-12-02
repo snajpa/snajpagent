@@ -47,6 +47,7 @@ struct resident_voice {
     struct resident_tts_job tts_job;
     bool output_eos, output_end_queued;
     json_t *history, *policy, *tools, *gaps, *calls;
+    json_t *working_state, *working_updates;
     size_t missing;
     float *source;
     size_t count, capacity, inspected, committed, checkpoint, recognized_end;
@@ -795,6 +796,21 @@ resident_model(struct resident_voice *r)
         false, "stream", true, "include", "reasoning.encrypted_content", "text", "format", format);
     snag_buf_free(&instructions);
     if (!request) return -1;
+    if (r->working_state || json_array_size(json_object_get(r->working_updates, "entries"))) {
+        json_t *state = json_pack("{s:s,s:O,s:O}", "kind", "working_context_snapshot", "state",
+                                  r->working_state ? r->working_state : json_null(), "updates",
+                                  r->working_updates);
+        char *text = state ? json_dumps(state, JSON_COMPACT) : NULL;
+        json_t *message = text ? json_pack("{s:s,s:[{s:s,s:s}]}", "role", "developer", "content",
+                                           "type", "input_text", "text", text)
+                               : NULL;
+        free(text);
+        json_decref(state);
+        if (!message || json_array_append_new(json_object_get(request, "input"), message)) {
+            json_decref(request);
+            return -1;
+        }
+    }
     if (!source_current && r->revision) {
         json_t *state = json_pack(
             "{s:s,s:b,s:b,s:I,s:I}", "kind", "source_state", "recognized_source_current", false,
@@ -954,14 +970,18 @@ resident_mailbox(struct resident_voice *r)
     v->context = v->observation = v->result = NULL;
     pthread_mutex_unlock(&v->mutex);
     int rc = 0;
-    if (context || observation) {
-        json_t *data = json_pack("{s:s,s:O,s:O}", "kind", "working_context_update", "state",
-                                 context ? context : json_null(), "observation",
-                                 observation ? observation : json_null());
-        char *text = data ? json_dumps(data, JSON_COMPACT) : NULL;
-        rc = text ? resident_history(r, "developer", text) : -1;
-        free(text);
-        json_decref(data);
+    if (context) {
+        json_decref(r->working_state);
+        r->working_state = context;
+        context = NULL;
+    }
+    if (observation) {
+        const json_t *entries = json_object_get(observation, "entries");
+        if (!json_is_array(entries)) rc = -1;
+        if (!rc && json_is_true(json_object_get(observation, "truncated")))
+            rc = json_object_set_new(r->working_updates, "truncated", json_true());
+        for (size_t i = 0u; !rc && i < json_array_size(entries); ++i)
+            rc = native_updates_append(r->working_updates, json_array_get(entries, i));
     }
     if (!rc && result) {
         const char *call = snag_json_string(result, "call_id"),
@@ -1077,8 +1097,9 @@ voice_owner_resident(void *opaque)
         if (owner_controls(v, 10u)) goto done;
     r.history = json_array();
     r.calls = json_object();
+    r.working_updates = json_pack("{s:[],s:b}", "entries", "truncated", false);
     r.tools = snag_app_voice_tools();
-    if (!r.history || !r.tools || !r.calls) goto done;
+    if (!r.history || !r.tools || !r.calls || !r.working_updates) goto done;
     for (size_t i = 0; i < json_array_size(r.tools); ++i) {
         json_t *tool = json_array_get(r.tools, i);
         json_object_set_new(tool, "strict", json_false());
@@ -1212,6 +1233,8 @@ done:
     json_decref(r.tools);
     json_decref(r.gaps);
     json_decref(r.calls);
+    json_decref(r.working_state);
+    json_decref(r.working_updates);
     connection_finished(v);
     return NULL;
 }

@@ -28,8 +28,14 @@ for completed playback. Empty recognition with an uncommitted draft permits a
 clarification decision with work tools disabled. Microphone mute releases an
 activity-induced playback pause after the device acknowledges capture mute.
 
+The resident request combines retained dialogue with one current working snapshot
+and an 8 KiB rolling window of working-update text. Completed public output replaces
+token fragments; repeated full-state projections and the connection's own voice
+transcripts are excluded from updates. Correlated tool receipts and later results
+remain chronological conversation items. Full working records remain pageable.
+
 Normal source includes file-only CLI regressions for these contracts. The 32k
-request window, working-context coalescing, long-duration source retention,
+request window, long-duration source retention,
 portable dependency and asset delivery, Linux synthesis performance and broader
 acoustic qualification remain unfinished. The resident path is not a new default.
 

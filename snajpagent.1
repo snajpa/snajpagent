@@ -3740,6 +3740,8 @@ Resume keeps the original PCM rather than generating the unheard part again.
 Capture mute releases an activity-induced pause after capture is gated; explicit
 off discards output. Playback positions describe device-backend delivery, not
 confirmed hearing or exact word boundaries. Normal operation writes no PCM files.
+Working context uses a current state snapshot and a rolling 8 KiB text preview;
+complete working history remains available through the voice history tools.
 See the audio configuration section for the required local bundle.
 .PP
 Native voice resolves credentials at startup and uses the same credential for

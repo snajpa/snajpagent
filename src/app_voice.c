@@ -198,6 +198,14 @@ voice_native(const struct app_voice *v)
     return !v->config.conversation_model[0] && snag_provider_native_audio(&v->provider);
 }
 
+static bool
+voice_windowed_updates(const struct app_voice *v)
+{
+    return voice_native(v) || v->config.conversation_model[0];
+}
+
+static int native_updates_append(json_t *, json_t *);
+
 static void
 observation_start(struct app_voice *v, const struct snag_session *session)
 {
@@ -582,7 +590,7 @@ voice_context_snapshot(
         return -1;
     }
     bool pending = !json_is_true(json_object_get(context, "history_complete"));
-    if (voice_native(v)) {
+    if (voice_windowed_updates(v)) {
         json_t *state = json_object();
         const char *keys[] = {"active_turn_id", "active_task", "queued_inputs",
             "pending_steering", "steering_deferred", "cancellation_requested", "working_model"};
@@ -597,7 +605,7 @@ voice_context_snapshot(
             json_decref(context);
             return -1;
         }
-        /* Native already owns this connection's dialogue. Re-appending its
+        /* This owner already retains the connection's dialogue. Re-appending its
          * latest words on a working-model cycle can restart them as speech. */
         if (atomic_load(&v->history_sent)) {
             json_decref(context);
@@ -3371,7 +3379,7 @@ observation_event(void *opaque, const struct snag_session *state, uint64_t seq, 
 {
     struct app_state *app = opaque;
     struct app_voice *v = app->voice;
-    if (voice_native(v) && seq < v->native_restore_before) return 0;
+    if (voice_windowed_updates(v) && seq < v->native_restore_before) return 0;
     (void)state;
     if (!atomic_load(&v->history_sent) && seq >= v->native_restore_before) return 1;
     const char *origin = app->session.id;
@@ -3385,7 +3393,7 @@ observation_event(void *opaque, const struct snag_session *state, uint64_t seq, 
         snag_string_in(type, "tool_started tool_finished process_closed")) {
         return 0;
     }
-    if (voice_native(v))
+    if (voice_windowed_updates(v))
         return native_observation(app, seq, type, data, error, size);
     v->observation_record =
         observation_record(app, seq, type, data, origin, origin_seq, error, size);
@@ -3574,7 +3582,7 @@ observation_service(struct app_state *app, char *error, size_t size)
         return 0;
     }
     if (atomic_load(&v->history_queued) && !atomic_load(&v->history_sent)) return 0;
-    if (voice_native(v)) {
+    if (voice_windowed_updates(v)) {
         if (v->observation_cursor.next_seq < app->session.next_seq &&
             snag_session_each_event_forward(&app->session, &v->observation_cursor,
                 SNAG_JOURNAL_PAGE_BYTES, observation_event, app, error, size) < 0) return -1;

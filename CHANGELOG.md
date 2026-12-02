@@ -9,6 +9,7 @@
   configured voice conversation uses the existing session owner for work.
   Retain unheard PCM across interruption and capture mute, preserve pending work
   results, and reject superseded recognized source without inventing final input.
+  Keep working updates in a bounded rolling view beside the retained voice dialogue.
 
 - Add opt-in native speech library builds and file-only lifecycle checks, with
   pinned engine sources, local tensor I/O and selected-model tokenization.
