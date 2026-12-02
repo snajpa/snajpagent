@@ -21,6 +21,8 @@
   uncommitted input for the next snapshot.
   Forward recognition cancellation through the native computation scheduler so
   shutdown does not wait for a complete encoder pass.
+  Supply the speech detector's required preceding samples across streaming calls,
+  preserving its model weights and thresholds.
   Preserve the caller's process environment during speech initialization,
   including failed model loads.
 

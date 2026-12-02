@@ -74,11 +74,18 @@ The experimental resident owner is built with `WITH_RESIDENT_VOICE=1` and
 `WITH_AUDIO_DEVICE=1`. It also links Whisper; use `WHISPER_CFLAGS` and
 `WHISPER_LIBS` when the dependency is not available through `pkg-config`. The
 current consumer uses Whisper revision `79b11911d9d38c4be2fc7dc8b4efeff3324c090f`.
-Apply `nix/whisper-abort-scheduler.patch` to that source before a custom build;
-portable recipes apply it automatically. The patch forwards cancellation through
-the computation scheduler. `make native-recognition-check` uses the same
+Apply `nix/whisper-abort-scheduler.patch` and `nix/whisper-vad-context.patch` to
+that source before a custom build; portable recipes apply both automatically.
+They forward cancellation through the computation scheduler and supply the
+speech detector's preceding input samples across streaming calls.
+`make native-recognition-check` uses the same
 `WHISPER_CFLAGS`, `WHISPER_LIBS` and `RESIDENT_VOICE_ASSETS` settings to verify
-cancellation before encoder completion and reuse of the recognition context.
+cancellation before encoder completion, recognition-context reuse and speech
+detector probabilities against the pinned model's reference implementation.
+The detector test uses generated tones and noise, including repeated resets and
+a partial final window. It needs no recording or external provider. Its committed
+reference values can be regenerated with `tools/native_vad_reference.py`, an
+explicitly supplied official Silero 6.2 ONNX file, NumPy and ONNX Runtime.
 The normal application selects this path only when `[audio] conversation_model`
 and `voice_assets` are set as described in the manual.
 

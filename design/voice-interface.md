@@ -38,6 +38,13 @@ The pinned Whisper scheduler forwards the abort callback to its computation
 backends. Acknowledgement waits for the current operator, rather than a whole
 encoder pass. Device closure precedes worker joins during shutdown.
 
+Speech activity uses Silero's 512-sample windows with the preceding 64 input
+samples. The pinned dependency retains both waveform context and recurrent
+state across streaming calls and clears both on an explicit reset. Synthetic
+reference tests cover batch input, streaming, reset reuse and a partial final
+window. This contract correction preserves model weights and thresholds; it
+does not establish cold-echo rejection or quiet-speech reliability.
+
 The owner keeps recognition's source revision separate from a model request's
 revision. Later activity invalidates earlier unadmitted words even if a subsequent
 recognition produces no text. Such a draft neither authorizes work nor becomes a

@@ -1,0 +1,91 @@
+--- a/src/whisper.cpp
++++ b/src/whisper.cpp
+@@ -4595,6 +4595,7 @@
+     struct ggml_tensor * h_state;
+     struct ggml_tensor * c_state;
+     std::vector<float>   probs;
++    std::vector<float>   input_context;
+ };
+ 
+ struct whisper_vad_context_params whisper_vad_default_context_params(void) {
+@@ -4690,7 +4691,7 @@
+ static ggml_tensor * whisper_vad_build_stft_layer(ggml_context * ctx0,
+         const whisper_vad_model & model, ggml_tensor * cur) {
+     // Apply reflective padding to the input tensor
+-    ggml_tensor * padded = ggml_pad_reflect_1d(ctx0, cur, 64, 64);
++    ggml_tensor * padded = ggml_pad_reflect_1d(ctx0, cur, 0, 64);
+ 
+     struct ggml_tensor * stft = ggml_conv_1d(ctx0, model.stft_forward_basis, padded, model.hparams.lstm_input_size, 0, 1);
+ 
+@@ -4793,7 +4794,7 @@
+ 
+     ggml_cgraph * gf = ggml_new_graph(ctx0);
+ 
+-    struct ggml_tensor * frame = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, vctx.n_window, 1);
++    struct ggml_tensor * frame = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, vctx.n_window + vctx.n_context, 1);
+     ggml_set_name(frame, "frame");
+     ggml_set_input(frame);
+ 
+@@ -4972,6 +4973,11 @@
+ 
+         read_safe(loader, vctx->n_window);
+         read_safe(loader, vctx->n_context);
++        if (vctx->n_window != 512 || vctx->n_context != 64) {
++            WHISPER_LOG_ERROR("%s: unsupported VAD window/context: %d/%d\n", __func__, vctx->n_window, vctx->n_context);
++            delete vctx;
++            return nullptr;
++        }
+     }
+ 
+     // load model hyper params (hparams).
+@@ -5271,6 +5277,7 @@
+ 
+ void whisper_vad_reset_state(whisper_vad_context * vctx) {
+     ggml_backend_buffer_clear(vctx->buffer, 0);
++    vctx->input_context.assign(vctx->n_context, 0.0f);
+ }
+ 
+ bool whisper_vad_detect_speech_no_reset(
+@@ -5288,7 +5295,10 @@
+     vctx->probs.resize(n_chunks);
+     WHISPER_LOG_INFO("%s: props size: %u\n", __func__, n_chunks);
+ 
+-    std::vector<float> window(vctx->n_window, 0.0f);
++    std::vector<float> window(vctx->n_window + vctx->n_context, 0.0f);
++    if (vctx->input_context.size() != (size_t)vctx->n_context) {
++        vctx->input_context.assign(vctx->n_context, 0.0f);
++    }
+ 
+     auto & sched = vctx->sched.sched;
+ 
+@@ -5309,25 +5319,11 @@
+         const int idx_start = i * vctx->n_window;
+         const int idx_end = std::min(idx_start + vctx->n_window, n_samples);
+ 
+-        const int chunk_len = idx_end - idx_start;
+-
+-        if (chunk_len < vctx->n_window) {
+-            WHISPER_LOG_INFO("%s: chunk_len: %d < n_window: %d\n", __func__, chunk_len, vctx->n_window);
+-            std::vector<float> partial_chunk(vctx->n_window, 0.0f);
+-            std::copy(samples + idx_start, samples + idx_end, partial_chunk.begin());
+-
+-            // Copy the zero-padded chunk to the window.
+-            const int samples_to_copy_max = vctx->n_window;
+-            const int samples_to_copy_cur = std::min(samples_to_copy_max, (int)partial_chunk.size());
+-            std::copy(partial_chunk.begin(), partial_chunk.begin() + samples_to_copy_cur, window.begin());
+-            if (samples_to_copy_cur < samples_to_copy_max) {
+-                std::fill(window.begin() + samples_to_copy_cur, window.end(), 0.0f);
+-            }
+-        } else {
+-            // Copy current frame samples to the window.
+-            const int samples_to_copy = std::min(idx_end - idx_start, vctx->n_window);
+-            std::copy(samples + idx_start, samples + idx_start + samples_to_copy, window.begin());
+-        }
++        /* Preserve the model's preceding input, including across API calls. */
++        std::fill(window.begin(), window.end(), 0.0f);
++        std::copy(vctx->input_context.begin(), vctx->input_context.end(), window.begin());
++        std::copy(samples + idx_start, samples + idx_end, window.begin() + vctx->n_context);
++        std::copy(window.end() - vctx->n_context, window.end(), vctx->input_context.begin());
+ 
+         // Set the frame tensor data with the samples.
+         ggml_backend_tensor_set(frame, window.data(), 0, ggml_nelements(frame) * sizeof(float));

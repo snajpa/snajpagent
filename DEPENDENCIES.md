@@ -363,6 +363,11 @@ entrypoints require macOS 13.3. `nix/whisper-source.nix` pins the archive, and
 The source recipe applies `nix/whisper-abort-scheduler.patch` to forward recognition
 cancellation into each computation backend. The upstream scheduler otherwise
 checks cancellation only after the complete encoder or decoder graph.
+`nix/whisper-vad-context.patch` supplies Silero's preceding 64 input samples to
+each 512-sample window, retaining them across streaming calls and clearing them
+with the recurrent state on reset. The pinned upstream reads the context size
+but substitutes reflected current samples. Model weights and thresholds stay
+unchanged.
 
 The speech library uses the pinned Rust compiler and standard-library archives in
 `nix/rust-binary-sources.json`. Cargo builds offline from the committed lock file

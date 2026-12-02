@@ -3736,6 +3736,7 @@ voice_assets directory. The portable Linux x86-64 and macOS 11 Intel, Apple Sili
 and universal recipes include this support; custom builds use WITH_RESIDENT_VOICE=1.
 Model files are installed separately. Recognition and synthesis run locally; recognized text,
 conversation history and coding observations use the configured Responses route.
+The speech detector retains preceding samples across capture blocks.
 The existing session owner admits work. Activity can pause retained playback while
 the voice model decides whether to continue it or discard it for a new answer.
 Resume keeps the original PCM rather than generating the unheard part again.
