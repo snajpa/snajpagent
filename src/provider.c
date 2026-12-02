@@ -1673,8 +1673,10 @@ snag_provider_responses_count(const struct snag_provider_connection *connection,
             &ctx, "input-token count failed", error, error_size, retry_count);
     if (rc != 0 && endpoint_unsupported) {
         long status = ctx.http_status ? ctx.http_status : ctx.last_http_status;
+        /* Missing optional routes can carry generic structured error codes. */
         if (status == 405 || status == 501 || status == 502 || status == 503 ||
-            (status == 404 && !ctx.provider_failure.code[0]))
+            (status == 404 && strcmp(ctx.provider_failure.code, "model_not_found") &&
+                strcmp(ctx.provider_failure.type, "model_not_found")))
             *endpoint_unsupported = true;
     }
     if (rc < 0 && snag_provider_failure_classify(&ctx.provider_failure).capacity)

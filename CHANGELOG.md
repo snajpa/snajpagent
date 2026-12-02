@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Continue with automatic token accounting when the optional Responses count
+  endpoint returns a structured HTTP 404, including DeepSeek's error format.
+  Preserve strict preflight and explicit missing-model failures.
+
 - Accept exact gateway keepalive records throughout a Responses stream without
   ending or replaying the response.
 - Snapshot delivered frames and clear queued voice playback at one device callback

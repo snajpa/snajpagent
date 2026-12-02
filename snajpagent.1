@@ -5284,9 +5284,11 @@ requires exact preflight; and
 .B false
 disables it.  Default:
 .BR auto .
-An absent endpoint (HTTP 405/501, or a route-level 404 without a semantic
-error code) uses the automatic fallback; strict counting still fails.
-Authentication failures and named model errors do not disable exact counting.
+An absent endpoint (HTTP 404/405/501) uses the automatic fallback, including
+404 responses with generic structured error codes. Strict counting still fails.
+Authentication failures and explicit
+.B model_not_found
+errors do not disable exact counting.
 Counting sends model input, tool schemas and input configuration. Response-only
 controls and prompt-cache routing remain on the generation request, including
 native and Responses-based compaction.
