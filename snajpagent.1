@@ -3742,6 +3742,9 @@ Resume keeps the original PCM rather than generating the unheard part again.
 Capture mute releases an activity-induced pause after capture is gated; explicit
 off discards output. Playback positions describe device-backend delivery, not
 confirmed hearing or exact word boundaries. Normal operation writes no PCM files.
+Off closes the audio device before waiting for recognition and synthesis cleanup.
+Recognition cancellation is checked between computation operators; an active
+operator finishes before the worker exits.
 Recognized audio remains in memory until conversation completion, a correlated
 admission receipt or capture mute permits reclamation. Uncommitted corrections
 remain available. Continuing speech cancels an obsolete recognition job while

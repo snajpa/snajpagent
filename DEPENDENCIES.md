@@ -360,6 +360,9 @@ instruction selection, GPU backends, downloads and OpenMP. Mac builds use
 Accelerate's original CBLAS ABI to retain macOS 11 compatibility; its newer ILP64
 entrypoints require macOS 13.3. `nix/whisper-source.nix` pins the archive, and
 `nix/whisper-flags.nix` records the common feature selection.
+The source recipe applies `nix/whisper-abort-scheduler.patch` to forward recognition
+cancellation into each computation backend. The upstream scheduler otherwise
+checks cancellation only after the complete encoder or decoder graph.
 
 The speech library uses the pinned Rust compiler and standard-library archives in
 `nix/rust-binary-sources.json`. Cargo builds offline from the committed lock file

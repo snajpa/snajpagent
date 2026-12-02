@@ -19,6 +19,8 @@
   absolute source positions.
   Cancel obsolete recognition when speech continues, retaining the complete
   uncommitted input for the next snapshot.
+  Forward recognition cancellation through the native computation scheduler so
+  shutdown does not wait for a complete encoder pass.
   Preserve the caller's process environment during speech initialization,
   including failed model loads.
 

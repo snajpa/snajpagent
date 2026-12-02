@@ -34,6 +34,9 @@ without overwriting it. Runtime asset loading remains local and explicit.
 Continuing speech cancels recognition of the superseded source snapshot. The
 worker acknowledges cancellation and joins before the next snapshot starts;
 the uncommitted audio remains available to that next recognition job.
+The pinned Whisper scheduler forwards the abort callback to its computation
+backends. Acknowledgement waits for the current operator, rather than a whole
+encoder pass. Device closure precedes worker joins during shutdown.
 
 The owner keeps recognition's source revision separate from a model request's
 revision. Later activity invalidates earlier unadmitted words even if a subsequent

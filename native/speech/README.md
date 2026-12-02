@@ -74,6 +74,11 @@ The experimental resident owner is built with `WITH_RESIDENT_VOICE=1` and
 `WITH_AUDIO_DEVICE=1`. It also links Whisper; use `WHISPER_CFLAGS` and
 `WHISPER_LIBS` when the dependency is not available through `pkg-config`. The
 current consumer uses Whisper revision `79b11911d9d38c4be2fc7dc8b4efeff3324c090f`.
+Apply `nix/whisper-abort-scheduler.patch` to that source before a custom build;
+portable recipes apply it automatically. The patch forwards cancellation through
+the computation scheduler. `make native-recognition-check` uses the same
+`WHISPER_CFLAGS`, `WHISPER_LIBS` and `RESIDENT_VOICE_ASSETS` settings to verify
+cancellation before encoder completion and reuse of the recognition context.
 The normal application selects this path only when `[audio] conversation_model`
 and `voice_assets` are set as described in the manual.
 
