@@ -114,7 +114,7 @@ generate(void *opaque)
 int
 main(int argc, char **argv)
 {
-    assert(argc == 4 || argc == 5);
+    assert(argc == 4 || argc == 5 || argc == 6);
     char error[512] = {0};
     assert(!snag_speech_open(NULL, argv[2], error, sizeof(error)));
     assert(!snag_speech_open("/nonexistent/snajpagent-speech.json", argv[2], error, sizeof(error)));
@@ -129,6 +129,13 @@ main(int argc, char **argv)
     struct capture capture = {.capacity = 24000u * 20u};
     capture.pcm = malloc(capture.capacity * sizeof(*capture.pcm));
     assert(capture.pcm);
+    if (argc == 6) {
+        assert(!strcmp(argv[4], "fixture"));
+        complete(speech, &capture, argv[5], argv[3], "fixture");
+        snag_speech_close(speech);
+        free(capture.pcm);
+        return 0;
+    }
     if (argc == 5) {
         assert(!strcmp(argv[4], "eos-error"));
         int status = utterance(speech, "Stop.", sink, &capture, error, sizeof(error));

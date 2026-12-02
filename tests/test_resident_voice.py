@@ -1,0 +1,495 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Opt-in resident voice test through the actual CLI and file audio device."""
+
+import configparser
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import signal
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import threading
+import time
+
+import tmux_terminal as harness
+import store_history
+
+
+def retained_stream(rendered, generated, events):
+    pauses = [event for event in events if event["kind"] == "output_paused"]
+    cuts = [0] + [event["device_delivered_frames"] * 2 for event in pauses] + [len(generated)]
+    if not generated or cuts != sorted(cuts):
+        return False
+    position = 0
+    for first, last in zip(cuts, cuts[1:]):
+        if first == last:
+            continue
+        offset = rendered.find(generated[first:last], position)
+        if offset < position or any(rendered[position:offset]):
+            return False
+        position = offset + last - first
+    return not any(rendered[position:])
+
+
+def run(driver, synthesizer, assets, mode):
+    root = Path(tempfile.mkdtemp(prefix="resident-voice-check.", dir="build")).resolve()
+    state = Path(tempfile.mkdtemp(prefix="sjrv.", dir=Path("/tmp").resolve()))
+    root.chmod(0o700)
+    state.chmod(0o700)
+    shutil.copy2(Path(__file__).resolve().with_name("test_store"), root / "history-reader")
+    store_history.READER = root / "history-reader"
+    work_case = mode in ("work", "late-result", "stale-source", "unclear-source")
+    question_text = ("Please inspect the clock label and report its battery type."
+                     if work_case else "What is two plus two?")
+    subprocess.run([str(synthesizer), str(assets / "speech/config.json"),
+                    str(assets / "speech/alba.safetensors"), str(root), "fixture",
+                    question_text], check=True, timeout=120)
+    question = (root / "fixture.pcm").read_bytes()
+    assert 0 < len(question) < 6 * 24000 * 2
+    expected = b""
+    if mode == "no-diagnostics":
+        (root / "expected").mkdir()
+        subprocess.run([str(synthesizer), str(assets / "speech/config.json"),
+                        str(assets / "speech/alba.safetensors"), str(root / "expected"),
+                        "fixture", "Two plus two is four."], check=True, timeout=120)
+        expected = (root / "expected/fixture.pcm").read_bytes()
+    correction = question
+    if mode in ("stale-source", "unclear-source", "resume-result"):
+        (root / "correction").mkdir()
+        subprocess.run([str(synthesizer), str(assets / "speech/config.json"),
+                        str(assets / "speech/alba.safetensors"), str(root / "correction"),
+                        "fixture", "Actually, cancel that request. Do not inspect anything."
+                        if mode != "resume-result" else "Sorry, please continue."],
+                       check=True, timeout=120)
+        correction = (root / "correction/fixture.pcm").read_bytes()
+    input_pcm = bytearray(18 * 24000 * 2)
+    for start in ([0] if mode in ("work", "early-result", "no-diagnostics") else [0, 6 * 24000 * 2]):
+        pcm = correction if start else question
+        input_pcm[start:start + len(pcm)] = pcm
+    (root / "input.pcm").write_bytes(input_pcm)
+    trace_path = root / "resident-events.jsonl"
+
+    def trace():
+        if not trace_path.exists():
+            return []
+        return [json.loads(line) for line in trace_path.read_text().splitlines(keepends=True)
+                if line.endswith("\n")]
+
+    working = voice = None
+    requests, voice_requests = [], []
+    child = children = None
+    master = slave = -1
+    failure = None
+    fixture_stop = threading.Event()
+    overlap_requests = []
+
+    def working_reply(handler, request, sequence):
+        requests.append(request)
+        if mode in ("stale-source", "unclear-source", "early-result", "resume-result") and sequence == 1:
+            trigger = {"stale-source": "fixture_empty_asr", "early-result": "synthesis_started",
+                       "unclear-source": "synthesis_started", "resume-result": "output_paused"}[mode]
+            while not fixture_stop.is_set() and not any(
+                    event["kind"] == trigger for event in trace()):
+                time.sleep(0.01)
+            if fixture_stop.is_set():
+                return
+            body = working.function_body(sequence, "background-to-voice", "voice_output",
+                {"text": "The background check is complete. Its diagnostic word is violet."})
+            working.reply(handler, body.encode(), close_header=True)
+            return
+        text = ("The clock inspection is complete. It uses a CR2032 battery."
+                if len(requests) == 2 else "The synthetic task is idle. No inspection ran.")
+        body = working.response_body(sequence, text)
+        working.reply(handler, body.encode(), close_header=True)
+
+    def voice_reply(handler, request, sequence):
+        voice_requests.append(request)
+        if work_case:
+            if mode in ("stale-source", "unclear-source"):
+                if sequence == 1:
+                    while not fixture_stop.is_set():
+                        events = trace()
+                        recognized = [event["through_sample"] for event in events
+                                      if event["kind"] == "recognition" and event["current"]]
+                        if recognized and any(event["kind"] == "checkpoint" and
+                                              event["through_sample"] > recognized[0]
+                                              for event in events):
+                            break
+                        time.sleep(0.01)
+                    if fixture_stop.is_set():
+                        return
+                if sequence == 1 or request.get("tool_choice") != "none":
+                    body = voice.function_body(sequence, "stale-clock-request", "submit_input",
+                        {"target": "queue", "text": "Read the clock's battery identifier."})
+                else:
+                    speech = "The background check is complete. Its diagnostic word is violet."
+                    playback = {"item_id": None, "action": "none"}
+                    input_state = "complete"
+                    if mode == "stale-source" and "diagnostic word is violet" not in json.dumps(
+                            request.get("input")):
+                        speech = None
+                    if mode == "unclear-source" and sequence == 2:
+                        speech = ("I did not recognize the correction. "
+                                  "Please clarify what you want to do.")
+                    elif mode == "unclear-source" and not any(
+                            event["kind"] == "output_delivered" for event in trace()):
+                        overlap_requests.append(sequence)
+                        input_state = "open"
+                        speech = None
+                        playback = {"item_id": "resident-output-2", "action": "keep"}
+                    body = voice.response_body(sequence, json.dumps({"input_state": input_state,
+                        "speech": speech, "playback": playback}))
+                voice.reply(handler, body.encode(), close_header=True)
+                return
+            if sequence == 1:
+                body = voice.function_body(sequence, "resident-clock-request", "submit_input",
+                                           {"target": "queue", "text":
+                                            "Read the clock's battery identifier from its label."})
+            else:
+                if mode == "late-result" and sequence == 2:
+                    while not fixture_stop.is_set():
+                        events = trace()
+                        consumed = [event["through_sample"] for event in events
+                                    if event["kind"] == "source_consumed"]
+                        if consumed and any(event["kind"] == "checkpoint" and
+                                            event["through_sample"] > consumed[-1]
+                                            for event in events):
+                            break
+                        time.sleep(0.01)
+                    if fixture_stop.is_set():
+                        return
+                body = voice.response_body(sequence, json.dumps({"input_state": "complete",
+                    "speech": "The clock inspection is complete. It uses a CR2032 battery.",
+                    "playback": {"item_id": None, "action": "none"}}))
+            voice.reply(handler, body.encode(), close_header=True)
+            return
+        if sequence == 1:
+            speech = ("Two plus two is four. The diagnostic answer contains three parts. "
+                      "First inspect the label, then read the battery type. Finally check "
+                      "the date and keep the original label intact. This is the complete ending.")
+            if mode == "no-diagnostics":
+                speech = "Two plus two is four."
+            playback = {"item_id": None, "action": "none"}
+        else:
+            speech = None
+            playback = {"item_id": "resident-output-1", "action": "resume"}
+        input_state = "complete"
+        if mode in ("early-result", "resume-result") and sequence > 1:
+            delivered = any(event["kind"] == "output_delivered" for event in trace())
+            if delivered:
+                speech = "The background check is complete. Its diagnostic word is violet."
+                playback = {"item_id": None, "action": "none"}
+            elif mode == "early-result":
+                overlap_requests.append(sequence)
+                input_state = "open"
+                speech = None
+                playback = {"item_id": "resident-output-1", "action": "keep"}
+        decision = {"input_state": input_state, "speech": speech, "playback": playback}
+        voice.reply(handler, voice.response_body(sequence, json.dumps(decision)).encode(),
+                    close_header=True)
+
+    try:
+        working = harness.FakeResponses(credential="resident-working-fixture")
+        voice = harness.FakeResponses(credential="resident-voice-fixture")
+        voice.AGENTS = dict(voice.AGENTS, **{"voice-fixture": "voice-fixture"})
+        working.runtime_handler = working_reply
+        voice.runtime_handler = voice_reply
+        config = configparser.ConfigParser(interpolation=None)
+        config["agent"] = {"model": "host-model", "read_agents_md": "false"}
+        config["provider working"] = {
+            "base_url": f"http://127.0.0.1:{working.port}/v1",
+            "api_key": "${SNAG_RESIDENT_WORKING_KEY}", "exact_token_count": "false",
+            "native_compaction": "false", "auto_compact_input_tokens": "0",
+        }
+        config["provider voice"] = {
+            "base_url": f"http://127.0.0.1:{voice.port}/v1",
+            "api_key": "${SNAG_RESIDENT_VOICE_KEY}", "request_timeout_ms": "30000",
+        }
+        config["audio"] = {"provider": "voice", "conversation_model": "voice-fixture",
+                           "voice_assets": str(assets)}
+        config["ui"] = {"typing_pause_ms": "50", "color": "never"}
+        with (root / "config.ini").open("w") as output:
+            config.write(output)
+        environment = dict(os.environ, HOME=str(state), TERM="xterm-256color",
+                           SNAG_VOICE_EVAL_OWNER="allow-live",
+                           SNAG_VOICE_EVAL_INPUT=str(root / "input.pcm"),
+                           SNAG_VOICE_EVAL_OUTPUT=str(root / "rendered.pcm"),
+                           SNAG_VOICE_EVAL_UPLINK=str(root / "uplink.pcm"),
+                           SNAG_RESIDENT_OUTPUT=str(root),
+                           SNAG_RESIDENT_WORKING_KEY="resident-working-fixture",
+                           SNAG_RESIDENT_VOICE_KEY="resident-voice-fixture")
+        for name in ("SNAJPAGENT_DOTDIR", "SNAJPAGENT_TEST_OPENAI_BASE",
+                     "SNAG_RESIDENT_INPUT_MANIFEST", "SNAG_TEST_RESIDENT_EMPTY_AFTER_COMMIT",
+                     "SNAG_TEST_RESIDENT_EMPTY_AFTER_RECOGNITION", "SNAG_TEST_RESIDENT_DELAY_SYNTHESIS"):
+            environment.pop(name, None)
+        if mode == "late-result":
+            environment["SNAG_TEST_RESIDENT_EMPTY_AFTER_COMMIT"] = "1"
+        if mode in ("stale-source", "unclear-source"):
+            environment["SNAG_TEST_RESIDENT_EMPTY_AFTER_RECOGNITION"] = "1"
+        if mode == "early-result":
+            environment["SNAG_TEST_RESIDENT_DELAY_SYNTHESIS"] = "1"
+        if mode == "no-diagnostics":
+            environment.pop("SNAG_RESIDENT_OUTPUT", None)
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
+        child = subprocess.Popen([str(driver), "--config", str(root / "config.ini"),
+                                  "--dotdir", str(state / "session"), "--provider", "working",
+                                  "--no-listen", "--no-client", "Retain a synthetic idle task."],
+                                 cwd=root, env=environment, stdin=slave, stdout=slave, stderr=slave)
+        children = harness.FixtureChildren(child.pid)
+        (root / "processes.json").write_text(json.dumps({
+            "fixture_pid": os.getpid(), "cli_pid": child.pid, "state": str(state)}) + "\n")
+        os.close(slave)
+        slave = -1
+        phase = 0
+        mute_sent = False
+        muted_at = None
+        muted_prefix = None
+        empty_at = None
+        first_delivery_at = None
+        began = time.monotonic()
+        with (root / "terminal.bin").open("wb") as terminal:
+            while child.poll() is None:
+                if time.monotonic() - began > 90:
+                    raise TimeoutError("resident fixture did not finish")
+                if select.select([master], [], [], 0.02)[0]:
+                    try:
+                        terminal.write(os.read(master, 65536))
+                    except OSError:
+                        pass
+                events = trace()
+                if overlap_requests:
+                    raise AssertionError("background assessment overtook pending synthesis")
+                delivered = sum(event["kind"] == "output_delivered" for event in events)
+                if mode == "resume-result" and delivered == 1:
+                    first_delivery_at = first_delivery_at or time.monotonic()
+                    if time.monotonic() - first_delivery_at > 2 and len(voice_requests) < 3:
+                        raise AssertionError("resume silently lost the pending working update")
+                if mode in ("stale-source", "unclear-source") and any(
+                        event["kind"] == "source_consumed" for event in events):
+                    raise AssertionError("background observation promoted superseded recognized source")
+                if mode == "unclear-source" and any(event["kind"] == "fixture_empty_asr"
+                                                      for event in events):
+                    empty_at = empty_at or time.monotonic()
+                    if time.monotonic() - empty_at > 2 and len(voice_requests) < 2:
+                        raise AssertionError("empty correction stranded the uncommitted input")
+                if mode == "late-result" and any(event["kind"] == "fixture_empty_asr"
+                                                  for event in events):
+                    empty_at = empty_at or time.monotonic()
+                    if time.monotonic() - empty_at > 2 and len(voice_requests) < 3:
+                        raise AssertionError("interruption silently lost the completed work result")
+                if phase == 0 and requests and time.monotonic() - began > 0.8:
+                    os.write(master, b"\x15/voice on\r")
+                    phase = 1
+                if mode == "no-diagnostics" and phase == 1 and time.monotonic() - began > 20:
+                    os.write(master, b"\x15/exit\r")
+                    phase = 3
+                if mode == "mute" and not mute_sent and any(
+                        event["kind"] == "output_paused" for event in events):
+                    os.write(master, b"\x15/voice mute\r")
+                    mute_sent = True
+                if mode == "mute" and muted_at is None and any(
+                        event["kind"] == "capture_gate" and event["muted"] for event in events):
+                    muted_at = time.monotonic()
+                    muted_prefix = (root / "rendered.pcm").read_bytes()
+                if muted_at is not None and time.monotonic() - muted_at > 2:
+                    later = (root / "rendered.pcm").read_bytes()[len(muted_prefix):]
+                    if not any(later):
+                        raise AssertionError("microphone mute left retained output paused")
+                    muted_at = None
+                    mode = "mute-checked"
+                expected_deliveries = 2 if mode in (
+                    "early-result", "resume-result", "unclear-source") else 1
+                if phase == 1 and delivered == expected_deliveries:
+                    os.write(master, b"\x15/voice off\r")
+                    phase = 2
+                if phase == 2 and any(event["kind"] == "owner_exit" for event in events):
+                    os.write(master, b"\x15/exit\r")
+                    phase = 3
+                if any(event["kind"] == "owner_exit" and event["status"] for event in events):
+                    raise RuntimeError("resident owner stopped with an error")
+            child.wait()
+    except BaseException as error:
+        failure = f"{type(error).__name__}: {error}"
+    finally:
+        fixture_stop.set()
+        if child and child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+        for resource in (children, voice, working):
+            if resource is not None:
+                try:
+                    resource.close()
+                except Exception as error:
+                    failure = (failure or "") + f"; cleanup: {error}"
+        for fd in (master, slave):
+            if fd >= 0:
+                os.close(fd)
+    events = trace()
+    outputs = list(root.glob("resident-output-*.pcm"))
+    rendered = (root / "rendered.pcm").read_bytes() if (root / "rendered.pcm").exists() else b""
+    generated = outputs[0].read_bytes() if len(outputs) == 1 else b""
+    pauses = [event for event in events if event["kind"] == "output_paused"]
+    resumes = [event for event in events if event["kind"] == "output_resumed"]
+    exact = retained_stream(rendered, generated, events)
+    report = {"failure": failure, "exit_code": child.returncode if child else None,
+              "mode": mode,
+              "working_requests": len(requests), "voice_requests": len(voice_requests),
+              "pauses": pauses, "resumes": resumes, "exact_pcm": exact,
+              "generated_frames": len(generated) // 2, "physical_audio": False,
+              "external_provider_calls": 0, "state": str(state)}
+    journals = store_history.journal_paths(state / "session")
+    records = store_history.read_events(journals[0]) if len(journals) == 1 else []
+    voice_records = [row["data"] for row in records if row["type"] == "voice_event"]
+    user_finals = [row["event"] for row in voice_records
+                   if row["event"].get("type") == "voice_transcript" and
+                   row["event"].get("speaker") == "user"]
+    assistant_ids = [row["event"]["item_id"] for row in voice_records
+                     if row["event"].get("type") == "voice_transcript" and
+                     row["event"].get("speaker") == "assistant"]
+    report["final_user_transcripts"] = user_finals
+    report["journal_models"] = sorted({row.get("model") for row in voice_records})
+    source_states = []
+    if voice_requests:
+        for item in voice_requests[-1].get("input", []):
+            if item.get("role") != "developer" or not isinstance(item.get("content"), list):
+                continue
+            for part in item["content"]:
+                try:
+                    value = json.loads(part.get("text", ""))
+                except ValueError:
+                    continue
+                if isinstance(value, dict) and value.get("kind") == "source_state":
+                    source_states.append(value)
+    report["source_states"] = source_states
+    report["passed"] = (not failure and report["exit_code"] == 0 and len(requests) == 1 and
+                        len(voice_requests) >= (1 if mode == "mute-checked" else 2) and
+                        bool(pauses) and len(resumes) == len(pauses) and
+                        exact and any(event["kind"] == "output_delivered" and
+                                      event["frames"] == len(generated) // 2 for event in events))
+    if work_case and mode not in ("stale-source", "unclear-source"):
+        terminal = [event for event in events if event["kind"] == "host_result" and
+                    event["result"].get("call_id") == "resident-clock-request" and
+                    event["result"].get("final") is True]
+        consumed = [event for event in events if event["kind"] == "source_consumed"]
+        recognized = [event for event in events if event["kind"] == "recognition" and
+                      event["current"] and event["status"] == 0 and event["text"].strip()]
+        spoken_source = recognized[-1]["text"].strip() if recognized else ""
+        final_input = json.dumps(voice_requests[-1].get("input")) if voice_requests else ""
+        working_input = json.dumps(requests[-1].get("input")) if requests else ""
+        source_prompts = [item.get("content", "") for item in requests[-1].get("input", [])
+                          if item.get("role") == "user" and
+                          isinstance(item.get("content"), str) and
+                          item["content"].startswith("Spoken-source text")] if requests else []
+        report["terminal_results"] = terminal
+        report["source_consumed"] = consumed
+        report["recognized_source"] = spoken_source
+        late_empty = (mode != "late-result" or
+                      (any(event["kind"] == "recognition" and event["current"] and
+                           event["status"] == 0 and event["text"] == "" for event in events) and
+                       any(event["kind"] == "voice_decision" and not event["current"]
+                           for event in events)))
+        report["passed"] = (not failure and report["exit_code"] == 0 and len(requests) == 2 and
+                            len(voice_requests) == (3 if mode == "late-result" else 2) and
+                            len(terminal) == 1 and len(consumed) == 1 and
+                            "CR2032" in final_input and "correlated_working_result" in final_input and
+                            "battery" in spoken_source and spoken_source in working_input and
+                            len(source_prompts) == 1 and spoken_source in source_prompts[0] and
+                            "Read the clock's battery identifier" in source_prompts[0] and
+                            consumed[0]["through_sample"] == recognized[-1]["through_sample"] and
+                            late_empty and
+                            not pauses and exact and any(event["kind"] == "output_delivered"
+                                                         for event in events))
+    if mode == "stale-source":
+        consumed = [event for event in events if event["kind"] == "source_consumed"]
+        choices = [request.get("tool_choice") for request in voice_requests]
+        report["source_consumed"] = consumed
+        report["tool_choices"] = choices
+        report["passed"] = (not failure and report["exit_code"] == 0 and not consumed and
+                            not user_finals and
+                            len(requests) == 2 and choices[0] == "auto" and
+                            choices[1:] in (["none"], ["none", "none"]) and exact and
+                            any(event["kind"] == "fixture_empty_asr" for event in events) and
+                            any(event["kind"] == "output_delivered" for event in events))
+    if mode in ("early-result", "resume-result", "unclear-source"):
+        outputs.sort(key=lambda path: int(path.stem.rsplit("-", 1)[-1]))
+        position = 0
+        exact = len(outputs) == 2
+        for output in outputs:
+            pcm = output.read_bytes()
+            cuts = [0] + ([event["device_delivered_frames"] * 2 for event in pauses]
+                          if output == outputs[0] else []) + [len(pcm)]
+            for first, last in zip(cuts, cuts[1:]):
+                if first == last:
+                    continue
+                offset = rendered.find(pcm[first:last], position)
+                exact &= offset >= position and not any(rendered[position:offset])
+                position = offset + last - first
+        exact &= not any(rendered[position:])
+        report["exact_pcm"] = exact
+        report["generated_frames"] = sum(path.stat().st_size // 2 for path in outputs)
+        report["overlap_requests"] = overlap_requests
+        report["passed"] = (not failure and report["exit_code"] == 0 and len(requests) == 2 and
+                            len(voice_requests) == (2 if mode == "early-result" else 3) and
+                            not overlap_requests and exact)
+        if mode == "unclear-source":
+            consumed = [event for event in events if event["kind"] == "source_consumed"]
+            report["source_consumed"] = consumed
+            report["tool_choices"] = [request.get("tool_choice") for request in voice_requests]
+            report["passed"] = (report["passed"] and not consumed and not user_finals and
+                                report["tool_choices"] == ["auto", "none", "none"] and
+                                any(event["kind"] == "fixture_empty_asr" for event in events))
+    report["passed"] = report["passed"] and report["journal_models"] == ["voice-fixture"]
+    if mode == "no-diagnostics":
+        stopped = [row["event"] for row in voice_records
+                   if row["event"].get("type") == "voice_stopped"]
+        report["voice_stopped"] = stopped
+        report["expected_frames"] = len(expected) // 2
+        report["exact_pcm"] = retained_stream(rendered, expected, [])
+        report["passed"] = (not failure and report["exit_code"] == 0 and len(requests) == 1 and
+                            len(voice_requests) == 1 and len(user_finals) == 1 and
+                            report["exact_pcm"] and not any(row.get("reason") for row in stopped) and
+                            not trace_path.exists() and not outputs and
+                            not (root / "resident-input-16k.pcm").exists() and
+                            report["journal_models"] == ["voice-fixture"])
+    if mode in ("late-result", "stale-source", "unclear-source"):
+        report["passed"] = (report["passed"] and len(source_states) == 1 and
+                            source_states[0]["recognized_source_current"] is False and
+                            source_states[0]["capture_revision"] >
+                            source_states[0]["recognized_revision"])
+    report["assistant_transcript_ids"] = assistant_ids
+    report["passed"] = report["passed"] and len(assistant_ids) == len(set(assistant_ids))
+    (root / "journal.json").write_text(json.dumps(records, indent=2) + "\n")
+    (root / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    (root / "requests.json").write_text(json.dumps({"voice": voice_requests,
+                                                   "working": requests}, indent=2) + "\n")
+    print(json.dumps(report, indent=2))
+    print("Resident owner evidence:", root)
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    if len(sys.argv) not in (4, 5) or (len(sys.argv) == 5 and
+                                    sys.argv[4] not in ("mute", "work", "late-result", "stale-source",
+                                                       "early-result", "resume-result", "unclear-source",
+                                                       "no-diagnostics")):
+        raise SystemExit("usage: test_resident_voice.py DRIVER SYNTHESIZER ASSET_DIRECTORY "
+                         "[mute|work|late-result|stale-source|early-result|resume-result|unclear-source|"
+                         "no-diagnostics]")
+    def stop(signum, frame):
+        raise KeyboardInterrupt("owned resident fixture stopped")
+    signal.signal(signal.SIGTERM, stop)
+    raise SystemExit(run(*(Path(value).resolve() for value in sys.argv[1:4]),
+                         sys.argv[4] if len(sys.argv) == 5 else "resume"))

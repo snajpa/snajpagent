@@ -1041,6 +1041,35 @@ test_context_configuration_save(const char *path)
     snag_config_free(&config);
 }
 
+static void
+test_resident_voice_configuration(const char *path)
+{
+    const char valid[] = "[provider voice]\n[audio]\nprovider=voice\n"
+        "conversation_model=voice-conversation\nvoice_assets=/opt/voice-models\nvoice=cove\n";
+    write_bytes(path, valid, sizeof(valid) - 1u);
+    struct snag_config config;
+    load_config(&config, path, NULL);
+    assert(!strcmp(config.audio.conversation_model, "voice-conversation"));
+    assert(!strcmp(config.audio.voice_assets, "/opt/voice-models"));
+    assert(!strcmp(config.audio.voice, "cove"));
+    assert(!config.audio.realtime_model[0]);
+    snag_config_free(&config);
+    const char *invalid[] = {
+        "conversation_model=voice-conversation\n",
+        "voice_assets=/opt/voice-models\n",
+        "conversation_model=voice-conversation\nvoice_assets=relative\n",
+        ("conversation_model=voice-conversation\nvoice_assets=/opt/voice-models\n"
+         "realtime_model=native-voice\n"),
+    };
+    for (size_t i = 0u; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        char text[1024];
+        int length = snprintf(text, sizeof(text), "[audio]\n%s", invalid[i]);
+        assert(length > 0 && (size_t)length < sizeof(text));
+        write_bytes(path, text, (size_t)length);
+        expect_invalid(path);
+    }
+}
+
 int
 main(void)
 {
@@ -1597,6 +1626,7 @@ main(void)
     test_clipboard_setting(path);
     test_many_providers_and_limits(path);
     test_context_configuration_save(path);
+    test_resident_voice_configuration(path);
     assert(unlink(path) == 0);
     free(temp);
     puts("test_config: ok");
