@@ -129,7 +129,12 @@ let
   };
   residentVoice = arch != "i386" && !lib.versionOlder deployment "11.0";
   whisper = (cmakeLibrary (import ./whisper-source.nix { inherit pkgs; })
-    ((import ./whisper-flags.nix) ++ [ "-DGGML_BLAS=ON" "-DGGML_BLAS_VENDOR=Apple" ])
+    ((import ./whisper-flags.nix) ++ [
+      "-DGGML_BLAS=ON" "-DGGML_BLAS_VENDOR=Apple"
+      "-DCMAKE_ASM_COMPILER=${compiler}"
+      "-DCMAKE_ASM_COMPILER_TARGET=${target}"
+      "-DCMAKE_INSTALL_NAME_TOOL=${tools}/llvm-install-name-tool"
+    ])
     []).overrideAttrs (_: {
       cmakeBuildType = "Release";
       postInstall = ''
