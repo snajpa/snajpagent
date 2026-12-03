@@ -317,7 +317,8 @@ main(int argc, char **argv)
     converted_tail(ma_format_u8);
     capture_overrun(false);
     capture_overrun(true);
-    puts("test_audio_backend: ok (underrun, capture failure, rate conversion, cached pause/resume)");
+    puts("test_audio_backend: ok (underrun, capture failure, rate conversion, "
+         "cached pause/resume)");
 #else
     puts("test_audio_backend: skipped (device support disabled)");
 #endif
