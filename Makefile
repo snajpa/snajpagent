@@ -170,6 +170,7 @@ TEST_BIN += tests/test_ui_input tests/test_batch_poll
 TEST_BIN += tests/test_voice_eval_driver
 TEST_BIN += tests/test_app_skills
 TEST_BIN += tests/test_audio_flac
+TEST_BIN += tests/test_audio_backend
 BUILD_INPUTS = build/.build-inputs
 TEST_BIN += tests/test_irc_address
 TEST_BIN += tests/test_irc_event
@@ -317,6 +318,12 @@ tests/test_responses: $(PLATFORM_SRC) src/json.c src/sse.c src/responses.c src/m
 		tests/test_responses.c src/base.h src/fs.h src/term_host.h src/wake.h src/net.h src/json.h src/sse.h src/responses.h src/turn.h
 
 tests/test_provider_retry: src/provider_retry.c tests/test_provider_retry.c src/provider_retry.h
+
+tests/test_audio_backend: tests/test_audio_backend.c src/audio_device.c src/pcm.c \
+		src/base.c src/base64.c src/platform.c $(HEADERS) $(AUDIO_DEVICE_OBJ)
+	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CFLAGS) $(LDFLAGS) \
+		-DSNAJPAGENT_TEST_TRANSPORT_ENDPOINTS -Isrc -o $@ tests/test_audio_backend.c \
+		src/pcm.c src/base.c src/base64.c src/platform.c $(AUDIO_DEVICE_OBJ) $(LDLIBS)
 
 tests/snajpagent-transport: $(COMMON_SRC) src/main.c $(HEADERS) $(PDF_OBJ) $(AUDIO_DEVICE_OBJ)
 
@@ -588,6 +595,7 @@ endif
 	python3 tests/test_store_conversion.py ./$(BIN)
 	python3 tests/test_store_optimization.py ./$(BIN)
 	./tests/test_provider_retry
+	./tests/test_audio_backend
 	./tests/test_provider_transport
 	python3 tests/test_voice_idle.py ./tests/test_provider_transport
 	python3 tests/test_native_context_frames.py ./$(BIN)

@@ -53,6 +53,7 @@
 /tests/test_unicode
 /tests/test_tools
 /tests/test_audio_flac
+/tests/test_audio_backend
 /tests/test_turn
 /tests/test_write
 /tests/test_wire

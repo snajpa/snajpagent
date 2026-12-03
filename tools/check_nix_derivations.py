@@ -140,9 +140,24 @@ def check_terminal_install_dirs() -> None:
     print("nixcheck: ok (terminal pkg-config installation paths stay relative)")
 
 
+def check_miniaudio_source() -> None:
+    """Every portable device backend uses the shared duplex correction."""
+    source = (ROOT / "nix/miniaudio-source.nix").read_text(encoding="utf-8")
+    require("./miniaudio-duplex-underrun.patch" in source,
+            "shared miniaudio source lacks the duplex underrun patch")
+    for platform in ("linux", "macos", "windows", "freebsd", "openbsd", "netbsd"):
+        text = (ROOT / f"nix/{platform}.nix").read_text(encoding="utf-8")
+        require("import ./miniaudio-source.nix" in text,
+                f"{platform} bypasses the shared miniaudio correction")
+        require("pkgs.miniaudio.src" not in text,
+                f"{platform} still selects an unpatched miniaudio source")
+    print("nixcheck: ok (portable backends share the duplex underrun patch)")
+
+
 def main() -> int:
     check_derivations()
     check_device_audio()
+    check_miniaudio_source()
     check_speex_cross_build()
     check_riscv64_matrix()
 
