@@ -3737,6 +3737,10 @@ noise attenuation is disabled to preserve quiet microphone input during playback
 If the asynchronous audio backend runs short of capture data, the unfilled
 playback interval is silent. Pending speech remains queued for subsequent
 callbacks rather than replaying old output-buffer contents.
+If the asynchronous duplex handler cannot convert or retain incoming capture,
+voice stops with a capture-loss error.
+It does not continue treating the truncated input as a complete utterance.
+Missing audio cannot be recovered from the remaining samples.
 .PP
 Experimental resident builds can instead use an explicit conversation_model and
 voice_assets directory. The portable Linux x86-64 and macOS 11 Intel, Apple Silicon

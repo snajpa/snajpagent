@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Stop voice with an explicit capture-loss error when the asynchronous backend
+  cannot retain microphone input. Report the backend failure instead of silently
+  continuing with missing samples and apparently contiguous positions.
+
 - Silence unwritten duplex playback intervals when asynchronous capture runs
   short. Preserve the converted prefix and queued speech instead of exposing
   stale backend-buffer contents. Portable builds include the miniaudio correction;

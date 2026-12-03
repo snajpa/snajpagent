@@ -610,6 +610,16 @@ callback; that cursor is not a physical playback timestamp. The hardware-free
 backend test enters below the application callback, including fixed-size framing,
 instead of assuming simultaneous capture and playback callbacks.
 
+Asynchronous duplex capture conversion and ring failures end the current source
+stream. The shared miniaudio patch returns the failing status and sends a
+capture-error notification to the existing device callback. That callback gates
+forwarding and records a capture-loss fault using atomics. Both voice owners close through their existing
+failure lifecycle and report the loss. Exact ring capacity is valid; rejected
+input cannot be reconstructed or assigned physical timestamps from the remaining
+callback sample counts. The fix adds no buffer capacity, retry or synthetic
+microphone silence. The owner fixture injects the real backend failure to check
+that truncated source does not reach recognition or work admission.
+
 The startup fixture checks instruction/data separation, bounded previews and
 complete journal retention through HTTP and backpressured TLS 1.3. Diagnostics
 are tested enabled and disabled. The TLS cases require a Python runtime with

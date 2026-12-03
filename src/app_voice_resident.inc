@@ -346,7 +346,12 @@ resident_ingest(struct resident_voice *r)
             }
         }
     }
-    return snag_audio_fault(v->device) ? -1 : 0;
+    int fault = snag_audio_fault(v->device);
+    if (!fault) return 0;
+    snag_strcpy(v->error, sizeof(v->error), fault == SNAG_AUDIO_CAPTURE_LOST
+            ? "Audio capture lost data; voice stopped"
+            : "Audio device stopped, rerouted or overflowed");
+    return -1;
 }
 
 static int resident_tts_collect(struct resident_voice *r);

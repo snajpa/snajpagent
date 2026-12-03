@@ -3,6 +3,11 @@
 #define SNAJPAGENT_AUDIO_DEVICE_H
 #include "base.h"
 struct snag_audio_device;
+enum snag_audio_fault_kind {
+    SNAG_AUDIO_BUFFER_FAULT = 1,
+    SNAG_AUDIO_DEVICE_FAULT = 2,
+    SNAG_AUDIO_CAPTURE_LOST = 3
+};
 struct snag_audio_metrics {
     uint64_t callbacks, callback_ms, capture_frames, raw_energy, filtered_energy, reference_energy;
     uint32_t capture_pending, playback_pending, delivered, gaps, latency_ms;
@@ -20,8 +25,9 @@ int snag_audio_devices(struct snag_buf *, char *, size_t);
 int snag_audio_open(bool capture, bool playback, unsigned int channels,
                      const char *, const char *, struct snag_audio_device **, char *, size_t);
 void snag_audio_close(struct snag_audio_device *);
-/* Optional first-sample position on the continuous 24 kHz capture clock,
- * modulo 2^32. The clock includes muted samples; an empty read leaves it alone. */
+/* Optional first-sample position on the 24 kHz application-callback clock,
+ * modulo 2^32. It includes muted callbacks, not physical timestamps. Capture
+ * faults end forwarding; an empty read leaves the supplied position alone. */
 uint32_t snag_audio_capture(struct snag_audio_device *, int16_t *, uint32_t, uint32_t *);
 uint32_t snag_audio_play(struct snag_audio_device *, const int16_t *, uint32_t);
 /* Pause rendering at a callback boundary while retaining the queued PCM.
@@ -49,5 +55,6 @@ void snag_audio_fixture_io(struct snag_audio_device *, int16_t *, const int16_t 
 /* Inject a callback inside a playback-control boundary. */
 void snag_audio_fixture_interrupt_hook(struct snag_audio_device *, void (*)(void *), void *);
 int snag_audio_fixture_capture(void);
+int snag_audio_fixture_capture_overrun(struct snag_audio_device *);
 #endif
 #endif

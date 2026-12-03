@@ -2051,8 +2051,11 @@ voice_owner(void *opaque)
             atomic_store(&v->output_ready, true);
         }
         if (v->device) {
-            if (snag_audio_fault(v->device)) {
-                strcpy(v->error, "Realtime audio device stopped, rerouted or overflowed");
+            int fault = snag_audio_fault(v->device);
+            if (fault) {
+                strcpy(v->error, fault == SNAG_AUDIO_CAPTURE_LOST
+                        ? "Audio capture lost data; voice stopped"
+                        : "Realtime audio device stopped, rerouted or overflowed");
                 break;
             }
             uint32_t gaps = snag_audio_gaps(v->device);

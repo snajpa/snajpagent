@@ -3,5 +3,5 @@
 pkgs.applyPatches {
   name = "miniaudio-duplex-source";
   src = pkgs.miniaudio.src;
-  patches = [ ./miniaudio-duplex-underrun.patch ];
+  patches = [ ./miniaudio-duplex-underrun.patch ./miniaudio-capture-error.patch ];
 }

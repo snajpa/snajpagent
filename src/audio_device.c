@@ -165,7 +165,7 @@ callback(ma_device *device, void *output, const void *input, ma_uint32 frames)
             owner->capturing = true;
         }
         if (!input || capture_pcm(owner, input, output, frames) < 0) {
-            atomic_store_explicit(&owner->fault, 1u, memory_order_release);
+            atomic_store_explicit(&owner->fault, SNAG_AUDIO_BUFFER_FAULT, memory_order_release);
         }
     }
 }
@@ -173,12 +173,18 @@ callback(ma_device *device, void *output, const void *input, ma_uint32 frames)
 static void
 notification(const ma_device_notification *event)
 {
+    if (event->type == ma_device_notification_type_capture_error) {
+        struct snag_audio_device *owner = event->pDevice->pUserData;
+        atomic_store_explicit(&owner->fault, SNAG_AUDIO_CAPTURE_LOST, memory_order_release);
+        atomic_fetch_or_explicit(&owner->mute, 1u, memory_order_release);
+        return;
+    }
     if (event->type == ma_device_notification_type_stopped ||
         event->type == ma_device_notification_type_interruption_began ||
         event->type == ma_device_notification_type_rerouted) {
         struct snag_audio_device *owner = event->pDevice->pUserData;
         atomic_fetch_or_explicit(&owner->mute, 1u, memory_order_release);
-        atomic_store_explicit(&owner->fault, 2u, memory_order_release);
+        atomic_store_explicit(&owner->fault, SNAG_AUDIO_DEVICE_FAULT, memory_order_release);
     }
 }
 
@@ -451,6 +457,32 @@ snag_audio_mute(struct snag_audio_device *owner, bool mute)
     return 0;
 }
 #ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+/* Drive the backend's real capture-loss notification without a hardware device.
+ * Its ring/converter are independent of the live fixture callback's buffers. */
+int
+snag_audio_fixture_capture_overrun(struct snag_audio_device *owner)
+{
+    ma_device device = {0};
+    device.type = ma_device_type_duplex;
+    device.pUserData = owner;
+    device.onNotification = notification;
+    device.capture.format = device.capture.internalFormat = ma_format_s16;
+    device.capture.channels = device.capture.internalChannels = 1u;
+    ma_data_converter_config config = ma_data_converter_config_init(
+        ma_format_s16, ma_format_s16, 1u, 1u, 24000u, 24000u);
+    if (ma_data_converter_init(&config, NULL, &device.capture.converter) != MA_SUCCESS) return -1;
+    if (ma_duplex_rb_init(ma_format_s16, 1u, 24000u, 24000u, 480u, NULL,
+            &device.duplexRB) != MA_SUCCESS) {
+        ma_data_converter_uninit(&device.capture.converter, NULL);
+        return -1;
+    }
+    int16_t input[2880] = {0};
+    int rc = ma_device_handle_backend_data_callback(&device, NULL, input, 2880u);
+    ma_duplex_rb_uninit(&device.duplexRB);
+    ma_data_converter_uninit(&device.capture.converter, NULL);
+    return rc;
+}
+
 struct snag_audio_device *
 snag_audio_fixture_duplex(void)
 {
