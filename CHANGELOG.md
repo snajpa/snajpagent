@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Clear resident previews when their matching final transcript is queued. Report
+  transcript-queue failure before consuming recognized source.
+
 - Size asynchronous playback caches in client-rate frames. Avoid excess prefetch
   beyond a pause when the device rate is higher than the voice stream's rate.
 

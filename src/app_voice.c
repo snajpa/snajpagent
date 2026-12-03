@@ -873,23 +873,6 @@ owner_notice(void *opaque, const json_t *event)
     bool handoff = type && !strcmp(type, "voice_handoff");
     if (handoff && atomic_load(&v->pending_handoffs) >= SNAG_VOICE_HANDOFFS) return 1;
     pthread_mutex_lock(&v->mutex);
-    if (type && !strcmp(type, "voice_muted") && json_is_true(json_object_get(event, "muted"))) {
-        v->caption[0][0] = 0;
-        v->caption_dirty[0] = true;
-    }
-    if (type && !strcmp(type, "voice_transcript") &&
-        json_is_true(json_object_get(event, "stream")) && v->caption_stream[who]) {
-        caption_finish(v, who, event);
-    } else if (type &&
-               ((!strcmp(type, "voice_transcript") && item &&
-                    !strcmp(item, v->caption_item[who])) ||
-                   !strcmp(type, "voice_asr_failed") || !strcmp(type, "voice_interrupted"))) {
-        if (!strcmp(type, "voice_interrupted")) who = 1u;
-        if (strcmp(type, "voice_asr_failed") || (item && !strcmp(item, v->caption_item[who]))) {
-            v->caption[who][0] = 0;
-            v->caption_dirty[who] = true;
-        }
-    }
     int rc = -1;
     bool diagnostic = type && !strcmp(type, "voice_response") &&
         snag_string_in(snag_json_string(event, "operation"), "diagnostic");
@@ -912,6 +895,27 @@ owner_notice(void *opaque, const json_t *event)
         size_t at = (v->notice_read + v->notice_count) % VOICE_NOTICES;
         v->notices[at] = json_deep_copy(event);
         if (v->notices[at]) {
+            /* Retire a preview only after its final notice is retained. */
+            if (type && !strcmp(type, "voice_muted") &&
+                json_is_true(json_object_get(event, "muted"))) {
+                v->caption[0][0] = 0;
+                v->caption_dirty[0] = true;
+            }
+            if (type && !strcmp(type, "voice_transcript") &&
+                json_is_true(json_object_get(event, "stream")) && v->caption_stream[who]) {
+                caption_finish(v, who, event);
+            } else if (type &&
+                       ((!strcmp(type, "voice_transcript") && item &&
+                            !strcmp(item, v->caption_item[who])) ||
+                           !strcmp(type, "voice_asr_failed") ||
+                           !strcmp(type, "voice_interrupted"))) {
+                if (!strcmp(type, "voice_interrupted")) who = 1u;
+                if (strcmp(type, "voice_asr_failed") ||
+                    (item && !strcmp(item, v->caption_item[who]))) {
+                    v->caption[who][0] = 0;
+                    v->caption_dirty[who] = true;
+                }
+            }
             /* Audio-clock bookkeeping belongs to the live preview, not the
              * durable transcript schema. */
             if (type && !strcmp(type, "voice_transcript"))

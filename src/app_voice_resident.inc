@@ -616,6 +616,9 @@ resident_asr_collect(struct resident_voice *r)
         r->pending_user_index = json_array_size(r->history);
         rc = json_array_append_new(r->history, user);
         r->has_pending_user = true;
+        /* Corrections and the final notice share this pending input's identity. */
+        snprintf(r->input_id, sizeof(r->input_id), "resident-input-%llu",
+                 (unsigned long long)++r->input_sequence);
     }
     free(r->transcript);
     r->transcript = text;
@@ -624,7 +627,7 @@ resident_asr_collect(struct resident_voice *r)
     if (!rc) r->pending |= RESIDENT_INPUT;
     if (!rc)
         rc = resident_notice(r, json_pack("{s:s,s:s,s:s,s:s,s:b}", "type", "voice_caption",
-                                          "speaker", "user", "item_id", "resident-pending", "text",
+                                          "speaker", "user", "item_id", r->input_id, "text",
                                           text, "replace", true));
     return rc;
 }
@@ -1118,6 +1121,21 @@ done:
 }
 
 static int
+resident_publish_input(struct resident_voice *r, bool handoff)
+{
+    if (resident_notice(r, json_pack("{s:s,s:s,s:s,s:s}", "type", "voice_transcript", "speaker",
+                                     "user", "item_id", r->input_id, "text", r->transcript)))
+        return snag_errorf(r->owner->error, sizeof(r->owner->error),
+                           "Resident input transcript could not be queued");
+    /* A tool decision proposes a handoff; only a correlated owner receipt
+     * consumes its source. Rejection leaves it available for corrections. */
+    if (!handoff && resident_commit(r, r->recognized_end, "conversation_complete")) return -1;
+    r->has_pending_user = false;
+    r->user_chain = true;
+    return 0;
+}
+
+static int
 resident_model(struct resident_voice *r)
 {
     static const char contract[] =
@@ -1308,17 +1326,7 @@ resident_model(struct resident_voice *r)
     }
     if (!rc && item.kind == SNAG_ITEM_TOOL_CALL && !allow_tools) rc = -1;
     if (!rc && !media_review && source_current && r->has_pending_user) {
-        snprintf(r->input_id, sizeof(r->input_id), "resident-input-%llu",
-                 (unsigned long long)++r->input_sequence);
-        rc =
-            resident_notice(r, json_pack("{s:s,s:s,s:s,s:s}", "type", "voice_transcript", "speaker",
-                                         "user", "item_id", r->input_id, "text", r->transcript));
-        /* A tool decision proposes a handoff; only a correlated owner receipt
-         * consumes its source. Rejection leaves it available for corrections. */
-        if (item.kind != SNAG_ITEM_TOOL_CALL)
-            rc = resident_commit(r, r->recognized_end, "conversation_complete");
-        r->has_pending_user = false;
-        r->user_chain = true;
+        rc = resident_publish_input(r, item.kind == SNAG_ITEM_TOOL_CALL);
     }
     if (!rc) rc = resident_retain_graph(r, &graph);
     if (!rc && item.kind == SNAG_ITEM_TOOL_CALL) {

@@ -3763,6 +3763,8 @@ confidence. Silence and room noise may still be transcribed as words.
 Both recognition routes redact registered secrets from recognized text before
 diagnostics, conversation history or work admission. Retained audio is unchanged;
 provider transcription still sends that audio under its configured disclosure policy.
+An input preview clears when its matching final transcript is queued. Failure to
+queue that transcript stops voice with an error instead of completing the input.
 The existing session owner admits work. Activity can pause retained playback while
 the voice model decides whether to continue it or discard it for a new answer.
 Session and history inspections requested by that input continue while playback

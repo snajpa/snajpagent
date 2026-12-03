@@ -86,6 +86,12 @@ recognition produces no text. Such a draft neither authorizes work nor becomes a
 final user transcript because a background observation arrived. An owner receipt,
 not a model proposal, consumes a submitted source interval.
 
+Each pending resident input has one host-assigned identity across recognition
+corrections and its final transcript. Queuing that final notice retires the matching
+preview. A publication failure leaves the source unconsumed and stops the resident
+owner with an error. The common notice queue retires previews only after retaining
+their corresponding notice; queue acceptance still precedes durable journalling.
+
 Consumed audio prefixes are reclaimed at conversation, admission or capture-mute
 boundaries. Sample positions remain absolute. The next partial activity block and
 all uncommitted source remain available; running recognition owns an independent
