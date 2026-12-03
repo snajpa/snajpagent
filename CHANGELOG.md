@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Report CoreAudio input-read and capture-buffer allocation failures through the
+  capture-loss path. Stop voice before accepting later input as a continuous
+  stream across the missing samples.
+
 - Clear resident previews when their matching final transcript is queued. Report
   transcript-queue failure before consuming recognized source.
 

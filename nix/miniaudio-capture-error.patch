@@ -36,7 +36,23 @@
  }
  
  static ma_result ma_device__handle_duplex_callback_playback(ma_device* pDevice, ma_uint32 frameCount, void* pFramesInInternalFormat, ma_pcm_rb* pRB)
-@@ -44444,13 +44453,15 @@
+@@ -35167,5 +35176,7 @@
+     result = ma_device_realloc_AudioBufferList__coreaudio(pDevice, frameCount, pDevice->capture.internalFormat, pDevice->capture.internalChannels, layout);
+     if (result != MA_SUCCESS) {
+         ma_log_postf(ma_device_get_log(pDevice), MA_LOG_LEVEL_DEBUG, "Failed to allocate AudioBufferList for capture.\n");
++        ma_device__on_notification(
++            ma_device_notification_init(pDevice, ma_device_notification_type_capture_error));
+         return noErr;
+     }
+@@ -35189,5 +35200,7 @@
+     status = ((ma_AudioUnitRender_proc)pDevice->pContext->coreaudio.AudioUnitRender)((AudioUnit)pDevice->coreaudio.audioUnitCapture, pActionFlags, pTimeStamp, busNumber, frameCount, pRenderedBufferList);
+     if (status != noErr) {
+         ma_log_postf(ma_device_get_log(pDevice), MA_LOG_LEVEL_DEBUG, "ERROR: AudioUnitRender() failed with %d.\n", (int)status);
++        ma_device__on_notification(
++            ma_device_notification_init(pDevice, ma_device_notification_type_capture_error));
+         return status;
+     }
+@@ -44444,13 +44457,15 @@
      }
  
      if (pDevice->type == ma_device_type_duplex) {

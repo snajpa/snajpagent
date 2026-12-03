@@ -635,13 +635,19 @@ continues to describe that handoff, not a physical heard position.
 
 Asynchronous duplex capture conversion and ring failures end the current source
 stream. The shared miniaudio patch returns the failing status and sends a
-capture-error notification to the existing device callback. That callback gates
+capture-error notification to the existing device callback. CoreAudio input-read
+and capture-buffer allocation failures send the same notification while preserving
+their existing callback return values. Application notification handling gates
 forwarding and records a capture-loss fault using atomics. Both voice owners close through their existing
 failure lifecycle and report the loss. Exact ring capacity is valid; rejected
 input cannot be reconstructed or assigned physical timestamps from the remaining
 callback sample counts. The fix adds no buffer capacity, retry or synthetic
 microphone silence. The owner fixture injects the real backend failure to check
 that truncated source does not reach recognition or work admission.
+The CoreAudio regression uses a synthetic AudioUnit function table without
+opening hardware. It exercises the real capture callback and buffer allocation,
+including normal growth, both failure paths and later successful reads. A later
+read cannot restore the broken source or release a queued pre-error prefix.
 
 The startup fixture checks instruction/data separation, bounded previews and
 complete journal retention through HTTP and backpressured TLS 1.3. Diagnostics

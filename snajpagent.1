@@ -3745,6 +3745,7 @@ playback interval is silent. Pending speech remains queued for subsequent
 callbacks rather than replaying old output-buffer contents.
 If the asynchronous duplex handler cannot convert or retain incoming capture,
 voice stops with a capture-loss error.
+CoreAudio input-read and capture-buffer allocation failures also stop voice.
 It does not continue treating the truncated input as a complete utterance.
 Missing audio cannot be recovered from the remaining samples.
 .PP
