@@ -74,14 +74,15 @@ The experimental resident owner is built with `WITH_RESIDENT_VOICE=1` and
 `WITH_AUDIO_DEVICE=1`. It also links Whisper; use `WHISPER_CFLAGS` and
 `WHISPER_LIBS` when the dependency is not available through `pkg-config`. The
 current consumer uses Whisper revision `79b11911d9d38c4be2fc7dc8b4efeff3324c090f`.
-Apply `nix/whisper-abort-scheduler.patch` and `nix/whisper-vad-context.patch` to
-that source before a custom build; portable recipes apply both automatically.
+Apply `nix/whisper-abort-scheduler.patch`, `nix/whisper-vad-context.patch` and
+`nix/whisper-no-speech.patch` before a custom build; portable recipes apply them.
 They forward cancellation through the computation scheduler and supply the
 speech detector's preceding input samples across streaming calls.
 `make native-recognition-check` uses the same
 `WHISPER_CFLAGS`, `WHISPER_LIBS` and `RESIDENT_VOICE_ASSETS` settings to verify
 cancellation before encoder completion, recognition-context reuse and speech
-detector probabilities against the pinned model's reference implementation.
+detector probabilities against the pinned model's reference implementation, plus
+fresh start-of-transcription probabilities against independent decoder calls.
 The detector test uses generated tones and noise, including repeated resets and
 a partial final window. It needs no recording or external provider. Its committed
 reference values can be regenerated with `tools/native_vad_reference.py`, an
@@ -100,6 +101,11 @@ make WITH_AUDIO_DEVICE=1 WITH_RESIDENT_VOICE=1 resident-voice-check \
 The check generates synthetic input and uses local HTTP fixtures for the voice
 and working models. It runs the actual CLI, scheduler and file audio device,
 retaining its journals and PCM under `build/`. It makes no external provider calls.
+It also runs `resident-transcription-check`, which covers the explicit
+`provider_transcription=true` setting with a local HTTP transcription fixture.
+The checks cover complete idle-prefixed uploads, corrections, cancellation,
+empty or malformed responses, HTTP errors, secret filtering and work-result delivery.
+Run that target separately with the same build and asset settings for a focused check.
 The portable Linux x86-64 and macOS 11 Intel, Apple Silicon and universal recipes
 include resident voice support. Other portable targets retain their existing voice
 backends. These builds use the pinned Rust toolchain, locked offline Cargo sources

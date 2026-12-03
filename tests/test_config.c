@@ -1051,11 +1051,22 @@ test_resident_voice_configuration(const char *path)
     load_config(&config, path, NULL);
     assert(!strcmp(config.audio.conversation_model, "voice-conversation"));
     assert(!strcmp(config.audio.voice_assets, "/opt/voice-models"));
+    assert(!config.audio.provider_transcription);
     assert(!strcmp(config.audio.voice, "cove"));
     assert(!config.audio.realtime_model[0]);
     snag_config_free(&config);
+    char enabled[1024];
+    int size = snprintf(enabled, sizeof(enabled), "%sprovider_transcription=true\n", valid);
+    assert(size > 0 && (size_t)size < sizeof(enabled));
+    write_bytes(path, enabled, (size_t)size);
+    load_config(&config, path, NULL);
+    assert(config.audio.provider_transcription);
+    snag_config_free(&config);
     const char *invalid[] = {
         "conversation_model=voice-conversation\n",
+        "provider_transcription=true\n",
+        ("conversation_model=voice-conversation\nvoice_assets=/opt/voice-models\n"
+         "provider_transcription=maybe\n"),
         "voice_assets=/opt/voice-models\n",
         "conversation_model=voice-conversation\nvoice_assets=relative\n",
         ("conversation_model=voice-conversation\nvoice_assets=/opt/voice-models\n"

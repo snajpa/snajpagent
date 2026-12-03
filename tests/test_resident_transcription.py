@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Provider recognition through the normal owner, real DSP and a local HTTP peer."""
+
+import configparser
+from email.parser import BytesParser
+from email.policy import default
+import fcntl
+import io
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import threading
+import time
+import wave
+
+import store_history
+import tmux_terminal as harness
+from test_resident_voice import retained_stream
+
+
+def run(driver, synthesizer, assets, mode):
+    root = Path(tempfile.mkdtemp(prefix="resident-transcription.", dir="build")).resolve()
+    root.chmod(0o700)
+    state = Path(tempfile.mkdtemp(prefix="sjrt.", dir=Path("/tmp").resolve()))
+    shutil.copy2(Path(__file__).with_name("test_store"), root / "history-reader")
+    store_history.READER = root / "history-reader"
+    subprocess.run([str(synthesizer), str(assets / "speech/config.json"),
+                    str(assets / "speech/alba.safetensors"), str(root), "fixture",
+                    "What is two plus two?"], check=True, timeout=120)
+    question = (root / "fixture.pcm").read_bytes()
+    idle = 35 if mode == "idle" else 0
+    pcm = bytearray((idle + 25) * 24000 * 2)
+    pcm[idle * 48000:idle * 48000 + len(question)] = question
+    if mode == "correction":
+        pcm[6 * 48000:6 * 48000 + len(question)] = question
+    (root / "input.pcm").write_bytes(pcm)
+    stop = threading.Event()
+    pending = threading.Event()
+    release = threading.Event()
+    uploads, requests, decisions = [], [], []
+    working = voice = child = children = None
+    master = slave = -1
+    failure = None
+    trace_path = root / "resident-events.jsonl"
+
+    def trace():
+        if not trace_path.exists():
+            return []
+        return [json.loads(line) for line in trace_path.read_text().splitlines(keepends=True)
+                if line.endswith("\n")]
+
+    def working_reply(handler, request, sequence):
+        requests.append(request)
+        text = "The check is complete." if sequence > 1 else "Synthetic work is idle."
+        working.reply(handler, working.response_body(sequence, text).encode(), close_header=True)
+
+    def voice_reply(handler, request, sequence):
+        decisions.append(request)
+        if mode == "work" and sequence == 1:
+            body = voice.function_body(sequence, "transcribed-work", "submit_input",
+                                       {"target": "queue", "text": "Inspect the clock label."})
+        else:
+            body = voice.response_body(sequence, json.dumps({
+                "input_state": "complete", "speech": "Two plus two is four.",
+                "playback": {"item_id": None, "action": "none"}}))
+        voice.reply(handler, body.encode(), close_header=True)
+
+    try:
+        working = harness.FakeResponses(credential="transcription-working-key")
+        voice = harness.FakeResponses(credential="transcription-voice-key")
+        voice.AGENTS = dict(voice.AGENTS, **{"voice-fixture": "voice-fixture"})
+        working.runtime_handler = working_reply
+        voice.runtime_handler = voice_reply
+        normal_handle = voice.handle
+
+        def transcribe(handler):
+            if handler.path != "/v1/audio/transcriptions":
+                return normal_handle(handler)
+            try:
+                assert handler.headers["Authorization"] == "Bearer " + voice.credential
+                raw = handler.rfile.read(int(handler.headers["Content-Length"]))
+                message = BytesParser(policy=default).parsebytes(
+                    b"Content-Type: " + handler.headers["Content-Type"].encode() +
+                    b"\r\nMIME-Version: 1.0\r\n\r\n" + raw)
+                parts = {part.get_param("name", header="content-disposition"):
+                         part.get_payload(decode=True) for part in message.iter_parts()}
+                assert set(parts) == {"file", "model", "response_format"}
+                assert parts["model"] == b"fixture-transcriber"
+                assert parts["response_format"] == b"json"
+                with wave.open(io.BytesIO(parts["file"]), "rb") as wav:
+                    assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) == (1, 2, 16000)
+                    samples = wav.readframes(wav.getnframes())
+                uploads.append(samples)
+                (root / f"upload-{len(uploads)}.wav").write_bytes(parts["file"])
+                pending.set()
+                if mode in ("mute", "off"):
+                    while not stop.is_set() and not release.wait(.01):
+                        pass
+                if mode == "correction" and len(uploads) == 1:
+                    while not stop.is_set() and not any(
+                            event["kind"] == "recognition" and event["status"] == 1 for event in trace()):
+                        time.sleep(.01)
+                if stop.is_set():
+                    return
+                text = "What is two plus two?"
+                if mode == "work":
+                    text = "Please inspect the clock label."
+                elif mode == "correction":
+                    text = "Old request." if len(uploads) == 1 else "New corrected request."
+                elif mode == "empty":
+                    text = ""
+                elif mode == "secret":
+                    text = "The fixture secret is " + voice.credential
+                body = json.dumps({"text": text, "asset_pointer": "untrusted-private-pointer",
+                                   "asset_ttl": "30d"}).encode()
+                status = 200
+                if mode == "error":
+                    status, body = 503, b'{"error":"fixture transient failure"}'
+                elif mode == "invalid":
+                    body = b'{"text":17}'
+                elif mode == "nul":
+                    body = b'{"text":"valid\\u0000hidden"}'
+                voice.reply(handler, body, "application/json", status, close_header=True)
+            except (BrokenPipeError, ConnectionResetError):
+                if mode not in ("mute", "off", "correction"):
+                    raise
+            except BaseException as error:
+                voice.failure = error
+                handler.close_connection = True
+
+        voice.handle = transcribe
+        config = configparser.ConfigParser(interpolation=None)
+        config["agent"] = {"model": "host-model", "read_agents_md": "false", "retry_auto": "false"}
+        for name, peer in (("working", working), ("voice", voice)):
+            config["provider " + name] = {
+                "base_url": f"http://127.0.0.1:{peer.port}/v1",
+                "api_key": "${SNAG_TRANSCRIPTION_" + name.upper() + "}",
+                "exact_token_count": "false", "native_compaction": "false",
+                "auto_compact_input_tokens": "0", "request_timeout_ms": "30000"}
+        config["audio"] = {"provider": "voice", "conversation_model": "voice-fixture",
+                           "voice_assets": str(assets), "provider_transcription": "true",
+                           "transcribe_model": "fixture-transcriber"}
+        config["ui"] = {"typing_pause_ms": "50", "color": "never"}
+        with (root / "config.ini").open("w") as output:
+            config.write(output)
+        environment = dict(os.environ, HOME=str(state), TERM="xterm-256color",
+                           SNAG_VOICE_EVAL_OWNER="allow-live",
+                           SNAG_VOICE_EVAL_INPUT=str(root / "input.pcm"),
+                           SNAG_VOICE_EVAL_OUTPUT=str(root / "rendered.pcm"),
+                           SNAG_VOICE_EVAL_UPLINK=str(root / "uplink.pcm"),
+                           SNAG_RESIDENT_OUTPUT=str(root),
+                           SNAG_TRANSCRIPTION_WORKING=working.credential,
+                           SNAG_TRANSCRIPTION_VOICE=voice.credential)
+        for name in list(environment):
+            if name.startswith("SNAG_TEST_RESIDENT_") or name in (
+                    "SNAJPAGENT_DOTDIR", "SNAG_RESIDENT_INPUT_MANIFEST"):
+                environment.pop(name, None)
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
+        child = subprocess.Popen([str(driver), "--config", str(root / "config.ini"),
+                                  "--dotdir", str(state / "session"), "--provider", "working",
+                                  "--no-listen", "--no-client", "Retain a synthetic idle task."],
+                                 cwd=root, env=environment, stdin=slave, stdout=slave, stderr=slave)
+        children = harness.FixtureChildren(child.pid)
+        (root / "processes.json").write_text(json.dumps({
+            "fixture_pid": os.getpid(), "cli_pid": child.pid, "state": str(state)}) + "\n")
+        os.close(slave)
+        slave = -1
+        phase, control_at, observed_at = 0, None, None
+        began = time.monotonic()
+        with (root / "terminal.bin").open("wb") as terminal:
+            while child.poll() is None:
+                if time.monotonic() - began > idle + 45:
+                    raise TimeoutError("provider transcription fixture did not finish")
+                if select.select([master], [], [], .01)[0]:
+                    try:
+                        terminal.write(os.read(master, 65536))
+                    except OSError:
+                        pass
+                events = trace()
+                if phase == 0 and requests:
+                    children.remember()
+                    os.write(master, b"\x15/voice on\r")
+                    phase = 1
+                if phase == 1 and mode in ("mute", "off") and pending.is_set():
+                    if control_at is None:
+                        os.write(master, b"\x15/voice " + mode.encode() + b"\r")
+                        control_at = time.monotonic()
+                    acknowledged = any(event["kind"] == "owner_exit" if mode == "off" else
+                                       event["kind"] == "capture_gate" and event["muted"]
+                                       for event in events)
+                    if acknowledged:
+                        release.set()
+                    elif time.monotonic() - control_at > 3:
+                        raise AssertionError("capture control waited for HTTP transcription")
+                    if mode == "off" and acknowledged or mode == "mute" and any(
+                            event["kind"] == "recognition" for event in events):
+                        os.write(master, b"\x15/voice off\r")
+                        phase = 2
+                if phase == 1 and mode == "empty" and any(
+                        event["kind"] == "recognition" for event in events):
+                    observed_at = observed_at or time.monotonic()
+                    if time.monotonic() - observed_at > .3:
+                        os.write(master, b"\x15/voice off\r")
+                        phase = 2
+                if phase == 1 and any(event["kind"] == "output_delivered" for event in events):
+                    os.write(master, b"\x15/voice off\r")
+                    phase = 2
+                if phase < 3 and any(event["kind"] == "owner_exit" for event in events):
+                    os.write(master, b"\x15/exit\r")
+                    phase = 3
+            child.wait()
+    except BaseException as error:
+        failure = f"{type(error).__name__}: {error}"
+    finally:
+        stop.set()
+        release.set()
+        if children is not None:
+            children.remember()
+        if child and child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+        for resource in (children, voice, working):
+            if resource is not None:
+                try:
+                    resource.close()
+                except Exception as error:
+                    failure = (failure or "") + f"; cleanup: {error}"
+        for fd in (master, slave):
+            if fd >= 0:
+                os.close(fd)
+
+    events = trace()
+    starts = [event for event in events if event["kind"] == "asr_started"]
+    recognized = [event for event in events if event["kind"] == "recognition"]
+    exits = [event for event in events if event["kind"] == "owner_exit"]
+    journals = store_history.journal_paths(state / "session")
+    records = store_history.read_events(journals[0]) if len(journals) == 1 else []
+    final_inputs = [row["data"]["event"]["text"] for row in records
+                    if row["type"] == "voice_event" and
+                    row["data"]["event"].get("type") == "voice_transcript" and
+                    row["data"]["event"].get("speaker") == "user"]
+    originals = root / "resident-input-16k.pcm"
+    source = originals.read_bytes() if originals.exists() else b""
+    exact_uploads = len(uploads) == len(starts) and bool(uploads)
+    for upload, start in zip(uploads, starts):
+        expected = source[2 * start["first_sample"]:2 * start["through_sample"]]
+        exact_uploads = exact_uploads and upload == expected
+    outputs = list(root.glob("resident-output-*.pcm"))
+    generated = outputs[0].read_bytes() if len(outputs) == 1 else b""
+    rendered = (root / "rendered.pcm").read_bytes() if (root / "rendered.pcm").exists() else b""
+    exact_output = retained_stream(rendered, generated, events)
+    failed_response = mode in ("error", "invalid", "nul")
+    inactive = failed_response or mode in ("mute", "off", "empty")
+    passed = (not failure and child.returncode == 0 and len(exits) == 1 and
+              bool(exits[0]["status"]) == failed_response and exact_uploads and
+              len(uploads) == (2 if mode == "correction" else 1) and
+              len(requests) == (2 if mode == "work" else 1) and
+              len(decisions) == (0 if inactive else 2 if mode == "work" else 1))
+    passed = passed and len(final_inputs) == (0 if inactive else 1)
+    passed = passed and "untrusted-private-pointer" not in json.dumps(events + decisions + records)
+    if inactive:
+        passed = passed and not generated and not any(event["kind"] == "source_consumed"
+                                                    for event in events)
+    else:
+        passed = passed and exact_output
+    if mode == "idle":
+        passed = passed and starts[0]["first_sample"] == 0 and len(uploads[0]) > 35 * 32000
+    if mode == "correction":
+        passed = passed and starts[0]["first_sample"] == starts[1]["first_sample"] == 0
+        passed = passed and uploads[1].startswith(uploads[0]) and any(
+            event["kind"] == "recognition" and event["status"] == 1 for event in events)
+        passed = passed and "Old request." not in json.dumps(decisions)
+        passed = passed and "New corrected request." in json.dumps(decisions)
+    if mode == "empty":
+        passed = passed and len(recognized) == 1 and recognized[0]["text"] == ""
+    if mode == "secret":
+        passed = passed and voice.credential not in json.dumps(events + decisions + records)
+        passed = passed and "The fixture secret is" in json.dumps(decisions)
+    if mode == "work":
+        passed = passed and "Please inspect the clock label." in json.dumps(requests[-1])
+        passed = passed and "The check is complete." in json.dumps(decisions[-1])
+        passed = passed and len([event for event in events
+                                if event["kind"] == "source_consumed"]) == 1
+    if mode == "mute":
+        gate = next((i for i, event in enumerate(events)
+                     if event["kind"] == "capture_gate" and event["muted"]), -1)
+        passed = passed and gate >= 0 and not any(event["kind"] == "capture"
+                                                  for event in events[gate + 1:])
+    report = {"mode": mode, "failure": failure, "passed": passed,
+              "exit_code": child.returncode if child else None, "uploads": len(uploads),
+              "exact_uploads": exact_uploads, "exact_output": exact_output,
+              "working_requests": len(requests), "voice_requests": len(decisions),
+              "recognition": recognized, "owner_exits": exits, "final_inputs": final_inputs,
+              "physical_audio": False, "external_provider_calls": 0}
+    (root / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    (root / "voice-requests.json").write_text(json.dumps(decisions, indent=2) + "\n")
+    (root / "working-requests.json").write_text(json.dumps(requests, indent=2) + "\n")
+    print(json.dumps({"root": str(root), **report}, indent=2))
+    return passed
+
+
+if __name__ == "__main__":
+    modes = ("success", "idle", "work", "correction", "empty", "error", "invalid", "nul",
+             "mute", "off", "secret")
+    if len(sys.argv) != 5 or sys.argv[4] not in modes:
+        raise SystemExit("usage: test_resident_transcription.py DRIVER SYNTHESIZER ASSETS MODE")
+    raise SystemExit(0 if run(*(Path(arg).resolve() for arg in sys.argv[1:4]), sys.argv[4]) else 1)
