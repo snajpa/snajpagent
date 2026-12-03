@@ -1943,7 +1943,7 @@ def test_foreground_command_buffers_typeahead():
     assert len([item for item in log if item["type"] == "turn_started"]) == 1
 
 
-def test_steering_during_capacity_recovery_rebase():
+def test_steering_during_capacity_compaction_recovery():
     child = Child([], DEFAULT_IDLE_PROMPT)
     answer_end = child.send_wait(b"ping\r", b"pong")
     child.exit_cleanly(answer_end)
@@ -1978,14 +1978,16 @@ def test_steering_during_capacity_recovery_rebase():
     assert re.fullmatch(
         r"[0-9a-f]{64}", rejected[0]["data"]["provider_source_sha256"]
     )
-    assert len(rebased) == 1 and rebased[0]["data"]["reason"] == "turn_recovery"
-    assert not [item for item in log if item["type"] == "compaction_started"]
+    compacts = [item for item in log if item["type"] == "compaction_started"]
+    completed = [item for item in log if item["type"] == "compaction_completed"]
+    assert not rebased and len(compacts) == len(completed) == 1
+    assert compacts[0]["data"]["reason"] == "provider_rejection"
     assert len(steering) == 1 and len(starts) >= 3
     assert starts[-1]["data"]["steering_ids"] == [
         steering[0]["data"]["steering_id"]
     ]
-    assert (rejected[0]["seq"] < rebased[0]["seq"] < starts[1]["seq"] <
-            steering[0]["seq"] < starts[-1]["seq"])
+    assert (rejected[0]["seq"] < compacts[0]["seq"] < completed[0]["seq"] <
+            starts[1]["seq"] < steering[0]["seq"] < starts[-1]["seq"])
 
     resumed = Child(["--resume", session_id])
     prompt_end = resumed.wait(b"\xe2\x80\xba ")
@@ -7157,7 +7159,7 @@ if __name__ == "__main__":
     test_managed_command_typeahead_and_tab_queue()
     test_steering_during_pre_response_compaction()
     test_foreground_command_buffers_typeahead()
-    test_steering_during_capacity_recovery_rebase()
+    test_steering_during_capacity_compaction_recovery()
     test_agents_md_config()
     test_active_ctrl_c_clears_draft()
     test_ctrl_c_cancels_partial_editor_states()
