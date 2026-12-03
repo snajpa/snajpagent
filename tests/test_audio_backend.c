@@ -1,9 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Exercise real backend conversion, duplex buffering and the application
  * callback. No context or physical device is initialized or started. */
+#if SNAJPAGENT_AUDIO_DEVICE
+#include "../src/miniaudio.c"
+#undef MINIAUDIO_IMPLEMENTATION
+#endif
 #include "../src/audio_device.c"
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 
 #if SNAJPAGENT_AUDIO_DEVICE
 static struct snag_audio_device *
@@ -177,12 +182,132 @@ capture_overrun(bool fixed)
     for (unsigned int i = 0u; i < 480u; ++i) assert(!output[i]);
     release_backend(owner);
 }
+
+static struct snag_audio_device *
+backend_rate(unsigned int rate)
+{
+    struct snag_audio_device *owner = backend(true, 1u, ma_format_s16);
+    ma_device *d = &owner->device;
+    assert(ma_duplex_rb_uninit(&d->duplexRB) == MA_SUCCESS);
+    owner->context.allocationCallbacks = ma_allocation_callbacks_init_default();
+    d->capture.internalSampleRate = d->playback.internalSampleRate = rate;
+    d->capture.internalPeriodSizeInFrames = d->playback.internalPeriodSizeInFrames = rate / 50u;
+    ma_device_config defaults = ma_device_config_init(ma_device_type_duplex);
+    d->resampling.algorithm = defaults.resampling.algorithm;
+    d->resampling.linear.lpfOrder = defaults.resampling.linear.lpfOrder;
+    d->resampling.pBackendVTable = defaults.resampling.pBackendVTable;
+    d->resampling.pBackendUserData = defaults.resampling.pBackendUserData;
+    /* Use the actual post-init converter/cache allocation, with no device I/O. */
+    assert(ma_device__post_init_setup(d, ma_device_type_duplex) == MA_SUCCESS);
+    assert(ma_duplex_rb_init(ma_format_s16, 1u, 24000u, rate, rate / 50u, NULL,
+               &d->duplexRB) == MA_SUCCESS);
+    return owner;
+}
+
+static void
+cache_units(void)
+{
+    const unsigned int rates[] = {12000u, 24000u, 44100u, 48000u, 96000u};
+    for (size_t i = 0u; i < sizeof(rates) / sizeof(rates[0]); ++i) {
+        struct snag_audio_device *owner = backend_rate(rates[i]);
+        ma_uint64 expected = ma_calculate_frame_count_after_resampling(
+            24000u, rates[i], rates[i] / 50u);
+        fprintf(stderr, "playback cache: rate=%u client=%llu expected=%llu\n", rates[i],
+            (unsigned long long)owner->device.playback.inputCacheCap,
+            (unsigned long long)expected);
+        assert(owner->device.playback.inputCacheCap == expected);
+        release_backend(owner);
+    }
+}
+
+struct cache_trace {
+    int16_t samples[32768];
+    size_t count;
+};
+static struct cache_trace *cache_trace;
+
+static void
+cache_callback(ma_device *d, void *out, const void *in, ma_uint32 frames)
+{
+    callback(d, out, in, frames);
+    assert(cache_trace->count + frames <= 32768u);
+    memcpy(cache_trace->samples + cache_trace->count, out, frames * sizeof(int16_t));
+    cache_trace->count += frames;
+}
+
+static void
+cache_pause(unsigned int rate, unsigned int pause_at)
+{
+    struct snag_audio_device *owner = backend_rate(rate);
+    ma_device *d = &owner->device;
+    struct cache_trace trace = {0};
+    cache_trace = &trace;
+    d->onData = cache_callback;
+    int16_t source[12000], input[1920] = {0}, actual[115200], expected[115200];
+    for (size_t i = 0u; i < 12000u; ++i) source[i] = (int16_t)(1000u + i);
+    assert(snag_audio_play(owner, source, 12000u) == 12000u);
+    snag_audio_finish(owner);
+    unsigned int period = rate / 50u;
+    uint32_t paused_cursor = 0u;
+    for (unsigned int cycle = 0u; cycle < 60u; ++cycle) {
+        if (cycle == pause_at) {
+            ma_uint64 cached = d->playback.inputCacheRemaining +
+                d->playback.intermediaryBufferLen;
+            ma_uint64 budget = ma_calculate_frame_count_after_resampling(24000u, rate, period) +
+                d->playback.intermediaryBufferCap;
+            fprintf(stderr, "pause cache: rate=%u cycle=%u cached=%llu period+fixed=%llu\n",
+                rate, cycle, (unsigned long long)cached, (unsigned long long)budget);
+            /* One converted device period plus the existing fixed callback cache. */
+            assert(cached <= budget);
+            assert(!snag_audio_pause(owner, true, &paused_cursor));
+        }
+        if (cycle == pause_at + 6u) assert(!snag_audio_pause(owner, false, NULL));
+        assert(ma_device_handle_backend_data_callback(d, NULL, input, period) == MA_SUCCESS);
+        assert(ma_device_handle_backend_data_callback(d, actual + cycle * period, NULL,
+                   period) == MA_SUCCESS);
+        if (cycle >= pause_at && cycle < pause_at + 6u)
+            assert(snag_audio_delivered(owner) == paused_cursor);
+        int16_t captured[480];
+        while (snag_audio_capture(owner, captured, 480u, NULL)) {}
+        assert(!snag_audio_fault(owner));
+    }
+    assert(snag_audio_delivered(owner) == 12000u && !snag_audio_pending(owner));
+    /* Compare every backend frame against the actual callback stream, including
+     * pause silence and the resumed tail, through an independent converter. */
+    ma_data_converter reference;
+    ma_data_converter_config config = ma_data_converter_config_init(
+        ma_format_s16, ma_format_s16, 1u, 1u, 24000u, rate);
+    /* A device defaults to a different low-pass order than a bare converter. */
+    config.resampling.algorithm = d->resampling.algorithm;
+    config.resampling.linear.lpfOrder = d->resampling.linear.lpfOrder;
+    config.resampling.pBackendVTable = d->resampling.pBackendVTable;
+    config.resampling.pBackendUserData = d->resampling.pBackendUserData;
+    assert(ma_data_converter_init(&config, NULL, &reference) == MA_SUCCESS);
+    ma_uint64 in = trace.count, out = 60u * period;
+    assert(ma_data_converter_process_pcm_frames(&reference, trace.samples, &in, expected,
+               &out) == MA_SUCCESS);
+    assert(out == 60u * period && !memcmp(actual, expected, (size_t)out * sizeof(int16_t)));
+    ma_data_converter_uninit(&reference, NULL);
+    cache_trace = NULL;
+    release_backend(owner);
+}
 #endif /* SNAJPAGENT_AUDIO_DEVICE */
 
 int
-main(void)
+main(int argc, char **argv)
 {
+    assert(argc == 1 || (argc == 2 &&
+        (!strcmp(argv[1], "cache-sizing") || !strcmp(argv[1], "cache-pause"))));
 #if SNAJPAGENT_AUDIO_DEVICE
+    if (argc == 1 || !strcmp(argv[1], "cache-sizing")) cache_units();
+    if (argc == 1 || !strcmp(argv[1], "cache-pause")) {
+        const unsigned int rates[] = {24000u, 48000u, 96000u};
+        const unsigned int pauses[] = {1u, 3u, 7u};
+        for (size_t i = 0u; i < sizeof(rates) / sizeof(rates[0]); ++i)
+            for (size_t j = 0u; j < sizeof(pauses) / sizeof(pauses[0]); ++j)
+                cache_pause(rates[i], pauses[j]);
+    }
+    if (argc == 2) return 0;
     unsigned int available[] = {0u, 128u, 480u};
     for (unsigned int fixed = 0u; fixed < 2u; ++fixed)
         for (unsigned int channels = 1u; channels <= 2u; ++channels)
@@ -192,7 +317,7 @@ main(void)
     converted_tail(ma_format_u8);
     capture_overrun(false);
     capture_overrun(true);
-    puts("test_audio_backend: ok (duplex underrun, conversion, recovery, capture failure)");
+    puts("test_audio_backend: ok (underrun, capture failure, rate conversion, cached pause/resume)");
 #else
     puts("test_audio_backend: skipped (device support disabled)");
 #endif
