@@ -2130,11 +2130,12 @@ snag_provider_audio(enum snag_audio_operation operation, const json_t *request,
     }
     if (ctx.multipart) {
         const char *model = snag_json_string(request, "model");
+        bool flac = wav->len >= 4u && !memcmp(wav->data, "fLaC", 4u);
         mime = curl_mime_init(ctx.curl);
         curl_mimepart *part = mime ? curl_mime_addpart(mime) : NULL;
         if (!part || curl_mime_name(part, "file") != CURLE_OK ||
-            curl_mime_filename(part, "segment.wav") != CURLE_OK ||
-            curl_mime_type(part, "audio/wav") != CURLE_OK ||
+            curl_mime_filename(part, flac ? "segment.flac" : "segment.wav") != CURLE_OK ||
+            curl_mime_type(part, flac ? "audio/flac" : "audio/wav") != CURLE_OK ||
             curl_mime_data_cb(part, (curl_off_t)wav->len, audio_read_cb, NULL, NULL, &upload) !=
                 CURLE_OK)
             goto mime_error;

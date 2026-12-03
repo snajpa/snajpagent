@@ -35,6 +35,9 @@
   native compaction of completed history, preserving provisional input verbatim.
   Reuse acknowledged audio storage while preserving pending corrections and
   absolute source positions.
+  Encode provider-recognition snapshots as lossless FLAC, preserving full source
+  beyond the plain-WAV upload boundary. Keep the existing encoded-byte limit and
+  cancel encoding without uploading partial files.
   Cancel obsolete recognition and decision requests when input changes, retaining
   complete uncommitted audio and unseen working results. Counting and compaction
   also yield to changed input.

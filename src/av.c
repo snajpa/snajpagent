@@ -211,6 +211,164 @@ failure(struct input *in, int code, char *error, size_t size)
     return in->cancelled == 2 ? 2 : -1;
 }
 
+struct flac_output {
+    struct snag_buf *bytes;
+    size_t base, position;
+};
+
+static int
+flac_write(void *opaque, const uint8_t *data, int count)
+{
+    struct flac_output *out = opaque;
+    if (count <= 0) return count ? AVERROR(EINVAL) : 0;
+    if ((size_t)count > out->bytes->max - out->position) return AVERROR(EFBIG);
+    size_t end = out->position + (size_t)count;
+    if (end > out->bytes->len && snag_buf_reserve(out->bytes, end - out->bytes->len))
+        return AVERROR(ENOMEM);
+    memcpy(out->bytes->data + out->position, data, (size_t)count);
+    out->position = end;
+    if (end > out->bytes->len) out->bytes->len = end;
+    return count;
+}
+
+static int64_t
+flac_seek(void *opaque, int64_t offset, int whence)
+{
+    struct flac_output *out = opaque;
+    size_t length = out->bytes->len - out->base;
+    if (whence == AVSEEK_SIZE) return (int64_t)length;
+    int64_t from = whence == SEEK_SET ? 0 : whence == SEEK_CUR
+                                               ? (int64_t)(out->position - out->base)
+                                               : whence == SEEK_END ? (int64_t)length : -1;
+    if (from < 0 || offset < -from || offset > (int64_t)length - from) return AVERROR(EINVAL);
+    out->position = out->base + (size_t)(from + offset);
+    return from + offset;
+}
+
+static int
+flac_packets(AVCodecContext *encoder, AVPacket *packet, AVFormatContext *format)
+{
+    int rc;
+    while ((rc = avcodec_receive_packet(encoder, packet)) >= 0) {
+        av_packet_rescale_ts(packet, encoder->time_base, format->streams[0]->time_base);
+        packet->stream_index = 0;
+        rc = av_interleaved_write_frame(format, packet);
+        av_packet_unref(packet);
+        if (rc < 0) return rc;
+    }
+    return rc == AVERROR(EAGAIN) || rc == AVERROR_EOF ? 0 : rc;
+}
+
+int
+snag_av_flac(const float *samples, size_t frames, struct snag_buf *bytes,
+    int (*pump)(void *, unsigned int), void *opaque, char *error, size_t size)
+{
+    if (!bytes || bytes->len > bytes->max)
+        return snag_errorf(error, size, "Invalid lossless audio output buffer");
+    AVCodecContext *encoder = NULL;
+    AVFormatContext *format = NULL;
+    AVIOContext *io = NULL;
+    AVFrame *frame = NULL;
+    AVPacket *packet = NULL;
+    struct flac_output out = {.bytes = bytes, .base = bytes->len, .position = bytes->len};
+    int rc = AVERROR(EINVAL), control = 0;
+    if (!samples || !frames || (uint64_t)frames > INT64_MAX ||
+        (uint64_t)bytes->max > INT64_MAX)
+        goto done;
+    pthread_once(&log_once, quiet_log);
+    const AVCodec *codec = avcodec_find_encoder(AV_CODEC_ID_FLAC);
+    rc = AVERROR_ENCODER_NOT_FOUND;
+    if (!codec) goto done;
+    encoder = avcodec_alloc_context3(codec);
+    frame = av_frame_alloc();
+    packet = av_packet_alloc();
+    rc = AVERROR(ENOMEM);
+    if (!encoder || !frame || !packet) goto done;
+    rc = avformat_alloc_output_context2(&format, NULL, "flac", NULL);
+    if (rc < 0) goto done;
+    encoder->sample_rate = 16000;
+    encoder->sample_fmt = AV_SAMPLE_FMT_S16;
+    encoder->bits_per_raw_sample = 16;
+    encoder->time_base = (AVRational){1, 16000};
+    encoder->thread_count = 1;
+    av_channel_layout_default(&encoder->ch_layout, 1);
+    if (format->oformat->flags & AVFMT_GLOBALHEADER) encoder->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+    rc = avcodec_open2(encoder, codec, NULL);
+    if (rc < 0) goto done;
+    AVStream *stream = avformat_new_stream(format, NULL);
+    rc = AVERROR(ENOMEM);
+    if (!stream) goto done;
+    stream->time_base = encoder->time_base;
+    rc = avcodec_parameters_from_context(stream->codecpar, encoder);
+    if (rc < 0) goto done;
+    unsigned char *buffer = av_malloc(32768u);
+    rc = AVERROR(ENOMEM);
+    if (!buffer) goto done;
+    io = avio_alloc_context(buffer, 32768, 1, &out, NULL, flac_write, flac_seek);
+    if (!io) {
+        av_free(buffer);
+        goto done;
+    }
+    format->pb = io;
+    format->flags |= AVFMT_FLAG_CUSTOM_IO;
+    rc = avformat_write_header(format, NULL);
+    if (rc < 0) goto done;
+    frame->format = encoder->sample_fmt;
+    frame->sample_rate = encoder->sample_rate;
+    frame->nb_samples = encoder->frame_size;
+    if (frame->nb_samples <= 0) {
+        rc = AVERROR(EINVAL);
+        goto done;
+    }
+    rc = av_channel_layout_copy(&frame->ch_layout, &encoder->ch_layout);
+    if (rc < 0 || (rc = av_frame_get_buffer(frame, 0)) < 0) goto done;
+    for (size_t first = 0; first < frames;) {
+        if (pump && (control = pump(opaque, 0u))) goto done;
+        size_t count = frames - first;
+        if (count > (size_t)encoder->frame_size) count = (size_t)encoder->frame_size;
+        if ((rc = av_frame_make_writable(frame)) < 0) goto done;
+        frame->nb_samples = (int)count;
+        frame->pts = (int64_t)first;
+        int16_t *pcm = (int16_t *)frame->data[0];
+        for (size_t i = 0; i < count; ++i) {
+            float value = samples[first + i];
+            if (!isfinite(value)) {
+                rc = AVERROR(EINVAL);
+                goto done;
+            }
+            long sample = lrintf(fmaxf(-1.0f, fminf(1.0f, value)) * 32768.0f);
+            pcm[i] = (int16_t)(sample > 32767 ? 32767 : sample);
+        }
+        rc = avcodec_send_frame(encoder, frame);
+        if (rc < 0 || (rc = flac_packets(encoder, packet, format)) < 0) goto done;
+        first += count;
+    }
+    if (pump && (control = pump(opaque, 0u))) goto done;
+    rc = avcodec_send_frame(encoder, NULL);
+    if (rc < 0 || (rc = flac_packets(encoder, packet, format)) < 0 ||
+        (rc = av_write_trailer(format)) < 0)
+        goto done;
+    avio_flush(io);
+    rc = io->error;
+done:
+    if (rc < 0 || control) {
+        bytes->len = out.base;
+        char detail[AV_ERROR_MAX_STRING_SIZE];
+        av_strerror(rc, detail, sizeof(detail));
+        if (control)
+            snag_errorf(error, size, "Lossless audio encoding interrupted");
+        else
+            snag_errorf(error, size, "Lossless audio encoding failed: %s", detail);
+    }
+    av_packet_free(&packet);
+    av_frame_free(&frame);
+    avcodec_free_context(&encoder);
+    avformat_free_context(format);
+    if (io) av_freep(&io->buffer);
+    avio_context_free(&io);
+    return control ? control : rc < 0 ? -1 : 0;
+}
+
 struct snag_av_audio {
     struct input in;
     SwrContext *resample;
@@ -733,6 +891,19 @@ done:
 }
 
 #else
+int
+snag_av_flac(const float *samples, size_t frames, struct snag_buf *out,
+    int (*pump)(void *, unsigned int), void *opaque, char *error, size_t size)
+{
+    (void)samples;
+    (void)frames;
+    (void)out;
+    (void)pump;
+    (void)opaque;
+    snag_errorf(error, size, "This custom build excludes linked audio encoding (WITH_AV=0)");
+    return -1;
+}
+
 int
 snag_av_image(const char *path, uint32_t frame, const struct snag_image_crop *crop,
     struct snag_buf *out, char *label, size_t label_size, int (*pump)(void *, unsigned int),

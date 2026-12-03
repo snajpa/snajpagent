@@ -4136,6 +4136,11 @@ voice_start(struct app_state *app, bool muted, uint64_t attachment)
         return snag_ui_text(&app->ui, SNAG_UI_ERROR,
             "This build has no resident voice support; microphone stayed off.");
 #endif
+#if !SNAJPAGENT_AV
+    if (cfg->conversation_model[0] && cfg->provider_transcription)
+        return snag_ui_text(&app->ui, SNAG_UI_ERROR,
+            "Provider transcription requires linked media encoding; microphone stayed off.");
+#endif
     if (snag_ui_voice(&app->ui, "[voice connecting; mic off; /voice off cancels] ") != 0)
         return snag_ui_text(&app->ui, SNAG_UI_ERROR,
             "Voice requires a raw interactive terminal with a visible capture prompt.");

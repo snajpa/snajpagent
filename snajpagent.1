@@ -3741,7 +3741,8 @@ and universal recipes include this support; custom builds use WITH_RESIDENT_VOIC
 Model files are installed separately. Recognition and synthesis run locally by default;
 recognized text, conversation history and coding observations use the configured Responses route.
 Setting provider_transcription=true sends recognition snapshots to that provider's
-transcription endpoint instead. Its billing and audio-retention terms apply.
+transcription endpoint as lossless FLAC instead. Linked media encoding and provider
+FLAC support are required. Its billing and audio-retention terms apply.
 The speech detector starts with cleared recurrent state and retains preceding
 samples across capture blocks.
 Recognition combines each current window's no-speech probability with transcription
@@ -5510,20 +5511,24 @@ manifest; use a new destination and the failed directory as --source to reuse
 completed files. The command changes no application settings and opens no device.
 .TP
 .B provider_transcription
-Boolean, false by default. Requires conversation_model and voice_assets.
+Boolean, false by default. Requires conversation_model, voice_assets, linked media
+support (WITH_AV=1) and a transcription endpoint that accepts FLAC.
 When true, resident voice uses the selected audio provider's transcription endpoint
 and transcribe_model instead of local Whisper recognition. Silero activity detection
 and speech synthesis remain local; ggml-small.bin is unused.
 Each activity checkpoint sends the complete uncommitted source snapshot as a
-16 kHz mono PCM WAV, including preceding quiet audio. Activity detection does not
-crop the input. Continued speech cancels an obsolete request; the next request
+lossless 16 kHz mono PCM16 FLAC, including preceding quiet audio. Activity detection
+does not crop the input. Continued speech cancels an obsolete request; the next request
 includes the retained source and correction. Mute and off cancel pending requests.
 Cancelled uploads may still be billed or retained by the provider. New snapshots
 can overlap earlier uploads; failures are not retried automatically.
 Provider audio-retention terms apply, including to cancelled requests.
-The existing 12 MiB audio-upload limit applies to each snapshot. An oversized
-snapshot, invalid response or request failure stops voice with an error; source is
-not silently trimmed and recognition does not fall back to another route.
+The existing 12 MiB audio-upload limit applies to the encoded file. Long or
+incompressible inputs can still exceed it. Encoding checks cancellation between
+frames and uploads no partial file on failure. An oversized file, invalid response
+or request failure stops voice with an error; source is not silently trimmed and
+recognition does not fall back to another route. Retained source memory can still
+grow during long idle or incomplete input.
 .TP
 .B speech_model
 Speech-generation model for speak_text. Set together with voice.

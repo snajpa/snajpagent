@@ -20,11 +20,17 @@ Resident recognition defaults to local Whisper. The explicit `provider_transcrip
 setting uses the existing audio-provider transcription API and `transcribe_model`.
 This changes the audio disclosure and billing boundary, so it has no automatic
 fallback. The same worker owns an immutable full-source snapshot, cancellation and
-join. It encodes mono 16 kHz PCM WAV without activity-based trimming. Superseded
+join. The linked media encoder writes lossless FLAC from the mono 16 kHz PCM16
+snapshot, preserving every sample without activity-based trimming. The existing
+12 MiB limit bounds encoded output throughout writing. Encoding checks cancellation
+between frames; partial output is never uploaded. Custom builds without linked media reject this
+mode before opening capture. Superseded
 results cannot advance input or authorize work; a later checkpoint includes the
 uncommitted source again. Provider requests use the established credentials,
 timeout and single-attempt audio transport. Empty text represents no recognized
 words. Malformed responses, upload-limit violations and HTTP errors stop the owner.
+Long or incompressible inputs can still exceed that encoded-byte limit. Retained
+source memory remains a separate duration-qualification concern.
 Returned text passes the existing secret filter before conversation or diagnostics;
 remote asset pointers are excluded from conversation history. Synthesis remains local.
 

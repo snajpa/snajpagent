@@ -3,11 +3,15 @@
 #define SNAJPAGENT_AV_H
 #include "base.h"
 
-/* File decoding only. Capture/realtime do not depend on this host adapter.
+/* File decoding and in-memory encoding; no physical devices are opened.
  * Append 24 kHz stereo signed little-endian PCM; reject >2 source channels.
  * The buffer is unchanged on failure. 2 means explicit cancellation. */
 int snag_av_pcm(const char *, uint64_t, uint64_t, struct snag_buf *,
                 int (*)(void *, unsigned int), void *, char *, size_t);
+/* Encode mono 16 kHz normalized samples as lossless PCM16 FLAC. The caller's
+ * encoded-byte bound applies during writing. Preserve prior bytes on failure. */
+int snag_av_flac(const float *, size_t, struct snag_buf *, int (*)(void *, unsigned int),
+                 void *, char *, size_t);
 /* Pull playback PCM in native-endian s16 stereo. Caller supplies 16384 samples.
  * 0 frames means EOF; 2 means cancel. Earlier played chunks cannot be rolled back. */
 struct snag_av_audio;
