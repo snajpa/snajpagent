@@ -54,6 +54,7 @@
 /tests/test_tools
 /tests/test_audio_flac
 /tests/test_audio_backend
+/tests/test_miniaudio_resampling
 /tests/test_turn
 /tests/test_write
 /tests/test_wire

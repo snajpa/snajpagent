@@ -147,13 +147,15 @@ def check_miniaudio_source() -> None:
             "shared miniaudio source lacks the duplex underrun patch")
     require("./miniaudio-capture-error.patch" in source,
             "shared miniaudio source lacks capture-loss notification")
+    require("./miniaudio-duplex-resampling.patch" in source,
+            "shared miniaudio source lacks duplex resampling correction")
     for platform in ("linux", "macos", "windows", "freebsd", "openbsd", "netbsd"):
         text = (ROOT / f"nix/{platform}.nix").read_text(encoding="utf-8")
         require("import ./miniaudio-source.nix" in text,
                 f"{platform} bypasses the shared miniaudio correction")
         require("pkgs.miniaudio.src" not in text,
                 f"{platform} still selects an unpatched miniaudio source")
-    print("nixcheck: ok (portable backends share the duplex underrun patch)")
+    print("nixcheck: ok (portable backends share duplex buffering and resampling patches)")
 
 
 def main() -> int:
