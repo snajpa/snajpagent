@@ -145,6 +145,8 @@ def check_miniaudio_source() -> None:
     source = (ROOT / "nix/miniaudio-source.nix").read_text(encoding="utf-8")
     require("./miniaudio-duplex-underrun.patch" in source,
             "shared miniaudio source lacks the duplex underrun patch")
+    require("./miniaudio-capture-error.patch" in source,
+            "shared miniaudio source lacks capture-loss notification")
     for platform in ("linux", "macos", "windows", "freebsd", "openbsd", "netbsd"):
         text = (ROOT / f"nix/{platform}.nix").read_text(encoding="utf-8")
         require("import ./miniaudio-source.nix" in text,

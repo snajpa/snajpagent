@@ -18,7 +18,8 @@ static struct {
     struct snag_audio_device *device;
     pthread_t thread;
     atomic_bool stop;
-    bool started;
+    bool started, inject_overrun;
+    uint32_t input_frames;
     FILE *input, *output, *uplink;
 } replay;
 
@@ -39,6 +40,13 @@ replay_audio(void *opaque)
             fread(input, sizeof(*input), 480u, replay.input) < 480u && ferror(replay.input)) {
             atomic_store(&owner->fault, 1u);
             break;
+        }
+        if (!(atomic_load(&owner->mute) & 1u)) {
+            replay.input_frames += 480u;
+            if (replay.inject_overrun && replay.input_frames >= 12000u) {
+                replay.inject_overrun = false;
+                (void)snag_audio_fixture_capture_overrun(owner);
+            }
         }
         snag_audio_fixture_io(owner, output, input, 480u);
         if (fwrite(output, sizeof(*output), 480u, replay.output) != 480u) {
@@ -84,6 +92,8 @@ snag_audio_open(bool capture, bool playback, unsigned int channels, const char *
     struct snag_audio_device *owner = snag_audio_fixture_duplex();
     if (!owner) return -1;
     replay.device = owner;
+    const char *overrun = getenv("SNAG_VOICE_EVAL_CAPTURE_OVERRUN");
+    replay.inject_overrun = overrun && !strcmp(overrun, "1");
     atomic_init(&replay.stop, false);
     snag_audio_fixture_period(owner, 480u);
     replay.input = fopen(input, "rb");

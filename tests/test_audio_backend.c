@@ -21,6 +21,7 @@ backend(bool fixed, unsigned int channels, ma_format format)
     /* Single-threaded fixture initialization; production sets these in init. */
     device->state.value = ma_device_state_started;
     device->onData = callback;
+    device->onNotification = notification;
     device->noFixedSizedCallback = !fixed;
     device->sampleRate = 24000u;
     device->capture.format = device->capture.internalFormat = ma_format_s16;
@@ -147,6 +148,35 @@ converted_tail(ma_format format)
     }
     release_backend(owner);
 }
+static void
+capture_overrun(bool fixed)
+{
+    struct snag_audio_device *owner = backend(fixed, 1u, ma_format_s16);
+    int16_t input[480] = {0}, output[480], captured[480];
+    ma_pcm_rb *ring = &owner->device.duplexRB.rb;
+    assert(ma_pcm_rb_available_write(ring) == 2400u);
+    /* Filling the ring exactly is valid, including after its pointers wrap. */
+    for (unsigned int cycle = 0u; cycle < 3u; ++cycle) {
+        for (unsigned int i = 0u; i < 5u; ++i) capture(owner, 480u);
+        assert(ma_pcm_rb_available_write(ring) == 0u && !snag_audio_fault(owner));
+        if (cycle == 2u) break;
+        for (unsigned int i = 0u; i < 5u; ++i) {
+            pull(owner, output);
+            (void)snag_audio_capture(owner, captured, 480u, NULL);
+        }
+    }
+    assert(ma_device_handle_backend_data_callback(&owner->device, NULL, input, 480u) ==
+           MA_NO_SPACE);
+    assert(snag_audio_fault(owner) == SNAG_AUDIO_CAPTURE_LOST);
+    /* An apparently contiguous prefix is no longer available as intact source. */
+    uint32_t position = UINT32_MAX;
+    assert(!snag_audio_capture(owner, captured, 480u, &position) && position == UINT32_MAX);
+    assert(!snag_audio_play(owner, input, 480u));
+    memset(output, 0x5a, sizeof(output));
+    pull(owner, output);
+    for (unsigned int i = 0u; i < 480u; ++i) assert(!output[i]);
+    release_backend(owner);
+}
 #endif /* SNAJPAGENT_AUDIO_DEVICE */
 
 int
@@ -160,7 +190,9 @@ main(void)
                 underrun(fixed != 0u, channels, available[i]);
     converted_tail(ma_format_f32);
     converted_tail(ma_format_u8);
-    puts("test_audio_backend: ok (duplex underrun, conversion, recovery, queued speech)");
+    capture_overrun(false);
+    capture_overrun(true);
+    puts("test_audio_backend: ok (duplex underrun, conversion, recovery, capture failure)");
 #else
     puts("test_audio_backend: skipped (device support disabled)");
 #endif

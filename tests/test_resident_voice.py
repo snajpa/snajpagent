@@ -88,7 +88,7 @@ def run(driver, synthesizer, assets, mode):
     second_at = (20 if mode == "working-window" or context_case else 6) * 24000 * 2
     single_input = lifecycle_control or mode in (
         "work", "asr-correction", "early-result", "no-diagnostics", "local-secret",
-        "background-completion")
+        "background-completion", "capture-overrun")
     for start in ([0] if single_input else [0, second_at]):
         pcm = correction if start else question
         input_pcm[start:start + len(pcm)] = pcm
@@ -391,6 +391,7 @@ def run(driver, synthesizer, assets, mode):
         for name in ("SNAJPAGENT_DOTDIR", "SNAJPAGENT_TEST_OPENAI_BASE",
                      "SNAG_RESIDENT_INPUT_MANIFEST", "SNAG_TEST_RESIDENT_EMPTY_AFTER_COMMIT",
                      "SNAG_TEST_RESIDENT_DELAY_RECOGNITION",
+                     "SNAG_VOICE_EVAL_CAPTURE_OVERRUN",
                      "SNAG_TEST_RESIDENT_COMPACT_AFTER_REPLY",
                      "SNAG_TEST_RESIDENT_EMPTY_AFTER_RECOGNITION", "SNAG_TEST_RESIDENT_DELAY_SYNTHESIS"):
             environment.pop(name, None)
@@ -404,6 +405,8 @@ def run(driver, synthesizer, assets, mode):
             environment["SNAG_TEST_RESIDENT_DELAY_SYNTHESIS"] = "1"
         if mode == "no-diagnostics":
             environment.pop("SNAG_RESIDENT_OUTPUT", None)
+        if mode == "capture-overrun":
+            environment["SNAG_VOICE_EVAL_CAPTURE_OVERRUN"] = "1"
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
         child = subprocess.Popen([str(driver), "--config", str(root / "config.ini"),
@@ -428,6 +431,7 @@ def run(driver, synthesizer, assets, mode):
         read_result_count = 0
         read_result_at = None
         background_wait_at = None
+        capture_seen_at = None
         began = time.monotonic()
         with (root / "terminal.bin").open("wb") as terminal:
             while child.poll() is None:
@@ -441,6 +445,17 @@ def run(driver, synthesizer, assets, mode):
                     except OSError:
                         pass
                 events = trace()
+                if mode == "capture-overrun" and phase == 1:
+                    if any(event["kind"] == "capture" for event in events):
+                        capture_seen_at = capture_seen_at or time.monotonic()
+                    if voice_requests or len(requests) > 1:
+                        raise AssertionError("capture loss was ignored before a model request")
+                    if any(event["kind"] == "owner_exit" for event in events):
+                        os.write(master, b"\x15/exit\r")
+                        phase = 3
+                        continue
+                    if capture_seen_at is not None and time.monotonic() - capture_seen_at > 3:
+                        raise AssertionError("voice did not stop after backend capture loss")
                 if read_chain:
                     results = [event for event in events if event["kind"] == "host_result" and
                                event["result"].get("call_id", "").startswith("paused-")]
@@ -561,7 +576,8 @@ def run(driver, synthesizer, assets, mode):
                 if phase == 2 and any(event["kind"] == "owner_exit" for event in events):
                     os.write(master, b"\x15/exit\r")
                     phase = 3
-                if any(event["kind"] == "owner_exit" and event["status"] for event in events):
+                if mode != "capture-overrun" and any(
+                        event["kind"] == "owner_exit" and event["status"] for event in events):
                     raise RuntimeError("resident owner stopped with an error")
             child.wait()
     except BaseException as error:
@@ -798,6 +814,19 @@ def run(driver, synthesizer, assets, mode):
                             any(event["kind"] == "output_delivered" and
                                 event["frames"] == len(generated) // 2 for event in events) and
                             report["journal_models"] == ["voice-fixture"])
+    if mode == "capture-overrun":
+        stopped = [row["event"] for row in voice_records
+                   if row["event"].get("type") == "voice_stopped"]
+        report["voice_stopped"] = stopped
+        report["passed"] = (not failure and report["exit_code"] == 0 and len(requests) == 1 and
+                            not voice_requests and not user_finals and not outputs and
+                            any(event["kind"] == "capture" for event in events) and
+                            any(event["kind"] == "owner_exit" and event["status"] and
+                                event["error"] == "Audio capture lost data; voice stopped"
+                                for event in events) and
+                            any(row.get("reason") == "Audio capture lost data; voice stopped"
+                                for row in stopped) and
+                            not any(event["kind"] == "source_consumed" for event in events))
     if mode == "no-diagnostics":
         stopped = [row["event"] for row in voice_records
                    if row["event"].get("type") == "voice_stopped"]
@@ -894,7 +923,7 @@ def run(driver, synthesizer, assets, mode):
 if __name__ == "__main__":
     if len(sys.argv) not in (4, 5) or (len(sys.argv) == 5 and
                                     sys.argv[4] not in ("mute", "work", "late-result", "stale-source",
-                                                       "asr-correction",
+                                                       "asr-correction", "capture-overrun",
                                                        "early-result", "resume-result", "unclear-source",
                                                        "no-diagnostics", "local-secret", "working-window",
                                                        "background-completion",
