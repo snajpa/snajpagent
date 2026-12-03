@@ -740,10 +740,16 @@ build/test-native-vad: tests/test_native_vad.cpp tests/native_vad_reference.h $(
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(WHISPER_CFLAGS) \
 		tests/test_native_vad.cpp $(NATIVE_RECOGNITION_PLATFORM) $(WHISPER_LIBS) -o $@
 
-native-recognition-check: build/test-native-recognition build/test-native-vad
+build/test-native-no-speech: tests/test_native_no_speech.cpp $(NATIVE_RECOGNITION_PLATFORM) $(BUILD_INPUTS) FORCE
+	@test -n "$(WHISPER_LIBS)" || { echo 'Set WHISPER_CFLAGS and WHISPER_LIBS' >&2; exit 1; }
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(WHISPER_CFLAGS) \
+		tests/test_native_no_speech.cpp $(NATIVE_RECOGNITION_PLATFORM) $(WHISPER_LIBS) -o $@
+
+native-recognition-check: build/test-native-recognition build/test-native-vad build/test-native-no-speech
 	@test -n "$(RESIDENT_VOICE_ASSETS)" || { echo 'Set RESIDENT_VOICE_ASSETS' >&2; exit 1; }
 	./build/test-native-recognition "$(RESIDENT_VOICE_ASSETS)/ggml-small.bin"
 	./build/test-native-vad "$(RESIDENT_VOICE_ASSETS)/ggml-silero.bin"
+	./build/test-native-no-speech "$(RESIDENT_VOICE_ASSETS)/ggml-small.bin"
 
 native-speech: build/native-speech/release/libsnajpagent_speech.a
 
@@ -783,10 +789,11 @@ native-speech-media-check: build/test-native-speech
 		"$(NATIVE_SPEECH_ASSETS)/alba.safetensors" "$$out"
 	python3 tests/test_native_speech_assets.py ./build/test-native-speech "$(NATIVE_SPEECH_ASSETS)"
 
-resident-voice-check: build/voice-eval-driver build/test-native-speech build/test-native-recognition build/test-native-vad tests/test_store tests/test_voice_eval_driver
+resident-voice-check: build/voice-eval-driver build/test-native-speech build/test-native-recognition build/test-native-vad build/test-native-no-speech tests/test_store tests/test_voice_eval_driver
 	@test "$(WITH_RESIDENT_VOICE)" = 1 && test -n "$(RESIDENT_VOICE_ASSETS)" || { echo 'Set WITH_RESIDENT_VOICE=1 and RESIDENT_VOICE_ASSETS' >&2; exit 1; }
 	./build/test-native-recognition "$(RESIDENT_VOICE_ASSETS)/ggml-small.bin"
 	./build/test-native-vad "$(RESIDENT_VOICE_ASSETS)/ggml-silero.bin"
+	./build/test-native-no-speech "$(RESIDENT_VOICE_ASSETS)/ggml-small.bin"
 	TMPDIR=$$(cd "$${TMPDIR:-/tmp}" && pwd -P) ./tests/test_voice_eval_driver
 	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
 		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)"
