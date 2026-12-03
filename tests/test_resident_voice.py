@@ -40,6 +40,7 @@ def retained_stream(rendered, generated, events):
 
 
 def run(driver, synthesizer, assets, mode):
+    read_chain = mode in ("inspect-resume", "inspect-replace")
     provider_control = mode in ("mute-provider", "off-provider")
     asr_control = mode in ("mute-asr", "off-asr")
     synthesis_control = mode in ("mute-synthesis", "off-synthesis")
@@ -150,9 +151,11 @@ def run(driver, synthesizer, assets, mode):
             text = f"Synthetic progress marker {sequence - 1}. " + ("Retained working detail. " * 300)
             working.reply(handler, working.response_body(sequence, text).encode(), close_header=True)
             return
-        if mode in ("stale-source", "unclear-source", "early-result", "resume-result") and sequence == 1:
+        if mode in ("stale-source", "unclear-source", "early-result", "resume-result",
+                    "paused-background") and sequence == 1:
             trigger = {"stale-source": "fixture_empty_asr", "early-result": "synthesis_started",
-                       "unclear-source": "synthesis_started", "resume-result": "output_paused"}[mode]
+                       "unclear-source": "synthesis_started", "resume-result": "output_paused",
+                       "paused-background": "fixture_empty_asr"}[mode]
             while not fixture_stop.is_set() and not any(
                     event["kind"] == trigger for event in trace()):
                 time.sleep(0.01)
@@ -169,6 +172,43 @@ def run(driver, synthesizer, assets, mode):
 
     def voice_reply(handler, request, sequence):
         voice_requests.append(request)
+        if read_chain and sequence > 1:
+            states = []
+            for item in request.get("input", []):
+                if item.get("role") != "developer" or not isinstance(item.get("content"), list):
+                    continue
+                for part in item["content"]:
+                    try:
+                        value = json.loads(part.get("text", ""))
+                    except ValueError:
+                        continue
+                    if isinstance(value, dict):
+                        states.append(value)
+            playback = next(value for value in states if value.get("kind") == "playback_state")
+            assert playback["paused"] and playback["item_id"] == "resident-output-1"
+            results = [json.loads(item["output"]) for item in request["input"]
+                       if item.get("type") == "function_call_output"]
+            if sequence > 2:
+                result = next(value for value in results if value["tool"] == "inspect_session")
+                assert result["terminal"] and result["originating_input_id"] == "resident-input-2"
+                context = json.loads(result["output"])
+                assert context["kind"] == "session_context" and not context["provider_responding"]
+            if sequence == 2 or mode == "inspect-replace" and sequence == 3:
+                tool = "inspect_session" if sequence == 2 else "read_working_history"
+                body = voice.function_body(sequence, "paused-" + tool, tool, {})
+            else:
+                replacement = mode == "inspect-replace"
+                if replacement:
+                    result = next(value for value in results
+                                  if value["tool"] == "read_working_history")
+                    assert result["terminal"] and "synthetic" in result["output"].lower()
+                decision = {"input_state": "complete",
+                            "speech": "The working agent is idle." if replacement else None,
+                            "playback": {"item_id": playback["item_id"],
+                                         "action": "discard" if replacement else "resume"}}
+                body = voice.response_body(sequence, json.dumps(decision))
+            voice.reply(handler, body.encode(), close_header=True)
+            return
         if provider_control:
             provider_waiting.set()
             while not fixture_stop.is_set() and not control_applied.wait(0.01):
@@ -260,13 +300,14 @@ def run(driver, synthesizer, assets, mode):
         if (mode == "working-window" or context_case) and sequence > 1:
             speech = "The diagnostic word was saffron."
             playback = {"item_id": None, "action": "none"}
-        if mode in ("early-result", "resume-result") and sequence > 1:
+        if mode in ("early-result", "resume-result", "paused-background") and sequence > 1:
             delivered = any(event["kind"] == "output_delivered" for event in trace())
             if delivered:
                 speech = "The background check is complete. Its diagnostic word is violet."
                 playback = {"item_id": None, "action": "none"}
-            elif mode == "early-result":
-                overlap_requests.append(sequence)
+            elif mode == "early-result" or mode == "paused-background":
+                if mode == "early-result" or sequence != 2:
+                    overlap_requests.append(sequence)
                 input_state = "open"
                 speech = None
                 playback = {"item_id": "resident-output-1", "action": "keep"}
@@ -318,7 +359,7 @@ def run(driver, synthesizer, assets, mode):
                      "SNAG_TEST_RESIDENT_COMPACT_AFTER_REPLY",
                      "SNAG_TEST_RESIDENT_EMPTY_AFTER_RECOGNITION", "SNAG_TEST_RESIDENT_DELAY_SYNTHESIS"):
             environment.pop(name, None)
-        if mode == "late-result":
+        if mode in ("late-result", "paused-background"):
             environment["SNAG_TEST_RESIDENT_EMPTY_AFTER_COMMIT"] = "1"
         if mode == "asr-correction":
             environment["SNAG_TEST_RESIDENT_DELAY_RECOGNITION"] = "1"
@@ -349,6 +390,9 @@ def run(driver, synthesizer, assets, mode):
         progress_at = 0
         control_sent = None
         control_index = None
+        read_result_count = 0
+        read_result_at = None
+        background_wait_at = None
         began = time.monotonic()
         with (root / "terminal.bin").open("wb") as terminal:
             while child.poll() is None:
@@ -360,6 +404,15 @@ def run(driver, synthesizer, assets, mode):
                     except OSError:
                         pass
                 events = trace()
+                if read_chain:
+                    results = [event for event in events if event["kind"] == "host_result" and
+                               event["result"].get("call_id", "").startswith("paused-")]
+                    if len(results) != read_result_count:
+                        read_result_count = len(results)
+                        read_result_at = time.monotonic()
+                    if read_result_at is not None and time.monotonic() - read_result_at > 3 and \
+                            len(voice_requests) < read_result_count + 2:
+                        raise AssertionError("paused playback stranded a requested inspection result")
                 control_ready = (provider_control and provider_waiting.is_set() or
                                  asr_control and any(event["kind"] == "asr_started" for event in events) or
                                  synthesis_control and any(event["kind"] == "synthesis_started"
@@ -406,6 +459,14 @@ def run(driver, synthesizer, assets, mode):
                     os.write(master, f"\x15Synthetic progress {progress_sent}\r".encode())
                 if overlap_requests:
                     raise AssertionError("background assessment overtook pending synthesis")
+                if mode == "paused-background" and phase == 1 and not mute_sent and \
+                        len(voice_requests) == 2 and any(
+                            event["kind"] == "host_result" and event["result"].get("standalone")
+                            for event in events):
+                    background_wait_at = background_wait_at or time.monotonic()
+                    if time.monotonic() - background_wait_at > .5:
+                        os.write(master, b"\x15/voice mute\r")
+                        mute_sent = True
                 delivered = sum(event["kind"] == "output_delivered" for event in events)
                 if mode == "resume-result" and delivered == 1:
                     first_delivery_at = first_delivery_at or time.monotonic()
@@ -446,7 +507,8 @@ def run(driver, synthesizer, assets, mode):
                     muted_at = None
                     mode = "mute-checked"
                 two_outputs = context_case or mode in (
-                    "early-result", "resume-result", "unclear-source", "working-window")
+                    "early-result", "resume-result", "unclear-source", "working-window",
+                    "paused-background")
                 expected_deliveries = 2 if two_outputs else 1
                 if phase == 1 and delivered == expected_deliveries:
                     os.write(master, b"\x15/voice off\r")
@@ -523,6 +585,35 @@ def run(driver, synthesizer, assets, mode):
                         bool(pauses) and len(resumes) == len(pauses) and
                         exact and any(event["kind"] == "output_delivered" and
                                       event["frames"] == len(generated) // 2 for event in events))
+    if read_chain:
+        results = [event for event in events if event["kind"] == "host_result" and
+                   event["result"].get("call_id", "").startswith("paused-")]
+        consumed = [event for event in events if event["kind"] == "source_consumed"]
+        discarded = [event for event in events if event["kind"] == "output_discarded"]
+        replacement = mode == "inspect-replace"
+        final_id = "resident-output-4" if replacement else "resident-output-1"
+        if replacement:
+            first = root / "resident-output-1.pcm"
+            second = root / "resident-output-4.pcm"
+            exact = len(discarded) == 1 and first.exists() and second.exists()
+            if exact:
+                cut = discarded[0]["device_delivered_frames"] * 2
+                expected = first.read_bytes()[:cut] + second.read_bytes()
+                exact = (0 < cut < first.stat().st_size and len(pauses) == 1 and
+                         pauses[0]["device_delivered_frames"] * 2 == cut and
+                         retained_stream(rendered, expected, pauses))
+        report["inspection_results"] = results
+        report["source_consumed"] = consumed
+        report["discarded"] = discarded
+        report["exact_pcm"] = exact
+        report["generated_frames"] = sum(path.stat().st_size // 2 for path in outputs)
+        report["passed"] = (not failure and report["exit_code"] == 0 and len(requests) == 1 and
+                            len(voice_requests) == (4 if replacement else 3) and
+                            len(results) == (2 if replacement else 1) and len(consumed) == 1 and
+                            len(user_finals) == 2 and len(pauses) == 1 and exact and
+                            len(resumes) == (0 if replacement else 1) and
+                            any(event["kind"] == "output_delivered" and
+                                event["item_id"] == final_id for event in events))
     if work_case and mode not in ("stale-source", "unclear-source"):
         terminal = [event for event in events if event["kind"] == "host_result" and
                     event["result"].get("call_id") == "resident-clock-request" and
@@ -578,7 +669,7 @@ def run(driver, synthesizer, assets, mode):
                             any(event["kind"] == "fixture_empty_asr" for event in events) and
                             any(event["kind"] == "output_delivered" for event in events))
     if mode in ("early-result", "resume-result", "unclear-source", "working-window",
-                "context-budget", "context-estimate", "context-late-result"):
+                "context-budget", "context-estimate", "context-late-result", "paused-background"):
         outputs.sort(key=lambda path: int(path.stem.rsplit("-", 1)[-1]))
         position = 0
         exact = len(outputs) == 2
@@ -729,6 +820,8 @@ if __name__ == "__main__":
                                                        "no-diagnostics", "working-window",
                                                        "mute-provider", "off-provider",
                                                        "mute-asr", "off-asr",
+                                                       "inspect-resume", "inspect-replace",
+                                                       "paused-background",
                                                        "mute-synthesis", "off-synthesis",
                                                        "context-budget",
                                                        "context-invalid", "context-still-large",
@@ -737,6 +830,7 @@ if __name__ == "__main__":
                          "[mute|work|asr-correction|late-result|stale-source|early-result|resume-result|unclear-source|"
                          "no-diagnostics|working-window|mute-provider|off-provider|"
                          "mute-asr|off-asr|mute-synthesis|off-synthesis|"
+                         "inspect-resume|inspect-replace|paused-background|"
                          "context-budget|context-invalid|"
                          "context-still-large|"
                          "context-estimate|context-late-result]")
