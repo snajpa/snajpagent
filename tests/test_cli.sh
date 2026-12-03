@@ -1212,8 +1212,8 @@ assert not any(event["type"] == "turn_failed" for event in events)
 assert len([event for event in events if event["type"] == "turn_completed"]) == 1
 PY
 
-# A typed capacity rejection before output closes the response and retries
-# from the durable current turn without replaying old compaction checkpoints.
+# A typed capacity rejection before output first summarizes the durable prefix
+# and retries with that checkpoint, preserving the current turn.
 recovery_state="$root/capacity-recovery-state"
 mkdir -m 700 "$recovery_state"
 $bin --dotdir "$recovery_state" -e -- ping >/dev/null 2>"$root/recovery-first.err"
@@ -1233,18 +1233,22 @@ rejected = [event for event in events
             if event["type"] == "response_capacity_rejected"]
 rebased = [event for event in events if event["type"] == "context_rebased"
            and event["data"]["turn_id"] == turn["data"]["turn_id"]]
-assert len(starts) == 2 and len(rejected) == 1 and len(rebased) == 1
-assert not any(event["type"] == "compaction_started" for event in events)
+compacts = [event for event in events if event["type"] == "compaction_started"]
+completed = [event for event in events if event["type"] == "compaction_completed"]
+assert len(starts) == 2 and len(rejected) == 1 and not rebased
+assert len(compacts) == len(completed) == 1
+assert compacts[0]["data"]["reason"] == "provider_rejection"
 assert starts[0]["data"]["request_sha256"] == rejected[0]["data"]["request_sha256"]
 assert starts[1]["data"]["request_sha256"] != starts[0]["data"]["request_sha256"]
 assert rejected[0]["data"]["observed_hard_input_tokens"] == 89999
 assert len(rejected[0]["data"]["provider_source_sha256"]) == 64
 assert starts[1]["data"]["capacity_source"] == "observed"
 assert starts[1]["data"]["hard_input_tokens"] == 89999
-assert starts[0]["seq"] < rejected[0]["seq"] < rebased[0]["seq"] < starts[1]["seq"]
+assert starts[0]["seq"] < rejected[0]["seq"] < compacts[0]["seq"]
+assert compacts[0]["seq"] < completed[0]["seq"] < starts[1]["seq"]
 PY
 
-# A second rejection of the minimal recovery request is terminal.
+# Persistent rejection fits the prefix, tries minimal recovery, then fails.
 second_state="$root/capacity-second-state"
 mkdir -m 700 "$second_state"
 printf '[agent]\nmax_turn_retries=0\n[provider openai]\n' > "$second_state/config.ini"
@@ -1265,7 +1269,8 @@ rejected = [event for event in events
             if event["type"] == "response_capacity_rejected"]
 failed = [event for event in events if event["type"] == "turn_failed"
           and event["data"]["turn_id"] == turn["data"]["turn_id"]]
-assert len(starts) == 2 and len(rejected) == 1 and len(failed) == 1
+assert len(starts) == 3 and len(rejected) == 2 and len(failed) == 1
+assert len([event for event in events if event["type"] == "compaction_completed"]) == 1
 assert len([event for event in events if event["type"] == "context_rebased"
             and event["data"]["turn_id"] == turn["data"]["turn_id"]]) == 1
 assert len([event for event in events if event["type"] == "response_failed"
