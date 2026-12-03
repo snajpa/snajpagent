@@ -1301,8 +1301,15 @@ resident_mailbox(struct resident_voice *r)
         if (!json_is_array(entries)) rc = -1;
         if (!rc && json_is_true(json_object_get(observation, "truncated")))
             rc = json_object_set_new(r->working_updates, "truncated", json_true());
-        for (size_t i = 0u; !rc && i < json_array_size(entries); ++i)
-            rc = native_updates_append(r->working_updates, json_array_get(entries, i));
+        for (size_t i = 0u; !rc && i < json_array_size(entries); ++i) {
+            json_t *entry = json_array_get(entries, i);
+            rc = native_updates_append(r->working_updates, entry);
+            /* The publisher retains full public responses, not token deltas.
+             * Assess them at the same safe boundary as other new results. */
+            if (!rc && snag_string_in(snag_json_string(entry, "event_type"),
+                           "response_completed response_failed response_interrupted"))
+                r->pending |= RESIDENT_RESULT;
+        }
     }
     if (!rc && result) {
         const char *call = snag_json_string(result, "call_id"),

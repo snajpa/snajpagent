@@ -3755,6 +3755,10 @@ the voice model decides whether to continue it or discard it for a new answer.
 Session and history inspections requested by that input continue while playback
 is paused. Their results let the voice model choose whether to resume the retained
 answer or replace it. Background-only assessments wait for playback to finish.
+New completed public working responses schedule an assessment without requiring
+another spoken question or a separate voice_output call. Updates during playback
+coalesce; token deltas and internal tool/process receipts do not trigger this
+assessment. The voice model may remain silent when there is nothing useful to relay.
 Resuming plays the retained PCM.
 Capture mute releases an activity-induced pause after capture is gated; explicit
 off discards output. Playback positions describe device-backend delivery, not

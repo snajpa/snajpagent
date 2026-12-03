@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Wake resident voice for new completed public working output at a safe turn
+  boundary. Updates during playback coalesce without interrupting the answer;
+  routine internal events do not trigger an assessment.
+
 - Apply registered-secret filtering to local resident recognition before it enters
   diagnostics, conversation history or working-model admission. Retained audio is
   unchanged; provider transcription uses the same text-filtering boundary.

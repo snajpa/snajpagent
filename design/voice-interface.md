@@ -111,7 +111,11 @@ clarification decision with work tools disabled. Microphone mute releases an
 activity-induced playback pause after the device acknowledges capture mute.
 
 The resident request combines retained dialogue with one current working snapshot
-and an 8 KiB rolling window of working-update text. Completed public output replaces
+and an 8 KiB rolling window of working-update text. New completed public working
+responses schedule a voice assessment at the next safe input/playback boundary;
+several updates during playback coalesce into that assessment. The model may
+remain silent when there is nothing useful to relay. Token deltas and internal
+tool/process receipts do not schedule these assessments. Completed public output replaces
 token fragments; repeated full-state projections and the connection's own voice
 transcripts are excluded from updates. Correlated tool receipts and later results
 remain chronological conversation items. Full working records remain pageable.
