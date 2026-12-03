@@ -12,6 +12,8 @@
   configured voice conversation uses the existing session owner for work.
   Retain unheard PCM across interruption and capture mute, preserve pending work
   results, and reject superseded recognized source without inventing final input.
+  Continue requested session and history inspections while playback is paused,
+  so their results can resolve the interruption without stranding the answer.
   Keep working updates in a bounded rolling view beside the retained voice dialogue.
   Add a 32k input budget with labelled exact or estimated accounting and same-model
   native compaction of completed history, preserving provisional input verbatim.

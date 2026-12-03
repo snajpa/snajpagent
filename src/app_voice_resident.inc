@@ -1414,7 +1414,9 @@ voice_owner_resident(void *opaque)
         bool input_decision = (r.pending & (RESIDENT_INPUT | RESIDENT_MEDIA)) &&
                               (!output_pending || r.paused);
         bool waiting_input = r.has_pending_user && r.recognized_revision == r.revision;
-        bool result_decision = (r.pending & RESIDENT_RESULT) && !waiting_input && !output_pending;
+        /* A requested read must finish before the model can dispose paused output. */
+        bool result_decision = (r.pending & RESIDENT_RESULT) && !waiting_input &&
+                               (!output_pending || (r.paused && r.user_chain));
         if ((input_decision || result_decision) && !r.active && !r.asr_job.started &&
             !resident_unanswered(&r) && resident_model(&r))
             goto done;

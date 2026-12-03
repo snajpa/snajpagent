@@ -61,8 +61,12 @@ need duration qualification; activity detection alone never discards source.
 
 Input, retained-playback review and working-result notifications have separate
 pending state. Discarding an obsolete model response preserves an unseen result.
-A resume decision preserves simultaneous working news; result assessment waits
-for completed playback. Empty recognition with an uncommitted draft permits a
+A resume decision preserves simultaneous working news; background-only assessment
+waits for completed playback. A user-requested session or history inspection
+continues its read-only tool chain while output is paused. The model receives
+those results before deciding whether to resume the retained answer or replace
+it. Source freshness and unanswered-call checks still govern that continuation.
+Empty recognition with an uncommitted draft permits a
 clarification decision with work tools disabled. Microphone mute releases an
 activity-induced playback pause after the device acknowledges capture mute.
 

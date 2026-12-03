@@ -3739,7 +3739,10 @@ conversation history and coding observations use the configured Responses route.
 The speech detector retains preceding samples across capture blocks.
 The existing session owner admits work. Activity can pause retained playback while
 the voice model decides whether to continue it or discard it for a new answer.
-Resume keeps the original PCM rather than generating the unheard part again.
+Session and history inspections requested by that input continue while playback
+is paused. Their results let the voice model choose whether to resume the retained
+answer or replace it. Background-only assessments wait for playback to finish.
+Resuming plays the retained PCM.
 Capture mute releases an activity-induced pause after capture is gated; explicit
 off discards output. Playback positions describe device-backend delivery, not
 confirmed hearing or exact word boundaries. Normal operation writes no PCM files.
