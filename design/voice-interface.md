@@ -110,6 +110,12 @@ Empty recognition with an uncommitted draft permits a
 clarification decision with work tools disabled. Microphone mute releases an
 activity-induced playback pause after the device acknowledges capture mute.
 
+Playback completion is independent of input activity. If the callback consumes
+the last frame before new input pauses playback, the owner settles the completed
+answer and releases that empty pause. Queued audio keeps its pause. Completion
+uses the callback control boundary to observe the delivery cursor after the last
+callback publishes it; the next reply can then use the device.
+
 The resident request combines retained dialogue with one current working snapshot
 and an 8 KiB rolling window of working-update text. New completed public working
 responses schedule a voice assessment at the next safe input/playback boundary;

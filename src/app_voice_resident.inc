@@ -824,14 +824,14 @@ static int
 resident_play(struct resident_voice *r)
 {
     struct app_voice *v = r->owner;
-    if (!v->device || !r->output_count || r->paused || r->output_finished) return 0;
+    if (!v->device || !r->output_count || r->output_finished) return 0;
     if (!r->output_started && snag_audio_delivered(v->device) != r->output_base) {
         r->output_started = true;
         if (resident_trace(
                 r, json_pack("{s:s,s:s}", "kind", "output_started", "item_id", r->output_id)))
             return -1;
     }
-    if (r->sent < r->output_count) {
+    if (!r->paused && r->sent < r->output_count) {
         size_t left = r->output_count - r->sent;
         uint32_t n = left < 480u ? (uint32_t)left : 480u;
         uint32_t queued = snag_audio_play(v->device, r->output + r->sent - r->output_offset, n);
@@ -844,11 +844,17 @@ resident_play(struct resident_voice *r)
             r->output_end_queued = true;
         }
         if (!snag_audio_pending(v->device)) {
+            /* New input can pause after the last callback but before this check.
+             * Settle that completed answer, not an empty retained tail. The
+             * control snapshot also waits for the callback's delivery counter. */
+            uint32_t cursor = 0u;
+            if (snag_audio_pause(v->device, false, &cursor)) return -1;
+            r->paused = false;
             r->output_finished = true;
             if (resident_trace(
                     r, json_pack("{s:s,s:s,s:I}", "kind", "output_delivered", "item_id",
                                  r->output_id, "frames",
-                                 (json_int_t)(snag_audio_delivered(v->device) - r->output_base))))
+                                 (json_int_t)(cursor - r->output_base))))
                 return -1;
         }
     }

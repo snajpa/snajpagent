@@ -3767,6 +3767,9 @@ another spoken question or a separate voice_output call. Updates during playback
 coalesce; token deltas and internal tool/process receipts do not trigger this
 assessment. The voice model may remain silent when there is nothing useful to relay.
 Resuming plays the retained PCM.
+Completed backend playback releases an empty pause, including when new input
+arrives at the final callback. The next reply can play without a resume or discard
+decision for that completed answer. Pauses with queued speech remain active.
 Capture mute releases an activity-induced pause after capture is gated; explicit
 off discards output. Playback positions count frames handed to the audio backend
 by the application callback; the backend may still buffer them. They do not

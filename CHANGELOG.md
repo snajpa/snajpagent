@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Settle completed resident playback when new input races the final audio callback.
+  Release an empty pause so the next reply can play, while preserving pauses with
+  queued speech. Read the completion cursor at the callback control boundary.
+
 - Stop voice with an explicit capture-loss error when the asynchronous backend
   cannot retain microphone input. Report the backend failure instead of silently
   continuing with missing samples and apparently contiguous positions.
