@@ -218,6 +218,14 @@ selects MIT No Attribution (MIT-0). Upstream's license applies to the header;
 the first-party adapter remains GPL-2.0-only. FFmpeg's enabled components and
 Poppler's GPL terms must be retained in each final release closure.
 
+Apply `nix/miniaudio-duplex-underrun.patch` to the header before compiling.
+It silences the unwritten backend-output tail when asynchronous duplex capture
+runs short, preserving the converted prefix and queued speech. The portable
+recipes share this patch through `nix/miniaudio-source.nix`. Native builds must
+point `MINIAUDIO_CFLAGS` at the patched header. Run `tests/test_audio_backend`
+with device support enabled to check the real backend entry point without
+opening physical devices.
+
 Portable Linux links ALSA and the PulseAudio client statically: musl's static
 loader cannot load miniaudio's normal shared-library backends. The PulseAudio
 client uses an existing server (including a compatible PipeWire Pulse server);

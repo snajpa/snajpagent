@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 { pkgs, windows ? pkgs.pkgsCross.mingwW64, winver ? "0x0601" }:
 let
+  miniaudio = import ./miniaudio-source.nix { inherit pkgs; };
   legacy = builtins.elem winver [ "0x0500" "0x0501" "0x0502" ];
   arch = if windows.stdenv.hostPlatform.isAarch64 then "arm64"
     else if windows.stdenv.hostPlatform.isx86_32 then "i686" else "x86_64";
@@ -323,7 +324,7 @@ in {
         "AEC_CFLAGS=${voiceRtc.aecCflags}"
         "AEC_LIBS=${voiceRtc.aecLibs}"
         "RTC_LIBS=${voiceRtc.libs} ${if pty != null then "-L${pty.cxx}/lib -lc++ -L${pty.unwind}/lib -lunwind" else if windows.stdenv.cc.isClang then "-lc++" else "-lstdc++"}"
-        'MINIAUDIO_CFLAGS=-isystem ${pkgs.miniaudio.src}'
+        'MINIAUDIO_CFLAGS=-isystem ${miniaudio}'
       )
     '';
     installPhase = ''

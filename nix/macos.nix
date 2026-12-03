@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 { pkgs, sourcePkgs, arch, deployment ? "11.0" }:
 let
+  miniaudio = import ./miniaudio-source.nix { inherit pkgs; };
   lib = pkgs.lib;
   llvm = pkgs.llvmPackages_21;
   sdkInfo = (builtins.fromJSON (builtins.readFile
@@ -413,7 +414,7 @@ in {
           "AEC_CFLAGS=${voiceRtc.aecCflags}"
           "AEC_LIBS=${voiceRtc.aecLibs}"
           "RTC_LIBS=${voiceRtc.libs} -lc++"
-          'MINIAUDIO_CFLAGS=-isystem ${pkgs.miniaudio.src}'
+          'MINIAUDIO_CFLAGS=-isystem ${miniaudio}'
           "CURL_CFLAGS=$(pkg-config --cflags libcurl)"
           "CURL_LIBS=$(pkg-config --static --libs libcurl)${lib.optionalString legacyLoader " ${compilerBuiltins}/lib/libclang_rt.builtins.a"}"
         )

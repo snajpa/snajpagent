@@ -217,7 +217,7 @@ let
   ] [];
   miniaudio = pkgs.runCommand "miniaudio-netbsd-threads" { nativeBuildInputs = [ pkgs.patch ]; } ''
     mkdir -p "$out"
-    cp ${pkgs.miniaudio.src}/miniaudio.h "$out/"
+    cp ${import ./miniaudio-source.nix { inherit pkgs; }}/miniaudio.h "$out/"
     chmod u+w "$out/miniaudio.h"
     patch -d "$out" -p1 < ${./miniaudio-openbsd35-headers.patch}
   '';

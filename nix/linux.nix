@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 { pkgs, musl, static ? musl.pkgsStatic }:
 let
+  miniaudio = import ./miniaudio-source.nix { inherit pkgs; };
   staticFixed = if musl.stdenv.hostPlatform.isRiscV then static.extend (final: prev: {
     libjpeg_turbo = prev.libjpeg_turbo.overrideAttrs (old: {
       postPatch = (old.postPatch or "") + pkgs.lib.optionalString musl.stdenv.hostPlatform.isRiscV ''
@@ -250,7 +251,7 @@ in {
         "AV_LIBS=$($PKG_CONFIG --static --libs libavformat libavcodec libavutil libswresample libswscale)"
         "PDF_CFLAGS=$($PKG_CONFIG --cflags poppler libpng | sed -E 's/(^| )-I/\1-isystem /g')"
         "PDF_LIBS=$($PKG_CONFIG --static --libs poppler libpng) -lstdc++"
-        "MINIAUDIO_CFLAGS=-isystem ${pkgs.miniaudio.src} $($PKG_CONFIG --cflags alsa libpulse) -DMA_NO_RUNTIME_LINKING -DMA_ENABLE_ONLY_SPECIFIC_BACKENDS -DMA_ENABLE_ALSA -DMA_ENABLE_PULSEAUDIO"
+        "MINIAUDIO_CFLAGS=-isystem ${miniaudio} $($PKG_CONFIG --cflags alsa libpulse) -DMA_NO_RUNTIME_LINKING -DMA_ENABLE_ONLY_SPECIFIC_BACKENDS -DMA_ENABLE_ALSA -DMA_ENABLE_PULSEAUDIO"
         "AUDIO_DEVICE_LIBS=$($PKG_CONFIG --static --libs alsa libpulse)"
         "RTC_CFLAGS=-DRTC_STATIC -I${voice.rtc.dev}/include -I${voice.opus.dev}/include"
         "AEC_CFLAGS=$($PKG_CONFIG --cflags speexdsp)"

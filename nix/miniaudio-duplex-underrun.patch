@@ -1,0 +1,16 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -20649,6 +20649,13 @@
+         }
+     }
+ 
++    /* Capture underruns must not expose stale backend output. The pointers
++       already follow the converted prefix; keep queued client frames intact. */
++    if (totalFramesReadOut < frameCount) {
++        ma_silence_pcm_frames(pFramesInInternalFormat, frameCount - totalFramesReadOut,
++                             pDevice->playback.internalFormat, pDevice->playback.internalChannels);
++    }
++
+     return MA_SUCCESS;
+ }
+ 

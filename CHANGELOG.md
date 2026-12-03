@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- Silence unwritten duplex playback intervals when asynchronous capture runs
+  short. Preserve the converted prefix and queued speech instead of exposing
+  stale backend-buffer contents. Portable builds include the miniaudio correction;
+  native builds require the documented dependency patch.
+
 - Wake resident voice for new completed public working output at a safe turn
   boundary. Updates during playback coalesce without interrupting the answer;
   routine internal events do not trigger an assessment.

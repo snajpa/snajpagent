@@ -600,6 +600,16 @@ append contract preserves the working-document list's path-only heading.
 Capture waits for call acceptance, media readiness and device preparation;
 cancellation remains serviceable throughout preparation.
 
+The asynchronous duplex backend can run short of capture frames while servicing
+an output request. Miniaudio's patched playback handler silences only the remaining
+backend-format output after conversion. It preserves any converted prefix and
+pending speech in the application and backend caches. It neither manufactures
+microphone samples nor advances the application's delivery cursor for this
+silence. Backend caches can contain samples already counted by the application
+callback; that cursor is not a physical playback timestamp. The hardware-free
+backend test enters below the application callback, including fixed-size framing,
+instead of assuming simultaneous capture and playback callbacks.
+
 The startup fixture checks instruction/data separation, bounded previews and
 complete journal retention through HTTP and backpressured TLS 1.3. Diagnostics
 are tested enabled and disabled. The TLS cases require a Python runtime with

@@ -3734,6 +3734,9 @@ trusted network.
 .PP
 Duplex capture applies echo cancellation and residual-echo suppression. Generic
 noise attenuation is disabled to preserve quiet microphone input during playback.
+If the asynchronous audio backend runs short of capture data, the unfilled
+playback interval is silent. Pending speech remains queued for subsequent
+callbacks rather than replaying old output-buffer contents.
 .PP
 Experimental resident builds can instead use an explicit conversation_model and
 voice_assets directory. The portable Linux x86-64 and macOS 11 Intel, Apple Silicon
@@ -3761,8 +3764,9 @@ coalesce; token deltas and internal tool/process receipts do not trigger this
 assessment. The voice model may remain silent when there is nothing useful to relay.
 Resuming plays the retained PCM.
 Capture mute releases an activity-induced pause after capture is gated; explicit
-off discards output. Playback positions describe device-backend delivery, not
-confirmed hearing or exact word boundaries. Normal operation writes no PCM files.
+off discards output. Playback positions count frames handed to the audio backend
+by the application callback; the backend may still buffer them. They do not
+confirm hearing or exact word boundaries. Normal operation writes no PCM files.
 Off closes the audio device before waiting for recognition and synthesis cleanup.
 Recognition cancellation is checked between computation operators; an active
 operator finishes before the worker exits.
