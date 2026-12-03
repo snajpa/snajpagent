@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Apply registered-secret filtering to local resident recognition before it enters
+  diagnostics, conversation history or working-model admission. Retained audio is
+  unchanged; provider transcription uses the same text-filtering boundary.
+
 - Add explicit provider transcription for resident voice. Full uncommitted audio
   snapshots use the configured transcription endpoint; cancellation and stale-source
   checks remain active. Local recognition stays the default.

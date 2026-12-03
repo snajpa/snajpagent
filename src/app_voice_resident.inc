@@ -427,11 +427,6 @@ resident_transcribe(struct resident_asr_job *job)
     if (!json_is_string(text) || !snag_utf8_valid((const unsigned char *)json_string_value(text),
                                     json_string_length(text), true))
         goto done;
-    json_t *safe = voice_redact_bounded(v, result, SNAG_MAX_PUBLIC_ITEM,
-        job->error, sizeof(job->error));
-    if (!safe) goto done;
-    json_decref(result);
-    result = safe;
     job->text = strdup(json_string_value(json_object_get(result, "text")));
     if (job->text) rc = 0;
 done:
@@ -541,6 +536,18 @@ resident_asr_collect(struct resident_voice *r)
     job->input = NULL;
     char *text = job->text;
     job->text = NULL;
+    /* Both recognition routes cross the same boundary before diagnostics,
+     * history or admission. The owner alone reads its current secret set. */
+    if (text) {
+        json_t *value = json_pack("{s:s}", "text", text);
+        json_t *safe = value ? voice_redact_bounded(r->owner, value, SNAG_MAX_PUBLIC_ITEM,
+                                  r->owner->error, sizeof(r->owner->error)) : NULL;
+        snag_secret_bytes_free(text);
+        text = safe ? strdup(snag_json_string(safe, "text")) : NULL;
+        json_decref(value);
+        json_decref(safe);
+        if (!text) return -1;
+    }
     bool current = job->first == r->committed && !r->active && job->revision == r->revision &&
                    !r->owner->applied_mute && !atomic_load(&r->owner->muted) &&
                    !atomic_load(&r->owner->mute_pending);

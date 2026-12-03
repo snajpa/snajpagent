@@ -31,8 +31,10 @@ timeout and single-attempt audio transport. Empty text represents no recognized
 words. Malformed responses, upload-limit violations and HTTP errors stop the owner.
 Long or incompressible inputs can still exceed that encoded-byte limit. Retained
 source memory remains a separate duration-qualification concern.
-Returned text passes the existing secret filter before conversation or diagnostics;
-remote asset pointers are excluded from conversation history. Synthesis remains local.
+The owner filters recognized text from both local and provider recognition before
+diagnostics, conversation history or work admission. Registered secrets are redacted;
+the retained source audio stays unchanged. Provider asset pointers are excluded from
+conversation history. Synthesis remains local.
 
 The portable dependencies use a pinned Rust compiler and standard libraries,
 offline locked Cargo sources and static Whisper. Accelerate supplies the Mac
