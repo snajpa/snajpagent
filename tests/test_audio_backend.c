@@ -183,6 +183,97 @@ capture_overrun(bool fixed)
     release_backend(owner);
 }
 
+#ifdef MA_HAS_COREAUDIO
+struct coreaudio_test {
+    OSStatus status;
+    bool allocation_failure;
+    unsigned int render_calls;
+};
+
+static void *
+coreaudio_allocate(size_t size, void *data)
+{
+    struct coreaudio_test *test = data;
+    return test->allocation_failure ? NULL : malloc(size);
+}
+
+static OSStatus
+coreaudio_render(AudioUnit unit, AudioUnitRenderActionFlags *flags,
+    const AudioTimeStamp *time, UInt32 bus, UInt32 frames, AudioBufferList *buffers)
+{
+    struct coreaudio_test *test = (struct coreaudio_test *)unit;
+    (void)flags;
+    (void)time;
+    (void)bus;
+    ++test->render_calls;
+    if (test->status) return test->status;
+    assert(buffers->mNumberBuffers == 1u && buffers->mBuffers[0].mNumberChannels == 1u);
+    assert(buffers->mBuffers[0].mDataByteSize >= frames * sizeof(int16_t));
+    int16_t *pcm = buffers->mBuffers[0].mData;
+    for (UInt32 i = 0u; i < frames; ++i) pcm[i] = (int16_t)(1000u + i % 200u);
+    buffers->mBuffers[0].mDataByteSize = frames * sizeof(int16_t);
+    return noErr;
+}
+
+static void
+coreaudio_capture(bool fixed, unsigned int mode, bool queued)
+{
+    struct snag_audio_device *owner = backend(fixed, 1u, ma_format_s16);
+    ma_device *device = &owner->device;
+    struct coreaudio_test test = {0};
+    owner->context.allocationCallbacks = ma_allocation_callbacks_init_default();
+    owner->context.allocationCallbacks.onMalloc = coreaudio_allocate;
+    owner->context.allocationCallbacks.pUserData = &test;
+    assert(ma_log_init(NULL, &owner->context.log) == MA_SUCCESS);
+    owner->context.pLog = &owner->context.log;
+    /* Only the AudioUnit read is synthetic. The real CoreAudio input callback,
+     * buffer growth, duplex conversion and application consumer run below. */
+    owner->context.coreaudio.AudioUnitRender = (ma_proc)coreaudio_render;
+    device->coreaudio.audioUnitCapture = (ma_handle)&test;
+    assert(ma_device_realloc_AudioBufferList__coreaudio(device, 480u, ma_format_s16,
+               1u, ma_stream_layout_interleaved) == MA_SUCCESS);
+    void *first_buffer = device->coreaudio.pAudioBufferList;
+    AudioTimeStamp time = {0};
+    AudioUnitRenderActionFlags flags = 0;
+    int16_t output[480], input[480];
+    assert(ma_on_input__coreaudio(device, &flags, &time, 1u, 480u, NULL) == noErr);
+    pull(owner, output);
+    if (!queued) assert(snag_audio_capture(owner, input, 480u, NULL) == 480u);
+    test.status = mode == 1u ? -50 : noErr;
+    test.allocation_failure = mode == 2u;
+    OSStatus status = ma_on_input__coreaudio(device, &flags, &time, 1u,
+        mode == 1u ? 480u : 960u, NULL);
+    fprintf(stderr, "CoreAudio capture: fixed=%d mode=%u queued=%d status=%d fault=%d\n",
+        fixed, mode, queued, (int)status, snag_audio_fault(owner));
+    assert(status == (mode == 1u ? -50 : noErr));
+    if (!mode) {
+        assert(!snag_audio_fault(owner) && device->coreaudio.audioBufferCapInFrames == 960u);
+        for (unsigned int i = 0u; i < 2u; ++i) {
+            pull(owner, output);
+            assert(snag_audio_capture(owner, input, 480u, NULL) == 480u);
+        }
+    } else {
+        assert(snag_audio_fault(owner) == SNAG_AUDIO_CAPTURE_LOST);
+        assert(device->coreaudio.pAudioBufferList == first_buffer);
+        assert(device->coreaudio.audioBufferCapInFrames == 480u);
+        assert(test.render_calls == (mode == 1u ? 2u : 1u));
+        uint32_t position = UINT32_MAX;
+        assert(!snag_audio_capture(owner, input, 480u, &position) && position == UINT32_MAX);
+        /* A later successful driver read cannot turn the broken source into an
+         * apparently contiguous stream, including a queued pre-error prefix. */
+        test.status = noErr;
+        test.allocation_failure = false;
+        assert(ma_on_input__coreaudio(device, &flags, &time, 1u, 480u, NULL) == noErr);
+        pull(owner, output);
+        assert(snag_audio_fault(owner) == SNAG_AUDIO_CAPTURE_LOST);
+        assert(!snag_audio_capture(owner, input, 480u, &position) && position == UINT32_MAX);
+    }
+    ma_free(device->coreaudio.pAudioBufferList, &owner->context.allocationCallbacks);
+    ma_log_uninit(&owner->context.log);
+    release_backend(owner);
+}
+#endif /* MA_HAS_COREAUDIO */
+
 static struct snag_audio_device *
 backend_rate(unsigned int rate)
 {
@@ -297,8 +388,22 @@ int
 main(int argc, char **argv)
 {
     assert(argc == 1 || (argc == 2 &&
-        (!strcmp(argv[1], "cache-sizing") || !strcmp(argv[1], "cache-pause"))));
+        (!strcmp(argv[1], "cache-sizing") || !strcmp(argv[1], "cache-pause") ||
+            !strcmp(argv[1], "coreaudio-capture"))));
 #if SNAJPAGENT_AUDIO_DEVICE
+    if (argc == 1 || !strcmp(argv[1], "coreaudio-capture")) {
+#ifdef MA_HAS_COREAUDIO
+        for (unsigned int fixed = 0u; fixed < 2u; ++fixed) {
+            coreaudio_capture(fixed != 0u, 0u, false);
+            for (unsigned int mode = 1u; mode <= 2u; ++mode)
+                for (unsigned int queued = 0u; queued < 2u; ++queued)
+                    coreaudio_capture(fixed != 0u, mode, queued != 0u);
+        }
+        puts("test_audio_backend: CoreAudio capture failures: ok");
+#else
+        puts("test_audio_backend: CoreAudio capture: skipped (backend unavailable)");
+#endif
+    }
     if (argc == 1 || !strcmp(argv[1], "cache-sizing")) cache_units();
     if (argc == 1 || !strcmp(argv[1], "cache-pause")) {
         const unsigned int rates[] = {24000u, 48000u, 96000u};
