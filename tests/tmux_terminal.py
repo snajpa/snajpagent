@@ -9171,6 +9171,9 @@ def run_token_accounting_cases(binary, root, modes=("exact", "count-overflow", "
                     assert all(a < b for a, b in zip(cuts, cuts[1:])), cuts
                     assert not event_list(events, "context_rebased")
                     assert all(item.get("call_id") != "mega-1" for item in creates[-1]["input"])
+                    requests = [json.dumps(r, sort_keys=True) for r in creates
+                                if provider.latest_user(r) == "recover"]
+                    assert len(requests) == len(set(requests)), "rejected request was resubmitted"
                     assert "read_session_history" in json.dumps(creates[-1]["tools"])
                     assert not event_list(events, "turn_recovery")
                     assert provider.latest_user(creates[-1]) == "recover"
