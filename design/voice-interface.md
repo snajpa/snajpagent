@@ -85,6 +85,9 @@ revision. Later activity invalidates earlier unadmitted words even if a subseque
 recognition produces no text. Such a draft neither authorizes work nor becomes a
 final user transcript because a background observation arrived. An owner receipt,
 not a model proposal, consumes a submitted source interval.
+Freshness includes the draft's starting sample as well as its activity revision.
+A late receipt can supersede an already-recognized draft without another activity
+change. Accepted requests retain their read/result chains.
 
 Each pending resident input has one host-assigned identity across recognition
 corrections and its final transcript. Queuing that final notice retires the matching

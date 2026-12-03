@@ -58,6 +58,7 @@ struct resident_voice {
     size_t missing;
     float *source;
     size_t source_base, count, capacity, inspected, committed, checkpoint, recognized_end;
+    size_t recognized_first;
     uint64_t revision, recognized_revision, checkpoint_revision, input_sequence;
     size_t quiet;
     unsigned int pending;
@@ -636,6 +637,7 @@ resident_asr_collect(struct resident_voice *r)
     }
     free(r->transcript);
     r->transcript = text;
+    r->recognized_first = job->first;
     r->recognized_end = job->through;
     r->recognized_revision = job->revision;
     if (!rc) r->pending |= RESIDENT_INPUT;
@@ -1149,6 +1151,15 @@ resident_publish_input(struct resident_voice *r, bool handoff)
     return 0;
 }
 
+static bool
+resident_source_current(const struct resident_voice *r)
+{
+    /* Accepted input retains its read/result chain. A pending draft must still
+     * describe the unconsumed interval, including after a delayed receipt. */
+    return r->recognized_end && r->recognized_revision == r->revision &&
+           (!r->has_pending_user || r->recognized_first == r->committed);
+}
+
 static int
 resident_model(struct resident_voice *r)
 {
@@ -1178,7 +1189,7 @@ resident_model(struct resident_voice *r)
     unsigned int pending = r->pending;
     r->pending = 0u;
     bool media_review = r->media_review;
-    bool source_current = r->recognized_end && r->recognized_revision == r->revision;
+    bool source_current = resident_source_current(r);
     bool allow_tools = !media_review && source_current && (r->has_pending_user || r->user_chain);
     uint64_t revision = r->revision, begin = snag_monotonic_ms();
     struct snag_buf instructions = {.max = VOICE_MESSAGE};
@@ -1233,9 +1244,11 @@ resident_model(struct resident_voice *r)
     }
     if (!source_current && r->revision) {
         json_t *state = json_pack(
-            "{s:s,s:b,s:b,s:I,s:I}", "kind", "source_state", "recognized_source_current", false,
+            "{s:s,s:b,s:b,s:I,s:I,s:I,s:I}", "kind", "source_state", "recognized_source_current", false,
             "uncommitted_recognition", r->has_pending_user, "recognized_revision",
-            (json_int_t)r->recognized_revision, "capture_revision", (json_int_t)r->revision);
+            (json_int_t)r->recognized_revision, "capture_revision", (json_int_t)r->revision,
+            "recognized_first_sample", (json_int_t)r->recognized_first,
+            "uncommitted_first_sample", (json_int_t)r->committed);
         char *text = state ? json_dumps(state, JSON_COMPACT) : NULL;
         json_t *message = text ? json_pack("{s:s,s:[{s:s,s:s}]}", "role", "developer", "content",
                                            "type", "input_text", "text", text)
@@ -1728,7 +1741,7 @@ voice_owner_resident(void *opaque)
         bool output_pending = (r.output_count || r.tts_job.started) && !r.output_finished;
         bool input_decision = (r.pending & (RESIDENT_INPUT | RESIDENT_MEDIA)) &&
                               (!output_pending || r.paused);
-        bool waiting_input = r.has_pending_user && r.recognized_revision == r.revision;
+        bool waiting_input = r.has_pending_user && resident_source_current(&r);
         /* A requested read must finish before the model can dispose paused output. */
         bool result_decision = (r.pending & RESIDENT_RESULT) && !waiting_input &&
                                (!output_pending || (r.paused && r.user_chain));

@@ -3792,6 +3792,9 @@ remain available. Continuing speech cancels an obsolete recognition job while
 keeping its audio for the next complete input. Long idle or incomplete inputs
 can still grow the retained source; the context-token budget below does not bound
 audio memory.
+Delayed acceptance can supersede a draft that still contains consumed audio.
+That draft remains provisional and does not prevent the voice model from assessing
+completed working results.
 New microphone activity or mute cancels a resident decision based on superseded
 input. This also applies during token counting or compaction. Unseen working
 results remain pending, and recognition can proceed without waiting for the old

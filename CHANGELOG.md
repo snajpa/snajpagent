@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Prevent a superseded resident draft from holding a completed work result after
+  delayed source acceptance. Preserve valid new input and the accepted request's
+  follow-up reads.
+
 - Report CoreAudio input-read and capture-buffer allocation failures through the
   capture-loss path. Stop voice before accepting later input as a continuous
   stream across the missing samples.
