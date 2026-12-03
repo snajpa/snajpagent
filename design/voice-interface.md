@@ -16,6 +16,18 @@ macOS 11 recipes link recognition and synthesis; custom builds use
 Responses route. The existing session owner remains the only executor. The library
 build alone changes neither `/voice` selection nor the installed configuration.
 
+Resident recognition defaults to local Whisper. The explicit `provider_transcription`
+setting uses the existing audio-provider transcription API and `transcribe_model`.
+This changes the audio disclosure and billing boundary, so it has no automatic
+fallback. The same worker owns an immutable full-source snapshot, cancellation and
+join. It encodes mono 16 kHz PCM WAV without activity-based trimming. Superseded
+results cannot advance input or authorize work; a later checkpoint includes the
+uncommitted source again. Provider requests use the established credentials,
+timeout and single-attempt audio transport. Empty text represents no recognized
+words. Malformed responses, upload-limit violations and HTTP errors stop the owner.
+Returned text passes the existing secret filter before conversation or diagnostics;
+remote asset pointers are excluded from conversation history. Synthesis remains local.
+
 The portable dependencies use a pinned Rust compiler and standard libraries,
 offline locked Cargo sources and static Whisper. Accelerate supplies the Mac
 numerical backend. Generic CPU builds avoid assuming build-host instruction sets.

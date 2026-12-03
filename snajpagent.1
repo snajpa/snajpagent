@@ -3738,8 +3738,10 @@ noise attenuation is disabled to preserve quiet microphone input during playback
 Experimental resident builds can instead use an explicit conversation_model and
 voice_assets directory. The portable Linux x86-64 and macOS 11 Intel, Apple Silicon
 and universal recipes include this support; custom builds use WITH_RESIDENT_VOICE=1.
-Model files are installed separately. Recognition and synthesis run locally; recognized text,
-conversation history and coding observations use the configured Responses route.
+Model files are installed separately. Recognition and synthesis run locally by default;
+recognized text, conversation history and coding observations use the configured Responses route.
+Setting provider_transcription=true sends recognition snapshots to that provider's
+transcription endpoint instead. Its billing and audio-retention terms apply.
 The speech detector retains preceding samples across capture blocks.
 Recognition combines each current window's no-speech probability with transcription
 confidence. Silence and room noise may still be transcribed as words.
@@ -5467,7 +5469,8 @@ authenticates to the gateway; direct Codex uses the subscription login.
 Audio-capable Chat Completions model for listen_audio.
 .TP
 .B transcribe_model
-Transcription model for transcribe_audio, /dictate and public Realtime input captions.
+Transcription model for transcribe_audio, /dictate, public Realtime input captions
+and resident voice with provider_transcription=true.
 The default is gpt-4o-transcribe. Native voice supplies its own transcripts.
 .TP
 .B realtime_model
@@ -5478,10 +5481,10 @@ voice or gpt-realtime for public Realtime.
 Experimental resident voice, available in builds with resident voice support.
 Set conversation_model to an explicit Responses model and voice_assets to an
 absolute prepared asset directory. Leave realtime_model unset.
-The provider setting selects the conversation endpoint and credentials;
-recognition and synthesis run locally. Only recognized text and coding context
-go to the conversation provider. A missing build feature or asset fails before
-microphone capture; it does not switch to a remote audio route.
+The provider setting selects the conversation endpoint and credentials.
+Recognition and synthesis run locally by default; only recognized text and coding
+context go to the provider. A missing build feature or required asset fails before
+microphone capture; it does not switch recognition routes.
 The asset directory contains ggml-small.bin, ggml-silero.bin and speech/config.json,
 speech/model.safetensors, speech/tokenizer.json and speech/alba.safetensors.
 The resident preset is independent of the remote voice identifier below.
@@ -5500,6 +5503,22 @@ again verifies its files without changing them. Add --source DIRECTORY to reuse
 verified local files. Failed preparation leaves partial files without a completion
 manifest; use a new destination and the failed directory as --source to reuse
 completed files. The command changes no application settings and opens no device.
+.TP
+.B provider_transcription
+Boolean, false by default. Requires conversation_model and voice_assets.
+When true, resident voice uses the selected audio provider's transcription endpoint
+and transcribe_model instead of local Whisper recognition. Silero activity detection
+and speech synthesis remain local; ggml-small.bin is unused.
+Each activity checkpoint sends the complete uncommitted source snapshot as a
+16 kHz mono PCM WAV, including preceding quiet audio. Activity detection does not
+crop the input. Continued speech cancels an obsolete request; the next request
+includes the retained source and correction. Mute and off cancel pending requests.
+Cancelled uploads may still be billed or retained by the provider. New snapshots
+can overlap earlier uploads; failures are not retried automatically.
+Provider audio-retention terms apply, including to cancelled requests.
+The existing 12 MiB audio-upload limit applies to each snapshot. An oversized
+snapshot, invalid response or request failure stops voice with an error; source is
+not silently trimmed and recognition does not fall back to another route.
 .TP
 .B speech_model
 Speech-generation model for speak_text. Set together with voice.

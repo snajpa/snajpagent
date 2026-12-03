@@ -4147,7 +4147,7 @@ voice_start(struct app_state *app, bool muted, uint64_t attachment)
         return snag_ui_text(&app->ui, SNAG_UI_ERROR, error);
     }
     snprintf(message, sizeof(message),
-        cfg->conversation_model[0] ?
+        cfg->conversation_model[0] && !cfg->provider_transcription ?
             "Voice recognizes and synthesizes locally; conversation and coding context go to %.*s. "
             "Use /voice mute or /voice off." :
             "Voice sends microphone audio and coding context to %.*s. "

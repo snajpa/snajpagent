@@ -755,6 +755,8 @@ parse_audio(struct parse_state *state, const char *key, const char *value)
     }
     if (!strcmp(key, "voice_assets"))
         return copy_value(audio->voice_assets, sizeof(audio->voice_assets), value);
+    if (!strcmp(key, "provider_transcription"))
+        return parse_bool(value, &audio->provider_transcription);
     if (!strcmp(key, "voice")) return copy_header_value(audio->voice, sizeof(audio->voice), value);
     if (!strcmp(key, "capture_device"))
         return copy_value(audio->capture_device, sizeof(audio->capture_device), value);
@@ -1623,9 +1625,9 @@ validate_config(struct snag_config *config, bool private_file, char *error, size
         if (audio->realtime_model[0] || !snag_path_root_len(audio->voice_assets))
             return snag_fail(error, error_size, EINVAL,
                 "audio conversation_model requires absolute voice_assets and no realtime_model");
-    } else if (audio->voice_assets[0]) {
+    } else if (audio->voice_assets[0] || audio->provider_transcription) {
         return snag_fail(error, error_size, EINVAL,
-            "audio voice_assets requires conversation_model");
+            "audio voice_assets and provider_transcription require conversation_model");
     }
     if (config->provider[0] && !snag_config_provider(config, config->provider)) {
         return snag_fail(error, error_size, EINVAL, "configured agent provider is not defined");

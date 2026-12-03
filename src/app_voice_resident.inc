@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
+#include "media.h"
 #include "speech_native.h"
 #include "whisper.h"
 
@@ -14,12 +15,14 @@ struct resident_asr_job {
     pthread_t thread;
     atomic_bool done, cancel;
     bool started;
+    struct app_voice *owner;
     struct whisper_context *context;
     float *input;
     size_t first, through;
     uint64_t revision, began;
     char *text;
     int status;
+    char error[256];
 };
 
 struct resident_tts_job {
@@ -385,6 +388,84 @@ resident_abort(void *opaque)
     return atomic_load(&job->cancel);
 }
 
+static int
+resident_transcription_pump(void *opaque, unsigned int wait)
+{
+    if (resident_abort(opaque)) return 2;
+    if (wait) snag_sleep_ms(wait > 10u ? 10u : wait);
+    return resident_abort(opaque) ? 2 : 0;
+}
+
+static void
+resident_le32(unsigned char *out, uint32_t value)
+{
+    for (unsigned int i = 0; i < 4u; ++i) out[i] = (unsigned char)(value >> (8u * i));
+}
+
+static int
+resident_transcribe(struct resident_asr_job *job)
+{
+    struct app_voice *v = job->owner;
+    size_t frames = job->through - job->first;
+    struct snag_buf wav = {.max = SNAG_MEDIA_REQUEST_MAX};
+    struct snag_buf response = {.max = 65536u};
+    json_t *request = NULL, *result = NULL;
+    int rc = -1;
+    if (frames > (wav.max - 44u) / 2u || snag_buf_reserve(&wav, 44u + 2u * frames))
+        goto done;
+    wav.len = 44u + 2u * frames;
+    unsigned char *h = wav.data;
+    memset(h, 0, 44u);
+    memcpy(h, "RIFF", 4u);
+    memcpy(h + 8u, "WAVEfmt ", 8u);
+    resident_le32(h + 4u, (uint32_t)wav.len - 8u);
+    resident_le32(h + 16u, 16u);
+    h[20] = h[22] = 1u;
+    resident_le32(h + 24u, 16000u);
+    resident_le32(h + 28u, 32000u);
+    h[32] = 2u;
+    h[34] = 16u;
+    memcpy(h + 36u, "data", 4u);
+    resident_le32(h + 40u, (uint32_t)wav.len - 44u);
+    for (size_t i = 0; i < frames; ++i) {
+        if (!(i % 4096u) && resident_abort(job)) goto done;
+        float sample = job->input[i];
+        if (!isfinite(sample)) goto done;
+        long pcm = lrintf(fmaxf(-1.0f, fminf(1.0f, sample)) * 32768.0f);
+        uint16_t bits = (uint16_t)(int16_t)(pcm > 32767 ? 32767 : pcm);
+        h[44u + 2u * i] = (unsigned char)bits;
+        h[45u + 2u * i] = (unsigned char)(bits >> 8u);
+    }
+    request = json_pack("{s:s}", "model", v->config.transcribe_model);
+    if (!request || resident_abort(job)) goto done;
+    rc = snag_provider_audio(SNAG_AUDIO_TRANSCRIBE, request, &wav, v->root_config,
+        &v->provider, &v->credential, resident_transcription_pump, job, &response,
+        job->error, sizeof(job->error));
+    if (rc || resident_abort(job)) goto done;
+    rc = -1;
+    result = json_loadb((char *)response.data, response.len, JSON_REJECT_DUPLICATES, NULL);
+    json_t *text = json_object_get(result, "text");
+    if (!json_is_string(text) || !snag_utf8_valid((const unsigned char *)json_string_value(text),
+                                    json_string_length(text), true))
+        goto done;
+    json_t *safe = voice_redact_bounded(v, result, SNAG_MAX_PUBLIC_ITEM,
+        job->error, sizeof(job->error));
+    if (!safe) goto done;
+    json_decref(result);
+    result = safe;
+    job->text = strdup(json_string_value(json_object_get(result, "text")));
+    if (job->text) rc = 0;
+done:
+    if (rc && !job->error[0])
+        snag_strcpy(job->error, sizeof(job->error), "Resident transcription failed");
+    json_decref(result);
+    json_decref(request);
+    snag_secret_clear(response.data, response.len);
+    snag_buf_free(&response);
+    snag_buf_free(&wav);
+    return rc;
+}
+
 static void *
 resident_asr_work(void *opaque)
 {
@@ -398,6 +479,12 @@ resident_asr_work(void *opaque)
         }
     }
 #endif /* SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS */
+    if (job->owner->config.provider_transcription) {
+        int rc = atomic_load(&job->cancel) ? 0 : resident_transcribe(job);
+        job->status = atomic_load(&job->cancel) ? 1 : rc ? -1 : 0;
+        atomic_store_explicit(&job->done, true, memory_order_release);
+        return NULL;
+    }
     struct whisper_full_params p = whisper_full_default_params(WHISPER_SAMPLING_BEAM_SEARCH);
     p.n_threads = 4;
     p.language = "auto";
@@ -441,9 +528,15 @@ resident_recognize(struct resident_voice *r)
         return snag_errorf(r->owner->error, sizeof(r->owner->error),
                            "Resident input exceeds the recognition API range");
     }
+    if (r->owner->config.provider_transcription &&
+        end - start > (SNAG_MEDIA_REQUEST_MAX - 44u) / 2u) {
+        return snag_errorf(r->owner->error, sizeof(r->owner->error),
+            "Uncommitted voice audio exceeds the 12 MiB transcription upload limit");
+    }
     memset(job, 0, sizeof(*job));
     atomic_init(&job->done, false);
     atomic_init(&job->cancel, false);
+    job->owner = r->owner;
     job->context = r->asr;
     job->first = start;
     job->through = end;
@@ -500,6 +593,8 @@ resident_asr_collect(struct resident_voice *r)
                      (json_int_t)(snag_monotonic_ms() - job->began), "status", job->status,
                      "current", current, "text", text ? text : ""));
     if (rc || job->status || !current) {
+        if (job->status < 0 && job->error[0])
+            snag_strcpy(r->owner->error, sizeof(r->owner->error), job->error);
         free(text);
         return rc ? rc : job->status < 0 ? -1 : 0;
     }
@@ -1374,7 +1469,8 @@ voice_owner_resident(void *opaque)
         whisper_log_set(resident_recognition_log, NULL);
         struct whisper_context_params cp = whisper_context_default_params();
         cp.use_gpu = false;
-        r.asr = whisper_init_from_file_with_params(asr_path, cp);
+        if (!v->config.provider_transcription)
+            r.asr = whisper_init_from_file_with_params(asr_path, cp);
         struct whisper_vad_context_params vp = whisper_vad_default_context_params();
         vp.use_gpu = false;
         vp.n_threads = 4;
@@ -1389,7 +1485,8 @@ voice_owner_resident(void *opaque)
     free(vad_path);
     free(tts_path);
     free(preset_path);
-    if (!r.asr || !r.vad || !r.resampler || !r.speech) goto done;
+    if ((!r.asr && !v->config.provider_transcription) || !r.vad || !r.resampler || !r.speech)
+        goto done;
     atomic_store(&v->history_sent, true);
     v->start_ms = snag_monotonic_ms();
     if (resident_notice(&r, json_pack("{s:s}", "type", "voice_ready"))) goto done;
