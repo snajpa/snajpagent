@@ -218,9 +218,9 @@ selects MIT No Attribution (MIT-0). Upstream's license applies to the header;
 the first-party adapter remains GPL-2.0-only. FFmpeg's enabled components and
 Poppler's GPL terms must be retained in each final release closure.
 
-Apply `nix/miniaudio-duplex-underrun.patch` and then
-`nix/miniaudio-capture-error.patch` to the header before compiling.
-It silences the unwritten backend-output tail when asynchronous duplex capture
+Apply `nix/miniaudio-duplex-underrun.patch`, `nix/miniaudio-capture-error.patch`
+and `nix/miniaudio-duplex-resampling.patch`, in that order, before compiling.
+The underrun patch silences the unwritten backend-output tail when duplex capture
 runs short, preserving the converted prefix and queued speech. The portable
 recipes share this patch through `nix/miniaudio-source.nix`. Native builds must
 point `MINIAUDIO_CFLAGS` at the patched header. Run `tests/test_audio_backend`
@@ -229,6 +229,12 @@ opening physical devices. The capture patch reports conversion/ring failures
 through a capture-error notification and returns their status to the backend
 caller. The application closes forwarding on that notification. Filling the
 ring exactly remains valid; only a failure to retain incoming source is an error.
+The resampling patch backports miniaudio 0.11.26's output-pointer and startup-padding
+corrections from commit `877ea4a7c2601c7b0f2a44e83dfac42e6470fea6`. It preserves
+output ordering across repeated conversion and computes capture padding in the
+ring's sample rate. The pinned dependency and the other patches remain unchanged.
+Run `tests/test_miniaudio_resampling` to check rate-dependent ring padding and the
+blocking worker's partial conversions without initializing a context or device.
 
 Portable Linux links ALSA and the PulseAudio client statically: musl's static
 loader cannot load miniaudio's normal shared-library backends. The PulseAudio

@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Preserve duplex output order when rate or channel conversion needs multiple
+  backend writes. Scale initial capture padding to the client sample rate so it
+  cannot exceed the resampled ring's capacity.
+
 - Settle completed resident playback when new input races the final audio callback.
   Release an empty pause so the next reply can play, while preserving pauses with
   queued speech. Read the completion cursor at the callback control boundary.

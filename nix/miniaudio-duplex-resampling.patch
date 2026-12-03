@@ -1,0 +1,38 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -20773,6 +20773,7 @@
+                     for (;;) {
+                         ma_uint8  capturedClientData[MA_DATA_CONVERTER_STACK_BUFFER_SIZE];
+                         ma_uint8  playbackClientData[MA_DATA_CONVERTER_STACK_BUFFER_SIZE];
++                        ma_uint64 playbackClientFramesProcessed = 0;
+                         ma_uint32 capturedClientDataCapInFrames = sizeof(capturedClientData) / ma_get_bytes_per_frame(pDevice->capture.format,  pDevice->capture.channels);
+                         ma_uint32 playbackClientDataCapInFrames = sizeof(playbackClientData) / ma_get_bytes_per_frame(pDevice->playback.format, pDevice->playback.channels);
+                         ma_uint64 capturedClientFramesToProcessThisIteration = ma_min(capturedClientDataCapInFrames, playbackClientDataCapInFrames);
+@@ -20802,7 +20803,7 @@
+                         for (;;) {
+                             ma_uint64 convertedClientFrameCount = capturedClientFramesToProcessThisIteration;
+                             ma_uint64 convertedDeviceFrameCount = playbackDeviceDataCapInFrames;
+-                            result = ma_data_converter_process_pcm_frames(&pDevice->playback.converter, playbackClientData, &convertedClientFrameCount, playbackDeviceData, &convertedDeviceFrameCount);
++                            result = ma_data_converter_process_pcm_frames(&pDevice->playback.converter, ma_offset_pcm_frames_ptr(playbackClientData, playbackClientFramesProcessed, pDevice->playback.format, pDevice->playback.channels), &convertedClientFrameCount, playbackDeviceData, &convertedDeviceFrameCount);
+                             if (result != MA_SUCCESS) {
+                                 break;
+                             }
+@@ -20813,7 +20814,8 @@
+                                 break;
+                             }
+ 
+-                            capturedClientFramesToProcessThisIteration -= (ma_uint32)convertedClientFrameCount;  /* Safe cast. */
++                            playbackClientFramesProcessed += convertedClientFrameCount;
++                            capturedClientFramesToProcessThisIteration -= convertedClientFrameCount;
+                             if (capturedClientFramesToProcessThisIteration == 0) {
+                                 break;
+                             }
+@@ -58855,7 +58857,7 @@
+     }
+ 
+     /* Seek forward a bit so we have a bit of a buffer in case of desyncs. */
+-    ma_pcm_rb_seek_write((ma_pcm_rb*)pRB, captureInternalPeriodSizeInFrames * 2);
++    ma_pcm_rb_seek_write((ma_pcm_rb*)pRB, (ma_uint32)ma_calculate_frame_count_after_resampling(sampleRate, captureInternalSampleRate, captureInternalPeriodSizeInFrames * 2));
+ 
+     return MA_SUCCESS;
+ }

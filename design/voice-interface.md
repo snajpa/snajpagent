@@ -616,6 +616,13 @@ callback; that cursor is not a physical playback timestamp. The hardware-free
 backend test enters below the application callback, including fixed-size framing,
 instead of assuming simultaneous capture and playback callbacks.
 
+Blocking duplex conversion advances the client-output pointer after each partial
+conversion. A second backend write receives the remaining source frames instead
+of replaying the beginning. Duplex capture ring initialization converts its
+two-period padding to the client rate, matching the ring's capacity calculation.
+Both changes backport miniaudio 0.11.26's low-level resampling corrections while
+retaining the separate underrun and capture-loss patches.
+
 Asynchronous duplex capture conversion and ring failures end the current source
 stream. The shared miniaudio patch returns the failing status and sends a
 capture-error notification to the existing device callback. That callback gates
