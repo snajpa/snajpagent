@@ -13,6 +13,7 @@ from pathlib import Path
 import pty
 import select
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -28,6 +29,13 @@ from test_resident_voice import retained_stream
 
 
 def run(driver, synthesizer, assets, mode):
+    decision_correction = mode == "decision-correction"
+    count_correction = mode == "count-correction"
+    compact_activity = mode == "compact-activity"
+    result_activity = mode in ("result-activity", "compact-activity")
+    result_decisions = 2 if compact_activity else 3
+    request_correction = decision_correction or count_correction
+    held_request = request_correction or result_activity
     root = Path(tempfile.mkdtemp(prefix="resident-transcription.", dir="build")).resolve()
     root.chmod(0o700)
     state = Path(tempfile.mkdtemp(prefix="sjrt.", dir=Path("/tmp").resolve()))
@@ -38,15 +46,24 @@ def run(driver, synthesizer, assets, mode):
                     "What is two plus two?"], check=True, timeout=120)
     question = (root / "fixture.pcm").read_bytes()
     idle = 35 if mode == "idle" else 0
-    pcm = bytearray((idle + 25) * 24000 * 2)
+    pcm = bytearray((60 if result_activity else idle + 25) * 24000 * 2)
     pcm[idle * 48000:idle * 48000 + len(question)] = question
     if mode == "correction":
         pcm[6 * 48000:6 * 48000 + len(question)] = question
+    if request_correction:
+        (root / "correction").mkdir()
+        subprocess.run([str(synthesizer), str(assets / "speech/config.json"),
+                        str(assets / "speech/alba.safetensors"), str(root / "correction"),
+                        "fixture", "Actually, what is three plus three?"], check=True, timeout=120)
+        correction = (root / "correction/fixture.pcm").read_bytes()
+        pcm[6 * 48000:6 * 48000 + len(correction)] = correction
     (root / "input.pcm").write_bytes(pcm)
     stop = threading.Event()
     pending = threading.Event()
     release = threading.Event()
-    uploads, requests, decisions = [], [], []
+    decision_waiting = threading.Event()
+    decision_closed = threading.Event()
+    uploads, requests, decisions, counts, compacts = [], [], [], [], []
     working = voice = child = children = None
     master = slave = -1
     failure = None
@@ -60,17 +77,62 @@ def run(driver, synthesizer, assets, mode):
 
     def working_reply(handler, request, sequence):
         requests.append(request)
+        if result_activity and sequence == 1:
+            while not stop.is_set() and not any(event["kind"] == "output_delivered"
+                                                for event in trace()):
+                time.sleep(.01)
+            if stop.is_set():
+                return
+            body = working.function_body(sequence, "background-result", "voice_output",
+                                         {"text": "The background result is saffron."})
+            working.reply(handler, body.encode(), close_header=True)
+            return
         text = "The check is complete." if sequence > 1 else "Synthetic work is idle."
         working.reply(handler, working.response_body(sequence, text).encode(), close_header=True)
 
+    def hold_request(handler):
+        decision_waiting.set()
+        while not stop.is_set():
+            try:
+                if select.select([handler.connection], [], [], .01)[0] and \
+                        handler.connection.recv(1, socket.MSG_PEEK) == b"":
+                    decision_closed.set()
+                    handler.close_connection = True
+                    return
+            except ConnectionResetError:
+                decision_closed.set()
+                handler.close_connection = True
+                return
+
+    def count_reply(handler, request):
+        counts.append(request)
+        if count_correction and len(counts) == 1:
+            hold_request(handler)
+            return
+        tokens = 34000 if compact_activity and len(counts) == 2 else 1000
+        body = json.dumps({"object": "response.input_tokens", "input_tokens": tokens}).encode()
+        voice.reply(handler, body, "application/json", close_header=True)
+
+    def compact_reply(handler, request):
+        compacts.append(request)
+        assert "The background result is saffron." in json.dumps(request["input"])
+        hold_request(handler)
+
     def voice_reply(handler, request, sequence):
         decisions.append(request)
+        if decision_correction and sequence == 1 or mode == "result-activity" and sequence == 2:
+            hold_request(handler)
+            return
         if mode == "work" and sequence == 1:
             body = voice.function_body(sequence, "transcribed-work", "submit_input",
                                        {"target": "queue", "text": "Inspect the clock label."})
         else:
+            speech = "Three plus three is six." if request_correction else "Two plus two is four."
+            if result_activity and sequence >= result_decisions:
+                assert "The background result is saffron." in json.dumps(request["input"])
+                speech = "The background result is saffron."
             body = voice.response_body(sequence, json.dumps({
-                "input_state": "complete", "speech": "Two plus two is four.",
+                "input_state": "complete", "speech": speech,
                 "playback": {"item_id": None, "action": "none"}}))
         voice.reply(handler, body.encode(), close_header=True)
 
@@ -80,6 +142,10 @@ def run(driver, synthesizer, assets, mode):
         voice.AGENTS = dict(voice.AGENTS, **{"voice-fixture": "voice-fixture"})
         working.runtime_handler = working_reply
         voice.runtime_handler = voice_reply
+        if count_correction or compact_activity:
+            voice.runtime_count_handler = count_reply
+        if compact_activity:
+            voice.runtime_compact_handler = compact_reply
         normal_handle = voice.handle
 
         def transcribe(handler):
@@ -116,6 +182,10 @@ def run(driver, synthesizer, assets, mode):
                     text = "Please inspect the clock label."
                 elif mode == "correction":
                     text = "Old request." if len(uploads) == 1 else "New corrected request."
+                elif request_correction and len(uploads) == 2:
+                    text = "What is two plus two? Actually, what is three plus three?"
+                elif result_activity and len(uploads) == 2:
+                    text = ""
                 elif mode == "empty":
                     text = ""
                 elif mode == "secret":
@@ -149,6 +219,10 @@ def run(driver, synthesizer, assets, mode):
         config["audio"] = {"provider": "voice", "conversation_model": "voice-fixture",
                            "voice_assets": str(assets), "provider_transcription": "true",
                            "transcribe_model": "fixture-transcriber"}
+        if count_correction or compact_activity:
+            config["provider voice"]["exact_token_count"] = "true"
+        if compact_activity:
+            config["provider voice"]["native_compaction"] = "true"
         config["ui"] = {"typing_pause_ms": "50", "color": "never"}
         with (root / "config.ini").open("w") as output:
             config.write(output)
@@ -176,6 +250,9 @@ def run(driver, synthesizer, assets, mode):
         os.close(slave)
         slave = -1
         phase, control_at, observed_at = 0, None, None
+        correction_checkpoint_at = None
+        activity_injected = False
+        empty_result_at = None
         began = time.monotonic()
         with (root / "terminal.bin").open("wb") as terminal:
             while child.poll() is None:
@@ -187,6 +264,24 @@ def run(driver, synthesizer, assets, mode):
                     except OSError:
                         pass
                 events = trace()
+                if result_activity and decision_waiting.is_set() and not activity_injected:
+                    position = max(event["position"] + event["frames"] for event in events
+                                   if event["kind"] == "capture") + 24000
+                    with (root / "input.pcm").open("r+b") as input_file:
+                        input_file.seek(position * 2)
+                        input_file.write(question)
+                    activity_injected = True
+                if held_request and len([event for event in events
+                                         if event["kind"] == "checkpoint"]) >= 2:
+                    correction_checkpoint_at = correction_checkpoint_at or time.monotonic()
+                    if time.monotonic() - correction_checkpoint_at > 2 and len(uploads) < 2:
+                        raise AssertionError("obsolete model request blocked correction recognition")
+                if result_activity and any(event["kind"] == "recognition" and
+                                           event["current"] and event["text"] == ""
+                                           for event in events):
+                    empty_result_at = empty_result_at or time.monotonic()
+                    if time.monotonic() - empty_result_at > 2 and len(decisions) < result_decisions:
+                        raise AssertionError("superseded result decision lost its wakeup")
                 if phase == 0 and requests:
                     children.remember()
                     os.write(master, b"\x15/voice on\r")
@@ -212,7 +307,8 @@ def run(driver, synthesizer, assets, mode):
                     if time.monotonic() - observed_at > .3:
                         os.write(master, b"\x15/voice off\r")
                         phase = 2
-                if phase == 1 and any(event["kind"] == "output_delivered" for event in events):
+                delivered = sum(event["kind"] == "output_delivered" for event in events)
+                if phase == 1 and delivered == (2 if result_activity else 1):
                     os.write(master, b"\x15/voice off\r")
                     phase = 2
                 if phase < 3 and any(event["kind"] == "owner_exit" for event in events):
@@ -263,13 +359,25 @@ def run(driver, synthesizer, assets, mode):
     generated = outputs[0].read_bytes() if len(outputs) == 1 else b""
     rendered = (root / "rendered.pcm").read_bytes() if (root / "rendered.pcm").exists() else b""
     exact_output = retained_stream(rendered, generated, events)
+    if result_activity:
+        position = 0
+        exact_output = len(outputs) == 2
+        for event in (event for event in events if event["kind"] == "output_delivered"):
+            part = (root / (event["item_id"] + ".pcm")).read_bytes()
+            offset = rendered.find(part, position)
+            if not part or offset < position or any(rendered[position:offset]):
+                exact_output = False
+                break
+            position = offset + len(part)
+        exact_output = exact_output and not any(rendered[position:])
     failed_response = mode in ("error", "invalid", "nul")
     inactive = failed_response or mode in ("mute", "off", "empty")
     passed = (not failure and child.returncode == 0 and len(exits) == 1 and
               bool(exits[0]["status"]) == failed_response and exact_uploads and
-              len(uploads) == (2 if mode == "correction" else 1) and
-              len(requests) == (2 if mode == "work" else 1) and
-              len(decisions) == (0 if inactive else 2 if mode == "work" else 1))
+              len(uploads) == (2 if mode == "correction" or held_request else 1) and
+              len(requests) == (2 if mode == "work" or result_activity else 1) and
+              len(decisions) == (0 if inactive else result_decisions if result_activity else
+                                 2 if mode == "work" or decision_correction else 1))
     passed = passed and len(final_inputs) == (0 if inactive else 1)
     passed = passed and "untrusted-private-pointer" not in json.dumps(events + decisions + records)
     if inactive:
@@ -287,6 +395,30 @@ def run(driver, synthesizer, assets, mode):
         passed = passed and "New corrected request." in json.dumps(decisions)
     if mode == "empty":
         passed = passed and len(recognized) == 1 and recognized[0]["text"] == ""
+    if held_request:
+        stale = [event for event in events if event["kind"] == "voice_decision" and
+                 not event["current"]]
+        passed = passed and decision_waiting.is_set() and decision_closed.is_set()
+        passed = passed and len(stale) == 1 and stale[0]["status"] == 1
+    if request_correction:
+        passed = passed and starts[0]["first_sample"] == starts[1]["first_sample"] == 0
+        passed = passed and uploads[1].startswith(uploads[0]) and len(outputs) == 1
+        passed = passed and final_inputs == [
+            "What is two plus two? Actually, what is three plus three?"]
+        passed = passed and "Actually, what is three plus three?" in json.dumps(decisions[-1])
+    if count_correction:
+        passed = passed and len(counts) == 2
+    if compact_activity:
+        passed = passed and len(counts) == 3 and len(compacts) == 1
+        passed = passed and "What is two plus two?" in json.dumps(decisions[-1]["input"])
+        passed = passed and "Two plus two is four." in json.dumps(decisions[-1]["input"])
+        passed = passed and not any(row["type"] == "voice_event" and
+                                    row["data"]["event"].get("operation") == "resident_context_compacted"
+                                    for row in records)
+    if result_activity:
+        passed = passed and final_inputs == ["What is two plus two?"] and len(outputs) == 2
+        passed = passed and recognized[-1]["text"] == "" and activity_injected
+        passed = passed and "The background result is saffron." in json.dumps(decisions[1:])
     if mode == "secret":
         passed = passed and voice.credential not in json.dumps(events + decisions + records)
         passed = passed and "The fixture secret is" in json.dumps(decisions)
@@ -305,17 +437,23 @@ def run(driver, synthesizer, assets, mode):
               "exact_uploads": exact_uploads, "exact_output": exact_output,
               "working_requests": len(requests), "voice_requests": len(decisions),
               "recognition": recognized, "owner_exits": exits, "final_inputs": final_inputs,
+              "held_request_connection_closed": decision_closed.is_set(),
+              "count_requests": len(counts),
+              "compact_requests": len(compacts),
               "physical_audio": False, "external_provider_calls": 0}
     (root / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     (root / "voice-requests.json").write_text(json.dumps(decisions, indent=2) + "\n")
     (root / "working-requests.json").write_text(json.dumps(requests, indent=2) + "\n")
+    (root / "context-requests.json").write_text(json.dumps({
+        "counts": counts, "compacts": compacts}, indent=2) + "\n")
     print(json.dumps({"root": str(root), **report}, indent=2))
     return passed
 
 
 if __name__ == "__main__":
     modes = ("success", "idle", "work", "correction", "empty", "error", "invalid", "nul",
-             "mute", "off", "secret")
+             "mute", "off", "secret", "decision-correction", "count-correction", "result-activity",
+             "compact-activity")
     if len(sys.argv) != 5 or sys.argv[4] not in modes:
         raise SystemExit("usage: test_resident_transcription.py DRIVER SYNTHESIZER ASSETS MODE")
     raise SystemExit(0 if run(*(Path(arg).resolve() for arg in sys.argv[1:4]), sys.argv[4]) else 1)

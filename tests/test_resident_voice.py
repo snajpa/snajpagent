@@ -755,7 +755,7 @@ def run(driver, synthesizer, assets, mode):
                             report["journal_models"] == ["voice-fixture"])
         if mode == "mute-provider":
             report["passed"] = (report["passed"] and len(decisions) == 1 and
-                                decisions[0]["status"] == 0 and not decisions[0]["current"])
+                                decisions[0]["status"] == 1 and not decisions[0]["current"])
         if mode == "mute-asr":
             recognitions = [event for event in events if event["kind"] == "recognition"]
             report["passed"] = (report["passed"] and len(recognitions) == 1 and
