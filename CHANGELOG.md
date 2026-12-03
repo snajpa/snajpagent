@@ -35,8 +35,9 @@
   native compaction of completed history, preserving provisional input verbatim.
   Reuse acknowledged audio storage while preserving pending corrections and
   absolute source positions.
-  Cancel obsolete recognition when speech continues, retaining the complete
-  uncommitted input for the next snapshot.
+  Cancel obsolete recognition and decision requests when input changes, retaining
+  complete uncommitted audio and unseen working results. Counting and compaction
+  also yield to changed input.
   Forward recognition cancellation through the native computation scheduler so
   shutdown does not wait for a complete encoder pass.
   Supply the speech detector's required preceding samples across streaming calls,

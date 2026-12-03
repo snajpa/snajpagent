@@ -351,15 +351,21 @@ resident_ingest(struct resident_voice *r)
 static int resident_tts_collect(struct resident_voice *r);
 static int resident_play(struct resident_voice *r);
 
+struct resident_request {
+    struct resident_voice *voice;
+    uint64_t revision;
+};
+
 static int
 resident_pump(void *opaque, unsigned int wait)
 {
-    struct resident_voice *r = opaque;
+    struct resident_request *request = opaque;
+    struct resident_voice *r = request->voice;
     int control = resident_controls(r);
     if (control) return 2;
     if (resident_ingest(r) || resident_tts_collect(r) || resident_play(r)) return 2;
     if (wait) snag_sleep_ms(wait > 10u ? 10u : wait);
-    return 0;
+    return request->revision != r->revision ? 1 : 0;
 }
 static bool
 resident_no_retry(const void *p)
@@ -1164,12 +1170,13 @@ resident_model(struct resident_voice *r)
             return -1;
         }
     }
+    struct resident_request progress = {r, revision};
     struct snag_provider_connection connection = {.config = v->root_config,
                                                   .provider = &v->provider,
                                                   .credential = &v->credential,
                                                   .session_id = v->session_id,
                                                   .pump = resident_pump,
-                                                  .pump_opaque = r,
+                                                  .pump_opaque = &progress,
                                                   .retry_allowed = resident_no_retry};
     struct snag_response_graph graph = {0};
     struct snag_provider_failure failure = {0};
@@ -1202,7 +1209,10 @@ resident_model(struct resident_voice *r)
                                 "items", snag_response_graph_json(&graph)));
     if (rc || !current) {
         /* A superseded response cannot consume an unseen working result. */
-        if (!rc) r->pending |= pending & RESIDENT_RESULT;
+        if (!rc || (rc == 1 && revision != r->revision)) {
+            r->pending |= pending & RESIDENT_RESULT;
+            rc = 0;
+        }
         snag_response_graph_free(&graph);
         return rc;
     }

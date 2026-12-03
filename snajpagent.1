@@ -3764,6 +3764,10 @@ remain available. Continuing speech cancels an obsolete recognition job while
 keeping its audio for the next complete input. Long idle or incomplete inputs
 can still grow the retained source; the context-token budget below does not bound
 audio memory.
+New microphone activity or mute cancels a resident decision based on superseded
+input. This also applies during token counting or compaction. Unseen working
+results remain pending, and recognition can proceed without waiting for the old
+reply. Cancellation describes the local request only.
 Speech initialization preserves the process environment and existing numerical
 worker settings.
 Working context uses a current state snapshot and a rolling 8 KiB text preview;

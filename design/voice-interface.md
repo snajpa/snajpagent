@@ -88,6 +88,11 @@ need duration qualification; activity detection alone never discards source.
 
 Input, retained-playback review and working-result notifications have separate
 pending state. Discarding an obsolete model response preserves an unseen result.
+New activity or capture mute also cancels the obsolete request, including a
+pending token count or compaction. The owner returns to input processing without
+awaiting that response. Partially received decisions stay unadmitted; unseen
+working results retain their pending state even when the new recognition is empty.
+Cancellation describes the local request; provider-side execution has no receipt.
 A resume decision preserves simultaneous working news; background-only assessment
 waits for completed playback. A user-requested session or history inspection
 continues its read-only tool chain while output is paused. The model receives
@@ -118,8 +123,8 @@ and working history remain in the journal. Compaction adds no action authority.
 
 Normal source includes file-only CLI regressions for these contracts. Exact
 accounting on routes without a count endpoint, long-duration source retention,
-portable binary dependency delivery, Linux synthesis performance and broader
-acoustic qualification remain unfinished. The resident path is not a new default.
+Linux synthesis performance and broader acoustic qualification remain unfinished.
+The resident path is not a new default.
 
 ## Required behavior
 
