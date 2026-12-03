@@ -158,8 +158,8 @@ def check(binary, native, turns=20, context=12000000, exact=False):
                 assert 'opaque-two-model' in json.dumps(request['input'])
                 assert not any(e['type'] == 'context_rebased' for e in events)
             else:
-                assert any(e['type'] == 'context_rebased' for e in events)
-                assert len(summaries) == old_compacts + 1, len(summaries)
+                assert not any(e['type'] == 'context_rebased' for e in events)
+                assert len(summaries) > old_compacts + 1, len(summaries)
             assert not any(e['type'] in ('turn_failed', 'turn_recovery') for e in events)
             assert events[-1]['type'] != 'turn_failed'
             assert provider.failure is None, provider.failure
@@ -360,6 +360,159 @@ def check_source_fit(binary, native, exact, reject_all=False, model_switch=None)
         provider.close()
 
 
+def check_capacity_recovery(binary, native, mode, switch=False, reject_all=False, tool_turns=1):
+    provider = FakeResponses()
+    compacts, ordinary, rejected = [], [], []
+    hard = 54000
+    seeded = False
+    tool_calls = 0
+
+    def size(request):
+        return (len(json.dumps(request['input'], separators=(',', ':')).encode()) + 3) // 4
+
+    def reject(handler):
+        provider.reply(handler, json.dumps({'error': {'type': 'invalid_request_error',
+            'code': 'context_length_exceeded', 'message': 'fixture context capacity exceeded'}
+        }).encode(), 'application/json', 400)
+
+    def count(handler, request):
+        if seeded and mode == 'counter_rejection' and any(
+                i.get('role') == 'system' for i in request['input']) and size(request) > hard:
+            rejected.append(request)
+            reject(handler)
+            return
+        provider.reply(handler, json.dumps({'object': 'response.input_tokens',
+            'input_tokens': size(request)}).encode(), 'application/json')
+
+    def compact(handler, request):
+        compacts.append(request)
+        provider.reply(handler, json.dumps({'object': 'response.compaction', 'output': [
+            {'type': 'compaction', 'encrypted_content': 'capacity-checkpoint'}]}).encode(),
+            'application/json')
+
+    def respond(handler, request, sequence):
+        nonlocal tool_calls
+        if not request.get('tools'):
+            compacts.append(request)
+            body = provider.response_body(sequence, 'capacity-checkpoint')
+        elif not seeded:
+            body = provider.response_body(sequence, 'seed answer')
+        else:
+            ordinary.append(request)
+            if request['model'] != 'one-model' and (
+                    reject_all or (mode == 'rejection' and size(request) > hard)):
+                rejected.append(request)
+                reject(handler)
+                return
+            if tool_calls < tool_turns:
+                tool_calls += 1
+                body = provider.function_body(sequence, f'capacity-read-{tool_calls}', 'read_file',
+                                              {'path': str(fixture)})
+            else:
+                body = provider.response_body(sequence, 'capacity recovered')
+        # Synthetic expanded history has no trustworthy cumulative input count.
+        # Do not let the seed's one-token fixture usage anchor that archive.
+        body = body.replace('"input_tokens":1,', '"input_tokens":null,').replace(
+            '"total_tokens":2', '"total_tokens":null')
+        provider.reply(handler, body.encode())
+
+    provider.runtime_handler = respond
+    provider.runtime_count_handler = count
+    provider.runtime_compact_handler = compact
+    try:
+        with tempfile.TemporaryDirectory(prefix='snag-capacity-recovery-') as directory:
+            root = Path(directory).resolve()
+            state, config = root / 'state', root / 'config.ini'
+            fixture = root / 'input.txt'
+            fixture.write_text('retained capacity tool result ' + 'tool-data ' * 600)
+            write_irc_config(config, provider.port, 'host-model')
+            text = config.read_text().replace('[agent]\n',
+                '[agent]\nmax_turn_retries=0\nfallback_model=fake/one-model/medium:100000\n')
+            if native:
+                text = text.replace('native_compaction = false', 'native_compaction = true')
+            if mode in ('exact', 'counter_rejection'):
+                text = text.replace('exact_token_count = false', 'exact_token_count = true')
+            config.write_text(text)
+            env = {**os.environ, 'HOME': str(root), 'SNAJPAGENT_IRC_UI_KEY': 'irc-ui-secret'}
+            prefix = [str(binary), '--config', str(config), '--dotdir', str(state)]
+            journal = create_legacy(state, root, 'fake', 'host-model')
+            sid = journal.parent.name
+            result = subprocess.run([*prefix, '--resume', sid, '-e', '--', 'seed question'],
+                                    cwd=root, env=env, capture_output=True, timeout=30)
+            assert result.returncode == 0, result.stderr
+            expand_history(journal, 90, answer_bytes=10000)
+            if native:
+                result = subprocess.run([str(binary), 'convert', '--dotdir', str(state)],
+                                        cwd=root, env=env, capture_output=True, timeout=30)
+                assert result.returncode == 0, result.stderr
+                journal = journal.with_name('journal.bin')
+            before = read_events(journal)[-1]['seq']
+            if switch:
+                child = RemoteProcess(root, [*prefix, '--resume', sid], wrapped=None,
+                                      extra_env=env)
+                try:
+                    child.until(b'host-model', timeout=30)
+                    child.output.clear()
+                    os.write(child.master, b'/compact\r')
+                    child.until(b'Compacted', timeout=30)
+                    os.write(child.master, b'/exit\r')
+                    child.wait(0)
+                finally:
+                    child.close()
+                before = read_events(journal)[-1]['seq']
+            if mode == 'estimated':
+                config.write_text(config.read_text().replace('auto_compact_input_tokens = 0',
+                                                            'auto_compact_input_tokens = 40000'))
+            seeded = True
+            model = 'two-model' if switch else 'host-model'
+            result = subprocess.run([*prefix, '--resume', sid, '-m',
+                f'fake/{model}/medium:60000', '-e', '--', 'continue capacity fixture'],
+                cwd=root, env=env, capture_output=True, timeout=60)
+            events = [e for e in read_events(journal) if e['seq'] > before]
+            assert not any(e['type'] == 'turn_fallback_started' for e in events), events[-6:]
+            assert all(r['model'] == model for r in ordinary), [r['model'] for r in ordinary]
+            completed = [e for e in events if e['type'] == 'compaction_completed']
+            if switch and not native:
+                assert not completed, 'portable summary needlessly rebuilt'
+            else:
+                assert len(completed) >= 2, (
+                    'must fit in multiple stages', len(completed), result.stderr)
+            starts = [e for e in events if e['type'] == 'compaction_started']
+            cuts = [e['data']['source_seq'] for e in starts]
+            assert all(a < b for a, b in zip(cuts, cuts[1:])), cuts
+            assert len(ordinary) < tool_turns + 20, ('repeated capacity loop', len(ordinary))
+            if reject_all:
+                assert result.returncode == 4, result.stderr
+                assert any(e['type'] == 'turn_failed' and e['data']['class'] == 'context'
+                           for e in events), events[-4:]
+            else:
+                assert result.returncode == 0, result.stderr
+                assert not any(e['type'] == 'context_rebased' for e in events)
+                assert any(e['type'] == 'turn_completed' for e in events)
+                assert tool_calls == tool_turns, tool_calls
+                assert sum(e['type'] == 'tool_finished' for e in events) == tool_turns
+                if tool_turns > 1:
+                    assert any(cut > before for cut in cuts), 'active tool history never compacted'
+                outputs = [i['output'] for i in ordinary[-1]['input']
+                           if i.get('type') == 'function_call_output']
+                assert any('retained capacity tool result' in r for r in outputs), outputs
+                if mode in ('estimated', 'exact', 'counter_rejection'):
+                    assert all(size(r) <= hard for r in ordinary), [size(r) for r in ordinary]
+                if mode in ('estimated', 'exact'):
+                    assert not rejected, len(rejected)
+                else:
+                    assert rejected, 'fixture did not exercise rejection'
+                if completed:
+                    first = next(e['seq'] for e in events if e['type'] == 'response_completed')
+                    assert sum(e['seq'] < first for e in completed) >= 2
+            assert provider.failure is None, provider.failure
+            print('capacity stages', 'native' if native else 'summary', mode,
+                  'binding switch' if switch else 'same binding',
+                  'irreducible' if reject_all else 'recovered', 'PASS', flush=True)
+    finally:
+        provider.close()
+
+
 if __name__ == '__main__':
     binary = Path(sys.argv[1]).resolve()
     for native in (False, True):
@@ -379,3 +532,10 @@ if __name__ == '__main__':
     for native in (False, True):
         for model_switch in ('resume', 'active'):
             check_source_fit(binary, native, True, model_switch=model_switch)
+
+    for native in (False, True):
+        for mode in ('estimated', 'exact', 'rejection', 'counter_rejection'):
+            check_capacity_recovery(binary, native, mode)
+        check_capacity_recovery(binary, native, 'estimated', switch=True)
+        check_capacity_recovery(binary, native, 'rejection', reject_all=True)
+        check_capacity_recovery(binary, native, 'estimated', tool_turns=40)

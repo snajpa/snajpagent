@@ -1389,6 +1389,7 @@ test_provider_context_formats(void)
         assert(root);
         assert(snag_provider_failure_from_json(root, &failure) == 0);
         assert(snag_provider_failure_classify(&failure).capacity == cases[i].capacity);
+        if (cases[i].capacity) assert(!snag_provider_failure_classify(&failure).fallback);
         assert(failure.context_limit_tokens == cases[i].limit);
         assert(failure.requested_input_tokens == cases[i].input);
         json_decref(root);
