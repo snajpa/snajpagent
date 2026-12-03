@@ -9071,10 +9071,14 @@ def run_token_accounting_cases(binary, root, modes=("exact", "count-overflow", "
                 send(handler, 200, provider.function_body(sequence, "counted-read", "exec_command", {
                     "command": "cat input.txt", "workdir": str(case), "pty": False,
                     "stdin": None, "timeout_ms": None, "yield_ms": 1000, "max_output_tokens": 1000}), True)
-            # The simulated history budget is independent of fixed policy wording.
+            # Simulate the conversation-history budget independently of fixed
+            # policy and ephemeral host snapshots. The last tool result plus a
+            # snapshot can alone exceed this deliberately small fixture budget.
             elif (mode in ("sized", "rebase-growth") and len(json.dumps([
                     item for item in request["input"]
-                    if item.get("role") not in ("system", "developer")])) > 6500):
+                    if item.get("role") not in ("system", "developer") and not (
+                        isinstance(item.get("content"), str) and item["content"].startswith(
+                            "[snajpagent host continuation —"))])) > 6500):
                 overflow(handler, sequence)
             elif (mode not in ("exact", "count-overflow", "proactive", "sized", "rebase-growth")
                   and not failed[0]):
