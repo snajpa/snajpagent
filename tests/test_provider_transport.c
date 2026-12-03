@@ -9772,6 +9772,54 @@ test_duplex_idle_capture(void)
 }
 
 static void
+test_duplex_independent_input(void)
+{
+    enum { total = 144000, delay = 480 };
+    struct snag_audio_device *device = snag_audio_fixture_duplex();
+    int16_t *microphone = calloc(total, sizeof(*microphone));
+    int16_t *result = calloc(total, sizeof(*result));
+    int16_t far[480], rendered[480], captured[480], silence[480] = {0};
+    uint32_t near_random = 0x9ea8c125u, far_random = 0x5a38c1u;
+    size_t saved = 0u;
+    assert(device && microphone && result);
+    snag_audio_fixture_io(device, rendered, silence, 480u);
+    assert(!snag_audio_mute(device, false));
+    /* Independent broadband signals expose generic noise removal during
+     * playback without speech-model judgments or a private recording. */
+    for (size_t frame = 0u; frame < total; frame += 480u) {
+        for (size_t i = 0u; i < 480u; ++i) {
+            near_random = near_random * 1103515245u + 12345u;
+            far_random = far_random * 1664525u + 1013904223u;
+            microphone[frame + i] = (int16_t)(((int32_t)(near_random >> 16u) - 32768) / 128);
+            far[i] = (int16_t)(((int32_t)(far_random >> 16u) - 32768) / 8);
+        }
+        assert(snag_audio_play(device, far, 480u) == 480u);
+        snag_audio_fixture_io(device, rendered, microphone + frame, 480u);
+        assert(!snag_audio_fault(device));
+        uint32_t got;
+        while ((got = snag_audio_capture(device, captured, 480u, NULL))) {
+            assert(saved + got <= total);
+            memcpy(result + saved, captured, got * sizeof(*captured));
+            saved += got;
+        }
+    }
+    assert(saved == total && snag_audio_delivered(device) > 72000u);
+    double input_power = 0.0, difference = 0.0;
+    for (size_t i = 72000u; i < 96000u; ++i) {
+        double input = microphone[i];
+        double error = result[i + delay] - input;
+        input_power += input * input;
+        difference += error * error;
+    }
+    fprintf(stderr, "duplex independent input relative error=%.6f\n", difference / input_power);
+    /* Allow the canceller's high-pass response and finite filter adaptation. */
+    assert(input_power > 0.0 && difference < input_power * 0.1);
+    free(result);
+    free(microphone);
+    snag_audio_close(device);
+}
+
+static void
 test_duplex_echo(void)
 {
     struct snag_audio_device *device = snag_audio_fixture_duplex();
@@ -9820,25 +9868,17 @@ test_duplex_echo(void)
     assert(saved == total && echo_power > 0.0);
     double remaining = 0.0;
     for (size_t i = 144000u; i < 216000u; ++i) remaining += (double)result[i] * result[i];
-    double best = 0.0;
-    double near_gain = 0.0;
-    for (size_t lag = 0u; lag < 240u; ++lag) {
-        double cross = 0.0;
-        double output_power = 0.0;
-        double input_power = 0.0;
-        for (size_t i = 288000u; i < total; ++i) {
-            double expected = near_tone_sample(i - lag);
-            cross += result[i] * expected;
-            input_power += expected * expected;
-            output_power += (double)result[i] * result[i];
-        }
-        double correlation =
-            output_power > 0.0 ? cross * cross / (output_power * input_power) : 0.0;
-        if (correlation > best) {
-            best = correlation;
-            near_gain = cross / input_power;
-        }
+    double cross = 0.0, output_power = 0.0, input_power = 0.0;
+    /* Both raw and processed capture carry the same 480-sample frame delay.
+     * Searching shorter lags can select an inverted phase of these tones. */
+    for (size_t i = 288000u; i < total; ++i) {
+        double expected = near_tone_sample(i - 480u);
+        cross += result[i] * expected;
+        input_power += expected * expected;
+        output_power += (double)result[i] * result[i];
     }
+    double best = output_power > 0.0 ? cross * cross / (output_power * input_power) : 0.0;
+    double near_gain = cross / input_power;
     fprintf(stderr, "duplex echo remaining=%.6f near correlation-squared=%.6f gain=%.6f\n",
         remaining / echo_power, best, near_gain);
     assert(remaining < echo_power * 0.1);
@@ -12813,6 +12853,7 @@ main(int argc, char **argv)
         test_playback_pause();
         test_duplex_idle_capture();
         test_duplex_echo();
+        test_duplex_independent_input();
         test_duplex_echo_activity();
 #endif
         puts("test_provider_transport voice acoustic: ok");
@@ -12890,6 +12931,7 @@ main(int argc, char **argv)
     test_native_input_reset();
     test_duplex_idle_capture();
     test_duplex_echo();
+    test_duplex_independent_input();
     test_duplex_echo_activity();
 #endif
 #if defined(__linux__) && !defined(_WIN32)
