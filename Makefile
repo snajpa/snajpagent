@@ -169,6 +169,7 @@ TEST_BIN += tests/test_json_abi
 TEST_BIN += tests/test_ui_input tests/test_batch_poll
 TEST_BIN += tests/test_voice_eval_driver
 TEST_BIN += tests/test_app_skills
+TEST_BIN += tests/test_audio_flac
 BUILD_INPUTS = build/.build-inputs
 TEST_BIN += tests/test_irc_address
 TEST_BIN += tests/test_irc_event
@@ -458,6 +459,12 @@ tests/test_batch_poll:
 	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CFLAGS) $(LDFLAGS) -Isrc \
 		-o $@ $(filter-out src/app.c,$(filter %.c %.o,$^)) $(LDLIBS) $(CURL_LIBS)
 
+tests/test_audio_flac: $(COMMON_OBJ) tests/test_audio_flac.c $(HEADERS)
+
+tests/test_audio_flac:
+	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CFLAGS) $(LDFLAGS) -Isrc \
+		-o $@ $(filter %.c %.o,$^) $(LDLIBS) $(CURL_LIBS)
+
 tests/test_app_skills: $(filter-out src/app_skills.o,$(COMMON_OBJ)) tests/test_app_skills.c src/app_skills.c $(HEADERS)
 
 tests/test_app_skills:
@@ -473,6 +480,7 @@ tests/test_store:
 		-o $@ $(filter-out src/store_binary_wire.c,$(filter %.c %.o,$^)) $(LDLIBS)
 
 check: $(BIN) $(TEST_BIN) build/voice-eval-driver
+	./tests/test_audio_flac
 	python3 tests/test_native_voice_sources.py
 	python3 tests/test_native_voice_notices.py
 	python3 tests/test_native_voice_assets.py
@@ -1059,9 +1067,9 @@ updatecheck: tests/update-old tests/update-new tests/update-local tests/update-s
 .PHONY: native-voice-prepare native-voice-build-check native-speech native-speech-check
 .PHONY: native-recognition-check
 .PHONY: native-speech-media-check
-resident-transcription-check: build/voice-eval-driver build/test-native-speech tests/test_store
+resident-transcription-check: build/voice-eval-driver build/test-native-speech tests/test_store tests/test_audio_flac
 	@test "$(WITH_RESIDENT_VOICE)" = 1 && test -n "$(RESIDENT_VOICE_ASSETS)" || { echo 'Set WITH_RESIDENT_VOICE=1 and RESIDENT_VOICE_ASSETS' >&2; exit 1; }
-	@set -e; for mode in success idle work correction empty error invalid nul mute off secret \
+	@set -e; for mode in success idle long-idle work correction empty error invalid nul mute off secret \
 		decision-correction count-correction result-activity compact-activity; do \
 		python3 tests/test_resident_transcription.py ./build/voice-eval-driver \
 			./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" $$mode; \

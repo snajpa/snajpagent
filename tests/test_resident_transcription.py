@@ -45,7 +45,7 @@ def run(driver, synthesizer, assets, mode):
                     str(assets / "speech/alba.safetensors"), str(root), "fixture",
                     "What is two plus two?"], check=True, timeout=120)
     question = (root / "fixture.pcm").read_bytes()
-    idle = 35 if mode == "idle" else 0
+    idle = 400 if mode == "long-idle" else 35 if mode == "idle" else 0
     pcm = bytearray((60 if result_activity else idle + 25) * 24000 * 2)
     pcm[idle * 48000:idle * 48000 + len(question)] = question
     if mode == "correction":
@@ -63,10 +63,11 @@ def run(driver, synthesizer, assets, mode):
     release = threading.Event()
     decision_waiting = threading.Event()
     decision_closed = threading.Event()
-    uploads, requests, decisions, counts, compacts = [], [], [], [], []
+    uploads, requests, decisions, counts, compacts, formats, encoded_sizes = [], [], [], [], [], [], []
     working = voice = child = children = None
     master = slave = -1
     failure = None
+    unavailable_output = bytearray()
     trace_path = root / "resident-events.jsonl"
 
     def trace():
@@ -162,11 +163,26 @@ def run(driver, synthesizer, assets, mode):
                 assert set(parts) == {"file", "model", "response_format"}
                 assert parts["model"] == b"fixture-transcriber"
                 assert parts["response_format"] == b"json"
-                with wave.open(io.BytesIO(parts["file"]), "rb") as wav:
-                    assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) == (1, 2, 16000)
-                    samples = wav.readframes(wav.getnframes())
+                encoded = parts["file"]
+                assert len(encoded) <= 12 * 1024 * 1024
+                format = "flac" if encoded.startswith(b"fLaC") else "wav"
+                file_part = next(part for part in message.iter_parts()
+                                 if part.get_param("name", header="content-disposition") == "file")
+                assert file_part.get_filename() == "segment." + format
+                assert file_part.get_content_type() == "audio/" + format
+                path = root / f"upload-{len(uploads) + 1}.{format}"
+                path.write_bytes(encoded)
+                formats.append(format)
+                encoded_sizes.append(len(encoded))
+                if format == "flac":
+                    samples = subprocess.check_output([
+                        str(Path(__file__).with_name("test_audio_flac").resolve()),
+                        "decode", str(path)], timeout=30)
+                else:
+                    with wave.open(io.BytesIO(encoded), "rb") as wav:
+                        assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) == (1, 2, 16000)
+                        samples = wav.readframes(wav.getnframes())
                 uploads.append(samples)
-                (root / f"upload-{len(uploads)}.wav").write_bytes(parts["file"])
                 pending.set()
                 if mode in ("mute", "off"):
                     while not stop.is_set() and not release.wait(.01):
@@ -260,7 +276,10 @@ def run(driver, synthesizer, assets, mode):
                     raise TimeoutError("provider transcription fixture did not finish")
                 if select.select([master], [], [], .01)[0]:
                     try:
-                        terminal.write(os.read(master, 65536))
+                        chunk = os.read(master, 65536)
+                        terminal.write(chunk)
+                        if mode == "unavailable":
+                            unavailable_output.extend(chunk)
                     except OSError:
                         pass
                 events = trace()
@@ -286,6 +305,10 @@ def run(driver, synthesizer, assets, mode):
                     children.remember()
                     os.write(master, b"\x15/voice on\r")
                     phase = 1
+                if phase == 1 and mode == "unavailable" and \
+                        b"Provider transcription requires linked media encoding" in unavailable_output:
+                    os.write(master, b"\x15/exit\r")
+                    phase = 3
                 if phase == 1 and mode in ("mute", "off") and pending.is_set():
                     if control_at is None:
                         os.write(master, b"\x15/voice " + mode.encode() + b"\r")
@@ -385,8 +408,10 @@ def run(driver, synthesizer, assets, mode):
                                                     for event in events)
     else:
         passed = passed and exact_output
-    if mode == "idle":
+    if mode in ("idle", "long-idle"):
         passed = passed and starts[0]["first_sample"] == 0 and len(uploads[0]) > 35 * 32000
+    if mode == "long-idle":
+        passed = passed and len(uploads[0]) > 12 * 1024 * 1024 and formats == ["flac"]
     if mode == "correction":
         passed = passed and starts[0]["first_sample"] == starts[1]["first_sample"] == 0
         passed = passed and uploads[1].startswith(uploads[0]) and any(
@@ -432,6 +457,10 @@ def run(driver, synthesizer, assets, mode):
                      if event["kind"] == "capture_gate" and event["muted"]), -1)
         passed = passed and gate >= 0 and not any(event["kind"] == "capture"
                                                   for event in events[gate + 1:])
+    if mode == "unavailable":
+        passed = (not failure and child.returncode == 0 and len(requests) == 1 and
+                  not uploads and not decisions and not events and
+                  b"Provider transcription requires linked media encoding" in unavailable_output)
     report = {"mode": mode, "failure": failure, "passed": passed,
               "exit_code": child.returncode if child else None, "uploads": len(uploads),
               "exact_uploads": exact_uploads, "exact_output": exact_output,
@@ -440,6 +469,7 @@ def run(driver, synthesizer, assets, mode):
               "held_request_connection_closed": decision_closed.is_set(),
               "count_requests": len(counts),
               "compact_requests": len(compacts),
+              "upload_formats": formats, "encoded_sizes": encoded_sizes,
               "physical_audio": False, "external_provider_calls": 0}
     (root / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     (root / "voice-requests.json").write_text(json.dumps(decisions, indent=2) + "\n")
@@ -451,9 +481,9 @@ def run(driver, synthesizer, assets, mode):
 
 
 if __name__ == "__main__":
-    modes = ("success", "idle", "work", "correction", "empty", "error", "invalid", "nul",
+    modes = ("success", "idle", "long-idle", "work", "correction", "empty", "error", "invalid", "nul",
              "mute", "off", "secret", "decision-correction", "count-correction", "result-activity",
-             "compact-activity")
+             "compact-activity", "unavailable")
     if len(sys.argv) != 5 or sys.argv[4] not in modes:
         raise SystemExit("usage: test_resident_transcription.py DRIVER SYNTHESIZER ASSETS MODE")
     raise SystemExit(0 if run(*(Path(arg).resolve() for arg in sys.argv[1:4]), sys.argv[4]) else 1)

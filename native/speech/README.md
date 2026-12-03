@@ -103,8 +103,12 @@ and working models. It runs the actual CLI, scheduler and file audio device,
 retaining its journals and PCM under `build/`. It makes no external provider calls.
 It also runs `resident-transcription-check`, which covers the explicit
 `provider_transcription=true` setting with a local HTTP transcription fixture.
-The checks cover complete idle-prefixed uploads, corrections, cancellation,
+The checks cover complete idle-prefixed uploads, including a question after
+400 seconds of silence, corrections, cancellation,
 empty or malformed responses, HTTP errors, secret filtering and work-result delivery.
+Provider snapshots use the existing linked FLAC encoder. `tests/test_audio_flac`
+checks decoded PCM identity, the encoded-byte bound, cancellation and invalid input;
+the normal `make check` target runs it without model assets or physical audio.
 Run that target separately with the same build and asset settings for a focused check.
 The portable Linux x86-64 and macOS 11 Intel, Apple Silicon and universal recipes
 include resident voice support. Other portable targets retain their existing voice
