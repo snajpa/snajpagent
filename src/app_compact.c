@@ -286,6 +286,14 @@ run_compaction_attempt(struct app_state *app, const char *reason, bool active_pr
             credential ? credential : &owned_credential, continuation_scope) < 0)
         goto out;
     source_budget = SNAG_CONTEXT_MAX_COMPACT - 4096u;
+    if (app->turn_capacity.hard_input_known) {
+        struct snag_execution_config execution = snag_app_execution_config(app);
+        struct snag_token_calibration sample = execution.token_calibration;
+        long double bytes = (long double)app->turn_capacity.hard_input_tokens *
+                            (sample.bytes && sample.tokens ? sample.bytes : 4u) /
+                            (sample.bytes && sample.tokens ? sample.tokens : 1u);
+        if (bytes < source_budget) source_budget = bytes >= 1u ? (uint64_t)bytes : 1u;
+    }
     if (error_size) error[0] = '\0';
     const struct snag_context_control control = {
         .cancelled = snag_app_context_cancelled, .opaque = app};
@@ -694,7 +702,13 @@ snag_app_compact_before_response(struct app_state *app, const struct snag_creden
          * than be sent whole (the resume failure fed 8.3 MB to a 258k window). */
         bool over_hard = app->turn_capacity.hard_input_known && measured_known &&
                          measured > app->turn_capacity.hard_input_tokens;
-        bool over_proactive = measured_known && threshold && measured >= threshold;
+        /* Fit the current projection, including newly collected tool output
+         * and archive text restored after a binding change. Estimates trigger
+         * proactive summarization; only measurements prove hard overflow. */
+        uint64_t current = !strcmp(count_method, "exact")
+                               ? input_tokens_bound : app->request_context_estimate;
+        bool over_proactive = threshold &&
+                              (current >= threshold || (measured_known && measured >= threshold));
         int rc;
 
         if (!over_hard && !over_proactive) return 0;
@@ -712,12 +726,12 @@ snag_app_compact_before_response(struct app_state *app, const struct snag_creden
 }
 
 int
-snag_app_compact_oversized_request(struct app_state *app,
+snag_app_compact_for_capacity(struct app_state *app, const char *reason,
     const struct snag_credential *credential, bool *compacted, char *error, size_t error_size)
 {
     if (compacted) *compacted = false;
     if (!app || !credential || !compacted)
         return snag_fail(error, error_size, EINVAL, "invalid oversized-request compaction state");
     return run_compaction(
-        app, "hard_budget", true, credential, compacted, error, error_size);
+        app, reason, true, credential, compacted, error, error_size);
 }

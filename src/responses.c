@@ -170,7 +170,7 @@ snag_provider_failure_classify(const struct snag_provider_failure *failure)
         result.refusal = refusal_description(failure->code, failure->type);
     } else {
         result.capacity = !strcmp(failure->code, "context_length_exceeded");
-        result.fallback = true;
+        result.fallback = !result.capacity;
     }
     return result;
 }

@@ -3418,8 +3418,9 @@ including
 .B content_filter
 and
 .B misalignment_policy_violation
-are also eligible, as are ordinary provider failures. Provider-specific
-policy/safety families outside the named refusal list remain terminal.
+are also eligible, as are ordinary provider failures. Context-capacity errors
+stay on the selected model and enter staged compaction and context recovery.
+Provider-specific policy/safety families outside the named refusal list remain terminal.
 Without an eligible configured fallback, policy-stop handling retains the
 diagnostic and pauses active goals.
 The next API call uses the primary model and context window, including tool-result
@@ -4590,15 +4591,19 @@ visible content supplies the estimate.
 When output usage is absent, reload and resume preserve the compatible input
 measurement and estimate the response's visible output.
 Unknown capacity or an unavailable context projection shows ?.
-These estimates serve presentation. Request admission uses exact counts, compatible
-provider usage and actual capacity rejections, including when a model switch
-restores archived history. Request-body byte limits apply independently.
+The current request estimate also drives proactive compaction when exact counting
+is unavailable, including new tool results and archive text restored by a binding
+change. Estimates can trigger summarization; exact counts, compatible provider
+usage and actual capacity rejections establish hard overflow. Request-body byte
+limits apply independently.
 /status labels historical input observations
 when provider source, model, effort or compaction no longer matches, and
 context-selection advice uses that compatibility check.
 The percentage can fall after a completed
-compaction; each new attempt announces itself.  During one rebuilt request, a successful proactive or hard-budget compaction is not repeated before the provider can make progress, including after a model switch.  A long turn can compact again after a completed response and later
-tool progress when its next request exceeds the hard budget.  A recovery rebase clears the
+compaction; each new attempt announces itself. The host rebuilds and checks the
+uncovered tail after each checkpoint, continuing in stages while input shrinks.
+Hard-budget overflow requires fitting before the next ordinary provider call.
+A long turn can compact completed response/tool groups before its next call.  A recovery rebase clears the
 previous usage measurement while a fresh display estimate remains available.
 Native compaction is used when enabled. Direct ChatGPT/Codex sends a compaction
 trigger through the Responses stream and retains the complete returned context
@@ -5394,10 +5399,12 @@ For a current IRC update, the request also retains the referenced room
 messages from the durable journal; unrelated historical room traffic stays
 available through history tools rather than being replayed.
 A rejection of the minimal recovery request fails that attempt rather than
-starting another compaction loop. Known hard-budget overflow may compact one
-tractable prefix first. The rebuilt request retains that summary and is counted
-again; only if it remains too large does it take the same history-oriented
-recovery path. Later compactions recognize the covered active turn even after
+starting another compaction loop. Known hard-budget overflow and provider
+capacity rejection first compact tractable prefixes in stages. Each checkpoint
+advances durable coverage; the rebuilt request retains its summary and is checked
+again. Compaction source sizes use the selected model's budget and text calibration.
+History-oriented recovery is used when no further prefix can be summarized or
+native compaction is busy. Later compactions recognize the covered active turn even after
 its start leaves the retained checkpoint overlap. Irreducible current input fails clearly; the
 durable history is retained. Normal same-model compaction remains available,
 and a provider/model/account switch retains a portable plaintext summary where
@@ -6732,7 +6739,9 @@ authoritative after each response.
 An upper bound above the model capacity does not prove actual overflow and does
 not itself trigger token-budget compaction or discard a successful summary.
 Without exact counting, proactive compaction uses compatible provider-reported
-usage; an actual provider capacity rejection follows the existing recovery path.
+usage and the current plain-text estimate. Vision budgets remain separate from
+text calibration. An actual provider capacity rejection runs staged same-model
+compaction before history-oriented recovery.
 The image and request-body byte limits remain enforced independently.
 .PP
 A
