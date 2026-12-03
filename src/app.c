@@ -5940,7 +5940,6 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
     const char *report_message = error;
     char provider_source_hash[SNAG_SHA256_HEX_LEN + 1u];
     char rejected_request_hash[SNAG_SHA256_HEX_LEN + 1u] = {0};
-    char over_budget_request_hash[SNAG_SHA256_HEX_LEN + 1u] = {0};
     uint64_t compacted_input = 0u;
     unsigned int cyber_clarifications = 0u;
     bool continuing = app->session.active_turn;
@@ -6322,6 +6321,8 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
             goto rebuild_request;
         {
             bool compacted = false;
+            bool repeated_rejection = rejected_request_hash[0] &&
+                strcmp(rejected_request_hash, projection.create_request.sha256) == 0;
             uint64_t measured = projection.input_tokens_bound;
             bool measured_known = !strcmp(count_method, "exact") ||
                                   snag_app_measured_input(app, &measured);
@@ -6339,22 +6340,6 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                     app, retry, turn_id, NULL, "context", failure, error, sizeof(error));
                 goto out;
             }
-            if (over_hard &&
-                strcmp(over_budget_request_hash, projection.create_request.sha256) == 0) {
-                char failure[256];
-
-                (void)snprintf(failure, sizeof(failure),
-                    "context compaction repeated an over-budget request while reducing input "
-                    "count %llu (%s) to hard budget %llu",
-                    (unsigned long long)projection.input_tokens_bound, count_method,
-                    (unsigned long long)app->turn_capacity.hard_input_tokens);
-                result = finish_turn_failure(
-                    app, retry, turn_id, NULL, "context", failure, error, sizeof(error));
-                goto out;
-            }
-            if (over_hard)
-                memcpy(over_budget_request_hash, projection.create_request.sha256,
-                    sizeof(over_budget_request_hash));
             compact_rc = 0;
             uint64_t current_input = !strcmp(count_method, "exact")
                                          ? projection.input_tokens_bound
@@ -6362,7 +6347,13 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
             /* A soft threshold may remain above target even after a summary.
              * Continue stages while input shrinks; a proven hard overflow must
              * still fit or fail before an ordinary provider call. */
-            if (!pure_history_recovery &&
+            /* Retained overlap can leave the request unchanged despite an
+             * advancing checkpoint. Keep fitting without resending it; the
+             * compact builder requires strictly advancing source coverage. */
+            if (!pure_history_recovery && repeated_rejection)
+                compact_rc = snag_app_compact_for_capacity(app, "provider_rejection",
+                    &credential, &compacted, error, sizeof(error));
+            else if (!pure_history_recovery &&
                 (over_hard || !compacted_input || current_input < compacted_input))
                 compact_rc = snag_app_compact_before_response(app, &credential,
                     projection.input_tokens_bound, count_method, &compacted, error, sizeof(error));
@@ -6372,7 +6363,8 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                 goto steered_before_response;
             }
             if (compact_rc == 2 && app->interrupt_requested) goto user_interrupted;
-            if (compact_rc == SNAG_PROVIDER_COMPACT_BUSY && over_hard && !pure_history_recovery) {
+            if (compact_rc == SNAG_PROVIDER_COMPACT_BUSY &&
+                (over_hard || repeated_rejection) && !pure_history_recovery) {
                 if (app_warning(app,
                         "native compaction busy; recovering from durable history") < 0)
                     goto output_fail;
@@ -6385,12 +6377,17 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                  * retrying would only fail again until new input clears it. */
                 if (app->compaction_bounded) retry->compaction_bounded = true;
                 result = finish_turn_failure(app, retry, turn_id, NULL,
-                    over_hard ? "context" : "provider",
+                    (over_hard || repeated_rejection) ? "context" : "provider",
                     error[0] ? error : "pre-response compaction failed", error, sizeof(error));
                 goto out;
             }
             if (compacted) {
                 compacted_input = current_input;
+                goto rebuild_request;
+            }
+            if (repeated_rejection && !pure_history_recovery) {
+                app->history_orientation = SNAG_HISTORY_ORIENTATION_RECOVERY;
+                app->history_recovery_rebase = true;
                 goto rebuild_request;
             }
         }
@@ -6731,7 +6728,6 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
          * not for the whole (possibly very long) active turn. A completed
          * provider response is genuine progress; its new tool/assistant group
          * may need another checkpoint later instead of a summary-less rebase. */
-        over_budget_request_hash[0] = '\0';
         {
             struct snag_usage_totals *totals = &app->program_usage;
             const struct snag_response_usage *u = &graph.usage;

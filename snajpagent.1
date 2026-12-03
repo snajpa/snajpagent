@@ -5402,7 +5402,8 @@ A rejection of the minimal recovery request fails that attempt rather than
 starting another compaction loop. Known hard-budget overflow and provider
 capacity rejection first compact tractable prefixes in stages. Each checkpoint
 advances durable coverage; the rebuilt request retains its summary and is checked
-again. Without exact counting, automatic compaction sizes its source from the
+again. Recovery can continue across an unchanged retained overlap without
+resubmitting the rejected request. Without exact counting, automatic compaction sizes its source from the
 selected model's budget and text calibration.
 History-oriented recovery is used when no further prefix can be summarized or
 native compaction is busy. Later compactions recognize the covered active turn even after
