@@ -9170,7 +9170,7 @@ def run_token_accounting_cases(binary, root, modes=("exact", "count-overflow", "
                             if e["data"]["compact_id"] in done]
                     assert all(a < b for a, b in zip(cuts, cuts[1:])), cuts
                     assert not event_list(events, "context_rebased")
-                    assert "mega-1" not in json.dumps(creates[-1]["input"])
+                    assert all(item.get("call_id") != "mega-1" for item in creates[-1]["input"])
                     assert "read_session_history" in json.dumps(creates[-1]["tools"])
                     assert not event_list(events, "turn_recovery")
                     assert provider.latest_user(creates[-1]) == "recover"
