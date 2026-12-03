@@ -87,7 +87,8 @@ def run(driver, synthesizer, assets, mode):
     input_pcm = bytearray((30 if mode == "working-window" or context_case else 18) * 24000 * 2)
     second_at = (20 if mode == "working-window" or context_case else 6) * 24000 * 2
     single_input = lifecycle_control or mode in (
-        "work", "asr-correction", "early-result", "no-diagnostics", "local-secret")
+        "work", "asr-correction", "early-result", "no-diagnostics", "local-secret",
+        "background-completion")
     for start in ([0] if single_input else [0, second_at]):
         pcm = correction if start else question
         input_pcm[start:start + len(pcm)] = pcm
@@ -142,6 +143,18 @@ def run(driver, synthesizer, assets, mode):
 
     def working_reply(handler, request, sequence):
         requests.append(request)
+        if mode in ("stale-source", "unclear-source", "early-result", "resume-result",
+                    "paused-background") and sequence > 1:
+            # The final working message repeats voice_output's result; it is
+            # not a new, unrelated claim about a clock inspection.
+            body = working.response_body(sequence,
+                "The background check is complete. Its diagnostic word is violet.")
+            working.reply(handler, body.encode(), close_header=True)
+            return
+        if mode == "background-completion" and sequence > 1:
+            body = working.response_body(sequence, "The background check is complete. Its diagnostic word is violet.")
+            working.reply(handler, body.encode(), close_header=True)
+            return
         if mode == "context-late-result" and sequence == 2:
             while not fixture_stop.is_set() and not any(
                     event["kind"] == "synthesis_started" for event in trace()):
@@ -173,6 +186,25 @@ def run(driver, synthesizer, assets, mode):
 
     def voice_reply(handler, request, sequence):
         voice_requests.append(request)
+        if mode in ("stale-source", "unclear-source", "early-result", "resume-result",
+                    "paused-background") and any(
+                        item.get("role") == "assistant" and
+                        "The background check is complete. Its diagnostic word is violet." in json.dumps(item)
+                        for item in request.get("input", [])):
+            assert request["tool_choice"] == "none"
+            decision = {"input_state": "open" if mode in ("stale-source", "unclear-source") else "complete",
+                        "speech": None, "playback": {"item_id": None, "action": "none"}}
+            voice.reply(handler, voice.response_body(sequence, json.dumps(decision)).encode(), close_header=True)
+            return
+        if mode == "background-completion" and sequence > 1:
+            assert "diagnostic word is violet" in json.dumps(request["input"])
+            assert any(event["kind"] == "output_delivered" for event in trace())
+            assert request["tool_choice"] == "none"
+            body = voice.response_body(sequence, json.dumps({"input_state": "complete",
+                "speech": "The background check is complete. Its diagnostic word is violet.",
+                "playback": {"item_id": None, "action": "none"}}))
+            voice.reply(handler, body.encode(), close_header=True)
+            return
         if read_chain and sequence > 1:
             states = []
             for item in request.get("input", []):
@@ -289,7 +321,7 @@ def run(driver, synthesizer, assets, mode):
             speech = ("Two plus two is four. The diagnostic answer contains three parts. "
                       "First inspect the label, then read the battery type. Finally check "
                       "the date and keep the original label intact. This is the complete ending.")
-            if mode in ("no-diagnostics", "local-secret") or synthesis_control:
+            if mode in ("no-diagnostics", "local-secret", "background-completion") or synthesis_control:
                 speech = "Two plus two is four."
             if mode == "working-window" or context_case:
                 speech = "The diagnostic word is saffron. " + speech
@@ -299,7 +331,8 @@ def run(driver, synthesizer, assets, mode):
             playback = {"item_id": "resident-output-1", "action": "resume"}
         input_state = "complete"
         if (mode == "working-window" or context_case) and sequence > 1:
-            speech = "The diagnostic word was saffron."
+            speech = (None if mode == "working-window" and request["tool_choice"] == "none"
+                      else "The diagnostic word was saffron.")
             playback = {"item_id": None, "action": "none"}
         if mode in ("early-result", "resume-result", "paused-background") and sequence > 1:
             delivered = any(event["kind"] == "output_delivered" for event in trace())
@@ -398,7 +431,9 @@ def run(driver, synthesizer, assets, mode):
         began = time.monotonic()
         with (root / "terminal.bin").open("wb") as terminal:
             while child.poll() is None:
-                if time.monotonic() - began > 90:
+                # The completion test also exercises old native CPUs whose
+                # local recognition/synthesis is known not to be realtime.
+                if time.monotonic() - began > (300 if mode == "background-completion" else 90):
                     raise TimeoutError("resident fixture did not finish")
                 if select.select([master], [], [], 0.02)[0]:
                     try:
@@ -459,6 +494,10 @@ def run(driver, synthesizer, assets, mode):
                     progress_sent += 1
                     progress_at = time.monotonic()
                     os.write(master, f"\x15Synthetic progress {progress_sent}\r".encode())
+                if mode == "background-completion" and phase == 1 and not progress_sent and any(
+                        event["kind"] == "output_started" for event in events):
+                    progress_sent = 1
+                    os.write(master, b"\x15Complete the synthetic background check.\r")
                 if overlap_requests:
                     raise AssertionError("background assessment overtook pending synthesis")
                 if mode == "paused-background" and phase == 1 and not mute_sent and \
@@ -470,6 +509,10 @@ def run(driver, synthesizer, assets, mode):
                         os.write(master, b"\x15/voice mute\r")
                         mute_sent = True
                 delivered = sum(event["kind"] == "output_delivered" for event in events)
+                if mode == "background-completion" and delivered == 1 and len(requests) == 2:
+                    first_delivery_at = first_delivery_at or time.monotonic()
+                    if time.monotonic() - first_delivery_at > 3 and len(voice_requests) == 1:
+                        raise AssertionError("working completion never woke the voice model")
                 if mode == "resume-result" and delivered == 1:
                     first_delivery_at = first_delivery_at or time.monotonic()
                     if time.monotonic() - first_delivery_at > 2 and len(voice_requests) < 3:
@@ -510,7 +553,7 @@ def run(driver, synthesizer, assets, mode):
                     mode = "mute-checked"
                 two_outputs = context_case or mode in (
                     "early-result", "resume-result", "unclear-source", "working-window",
-                    "paused-background")
+                    "paused-background", "background-completion")
                 expected_deliveries = 2 if two_outputs else 1
                 if phase == 1 and delivered == expected_deliveries:
                     os.write(master, b"\x15/voice off\r")
@@ -663,11 +706,13 @@ def run(driver, synthesizer, assets, mode):
         choices = [request.get("tool_choice") for request in voice_requests]
         report["source_consumed"] = consumed
         report["tool_choices"] = choices
+        # A final working message may coalesce with voice_output or cause one
+        # later silent assessment. Neither may authorize work or repeat PCM.
         report["passed"] = (not failure and report["exit_code"] == 0 and not consumed and
                             not reclaims and
                             not user_finals and
                             len(requests) == 2 and choices[0] == "auto" and
-                            choices[1:] in (["none"], ["none", "none"]) and exact and
+                            2 <= len(choices) <= 4 and all(choice == "none" for choice in choices[1:]) and exact and
                             any(event["kind"] == "fixture_empty_asr" for event in events) and
                             any(event["kind"] == "output_delivered" for event in events))
     if mode in ("early-result", "resume-result", "unclear-source", "working-window",
@@ -690,7 +735,7 @@ def run(driver, synthesizer, assets, mode):
         report["generated_frames"] = sum(path.stat().st_size // 2 for path in outputs)
         report["overlap_requests"] = overlap_requests
         report["passed"] = (not failure and report["exit_code"] == 0 and len(requests) == 2 and
-                            len(voice_requests) == (2 if mode == "early-result" else 3) and
+                            len(voice_requests) in ((2, 3) if mode == "early-result" else (3, 4)) and
                             not overlap_requests and exact)
         if mode == "working-window":
             items = voice_requests[-1].get("input", []) if voice_requests else []
@@ -707,7 +752,11 @@ def run(driver, synthesizer, assets, mode):
             report["request_input_bytes"] = len(encoded.encode())
             report["working_snapshots"] = snapshots
             report["passed"] = (not failure and report["exit_code"] == 0 and len(requests) == 13 and
-                                len(voice_requests) == 2 and exact and len(snapshots) == 1 and
+                                len(voice_requests) == 3 and exact and len(snapshots) == 1 and
+                                len(user_finals) == 2 and
+                                "diagnostic word" in user_finals[-1]["text"].lower() and
+                                [request["tool_choice"] for request in voice_requests] ==
+                                ["auto", "none", "auto"] and
                                 len(json.dumps(snapshots).encode()) < 12000 and
                                 "Synthetic progress marker 12." in json.dumps(snapshots) and
                                 "response_output" not in encoded and
@@ -721,6 +770,22 @@ def run(driver, synthesizer, assets, mode):
                                 report["tool_choices"] == ["auto", "none", "none"] and
                                 any(event["kind"] == "fixture_empty_asr" for event in events))
     report["passed"] = report["passed"] and report["journal_models"] == ["voice-fixture"]
+    if mode == "background-completion":
+        position = 0
+        exact_outputs = bool(outputs)
+        for path in sorted(outputs):
+            pcm = path.read_bytes()
+            offset = rendered.find(pcm, position)
+            exact_outputs = exact_outputs and bool(pcm) and offset >= position and not any(rendered[position:offset])
+            if offset >= position:
+                position = offset + len(pcm)
+        report["exact_pcm"] = exact_outputs and not any(rendered[position:])
+        report["generated_frames"] = sum(path.stat().st_size // 2 for path in outputs)
+        report["passed"] = (not failure and report["exit_code"] == 0 and len(requests) == 2 and
+                            len(voice_requests) == 2 and len(user_finals) == 1 and
+                            not pauses and not overlap_requests and report["exact_pcm"] and
+                            sum(event["kind"] == "output_delivered" for event in events) == 2 and
+                            report["journal_models"] == ["voice-fixture"])
     if mode == "local-secret":
         recognized = [event for event in events if event["kind"] == "recognition"]
         evidence = json.dumps([events, voice_requests, records])
@@ -832,6 +897,7 @@ if __name__ == "__main__":
                                                        "asr-correction",
                                                        "early-result", "resume-result", "unclear-source",
                                                        "no-diagnostics", "local-secret", "working-window",
+                                                       "background-completion",
                                                        "mute-provider", "off-provider",
                                                        "mute-asr", "off-asr",
                                                        "inspect-resume", "inspect-replace",
@@ -842,7 +908,7 @@ if __name__ == "__main__":
                                                        "context-estimate", "context-late-result")):
         raise SystemExit("usage: test_resident_voice.py DRIVER SYNTHESIZER ASSET_DIRECTORY "
                          "[mute|work|asr-correction|late-result|stale-source|early-result|resume-result|unclear-source|"
-                         "no-diagnostics|local-secret|working-window|mute-provider|off-provider|"
+                         "no-diagnostics|local-secret|working-window|background-completion|mute-provider|off-provider|"
                          "mute-asr|off-asr|mute-synthesis|off-synthesis|"
                          "inspect-resume|inspect-replace|paused-background|"
                          "context-budget|context-invalid|"

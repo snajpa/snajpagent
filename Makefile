@@ -844,6 +844,8 @@ resident-voice-check: build/voice-eval-driver build/test-native-speech build/tes
 	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
 		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" working-window
 	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
+		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" background-completion
+	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
 		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" context-budget
 	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
 		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" context-invalid
