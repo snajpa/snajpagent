@@ -7,6 +7,8 @@
 - Add explicit provider transcription for resident voice. Full uncommitted audio
   snapshots use the configured transcription endpoint; cancellation and stale-source
   checks remain active. Local recognition stays the default.
+- Initialize the resident speech detector before streaming so reused memory cannot
+  suppress the first input checkpoint.
 - Correct resident recognition's no-speech probabilities by reading fresh
   start-of-transcription logits for each window, including decoder text prefixes.
 - Keep context-capacity failures on the selected model. Fit oversized history in

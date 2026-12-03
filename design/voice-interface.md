@@ -57,7 +57,9 @@ refreshes only the last prompt token and can leave earlier rows stale. The
 correction preserves the model, silence thresholds and confidence combination;
 long quiet inputs can still produce incorrect words.
 
-Speech activity uses Silero's 512-sample windows with the preceding 64 input
+The owner clears the detector's recurrent state before its first streaming call;
+allocating the model alone leaves that state uninitialized. Speech activity uses
+Silero's 512-sample windows with the preceding 64 input
 samples. The pinned dependency retains both waveform context and recurrent
 state across streaming calls and clears both on an explicit reset. Synthetic
 reference tests cover batch input, streaming, reset reuse and a partial final

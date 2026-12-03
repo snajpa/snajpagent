@@ -1475,6 +1475,8 @@ voice_owner_resident(void *opaque)
         vp.use_gpu = false;
         vp.n_threads = 4;
         r.vad = whisper_vad_init_from_file_with_params(vad_path, vp);
+        /* The no-reset streaming API requires initialized recurrent state. */
+        if (r.vad) whisper_vad_reset_state(r.vad);
         r.activity = whisper_vad_default_params();
         int resample_error = 0;
         r.resampler = speex_resampler_init(1u, 24000u, 16000u, 4, &resample_error);
