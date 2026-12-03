@@ -286,7 +286,7 @@ run_compaction_attempt(struct app_state *app, const char *reason, bool active_pr
             credential ? credential : &owned_credential, continuation_scope) < 0)
         goto out;
     source_budget = SNAG_CONTEXT_MAX_COMPACT - 4096u;
-    if (app->turn_capacity.hard_input_known) {
+    if (active_prefix && !use_exact && app->turn_capacity.hard_input_known) {
         struct snag_execution_config execution = snag_app_execution_config(app);
         struct snag_token_calibration sample = execution.token_calibration;
         long double bytes = (long double)app->turn_capacity.hard_input_tokens *
