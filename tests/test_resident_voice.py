@@ -86,7 +86,8 @@ def run(driver, synthesizer, assets, mode):
         correction = (root / "correction/fixture.pcm").read_bytes()
     input_pcm = bytearray((30 if mode == "working-window" or context_case else 18) * 24000 * 2)
     second_at = (20 if mode == "working-window" or context_case else 6) * 24000 * 2
-    single_input = lifecycle_control or mode in ("work", "asr-correction", "early-result", "no-diagnostics")
+    single_input = lifecycle_control or mode in (
+        "work", "asr-correction", "early-result", "no-diagnostics", "local-secret")
     for start in ([0] if single_input else [0, second_at]):
         pcm = correction if start else question
         input_pcm[start:start + len(pcm)] = pcm
@@ -288,7 +289,7 @@ def run(driver, synthesizer, assets, mode):
             speech = ("Two plus two is four. The diagnostic answer contains three parts. "
                       "First inspect the label, then read the battery type. Finally check "
                       "the date and keep the original label intact. This is the complete ending.")
-            if mode == "no-diagnostics" or synthesis_control:
+            if mode in ("no-diagnostics", "local-secret") or synthesis_control:
                 speech = "Two plus two is four."
             if mode == "working-window" or context_case:
                 speech = "The diagnostic word is saffron. " + speech
@@ -320,7 +321,8 @@ def run(driver, synthesizer, assets, mode):
 
     try:
         working = harness.FakeResponses(credential="resident-working-fixture")
-        voice = harness.FakeResponses(credential="resident-voice-fixture")
+        voice_key = "What" if mode == "local-secret" else "resident-voice-fixture"
+        voice = harness.FakeResponses(credential=voice_key)
         voice.AGENTS = dict(voice.AGENTS, **{"voice-fixture": "voice-fixture"})
         working.runtime_handler = working_reply
         voice.runtime_handler = voice_reply
@@ -352,7 +354,7 @@ def run(driver, synthesizer, assets, mode):
                            SNAG_VOICE_EVAL_UPLINK=str(root / "uplink.pcm"),
                            SNAG_RESIDENT_OUTPUT=str(root),
                            SNAG_RESIDENT_WORKING_KEY="resident-working-fixture",
-                           SNAG_RESIDENT_VOICE_KEY="resident-voice-fixture")
+                           SNAG_RESIDENT_VOICE_KEY=voice_key)
         for name in ("SNAJPAGENT_DOTDIR", "SNAJPAGENT_TEST_OPENAI_BASE",
                      "SNAG_RESIDENT_INPUT_MANIFEST", "SNAG_TEST_RESIDENT_EMPTY_AFTER_COMMIT",
                      "SNAG_TEST_RESIDENT_DELAY_RECOGNITION",
@@ -719,6 +721,18 @@ def run(driver, synthesizer, assets, mode):
                                 report["tool_choices"] == ["auto", "none", "none"] and
                                 any(event["kind"] == "fixture_empty_asr" for event in events))
     report["passed"] = report["passed"] and report["journal_models"] == ["voice-fixture"]
+    if mode == "local-secret":
+        recognized = [event for event in events if event["kind"] == "recognition"]
+        evidence = json.dumps([events, voice_requests, records])
+        report["secret_filter_passed"] = voice_key not in evidence
+        report["passed"] = (not failure and report["exit_code"] == 0 and len(requests) == 1 and
+                            len(voice_requests) == 1 and len(user_finals) == 1 and
+                            len(recognized) == 1 and "<redacted:secret>" in recognized[0]["text"] and
+                            "plus" in recognized[0]["text"] and report["secret_filter_passed"] and
+                            exact and bool(generated) and not pauses and
+                            any(event["kind"] == "output_delivered" and
+                                event["frames"] == len(generated) // 2 for event in events) and
+                            report["journal_models"] == ["voice-fixture"])
     if mode == "no-diagnostics":
         stopped = [row["event"] for row in voice_records
                    if row["event"].get("type") == "voice_stopped"]
@@ -817,7 +831,7 @@ if __name__ == "__main__":
                                     sys.argv[4] not in ("mute", "work", "late-result", "stale-source",
                                                        "asr-correction",
                                                        "early-result", "resume-result", "unclear-source",
-                                                       "no-diagnostics", "working-window",
+                                                       "no-diagnostics", "local-secret", "working-window",
                                                        "mute-provider", "off-provider",
                                                        "mute-asr", "off-asr",
                                                        "inspect-resume", "inspect-replace",
@@ -828,7 +842,7 @@ if __name__ == "__main__":
                                                        "context-estimate", "context-late-result")):
         raise SystemExit("usage: test_resident_voice.py DRIVER SYNTHESIZER ASSET_DIRECTORY "
                          "[mute|work|asr-correction|late-result|stale-source|early-result|resume-result|unclear-source|"
-                         "no-diagnostics|working-window|mute-provider|off-provider|"
+                         "no-diagnostics|local-secret|working-window|mute-provider|off-provider|"
                          "mute-asr|off-asr|mute-synthesis|off-synthesis|"
                          "inspect-resume|inspect-replace|paused-background|"
                          "context-budget|context-invalid|"

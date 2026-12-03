@@ -852,6 +852,8 @@ resident-voice-check: build/voice-eval-driver build/test-native-speech build/tes
 	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
 		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" context-estimate
 	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
+		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" local-secret
+	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
 		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" context-late-result
 
 tmuxcheck: $(BIN) $(FIXTURE_BIN) tests/test_store
