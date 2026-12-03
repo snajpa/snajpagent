@@ -65,6 +65,7 @@ struct resident_voice {
     bool mute_latched, input_invalidated, media_review;
 #ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
     bool fixture_empty, fixture_compacted;
+    bool fixture_finish_waiting, fixture_finish_released;
 #endif
     int16_t *output;
     size_t output_count, output_capacity, output_offset, sent;
@@ -316,6 +317,14 @@ resident_ingest(struct resident_voice *r)
                     ++r->revision;
                     atomic_store(&v->resident_revision, r->revision);
                     if (r->asr_job.started) atomic_store(&r->asr_job.cancel, true);
+#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+                    if (r->fixture_finish_waiting && !r->fixture_finish_released) {
+                        r->fixture_finish_released = true;
+                        if (resident_trace(r, json_pack("{s:s}", "kind",
+                                                        "fixture_output_complete_release")))
+                            return -1;
+                    }
+#endif /* SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS */
                     if ((r->output_count || r->tts_job.started) && !r->paused &&
                         !r->output_finished) {
                         uint32_t cursor = 0u;
@@ -844,6 +853,22 @@ resident_play(struct resident_voice *r)
             r->output_end_queued = true;
         }
         if (!snag_audio_pending(v->device)) {
+#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+            /* Delay bookkeeping, not PCM, across the next captured-input boundary. */
+            if (getenv("SNAG_TEST_RESIDENT_FINISH_AFTER_INPUT") && !r->fixture_finish_released) {
+                if (!r->fixture_finish_waiting) {
+                    uint32_t cursor = 0u;
+                    if (snag_audio_pause(v->device, false, &cursor)) return -1;
+                    r->fixture_finish_waiting = true;
+                    if (resident_trace(r, json_pack("{s:s,s:s,s:I,s:I}", "kind",
+                            "fixture_output_complete_wait", "item_id", r->output_id,
+                            "generated_frames", (json_int_t)r->output_count,
+                            "device_delivered_frames", (json_int_t)(cursor - r->output_base))))
+                        return -1;
+                }
+                return 0;
+            }
+#endif /* SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS */
             /* New input can pause after the last callback but before this check.
              * Settle that completed answer, not an empty retained tail. The
              * control snapshot also waits for the callback's delivery counter. */
@@ -860,6 +885,58 @@ resident_play(struct resident_voice *r)
     }
     return 0;
 }
+
+#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+int
+snag_app_voice_fixture_resident_completion(void)
+{
+    struct app_voice *owner = calloc(1u, sizeof(*owner));
+    if (!owner) return -1;
+    struct resident_voice r = {.owner = owner, .output_eos = true, .output_started = true,
+                               .paused = true, .output_count = 960u, .sent = 960u};
+    int16_t samples[960], rendered[960], input[480] = {0};
+    uint32_t cursor = 0u;
+    int rc = -1;
+    for (size_t i = 0u; i < 960u; ++i) samples[i] = (int16_t)(1000u + i);
+    owner->device = snag_audio_fixture_duplex();
+    if (!owner->device) goto done;
+    snag_audio_fixture_period(owner->device, 480u);
+    if (snag_audio_play(owner->device, samples, 960u) != 960u ||
+        snag_audio_pause(owner->device, true, NULL))
+        goto done;
+    /* A paused answer with an unheard tail must remain pending. */
+    if (resident_play(&r) || r.output_finished || !r.paused ||
+        snag_audio_pending(owner->device) != 960u)
+        goto done;
+    snag_audio_finish(owner->device);
+    r.output_end_queued = true;
+    if (snag_audio_pause(owner->device, false, NULL)) goto done;
+    r.paused = false;
+    snag_audio_fixture_io(owner->device, rendered, input, 480u);
+    snag_audio_fixture_io(owner->device, rendered + 480u, input, 480u);
+    if (memcmp(samples, rendered, sizeof(samples)) ||
+        snag_audio_pause(owner->device, true, &cursor) || cursor != 960u ||
+        snag_audio_pending(owner->device))
+        goto done;
+    /* The callback finished; a new input paused before the owner's next check. */
+    r.paused = true;
+    int played = resident_play(&r);
+    fprintf(stderr, "resident completion: callback=%u paused=%d finished=%d\n", cursor,
+            r.paused, r.output_finished);
+    if (played || !r.output_finished || r.paused) goto done;
+    /* Completing the old answer must also release the device's empty pause. */
+    if (snag_audio_play(owner->device, samples, 480u) != 480u) goto done;
+    snag_audio_finish(owner->device);
+    snag_audio_fixture_io(owner->device, rendered, input, 480u);
+    if (memcmp(samples, rendered, sizeof(input)) || snag_audio_delivered(owner->device) != 1440u)
+        goto done;
+    rc = 0;
+done:
+    snag_audio_close(owner->device);
+    free(owner);
+    return rc;
+}
+#endif /* SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS */
 
 static int
 resident_retain_graph(struct resident_voice *r, const struct snag_response_graph *g)

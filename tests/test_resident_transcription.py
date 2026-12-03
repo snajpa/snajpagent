@@ -29,6 +29,7 @@ from test_resident_voice import retained_stream
 
 
 def run(driver, synthesizer, assets, mode):
+    finished_boundary = mode == "finished-boundary"
     decision_correction = mode == "decision-correction"
     count_correction = mode == "count-correction"
     compact_activity = mode == "compact-activity"
@@ -46,7 +47,7 @@ def run(driver, synthesizer, assets, mode):
                     "What is two plus two?"], check=True, timeout=120)
     question = (root / "fixture.pcm").read_bytes()
     idle = 400 if mode == "long-idle" else 35 if mode == "idle" else 0
-    pcm = bytearray((60 if result_activity else idle + 25) * 24000 * 2)
+    pcm = bytearray((60 if result_activity else 45 if finished_boundary else idle + 25) * 24000 * 2)
     pcm[idle * 48000:idle * 48000 + len(question)] = question
     if mode == "correction":
         pcm[6 * 48000:6 * 48000 + len(question)] = question
@@ -254,6 +255,8 @@ def run(driver, synthesizer, assets, mode):
             if name.startswith("SNAG_TEST_RESIDENT_") or name in (
                     "SNAJPAGENT_DOTDIR", "SNAG_RESIDENT_INPUT_MANIFEST"):
                 environment.pop(name, None)
+        if finished_boundary:
+            environment["SNAG_TEST_RESIDENT_FINISH_AFTER_INPUT"] = "1"
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
         child = subprocess.Popen([str(driver), "--config", str(root / "config.ini"),
@@ -283,7 +286,9 @@ def run(driver, synthesizer, assets, mode):
                     except OSError:
                         pass
                 events = trace()
-                if result_activity and decision_waiting.is_set() and not activity_injected:
+                if not activity_injected and (result_activity and decision_waiting.is_set() or
+                        finished_boundary and any(event["kind"] == "fixture_output_complete_wait"
+                                                  for event in events)):
                     position = max(event["position"] + event["frames"] for event in events
                                    if event["kind"] == "capture") + 24000
                     with (root / "input.pcm").open("r+b") as input_file:
@@ -331,7 +336,7 @@ def run(driver, synthesizer, assets, mode):
                         os.write(master, b"\x15/voice off\r")
                         phase = 2
                 delivered = sum(event["kind"] == "output_delivered" for event in events)
-                if phase == 1 and delivered == (2 if result_activity else 1):
+                if phase == 1 and delivered == (2 if result_activity or finished_boundary else 1):
                     os.write(master, b"\x15/voice off\r")
                     phase = 2
                 if phase < 3 and any(event["kind"] == "owner_exit" for event in events):
@@ -382,7 +387,7 @@ def run(driver, synthesizer, assets, mode):
     generated = outputs[0].read_bytes() if len(outputs) == 1 else b""
     rendered = (root / "rendered.pcm").read_bytes() if (root / "rendered.pcm").exists() else b""
     exact_output = retained_stream(rendered, generated, events)
-    if result_activity:
+    if result_activity or finished_boundary:
         position = 0
         exact_output = len(outputs) == 2
         for event in (event for event in events if event["kind"] == "output_delivered"):
@@ -397,17 +402,37 @@ def run(driver, synthesizer, assets, mode):
     inactive = failed_response or mode in ("mute", "off", "empty")
     passed = (not failure and child.returncode == 0 and len(exits) == 1 and
               bool(exits[0]["status"]) == failed_response and exact_uploads and
-              len(uploads) == (2 if mode == "correction" or held_request else 1) and
+              len(uploads) == (2 if mode == "correction" or held_request or finished_boundary else 1) and
               len(requests) == (2 if mode == "work" or result_activity else 1) and
               len(decisions) == (0 if inactive else result_decisions if result_activity else
-                                 2 if mode == "work" or decision_correction else 1))
-    passed = passed and len(final_inputs) == (0 if inactive else 1)
+                                 2 if mode == "work" or decision_correction or finished_boundary else 1))
+    passed = passed and len(final_inputs) == (0 if inactive else 2 if finished_boundary else 1)
     passed = passed and "untrusted-private-pointer" not in json.dumps(events + decisions + records)
     if inactive:
         passed = passed and not generated and not any(event["kind"] == "source_consumed"
                                                     for event in events)
     else:
         passed = passed and exact_output
+    playback_states = []
+    if finished_boundary:
+        for request in decisions[1:]:
+            for item in request["input"]:
+                for part in item.get("content", []):
+                    if not isinstance(part, dict):
+                        continue
+                    try:
+                        value = json.loads(part.get("text", ""))
+                    except ValueError:
+                        continue
+                    if isinstance(value, dict) and value.get("kind") == "playback_state":
+                        playback_states.append(value)
+        held = [event for event in events if event["kind"] == "fixture_output_complete_wait"]
+        released = [event for event in events if event["kind"] == "fixture_output_complete_release"]
+        passed = passed and len(held) == len(released) == 1 and not playback_states
+        if held:
+            first = (root / (held[0]["item_id"] + ".pcm")).read_bytes()
+            passed = passed and len(first) // 2 == held[0]["generated_frames"] == \
+                held[0]["device_delivered_frames"]
     if mode in ("idle", "long-idle"):
         passed = passed and starts[0]["first_sample"] == 0 and len(uploads[0]) > 35 * 32000
     if mode == "long-idle":
@@ -469,6 +494,7 @@ def run(driver, synthesizer, assets, mode):
               "held_request_connection_closed": decision_closed.is_set(),
               "count_requests": len(counts),
               "compact_requests": len(compacts),
+              "completed_output_pending_states": playback_states,
               "upload_formats": formats, "encoded_sizes": encoded_sizes,
               "physical_audio": False, "external_provider_calls": 0}
     (root / "report.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -483,7 +509,7 @@ def run(driver, synthesizer, assets, mode):
 if __name__ == "__main__":
     modes = ("success", "idle", "long-idle", "work", "correction", "empty", "error", "invalid", "nul",
              "mute", "off", "secret", "decision-correction", "count-correction", "result-activity",
-             "compact-activity", "unavailable")
+             "compact-activity", "finished-boundary", "unavailable")
     if len(sys.argv) != 5 or sys.argv[4] not in modes:
         raise SystemExit("usage: test_resident_transcription.py DRIVER SYNTHESIZER ASSETS MODE")
     raise SystemExit(0 if run(*(Path(arg).resolve() for arg in sys.argv[1:4]), sys.argv[4]) else 1)
