@@ -728,15 +728,17 @@ native-voice-prepare:
 native-voice-build-check:
 	python3 tests/test_native_voice_build.py
 
-build/test-native-recognition: tests/test_native_recognition.cpp $(BUILD_INPUTS) FORCE
-	@test -n "$(WHISPER_LIBS)" || { echo 'Set WHISPER_CFLAGS and WHISPER_LIBS' >&2; exit 1; }
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(WHISPER_CFLAGS) \
-		tests/test_native_recognition.cpp $(WHISPER_LIBS) -o $@
+NATIVE_RECOGNITION_PLATFORM = src/base.o src/base64.o src/platform.o
 
-build/test-native-vad: tests/test_native_vad.cpp tests/native_vad_reference.h $(BUILD_INPUTS) FORCE
+build/test-native-recognition: tests/test_native_recognition.cpp $(NATIVE_RECOGNITION_PLATFORM) $(BUILD_INPUTS) FORCE
 	@test -n "$(WHISPER_LIBS)" || { echo 'Set WHISPER_CFLAGS and WHISPER_LIBS' >&2; exit 1; }
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(WHISPER_CFLAGS) \
-		tests/test_native_vad.cpp $(WHISPER_LIBS) -o $@
+		tests/test_native_recognition.cpp $(NATIVE_RECOGNITION_PLATFORM) $(WHISPER_LIBS) -o $@
+
+build/test-native-vad: tests/test_native_vad.cpp tests/native_vad_reference.h $(NATIVE_RECOGNITION_PLATFORM) $(BUILD_INPUTS) FORCE
+	@test -n "$(WHISPER_LIBS)" || { echo 'Set WHISPER_CFLAGS and WHISPER_LIBS' >&2; exit 1; }
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(WHISPER_CFLAGS) \
+		tests/test_native_vad.cpp $(NATIVE_RECOGNITION_PLATFORM) $(WHISPER_LIBS) -o $@
 
 native-recognition-check: build/test-native-recognition build/test-native-vad
 	@test -n "$(RESIDENT_VOICE_ASSETS)" || { echo 'Set RESIDENT_VOICE_ASSETS' >&2; exit 1; }
