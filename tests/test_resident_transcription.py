@@ -377,6 +377,13 @@ def run(driver, synthesizer, assets, mode):
                     if row["type"] == "voice_event" and
                     row["data"]["event"].get("type") == "voice_transcript" and
                     row["data"]["event"].get("speaker") == "user"]
+    publications = [event for event in events if event["kind"] == "input_publication"]
+    previews = {event["item_id"] for event in publications if
+                event["event_type"] == "voice_caption" and event["status"] == 0}
+    finals = [event for event in publications if event["event_type"] == "voice_transcript" and
+              event["status"] == 0]
+    previews_retired = len(finals) == len(final_inputs) and all(
+        event["item_id"] in previews and event["preview_bytes"] == 0 for event in finals)
     originals = root / "resident-input-16k.pcm"
     source = originals.read_bytes() if originals.exists() else b""
     exact_uploads = len(uploads) == len(starts) and bool(uploads)
@@ -433,6 +440,7 @@ def run(driver, synthesizer, assets, mode):
             first = (root / (held[0]["item_id"] + ".pcm")).read_bytes()
             passed = passed and len(first) // 2 == held[0]["generated_frames"] == \
                 held[0]["device_delivered_frames"]
+    passed = passed and previews_retired
     if mode in ("idle", "long-idle"):
         passed = passed and starts[0]["first_sample"] == 0 and len(uploads[0]) > 35 * 32000
     if mode == "long-idle":
@@ -491,6 +499,7 @@ def run(driver, synthesizer, assets, mode):
               "exact_uploads": exact_uploads, "exact_output": exact_output,
               "working_requests": len(requests), "voice_requests": len(decisions),
               "recognition": recognized, "owner_exits": exits, "final_inputs": final_inputs,
+              "input_publications": publications, "previews_retired": previews_retired,
               "held_request_connection_closed": decision_closed.is_set(),
               "count_requests": len(counts),
               "compact_requests": len(compacts),

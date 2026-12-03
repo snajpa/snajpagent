@@ -272,6 +272,10 @@ main(void)
 #if SNAJPAGENT_RESIDENT_VOICE
     assert(snag_app_voice_fixture_resident_source() == 0);
     assert(snag_app_voice_fixture_resident_completion() == 0);
+    int publication[3];
+    for (unsigned int i = 0u; i < 3u; ++i)
+        publication[i] = snag_app_voice_fixture_resident_publication(i);
+    assert(!publication[0] && !publication[1] && !publication[2]);
 #endif
     puts("voice eval driver: redaction, PCM, owner framing and cancellation pass");
     return 0;

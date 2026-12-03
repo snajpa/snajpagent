@@ -104,6 +104,20 @@ resident_notice(struct resident_voice *r, json_t *event)
 {
     if (!event) return -1;
     int rc = owner_notice(r->owner, event);
+#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+    if (r->trace && snag_string_in(snag_json_string(event, "type"),
+                       "voice_caption voice_transcript") &&
+        snag_string_in(snag_json_string(event, "speaker"), "user")) {
+        pthread_mutex_lock(&r->owner->mutex);
+        size_t remaining = strlen(r->owner->caption[0]);
+        pthread_mutex_unlock(&r->owner->mutex);
+        if (resident_trace(r, json_pack("{s:s,s:s,s:s,s:i,s:I}", "kind", "input_publication",
+                "event_type", snag_json_string(event, "type"), "item_id",
+                snag_json_string(event, "item_id"), "status", rc, "preview_bytes",
+                (json_int_t)remaining)))
+            rc = -1;
+    }
+#endif /* SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS */
     json_decref(event);
     return rc;
 }
@@ -1464,6 +1478,120 @@ resident_mailbox(struct resident_voice *r)
     json_decref(result);
     return rc;
 }
+
+#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+static void *
+resident_fixture_completed(void *opaque)
+{
+    return opaque;
+}
+
+static int
+resident_fixture_recognition(struct resident_voice *r, const char *text)
+{
+    struct resident_asr_job *job = &r->asr_job;
+    job->first = r->committed;
+    job->through = r->count;
+    job->revision = ++r->revision;
+    job->text = strdup(text);
+    atomic_store(&job->done, true);
+    if (!job->text || pthread_create(&job->thread, NULL, resident_fixture_completed, NULL))
+        return -1;
+    job->started = true;
+    r->inspected = r->count;
+    return resident_asr_collect(r);
+}
+
+int
+snag_app_voice_fixture_resident_publication(unsigned int mode)
+{
+    struct app_voice *owner = calloc(1u, sizeof(*owner));
+    if (!owner) return -1;
+    if (pthread_mutex_init(&owner->mutex, NULL)) {
+        free(owner);
+        return -1;
+    }
+    struct resident_voice r = {.owner = owner};
+    atomic_init(&r.asr_job.done, false);
+    atomic_init(&r.asr_job.cancel, false);
+    atomic_init(&owner->muted, false);
+    atomic_init(&owner->mute_pending, false);
+    atomic_init(&owner->pending_handoffs, 0u);
+    r.history = json_array();
+    r.calls = json_object();
+    int rc = -1;
+    int16_t pcm[512];
+    float original[1024];
+    char identity[64];
+    for (size_t i = 0u; i < 512u; ++i) pcm[i] = (int16_t)(i + 1u);
+    if (!r.history || !r.calls || resident_append(&r, pcm, 512u) ||
+        resident_fixture_recognition(&r, "Inspect the"))
+        goto done;
+    snag_strcpy(identity, sizeof(identity), owner->caption_item[0]);
+    if (!owner->caption[0][0] || !r.has_pending_user || r.committed ||
+        resident_append(&r, pcm, 512u) ||
+        resident_fixture_recognition(&r, "Inspect the clock.") ||
+        strcmp(identity, owner->caption_item[0]) || json_array_size(r.history) != 1u)
+        goto done;
+    memcpy(original, r.source, sizeof(original));
+    if (mode == 1u) {
+        /* Fill the real critical-notice queue; diagnostics are evictable. */
+        for (size_t i = 0u; i < VOICE_NOTICES; ++i)
+            if (resident_notice(&r, json_pack("{s:s,s:s}", "type", "voice_response",
+                                             "operation", "fixture_pressure")))
+                goto done;
+    }
+    int published = resident_publish_input(&r, mode == 2u);
+    fprintf(stderr, "resident publication: mode=%u result=%d committed=%zu pending=%d "
+                    "preview=%zu\n", mode, published, r.committed, r.has_pending_user,
+            strlen(owner->caption[0]));
+    if (mode == 1u) {
+        if (published >= 0 || r.committed || r.source_base || !r.has_pending_user ||
+            !owner->caption[0][0] || strcmp(identity, r.input_id) ||
+            memcmp(original, r.source, sizeof(original)) ||
+            strcmp(r.transcript, "Inspect the clock."))
+            goto done;
+        for (size_t i = 0u; i < VOICE_NOTICES; ++i) {
+            json_decref(owner->notices[i]);
+            owner->notices[i] = NULL;
+        }
+        owner->notice_count = owner->notice_bytes = 0u;
+        /* The caller can still publish the same recognized source exactly once. */
+        published = resident_publish_input(&r, false);
+    }
+    if (published || owner->caption[0][0] || r.has_pending_user || !r.user_chain ||
+        strcmp(identity, r.input_id) || owner->notice_count != 1u ||
+        strcmp(identity, snag_json_string(owner->notices[0], "item_id")) ||
+        r.committed != (mode == 2u ? 0u : r.count))
+        goto done;
+    if (mode == 2u) {
+        /* Publishing a tool proposal must still await a correlated owner receipt. */
+        json_object_set_new(r.calls, "accepted", json_pack("{s:s,s:s,s:I}", "tool",
+            "submit_input", "input_id", identity, "through_sample", (json_int_t)r.count));
+        owner->result = json_pack("{s:s,s:s,s:b,s:b}", "call_id", "accepted", "text",
+                                  "Accepted.", "source_consumed", true, "final", true);
+        if (!owner->result || resident_mailbox(&r) || r.committed != r.count) goto done;
+    }
+    if (resident_append(&r, pcm, 512u) || resident_fixture_recognition(&r, "What next?") ||
+        !strcmp(identity, owner->caption_item[0]) || !r.has_pending_user ||
+        resident_publish_input(&r, false) || owner->caption[0][0] || r.committed != r.count)
+        goto done;
+    rc = 0;
+done:
+    if (r.asr_job.started) pthread_join(r.asr_job.thread, NULL);
+    free(r.asr_job.text);
+    free(r.asr_job.input);
+    free(r.source);
+    free(r.transcript);
+    json_decref(r.history);
+    json_decref(r.calls);
+    json_decref(owner->result);
+    for (size_t i = 0u; i < VOICE_NOTICES; ++i) json_decref(owner->notices[i]);
+    pthread_mutex_destroy(&owner->mutex);
+    free(owner);
+    return rc;
+}
+#endif /* SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS */
 
 static void
 resident_recognition_log(enum ggml_log_level level, const char *text, void *opaque)

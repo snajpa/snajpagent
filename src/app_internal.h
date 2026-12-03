@@ -273,6 +273,7 @@ int snag_app_voice_fixture_mute(struct app_state *);
 int snag_app_voice_fixture_play(struct app_state *, const int16_t *, uint32_t);
 int snag_app_voice_fixture_resident_source(void);
 int snag_app_voice_fixture_resident_completion(void);
+int snag_app_voice_fixture_resident_publication(unsigned int mode);
 struct snag_audio_device;
 struct snag_voice_rtc;
 int snag_app_voice_fixture_capture(
