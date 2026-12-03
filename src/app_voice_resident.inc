@@ -67,6 +67,7 @@ struct resident_voice {
 #ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
     bool fixture_empty, fixture_compacted;
     bool fixture_finish_waiting, fixture_finish_released;
+    bool fixture_receipt_waiting, fixture_receipt_released;
 #endif
     int16_t *output;
     size_t output_count, output_capacity, output_offset, sent;
@@ -1412,8 +1413,39 @@ resident_mailbox(struct resident_voice *r)
     pthread_mutex_lock(&v->mutex);
     json_t *context = v->context, *observation = v->observation, *result = v->result;
     v->context = v->observation = v->result = NULL;
+#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+    bool receipt_wait = false, receipt_release = false;
+    /* Hold the acceptance receipt until another draft has been recognized. */
+    if (result && !r->fixture_receipt_released &&
+        getenv("SNAG_TEST_RESIDENT_HOLD_SOURCE_RECEIPT") &&
+        json_is_true(json_object_get(result, "source_consumed"))) {
+        const char *id = snag_json_string(result, "call_id");
+        const json_t *call = id ? json_object_get(r->calls, id) : NULL;
+        size_t through = (size_t)json_integer_value(json_object_get(call, "through_sample"));
+        if (call && (!r->has_pending_user || r->recognized_end <= through || r->active ||
+                        r->asr_job.started || r->recognized_revision != r->revision)) {
+            v->result = result;
+            result = NULL;
+            receipt_wait = !r->fixture_receipt_waiting;
+            r->fixture_receipt_waiting = true;
+        } else if (call) {
+            receipt_release = r->fixture_receipt_released = true;
+        }
+    }
+#endif /* SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS */
     pthread_mutex_unlock(&v->mutex);
     int rc = 0;
+#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+    if (receipt_wait || receipt_release) {
+        rc = resident_trace(r, json_pack("{s:s,s:I,s:I,s:I,s:I}", "kind",
+                                        receipt_wait ? "fixture_source_receipt_wait" :
+                                                       "fixture_source_receipt_release",
+                                        "committed", (json_int_t)r->committed,
+                                        "recognized_end", (json_int_t)r->recognized_end,
+                                        "recognized_revision", (json_int_t)r->recognized_revision,
+                                        "capture_revision", (json_int_t)r->revision));
+    }
+#endif /* SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS */
     if (context) {
         json_decref(r->working_state);
         r->working_state = context;

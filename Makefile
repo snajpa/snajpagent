@@ -1092,7 +1092,8 @@ updatecheck: tests/update-old tests/update-new tests/update-local tests/update-s
 resident-transcription-check: build/voice-eval-driver build/test-native-speech tests/test_store tests/test_audio_flac
 	@test "$(WITH_RESIDENT_VOICE)" = 1 && test -n "$(RESIDENT_VOICE_ASSETS)" || { echo 'Set WITH_RESIDENT_VOICE=1 and RESIDENT_VOICE_ASSETS' >&2; exit 1; }
 	@set -e; for mode in success idle long-idle work correction empty error invalid nul mute off secret \
-		decision-correction count-correction result-activity compact-activity finished-boundary; do \
+		decision-correction count-correction result-activity compact-activity finished-boundary \
+		receipt-empty receipt-current; do \
 		python3 tests/test_resident_transcription.py ./build/voice-eval-driver \
 			./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" $$mode; \
 	done

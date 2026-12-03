@@ -29,6 +29,9 @@ from test_resident_voice import retained_stream
 
 
 def run(driver, synthesizer, assets, mode):
+    receipt_empty = mode == "receipt-empty"
+    receipt_current = mode == "receipt-current"
+    receipt_case = receipt_empty or receipt_current
     finished_boundary = mode == "finished-boundary"
     decision_correction = mode == "decision-correction"
     count_correction = mode == "count-correction"
@@ -49,7 +52,7 @@ def run(driver, synthesizer, assets, mode):
     idle = 400 if mode == "long-idle" else 35 if mode == "idle" else 0
     pcm = bytearray((60 if result_activity else 45 if finished_boundary else idle + 25) * 24000 * 2)
     pcm[idle * 48000:idle * 48000 + len(question)] = question
-    if mode == "correction":
+    if mode == "correction" or receipt_case:
         pcm[6 * 48000:6 * 48000 + len(question)] = question
     if request_correction:
         (root / "correction").mkdir()
@@ -79,6 +82,11 @@ def run(driver, synthesizer, assets, mode):
 
     def working_reply(handler, request, sequence):
         requests.append(request)
+        if receipt_case and sequence == 2:
+            while not stop.is_set() and not release.wait(.01):
+                pass
+            if stop.is_set():
+                return
         if result_activity and sequence == 1:
             while not stop.is_set() and not any(event["kind"] == "output_delivered"
                                                 for event in trace()):
@@ -125,9 +133,21 @@ def run(driver, synthesizer, assets, mode):
         if decision_correction and sequence == 1 or mode == "result-activity" and sequence == 2:
             hold_request(handler)
             return
-        if mode == "work" and sequence == 1:
+        if (mode == "work" or receipt_case) and sequence == 1:
             body = voice.function_body(sequence, "transcribed-work", "submit_input",
                                        {"target": "queue", "text": "Inspect the clock label."})
+        elif receipt_case:
+            tools = "auto" if receipt_current and sequence == 2 else "none"
+            assert request["tool_choice"] == tools
+            assert sequence in (2, 3)
+            if sequence == 3:
+                assert "The check is complete." in json.dumps(request["input"])
+            speech = "The check is complete."
+            if sequence == 2:
+                speech = None if receipt_empty else "Two plus two is four."
+            body = voice.response_body(sequence, json.dumps({
+                "input_state": "complete", "speech": speech,
+                "playback": {"item_id": None, "action": "none"}}))
         else:
             speech = "Three plus three is six." if request_correction else "Two plus two is four."
             if result_activity and sequence >= result_decisions:
@@ -137,6 +157,8 @@ def run(driver, synthesizer, assets, mode):
                 "input_state": "complete", "speech": speech,
                 "playback": {"item_id": None, "action": "none"}}))
         voice.reply(handler, body.encode(), close_header=True)
+        if receipt_case and sequence == 2:
+            release.set()
 
     try:
         working = harness.FakeResponses(credential="transcription-working-key")
@@ -195,7 +217,11 @@ def run(driver, synthesizer, assets, mode):
                 if stop.is_set():
                     return
                 text = "What is two plus two?"
-                if mode == "work":
+                if receipt_case:
+                    assert len(uploads) <= 3
+                    text = ("Please inspect the clock label." if len(uploads) < 3 else
+                            "" if receipt_empty else "What is two plus two?")
+                elif mode == "work":
                     text = "Please inspect the clock label."
                 elif mode == "correction":
                     text = "Old request." if len(uploads) == 1 else "New corrected request."
@@ -257,6 +283,8 @@ def run(driver, synthesizer, assets, mode):
                 environment.pop(name, None)
         if finished_boundary:
             environment["SNAG_TEST_RESIDENT_FINISH_AFTER_INPUT"] = "1"
+        if receipt_case:
+            environment["SNAG_TEST_RESIDENT_HOLD_SOURCE_RECEIPT"] = "1"
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
         child = subprocess.Popen([str(driver), "--config", str(root / "config.ini"),
@@ -306,7 +334,18 @@ def run(driver, synthesizer, assets, mode):
                     empty_result_at = empty_result_at or time.monotonic()
                     if time.monotonic() - empty_result_at > 2 and len(decisions) < result_decisions:
                         raise AssertionError("superseded result decision lost its wakeup")
-                if phase == 0 and requests:
+                if receipt_empty and len(decisions) >= 2 and any(
+                        event["kind"] == "host_result" and event["result"].get("final")
+                        for event in events):
+                    empty_result_at = empty_result_at or time.monotonic()
+                    if time.monotonic() - empty_result_at > 2 and len(decisions) < 3:
+                        raise AssertionError("consumed-source draft blocked the terminal result")
+                initial_complete = bool(requests)
+                if phase == 0 and initial_complete and receipt_case:
+                    paths = store_history.journal_paths(state / "session")
+                    initial_complete = len(paths) == 1 and any(
+                        row["type"] == "turn_completed" for row in store_history.read_events(paths[0]))
+                if phase == 0 and initial_complete:
                     children.remember()
                     os.write(master, b"\x15/voice on\r")
                     phase = 1
@@ -336,7 +375,8 @@ def run(driver, synthesizer, assets, mode):
                         os.write(master, b"\x15/voice off\r")
                         phase = 2
                 delivered = sum(event["kind"] == "output_delivered" for event in events)
-                if phase == 1 and delivered == (2 if result_activity or finished_boundary else 1):
+                wanted = 2 if result_activity or finished_boundary or receipt_current else 1
+                if phase == 1 and delivered == wanted:
                     os.write(master, b"\x15/voice off\r")
                     phase = 2
                 if phase < 3 and any(event["kind"] == "owner_exit" for event in events):
@@ -394,7 +434,7 @@ def run(driver, synthesizer, assets, mode):
     generated = outputs[0].read_bytes() if len(outputs) == 1 else b""
     rendered = (root / "rendered.pcm").read_bytes() if (root / "rendered.pcm").exists() else b""
     exact_output = retained_stream(rendered, generated, events)
-    if result_activity or finished_boundary:
+    if result_activity or finished_boundary or receipt_current:
         position = 0
         exact_output = len(outputs) == 2
         for event in (event for event in events if event["kind"] == "output_delivered"):
@@ -409,11 +449,14 @@ def run(driver, synthesizer, assets, mode):
     inactive = failed_response or mode in ("mute", "off", "empty")
     passed = (not failure and child.returncode == 0 and len(exits) == 1 and
               bool(exits[0]["status"]) == failed_response and exact_uploads and
-              len(uploads) == (2 if mode == "correction" or held_request or finished_boundary else 1) and
-              len(requests) == (2 if mode == "work" or result_activity else 1) and
+              len(uploads) == (3 if receipt_case else
+                              2 if mode == "correction" or held_request or finished_boundary else 1) and
+              len(requests) == (2 if mode == "work" or result_activity or receipt_case else 1) and
               len(decisions) == (0 if inactive else result_decisions if result_activity else
+                                 3 if receipt_case else
                                  2 if mode == "work" or decision_correction or finished_boundary else 1))
-    passed = passed and len(final_inputs) == (0 if inactive else 2 if finished_boundary else 1)
+    wanted_inputs = 0 if inactive else 2 if finished_boundary or receipt_current else 1
+    passed = passed and len(final_inputs) == wanted_inputs
     passed = passed and "untrusted-private-pointer" not in json.dumps(events + decisions + records)
     if inactive:
         passed = passed and not generated and not any(event["kind"] == "source_consumed"
@@ -485,6 +528,44 @@ def run(driver, synthesizer, assets, mode):
         passed = passed and "The check is complete." in json.dumps(decisions[-1])
         passed = passed and len([event for event in events
                                 if event["kind"] == "source_consumed"]) == 1
+    if receipt_case:
+        held = [event for event in events if event["kind"] == "fixture_source_receipt_wait"]
+        released = [event for event in events if event["kind"] == "fixture_source_receipt_release"]
+        consumed = [event for event in events if event["kind"] == "source_consumed"]
+        passed = passed and len(held) == len(released) == len(consumed) == 1
+        expected_inputs = ["Please inspect the clock label."]
+        if receipt_current:
+            expected_inputs.append("What is two plus two?")
+        passed = passed and final_inputs == expected_inputs and len(recognized) == 3
+        expected_text = "" if receipt_empty else "What is two plus two?"
+        passed = passed and recognized[-1]["text"] == expected_text
+        if len(starts) == 3 and consumed and released:
+            passed = passed and starts[0]["first_sample"] == starts[1]["first_sample"] == 0
+            passed = passed and starts[2]["first_sample"] == consumed[0]["through_sample"]
+            passed = passed and starts[1]["through_sample"] == starts[2]["through_sample"]
+            passed = passed and recognized[1]["revision"] == recognized[2]["revision"]
+            passed = passed and released[0]["recognized_revision"] == released[0]["capture_revision"]
+        source_states = []
+        for request in decisions[1:]:
+            for item in request["input"]:
+                for part in item.get("content", []):
+                    if not isinstance(part, dict):
+                        continue
+                    try:
+                        value = json.loads(part.get("text", ""))
+                    except ValueError:
+                        continue
+                    if isinstance(value, dict) and value.get("kind") == "source_state":
+                        source_states.append(value)
+        if receipt_empty:
+            passed = passed and len(source_states) == 2 and all(
+                state["recognized_source_current"] is False and
+                state["recognized_revision"] == state["capture_revision"] and
+                state["recognized_first_sample"] == 0 and
+                state["uncommitted_first_sample"] == consumed[0]["through_sample"]
+                for state in source_states)
+        else:
+            passed = passed and not source_states
     if mode == "mute":
         gate = next((i for i, event in enumerate(events)
                      if event["kind"] == "capture_gate" and event["muted"]), -1)
@@ -518,7 +599,7 @@ def run(driver, synthesizer, assets, mode):
 if __name__ == "__main__":
     modes = ("success", "idle", "long-idle", "work", "correction", "empty", "error", "invalid", "nul",
              "mute", "off", "secret", "decision-correction", "count-correction", "result-activity",
-             "compact-activity", "finished-boundary", "unavailable")
+             "compact-activity", "finished-boundary", "receipt-empty", "receipt-current", "unavailable")
     if len(sys.argv) != 5 or sys.argv[4] not in modes:
         raise SystemExit("usage: test_resident_transcription.py DRIVER SYNTHESIZER ASSETS MODE")
     raise SystemExit(0 if run(*(Path(arg).resolve() for arg in sys.argv[1:4]), sys.argv[4]) else 1)
