@@ -1,0 +1,11 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -42590,7 +42590,7 @@
+             ma_uint64 newInputCacheCap;
+             ma_uint64 newInputCacheSizeInBytes;
+ 
+-            newInputCacheCap = ma_calculate_frame_count_after_resampling(pDevice->playback.internalSampleRate, pDevice->sampleRate, pDevice->playback.internalPeriodSizeInFrames);
++            newInputCacheCap = ma_calculate_frame_count_after_resampling(pDevice->sampleRate, pDevice->playback.internalSampleRate, pDevice->playback.internalPeriodSizeInFrames);
+ 
+             newInputCacheSizeInBytes = newInputCacheCap * ma_get_bytes_per_frame(pDevice->playback.format, pDevice->playback.channels);
+             if (newInputCacheSizeInBytes > MA_SIZE_MAX) {

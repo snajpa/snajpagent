@@ -7,5 +7,6 @@ pkgs.applyPatches {
     ./miniaudio-duplex-underrun.patch
     ./miniaudio-capture-error.patch
     ./miniaudio-duplex-resampling.patch
+    ./miniaudio-playback-cache.patch
   ];
 }

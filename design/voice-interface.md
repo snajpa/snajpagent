@@ -622,6 +622,10 @@ of replaying the beginning. Duplex capture ring initialization converts its
 two-period padding to the client rate, matching the ring's capacity calculation.
 Both changes backport miniaudio 0.11.26's low-level resampling corrections while
 retaining the separate underrun and capture-loss patches.
+The asynchronous playback cache holds a device period converted to client-rate
+frames. Fixed-size callback buffering remains separate. These caches can contain
+audio already handed off by the application when it pauses; the delivery cursor
+continues to describe that handoff, not a physical heard position.
 
 Asynchronous duplex capture conversion and ring failures end the current source
 stream. The shared miniaudio patch returns the failing status and sends a

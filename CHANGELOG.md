@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Size asynchronous playback caches in client-rate frames. Avoid excess prefetch
+  beyond a pause when the device rate is higher than the voice stream's rate.
+
 - Preserve duplex output order when rate or channel conversion needs multiple
   backend writes. Scale initial capture padding to the client sample rate so it
   cannot exceed the resampled ring's capacity.
