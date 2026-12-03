@@ -3740,6 +3740,8 @@ and universal recipes include this support; custom builds use WITH_RESIDENT_VOIC
 Model files are installed separately. Recognition and synthesis run locally; recognized text,
 conversation history and coding observations use the configured Responses route.
 The speech detector retains preceding samples across capture blocks.
+Recognition combines each current window's no-speech probability with transcription
+confidence. Silence and room noise may still be transcribed as words.
 The existing session owner admits work. Activity can pause retained playback while
 the voice model decides whether to continue it or discard it for a new answer.
 Session and history inspections requested by that input continue while playback

@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Correct resident recognition's no-speech probabilities by reading fresh
+  start-of-transcription logits for each window, including decoder text prefixes.
+
 - Preserve quiet microphone input during playback by disabling generic noise
   attenuation. Echo cancellation and residual-echo suppression remain enabled.
 
