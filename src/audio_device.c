@@ -277,10 +277,15 @@ audio_buffers(bool capture, bool playback, unsigned int channels)
     }
     if (capture && playback) {
         int rate = 24000;
+        int noise_suppression = 0;
         owner->echo = speex_echo_state_init_mc(SNAG_ECHO_FRAMES, rate / 4, 1, (int)channels);
         owner->preprocess = speex_preprocess_state_init(SNAG_ECHO_FRAMES, rate);
+        /* Preserve quiet microphone input. Zero disables generic noise
+         * attenuation while retaining the residual-echo postprocessor. */
         if (!owner->echo || !owner->preprocess ||
             speex_echo_ctl(owner->echo, SPEEX_ECHO_SET_SAMPLING_RATE, &rate) < 0 ||
+            speex_preprocess_ctl(owner->preprocess, SPEEX_PREPROCESS_SET_NOISE_SUPPRESS,
+                &noise_suppression) < 0 ||
             speex_preprocess_ctl(owner->preprocess, SPEEX_PREPROCESS_SET_ECHO_STATE,
                 owner->echo) < 0) {
             goto failed;

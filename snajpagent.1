@@ -3731,6 +3731,9 @@ WebSocket, and HTTP uses an unencrypted WebSocket. HTTP sends credentials and
 voice control traffic without TLS; use HTTPS or a secure tunnel outside a
 trusted network.
 .PP
+Duplex capture applies echo cancellation and residual-echo suppression. Generic
+noise attenuation is disabled to preserve quiet microphone input during playback.
+.PP
 Experimental resident builds can instead use an explicit conversation_model and
 voice_assets directory. The portable Linux x86-64 and macOS 11 Intel, Apple Silicon
 and universal recipes include this support; custom builds use WITH_RESIDENT_VOICE=1.

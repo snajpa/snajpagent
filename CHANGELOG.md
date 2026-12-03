@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Preserve quiet microphone input during playback by disabling generic noise
+  attenuation. Echo cancellation and residual-echo suppression remain enabled.
+
 - Include experimental resident voice support in the portable Linux x86-64 and
   macOS 11 builds, with pinned offline dependencies and packaged license notices.
   Model assets and conversation-provider selection remain explicit.

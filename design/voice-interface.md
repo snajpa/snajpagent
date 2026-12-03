@@ -45,6 +45,12 @@ reference tests cover batch input, streaming, reset reuse and a partial final
 window. This contract correction preserves model weights and thresholds; it
 does not establish cold-echo rejection or quiet-speech reliability.
 
+Duplex capture uses echo cancellation and residual-echo suppression. Generic
+noise attenuation is disabled because it can remove recognizable quiet speech
+during playback. The microphone gain, echo filters and constant frame delay stay
+unchanged. This capture behavior also applies to the native and public Realtime
+paths; cold-echo and doubletalk qualification remain open.
+
 The owner keeps recognition's source revision separate from a model request's
 revision. Later activity invalidates earlier unadmitted words even if a subsequent
 recognition produces no text. Such a draft neither authorizes work nor becomes a
