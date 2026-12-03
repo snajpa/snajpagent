@@ -2745,8 +2745,8 @@ def run_long_model_resume_recovery_case(binary, root):
                    for e in event_list(after_same_window, "turn_started")[-3:])
 
         # Select a genuinely smaller target and exit before its first turn.
-        # Its rejected history request rebases without repeated compaction;
-        # later growth can still compact one complete uncovered prefix.
+        # Its rejected history request fits in advancing compaction stages;
+        # later tool growth can compact another complete uncovered prefix.
         terminal = TmuxTerminal(case / "select-c", binary, workspace, state, config, 120, 28,
             args=("--no-listen", "--no-client", "--resume", sid), environment=environment)
         terminal.wait("same-b/medium")
@@ -2762,13 +2762,14 @@ def run_long_model_resume_recovery_case(binary, root):
 
         started = event_list(log, "compaction_started")
         completed = event_list(log, "compaction_completed")
-        assert len(started) == 1, len(started)
+        assert len(started) >= 2, len(started)
         assert len(completed) == len(started)
         assert summaries and all(model == "small-c" for model, _ in summaries), [m for m, _ in summaries]
         assert all(e["data"].get("compaction_model") == "small-c" for e in started)
-        assert {e["data"]["reason"] for e in started} == {"hard_budget"}
-        assert len(event_list(log, "response_capacity_rejected")) == 1
-        assert len(event_list(log, "context_rebased")) == 1
+        assert {e["data"]["reason"] for e in started} <= {"hard_budget", "provider_rejection"}
+        assert len(event_list(log, "response_capacity_rejected")) == sum(
+            e["data"]["reason"] == "provider_rejection" for e in started)
+        assert not event_list(log, "context_rebased")
         boundaries = [e["data"]["source_seq"] for e in started]
         assert boundaries == sorted(boundaries) and len(set(boundaries)) == len(boundaries), boundaries
 
@@ -9025,7 +9026,12 @@ def run_token_accounting_cases(binary, root, modes=("exact", "count-overflow", "
                     if size > 6000:
                         overflow(handler, sequence)
                     else:
-                        send(handler, 200, provider.response_body(sequence, "small retained summary"), True)
+                        # An active-prefix summary can cover the current user
+                        # message. Retain its request so later tool continuations
+                        # remain in this recovery scenario.
+                        text = "recover" if any(item.get("role") == "user" and item.get("content") == "recover"
+                                                for item in request["input"]) else "small retained summary"
+                        send(handler, 200, provider.response_body(sequence, text), True)
                 elif mode == "scope-switch" and request["model"] == "host-model":
                     send(handler, 200, provider.response_body(sequence, "original scoped summary"), True)
                 elif mode == "scope-switch":
@@ -9144,8 +9150,8 @@ def run_token_accounting_cases(binary, root, modes=("exact", "count-overflow", "
                     assert "retained tool data" in json.dumps(creates[-1])
                 elif mode not in ("sized", "rebase-growth"):
                     if mode not in ("scope-switch", "proactive"):
-                        assert event_list(events, "context_rebased"), mode
-                        assert not event_list(events, "compaction_started"), mode
+                        assert event_list(events, "compaction_completed"), mode
+                        assert not event_list(events, "context_rebased"), mode
                     else:
                         assert event_list(events, "compaction_completed"), mode
                 if mode in ("sized", "rebase-growth"):
@@ -9153,9 +9159,13 @@ def run_token_accounting_cases(binary, root, modes=("exact", "count-overflow", "
                     assert (case / "effects").read_text() == "x" * 12
                     assert len(event_list(events, "tool_finished")) == 12
                     expected = 2 if mode == "rebase-growth" else 1
-                    assert len(event_list(events, "response_capacity_rejected")) == expected
-                    assert not event_list(events, "compaction_started"), "rejected mega-turn re-compacted"
-                    assert len(event_list(events, "context_rebased")) == expected
+                    assert len(event_list(events, "response_capacity_rejected")) >= expected
+                    assert event_list(events, "compaction_completed")
+                    done = {e["data"]["compact_id"] for e in event_list(events, "compaction_completed")}
+                    cuts = [e["data"]["source_seq"] for e in event_list(events, "compaction_started")
+                            if e["data"]["compact_id"] in done]
+                    assert all(a < b for a, b in zip(cuts, cuts[1:])), cuts
+                    assert not event_list(events, "context_rebased")
                     assert "mega-1" not in json.dumps(creates[-1]["input"])
                     assert "read_session_history" in json.dumps(creates[-1]["tools"])
                     assert not event_list(events, "turn_recovery")
@@ -9202,7 +9212,9 @@ def run_capacity_handoff_cases(binary, root, modes=("queue", "chat", "cancel")):
 
         def respond(handler, request, sequence):
             if is_summary_request(request):
-                raise AssertionError("rejected turn unexpectedly re-compacted its history")
+                provider.reply(handler, provider.response_body(sequence, "retained handoff summary").encode(),
+                               close_header=True)
+                return
             else:
                 requests.append(request)
                 if provider.latest_user(request) == "overflow" and not ready.is_set():
@@ -9257,8 +9269,8 @@ def run_capacity_handoff_cases(binary, root, modes=("queue", "chat", "cancel")):
                 assert recovery_waiting.wait(5)
                 terminal.send_key("C-c")
                 log = wait_event_count(state, "turn_interrupted", 1, timeout=2)
-                assert len(event_list(log, "context_rebased")) == 1
-                assert not event_list(log, "compaction_started")
+                assert not event_list(log, "context_rebased")
+                assert len(event_list(log, "compaction_completed")) == 1
                 release.set()
                 terminal.exit()
                 print("capacity handoff cancel ok", flush=True)
@@ -9273,8 +9285,8 @@ def run_capacity_handoff_cases(binary, root, modes=("queue", "chat", "cancel")):
             else:
                 assert any(e["data"].get("new_input")
                            for e in event_list(log, "response_failed"))
-            assert event_list(log, "context_rebased")
-            assert not event_list(log, "compaction_started")
+            assert not event_list(log, "context_rebased")
+            assert len(event_list(log, "compaction_completed")) == 1
             assert not event_list(log, "response_output_correction")
             if mode in ("chat", "queue"):
                 assert "fresh-capacity-input" in json.dumps(requests[-1])
@@ -9293,7 +9305,7 @@ def run_capacity_handoff_cases(binary, root, modes=("queue", "chat", "cancel")):
                 # An in-flight /queue remains armed and resumes automatically.
                 wait_event_count(state, "turn_completed", 2, timeout=15)
                 assert "fresh-capacity-input" in json.dumps(requests[-1])
-                assert not event_list(read_events(state)[1], "compaction_started")
+                assert len(event_list(read_events(state)[1], "compaction_completed")) == 1
                 terminal.exit()
             assert provider.failure is None, provider.failure
         finally:
