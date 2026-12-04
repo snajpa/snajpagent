@@ -57,6 +57,9 @@ the uncommitted audio remains available to that next recognition job.
 The pinned Whisper scheduler forwards the abort callback to its computation
 backends. Acknowledgement waits for the current operator, rather than a whole
 encoder pass. Device closure precedes worker joins during shutdown.
+Each capture batch starts with the existing control handler. Mute, off and
+lost-attachment handling remain reachable while capture stays queued. Gated
+capture still uses the shared device-failure exit.
 
 Recognition evaluates no-speech probability from the current window's
 start-of-transcription token. The pinned decoder explicitly computes that logits

@@ -379,6 +379,15 @@ backend through miniaudio without opening hardware. Its ordinary file pacing and
 input-mute behavior remain unchanged; synthetic rates do not describe a physical
 device's negotiated format.
 
+The resident `mute-capture` and `off-capture` CLI cases use that custom backend
+with synthetic silence. An evaluator-only 30 ms consumer delay keeps the 20 ms
+producer ahead. Both controls fail their three-second wait with the old drain
+loop. The corrected owner handles each control between capture batches and
+forwards no capture after acknowledgement. The tests verify the slow-reader
+interval and require zero recognition or voice-model calls. They qualify control
+handling under this backlog, not the original native first-turn hang or physical
+capture behavior.
+
 This covers synthetic sample flow. Physical devices, nonlinear loudspeaker echo,
 clock drift, human speech intelligibility and live ASR require separate evidence.
 

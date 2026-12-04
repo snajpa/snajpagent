@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Service resident voice controls between capture batches so a sustained input
+  backlog cannot defer mute, off or attachment-loss handling until the queue drains.
+
 - Exclude muted input retained in backend conversion, duplex and fixed-callback
   buffers when microphone forwarding resumes. Preserve fresh samples, capture
   clock phase and ongoing reply playback across the boundary.

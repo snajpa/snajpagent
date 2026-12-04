@@ -3788,6 +3788,8 @@ off discards output. Playback positions count frames handed to the audio backend
 by the application callback; the backend may still buffer them. They do not
 confirm hearing or exact word boundaries. Normal operation writes no PCM files.
 Off closes the audio device before waiting for recognition and synthesis cleanup.
+Resident capture services control requests between input batches, including when
+input remains queued.
 Recognition cancellation is checked between computation operators; an active
 operator finishes before the worker exits.
 Recognized audio remains in memory until conversation completion, a correlated

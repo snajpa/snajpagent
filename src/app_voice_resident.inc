@@ -296,15 +296,21 @@ resident_ingest(struct resident_voice *r)
 {
     struct app_voice *v = r->owner;
     if (!v->device) return 0;
-    /* A gated microphone still needs the device-failure path below. */
-    if ((v->applied_mute || atomic_load(&v->stop) || atomic_load(&v->muted) ||
-            atomic_load(&v->mute_pending) || r->mute_latched) && !snag_audio_fault(v->device))
-        return 0;
     int16_t pcm[480], resampled[512];
     uint32_t position = 0u, got;
     /* Drain the actual device ring after ASR as well as during provider I/O.
      * Quiet samples remain in the retained source; VAD only schedules a read. */
-    while ((got = snag_audio_capture(v->device, pcm, 480u, &position))) {
+    for (;;) {
+        /* A sustained capture backlog must not postpone mute, off or detach. */
+        int control = resident_controls(r);
+        if (control) return control;
+        /* A gated microphone still needs the device-failure path below. */
+        if (v->applied_mute || atomic_load(&v->muted) || atomic_load(&v->mute_pending) ||
+            r->mute_latched) {
+            break;
+        }
+        got = snag_audio_capture(v->device, pcm, 480u, &position);
+        if (!got) break;
         uint32_t used = got, out = 512u;
         if (speex_resampler_process_int(r->resampler, 0u, pcm, &used, resampled, &out) ||
             used != got || resident_append(r, resampled, out))
