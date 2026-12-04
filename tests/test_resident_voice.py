@@ -45,7 +45,8 @@ def run(driver, synthesizer, assets, mode):
     provider_control = capture_fault or mode in ("mute-provider", "off-provider")
     asr_control = mode in ("mute-asr", "off-asr")
     synthesis_control = mode in ("mute-synthesis", "off-synthesis")
-    lifecycle_control = provider_control or asr_control or synthesis_control
+    capture_control = mode in ("mute-capture", "off-capture")
+    lifecycle_control = provider_control or asr_control or synthesis_control or capture_control
     context_case = mode in ("context-budget", "context-invalid", "context-still-large",
                            "context-estimate", "context-late-result")
     root = Path(tempfile.mkdtemp(prefix="resident-voice-check.", dir="build")).resolve()
@@ -58,11 +59,13 @@ def run(driver, synthesizer, assets, mode):
                         "context-late-result", "capture-pending", "capture-muted")
     question_text = ("Please inspect the clock label and report its battery type."
                      if work_case else "What is two plus two?")
-    subprocess.run([str(synthesizer), str(assets / "speech/config.json"),
-                    str(assets / "speech/alba.safetensors"), str(root), "fixture",
-                    question_text], check=True, timeout=120)
-    question = (root / "fixture.pcm").read_bytes()
-    assert 0 < len(question) < 6 * 24000 * 2
+    question = b""
+    if not capture_control:
+        subprocess.run([str(synthesizer), str(assets / "speech/config.json"),
+                        str(assets / "speech/alba.safetensors"), str(root), "fixture",
+                        question_text], check=True, timeout=120)
+        question = (root / "fixture.pcm").read_bytes()
+        assert 0 < len(question) < 6 * 24000 * 2
     expected = b""
     if mode == "no-diagnostics":
         (root / "expected").mkdir()
@@ -395,6 +398,7 @@ def run(driver, synthesizer, assets, mode):
                      "SNAG_TEST_RESIDENT_DELAY_RECOGNITION",
                      "SNAG_TEST_RESIDENT_FINISH_AFTER_INPUT",
                      "SNAG_VOICE_EVAL_CAPTURE_OVERRUN", "SNAG_VOICE_EVAL_CAPTURE_OVERRUN_FILE",
+                     "SNAG_VOICE_EVAL_SLOW_CAPTURE",
                      "SNAG_TEST_RESIDENT_COMPACT_AFTER_REPLY",
                      "SNAG_TEST_RESIDENT_EMPTY_AFTER_RECOGNITION", "SNAG_TEST_RESIDENT_DELAY_SYNTHESIS"):
             environment.pop(name, None)
@@ -410,6 +414,8 @@ def run(driver, synthesizer, assets, mode):
             environment.pop("SNAG_RESIDENT_OUTPUT", None)
         if mode == "capture-overrun":
             environment["SNAG_VOICE_EVAL_CAPTURE_OVERRUN"] = "1"
+        if capture_control:
+            environment["SNAG_VOICE_EVAL_SLOW_CAPTURE"] = "1"
         fault_trigger = root / "capture-fault.trigger"
         if capture_fault:
             environment["SNAG_VOICE_EVAL_CAPTURE_OVERRUN_FILE"] = str(fault_trigger)
@@ -433,6 +439,7 @@ def run(driver, synthesizer, assets, mode):
         progress_sent = 0
         progress_at = 0
         control_sent = None
+        control_observed = None
         control_index = None
         read_result_count = 0
         read_result_at = None
@@ -474,6 +481,8 @@ def run(driver, synthesizer, assets, mode):
                         raise AssertionError("paused playback stranded a requested inspection result")
                 control_ready = (provider_control and provider_waiting.is_set() or
                                  asr_control and any(event["kind"] == "asr_started" for event in events) or
+                                 capture_control and sum(event["kind"] == "capture"
+                                                         for event in events) >= 4 or
                                  synthesis_control and any(event["kind"] == "synthesis_started"
                                                            for event in events))
                 fault_ready = (provider_waiting.is_set() or mode == "capture-muted-startup" and
@@ -518,10 +527,12 @@ def run(driver, synthesizer, assets, mode):
                                             if event["kind"] == "owner_exit"]
                     if acknowledgements:
                         control_index = acknowledgements[-1]
+                        if not control_applied.is_set():
+                            control_observed = time.monotonic()
                         control_applied.set()
                     elif time.monotonic() - control_sent > 3:
                         raise AssertionError("voice control waited for the pending operation")
-                    collected = (mode.startswith("off-") or
+                    collected = (mode.startswith("off-") or capture_control or
                                  provider_control and any(event["kind"] == "voice_decision"
                                                           for event in events) or
                                  asr_control and any(event["kind"] == "recognition" for event in events) or
@@ -885,16 +896,26 @@ def run(driver, synthesizer, assets, mode):
         captures_after = [event for event in events[(control_index or 0) + 1:]
                           if event["kind"] == "capture"]
         report["control_acknowledged"] = control_applied.is_set()
+        report["control_observed_ms"] = (round(1000 * (control_observed - control_sent), 1)
+                                         if control_observed is not None else None)
         report["captures_after_control"] = len(captures_after)
         report["decisions"] = decisions
         report["passed"] = (not failure and report["exit_code"] == 0 and
                             control_applied.is_set() and not captures_after and
-                            len(requests) == 1 and len(voice_requests) == (0 if asr_control else 1) and
+                            len(requests) == 1 and
+                            len(voice_requests) == (0 if asr_control or capture_control else 1) and
                             len(stopped) == 1 and stopped[0]["status"] == 0 and
                             (synthesis_control or not assistant_ids and not user_finals) and
                             (mode == "mute-synthesis" or not any(rendered)) and
                             not any(event["kind"] == "source_consumed" for event in events) and
                             report["journal_models"] == ["voice-fixture"])
+        if capture_control:
+            captures = [event for event in events if event["kind"] == "capture"]
+            intervals = [b["time_ms"] - a["time_ms"] for a, b in zip(captures[:3], captures[1:4])]
+            report["initial_capture_intervals_ms"] = intervals
+            # Require the evaluator's 30 ms consumer delay, not an ordinary fast drain.
+            report["passed"] = (report["passed"] and len(intervals) == 3 and min(intervals) >= 25 and
+                                not any(event["kind"] == "asr_started" for event in events))
         if mode == "mute-provider":
             report["passed"] = (report["passed"] and len(decisions) == 1 and
                                 decisions[0]["status"] == 1 and not decisions[0]["current"])
@@ -993,6 +1014,7 @@ if __name__ == "__main__":
                                                        "background-completion",
                                                        "mute-provider", "off-provider",
                                                        "mute-asr", "off-asr",
+                                                       "mute-capture", "off-capture",
                                                        "inspect-resume", "inspect-replace",
                                                        "paused-background",
                                                        "mute-synthesis", "off-synthesis",
@@ -1004,6 +1026,7 @@ if __name__ == "__main__":
                          "mute|work|asr-correction|late-result|stale-source|early-result|resume-result|unclear-source|"
                          "no-diagnostics|local-secret|working-window|background-completion|mute-provider|off-provider|"
                          "mute-asr|off-asr|mute-synthesis|off-synthesis|"
+                         "mute-capture|off-capture|"
                          "inspect-resume|inspect-replace|paused-background|"
                          "context-budget|context-invalid|"
                          "context-still-large|"

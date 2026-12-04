@@ -18,7 +18,7 @@ static struct {
     struct snag_audio_device *device;
     pthread_t thread;
     atomic_bool stop;
-    bool started, inject_overrun;
+    bool started, inject_overrun, slow_capture;
     uint32_t input_frames;
     const char *overrun_path;
     FILE *input, *output, *uplink;
@@ -178,6 +178,8 @@ snag_audio_open(bool capture, bool playback, unsigned int channels, const char *
     replay.device = owner;
     const char *overrun = getenv("SNAG_VOICE_EVAL_CAPTURE_OVERRUN");
     replay.inject_overrun = overrun && !strcmp(overrun, "1");
+    const char *slow = getenv("SNAG_VOICE_EVAL_SLOW_CAPTURE");
+    replay.slow_capture = slow && !strcmp(slow, "1");
     replay.overrun_path = getenv("SNAG_VOICE_EVAL_CAPTURE_OVERRUN_FILE");
     atomic_init(&replay.stop, false);
     snag_audio_fixture_period(owner, 480u);
@@ -205,6 +207,8 @@ snag_audio_capture(struct snag_audio_device *owner, int16_t *samples,
     uint32_t capacity, uint32_t *position)
 {
     uint32_t count = snag_voice_eval_capture(owner, samples, capacity, position);
+    /* A slow consumer keeps the real paced producer ahead without changing PCM. */
+    if (owner == replay.device && count && replay.slow_capture) snag_sleep_ms(30u);
     if (owner == replay.device && count &&
         fwrite(samples, sizeof(*samples), count, replay.uplink) != count) {
         atomic_store(&owner->fault, 1u);
