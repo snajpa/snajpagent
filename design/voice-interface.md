@@ -651,6 +651,10 @@ The CoreAudio regression uses a synthetic AudioUnit function table without
 opening hardware. It exercises the real capture callback and buffer allocation,
 including normal growth, both failure paths and later successful reads. A later
 read cannot restore the broken source or release a queued pre-error prefix.
+The resident owner checks device faults while its microphone is muted, including
+while a provider request is pending. A fault follows the same shutdown and error
+reporting path as active capture. Healthy mute continues to gate input without
+stopping retained playback or the voice owner.
 
 CoreAudio capture checks consecutive valid sample timestamps against the preceding
 callback's frame count. A missing or repeated interval reports capture loss before

@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Keep resident voice device-failure handling active while the microphone is
+  muted. Report capture loss and stop the owner without waiting for unmute.
+
 - Detect discontinuities in valid CoreAudio capture sample timestamps. Stop voice
   through the existing capture-loss path before missing or repeated intervals can
   appear as contiguous source. Reset the comparison when the device starts.

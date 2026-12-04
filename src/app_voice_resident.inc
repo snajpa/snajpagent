@@ -295,8 +295,10 @@ static int
 resident_ingest(struct resident_voice *r)
 {
     struct app_voice *v = r->owner;
-    if (!v->device || v->applied_mute || atomic_load(&v->stop) || atomic_load(&v->muted) ||
-        atomic_load(&v->mute_pending) || r->mute_latched)
+    if (!v->device) return 0;
+    /* A gated microphone still needs the device-failure path below. */
+    if ((v->applied_mute || atomic_load(&v->stop) || atomic_load(&v->muted) ||
+            atomic_load(&v->mute_pending) || r->mute_latched) && !snag_audio_fault(v->device))
         return 0;
     int16_t pcm[480], resampled[512];
     uint32_t position = 0u, got;
