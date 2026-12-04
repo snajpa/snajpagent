@@ -67,6 +67,7 @@ def run(driver, synthesizer, assets, mode):
     release = threading.Event()
     decision_waiting = threading.Event()
     decision_closed = threading.Event()
+    terminal_assessed = threading.Event()
     uploads, requests, decisions, counts, compacts, formats, encoded_sizes = [], [], [], [], [], [], []
     working = voice = child = children = None
     master = slave = -1
@@ -139,10 +140,26 @@ def run(driver, synthesizer, assets, mode):
         elif receipt_case:
             tools = "auto" if receipt_current and sequence == 2 else "none"
             assert request["tool_choice"] == tools
-            assert sequence in (2, 3)
-            if sequence == 3:
+            assert 2 <= sequence <= 4
+            terminal = False
+            for item in request["input"]:
+                if item.get("role") != "developer":
+                    continue
+                for part in item.get("content", []):
+                    if not isinstance(part, dict):
+                        continue
+                    try:
+                        fact = json.loads(part.get("text", ""))
+                    except ValueError:
+                        continue
+                    if isinstance(fact, dict) and fact.get("kind") == "correlated_working_result":
+                        assert fact["call_id"] == "transcribed-work" and fact["terminal"] is True
+                        terminal = True
+            if terminal:
                 assert "The check is complete." in json.dumps(request["input"])
-            speech = "The check is complete."
+                assert not terminal_assessed.is_set()
+                terminal_assessed.set()
+            speech = "The check is complete." if terminal else None
             if sequence == 2:
                 speech = None if receipt_empty else "Two plus two is four."
             body = voice.response_body(sequence, json.dumps({
@@ -338,7 +355,7 @@ def run(driver, synthesizer, assets, mode):
                         event["kind"] == "host_result" and event["result"].get("final")
                         for event in events):
                     empty_result_at = empty_result_at or time.monotonic()
-                    if time.monotonic() - empty_result_at > 2 and len(decisions) < 3:
+                    if time.monotonic() - empty_result_at > 2 and not terminal_assessed.is_set():
                         raise AssertionError("consumed-source draft blocked the terminal result")
                 initial_complete = bool(requests)
                 if phase == 0 and initial_complete and receipt_case:
@@ -453,7 +470,7 @@ def run(driver, synthesizer, assets, mode):
                               2 if mode == "correction" or held_request or finished_boundary else 1) and
               len(requests) == (2 if mode == "work" or result_activity or receipt_case else 1) and
               len(decisions) == (0 if inactive else result_decisions if result_activity else
-                                 3 if receipt_case else
+                                 len(decisions) if receipt_case else
                                  2 if mode == "work" or decision_correction or finished_boundary else 1))
     wanted_inputs = 0 if inactive else 2 if finished_boundary or receipt_current else 1
     passed = passed and len(final_inputs) == wanted_inputs
@@ -529,6 +546,9 @@ def run(driver, synthesizer, assets, mode):
         passed = passed and len([event for event in events
                                 if event["kind"] == "source_consumed"]) == 1
     if receipt_case:
+        # Public completion may precede the correlated terminal result. Assess
+        # each only once and answer only the latter, whether they coalesce or not.
+        passed = passed and 3 <= len(decisions) <= 4 and terminal_assessed.is_set()
         held = [event for event in events if event["kind"] == "fixture_source_receipt_wait"]
         released = [event for event in events if event["kind"] == "fixture_source_receipt_release"]
         consumed = [event for event in events if event["kind"] == "source_consumed"]
@@ -558,7 +578,7 @@ def run(driver, synthesizer, assets, mode):
                     if isinstance(value, dict) and value.get("kind") == "source_state":
                         source_states.append(value)
         if receipt_empty:
-            passed = passed and len(source_states) == 2 and all(
+            passed = passed and len(source_states) == len(decisions) - 1 and all(
                 state["recognized_source_current"] is False and
                 state["recognized_revision"] == state["capture_revision"] and
                 state["recognized_first_sample"] == 0 and
