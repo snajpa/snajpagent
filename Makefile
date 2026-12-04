@@ -710,8 +710,17 @@ releasecheck:
 livecheck: $(BIN)
 	python3 ./tools/live_provider_check.py ./$(BIN)
 
-VOICE_EVAL_OBJ = $(filter-out src/app_voice.o src/audio_device.o,$(COMMON_OBJ)) \
+VOICE_EVAL_OBJ = $(filter-out src/app_voice.o src/audio_device.o src/miniaudio.o,$(COMMON_OBJ)) \
     build/voice-eval-app-voice.o build/voice-eval-audio.o build/voice-eval-main.o
+ifneq ($(filter src/miniaudio.o,$(COMMON_OBJ)),)
+VOICE_EVAL_OBJ += build/voice-eval-miniaudio.o
+endif
+
+# Keep the file backend available in evaluator builds with a restricted backend list.
+# The normal executable retains its selected hardware backends.
+build/voice-eval-miniaudio.o: src/miniaudio.c $(BUILD_INPUTS)
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -w $(DEPFLAGS) -DMA_ENABLE_CUSTOM -Isrc -c $< -o $@
 
 build/voice-eval-audio.o: tools/voice_eval_audio.c src/audio_device.c $(HEADERS) $(BUILD_INPUTS)
 	@mkdir -p build
