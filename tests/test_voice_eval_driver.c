@@ -7,14 +7,16 @@
 #include "audio_device.h"
 
 static void
-file_audio(void)
+file_audio(bool backend)
 {
     struct snag_audio_device *device = NULL;
     char error[256] = "";
     assert(unsetenv("SNAG_VOICE_EVAL_OWNER") == 0);
+    assert(unsetenv("SNAG_VOICE_EVAL_BACKEND") == 0);
     assert(snag_audio_open(true, true, 1u, NULL, NULL, &device, error, sizeof(error)) < 0);
     assert(!device);
 #if SNAJPAGENT_AUDIO_DEVICE
+    if (backend) assert(!setenv("SNAG_VOICE_EVAL_BACKEND", "1", 1));
     char directory[] = "/tmp/snag-owner-audio-XXXXXX";
     assert(mkdtemp(directory));
     char input[256], output[256], uplink[256];
@@ -55,6 +57,9 @@ file_audio(void)
     assert(!unsetenv("SNAG_VOICE_EVAL_INPUT"));
     assert(!unsetenv("SNAG_VOICE_EVAL_OUTPUT"));
     assert(!unsetenv("SNAG_VOICE_EVAL_UPLINK"));
+    assert(!unsetenv("SNAG_VOICE_EVAL_BACKEND"));
+#else
+    (void)backend;
 #endif /* SNAJPAGENT_AUDIO_DEVICE */
 }
 
@@ -263,7 +268,8 @@ acknowledgement_clock(void)
 int
 main(void)
 {
-    file_audio();
+    file_audio(false);
+    file_audio(true);
     evidence_redaction();
     pcm_fixture();
     host_startup();

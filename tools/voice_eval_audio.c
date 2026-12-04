@@ -24,6 +24,65 @@ static struct {
     FILE *input, *output, *uplink;
 } replay;
 
+static ma_result
+replay_backend_init(ma_context *context, const ma_context_config *config,
+    ma_backend_callbacks *callbacks)
+{
+    (void)context;
+    *callbacks = config->custom;
+    return MA_SUCCESS;
+}
+
+static ma_result
+replay_device_init(ma_device *device, const ma_device_config *config,
+    ma_device_descriptor *playback, ma_device_descriptor *capture)
+{
+    (void)device;
+    (void)config;
+    ma_device_descriptor *directions[] = {playback, capture};
+    for (size_t i = 0u; i < 2u; ++i) {
+        directions[i]->format = ma_format_s16;
+        directions[i]->channels = 1u;
+        directions[i]->sampleRate = 24000u;
+        directions[i]->periodSizeInFrames = 480u;
+        directions[i]->periodSizeInMilliseconds = 20u;
+        directions[i]->periodCount = 2u;
+        directions[i]->channelMap[0] = MA_CHANNEL_MONO;
+    }
+    return MA_SUCCESS;
+}
+
+static ma_result
+replay_device_control(ma_device *device)
+{
+    (void)device;
+    return MA_SUCCESS;
+}
+
+static int
+replay_backend_open(struct snag_audio_device *owner)
+{
+    ma_backend backend = ma_backend_custom;
+    ma_context_config context = ma_context_config_init();
+    context.custom.onContextInit = replay_backend_init;
+    context.custom.onDeviceInit = replay_device_init;
+    context.custom.onDeviceStart = replay_device_control;
+    context.custom.onDeviceStop = replay_device_control;
+    if (ma_context_init(&backend, 1u, &context, &owner->context) != MA_SUCCESS) return -1;
+    owner->context_ready = true;
+    ma_device_config config = ma_device_config_init(ma_device_type_duplex);
+    config.capture.format = config.playback.format = ma_format_s16;
+    config.capture.channels = config.playback.channels = 1u;
+    config.sampleRate = 24000u;
+    config.periodSizeInMilliseconds = 20u;
+    config.dataCallback = callback;
+    config.notificationCallback = notification;
+    config.pUserData = owner;
+    if (ma_device_init(&owner->context, &config, &owner->device) != MA_SUCCESS) return -1;
+    owner->device_ready = true;
+    return ma_device_start(&owner->device) == MA_SUCCESS ? 0 : -1;
+}
+
 static void *
 replay_audio(void *opaque)
 {
@@ -61,7 +120,17 @@ replay_audio(void *opaque)
                 if (written < 0 || closed) break;
             }
         }
-        snag_audio_fixture_io(owner, output, input, 480u);
+        if (owner->device_ready) {
+            if (ma_device_handle_backend_data_callback(&owner->device, NULL, input, 480u) !=
+                    MA_SUCCESS ||
+                ma_device_handle_backend_data_callback(&owner->device, output, NULL, 480u) !=
+                    MA_SUCCESS) {
+                atomic_store(&owner->fault, SNAG_AUDIO_CAPTURE_LOST);
+                break;
+            }
+        } else {
+            snag_audio_fixture_io(owner, output, input, 480u);
+        }
         if (fwrite(output, sizeof(*output), 480u, replay.output) != 480u) {
             atomic_store(&owner->fault, 1u);
             break;
@@ -96,8 +165,10 @@ snag_audio_open(bool capture, bool playback, unsigned int channels, const char *
     const char *output = getenv("SNAG_VOICE_EVAL_OUTPUT");
     const char *uplink = getenv("SNAG_VOICE_EVAL_UPLINK");
     const char *enabled = getenv("SNAG_VOICE_EVAL_OWNER");
+    const char *backend = getenv("SNAG_VOICE_EVAL_BACKEND");
     if (!enabled || strcmp(enabled, "allow-live") || !input || !output || !uplink ||
-        !capture || !playback || channels != 1u || replay.device) {
+        !capture || !playback || channels != 1u || replay.device ||
+        (backend && strcmp(backend, "1"))) {
         snag_errorf(error, size,
             "Voice evaluation requires one explicit file-backed duplex device");
         return -1;
@@ -110,6 +181,11 @@ snag_audio_open(bool capture, bool playback, unsigned int channels, const char *
     replay.overrun_path = getenv("SNAG_VOICE_EVAL_CAPTURE_OVERRUN_FILE");
     atomic_init(&replay.stop, false);
     snag_audio_fixture_period(owner, 480u);
+    if (backend && replay_backend_open(owner)) {
+        snag_errorf(error, size, "Cannot initialize the file-backed evaluation backend");
+        snag_audio_close(owner);
+        return -1;
+    }
     replay.input = fopen(input, "rb");
     replay.output = fopen(output, "wbx");
     replay.uplink = fopen(uplink, "wbx");

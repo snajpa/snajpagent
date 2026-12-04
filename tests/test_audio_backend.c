@@ -7,6 +7,7 @@
 #endif
 #include "../src/audio_device.c"
 #include <assert.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -60,6 +61,7 @@ backend(bool fixed, unsigned int channels, ma_format format)
     ma_pcm_rb *ring = &device->duplexRB.rb;
     assert(ma_pcm_rb_seek_read(ring, ma_pcm_rb_available_read(ring)) == MA_SUCCESS);
     snag_audio_fixture_period(owner, 480u);
+    ma_device__capture_counters_init(device);
     return owner;
 }
 
@@ -73,6 +75,7 @@ release_backend(struct snag_audio_device *owner)
     free(device->playback.pInputCache);
     free(device->capture.pIntermediaryBuffer);
     free(device->playback.pIntermediaryBuffer);
+    owner->device_ready = false;
     snag_audio_close(owner);
 }
 
@@ -358,9 +361,9 @@ coreaudio_clock(bool fixed, unsigned int mode, bool queued)
 #endif /* MA_HAS_COREAUDIO */
 
 static struct snag_audio_device *
-backend_rate(unsigned int rate)
+backend_rate(unsigned int rate, bool fixed)
 {
-    struct snag_audio_device *owner = backend(true, 1u, ma_format_s16);
+    struct snag_audio_device *owner = backend(fixed, 1u, ma_format_s16);
     ma_device *d = &owner->device;
     assert(ma_duplex_rb_uninit(&d->duplexRB) == MA_SUCCESS);
     owner->context.allocationCallbacks = ma_allocation_callbacks_init_default();
@@ -375,6 +378,7 @@ backend_rate(unsigned int rate)
     assert(ma_device__post_init_setup(d, ma_device_type_duplex) == MA_SUCCESS);
     assert(ma_duplex_rb_init(ma_format_s16, 1u, 24000u, rate, rate / 50u, NULL,
                &d->duplexRB) == MA_SUCCESS);
+    ma_device__capture_counters_init(d);
     return owner;
 }
 
@@ -383,7 +387,7 @@ cache_units(void)
 {
     const unsigned int rates[] = {12000u, 24000u, 44100u, 48000u, 96000u};
     for (size_t i = 0u; i < sizeof(rates) / sizeof(rates[0]); ++i) {
-        struct snag_audio_device *owner = backend_rate(rates[i]);
+        struct snag_audio_device *owner = backend_rate(rates[i], true);
         ma_uint64 expected = ma_calculate_frame_count_after_resampling(
             24000u, rates[i], rates[i] / 50u);
         fprintf(stderr, "playback cache: rate=%u client=%llu expected=%llu\n", rates[i],
@@ -412,7 +416,7 @@ cache_callback(ma_device *d, void *out, const void *in, ma_uint32 frames)
 static void
 cache_pause(unsigned int rate, unsigned int pause_at)
 {
-    struct snag_audio_device *owner = backend_rate(rate);
+    struct snag_audio_device *owner = backend_rate(rate, true);
     ma_device *d = &owner->device;
     struct cache_trace trace = {0};
     cache_trace = &trace;
@@ -465,6 +469,359 @@ cache_pause(unsigned int rate, unsigned int pause_at)
     cache_trace = NULL;
     release_backend(owner);
 }
+
+struct capture_trace {
+    int16_t samples[16384];
+    uint32_t count, next;
+};
+
+static void
+capture_collect(struct snag_audio_device *owner, struct capture_trace *trace)
+{
+    int16_t samples[2048];
+    uint32_t position, count;
+    while ((count = snag_audio_capture(owner, samples, 2048u, &position))) {
+        assert(trace->count + count <= 16384u);
+        if (trace->count) assert(position == trace->next);
+        memcpy(trace->samples + trace->count, samples, count * sizeof(*samples));
+        trace->count += count;
+        trace->next = position + count;
+    }
+}
+
+static void
+capture_boundary_run(unsigned int rate, bool fixed, bool split, bool private_input,
+    bool fresh, struct capture_trace *trace)
+{
+    struct snag_audio_device *owner = backend_rate(rate, fixed);
+    ma_device *d = &owner->device;
+    owner->device_ready = true;
+    unsigned int period = rate / 50u;
+    int16_t zero[1920] = {0}, private_marker[1920], fresh_marker[1920], out[1920];
+    for (unsigned int i = 0u; i < 1920u; ++i) {
+        private_marker[i] = 1777;
+        fresh_marker[i] = -2222;
+    }
+    assert(snag_audio_mute(owner, true) == 0);
+    for (unsigned int i = 0u; i < 6u; ++i) {
+        const int16_t *input = i >= 4u && private_input ? private_marker : zero;
+        assert(ma_device_handle_backend_data_callback(d, NULL, input, period) == MA_SUCCESS);
+        assert(ma_device_handle_backend_data_callback(d, out, NULL, period) == MA_SUCCESS);
+    }
+    if (split) {
+        const int16_t *input = private_input ? private_marker : zero;
+        assert(ma_device_handle_backend_data_callback(d, NULL, input, 73u) == MA_SUCCESS);
+        assert(ma_device_handle_backend_data_callback(d, out, NULL, 73u) == MA_SUCCESS);
+    }
+    capture_collect(owner, trace);
+    assert(!trace->count);
+    assert(snag_audio_mute(owner, false) == 0);
+    /* No new capture has acknowledged the reset yet. Playback still runs. */
+    assert(ma_device_handle_backend_data_callback(d, out, NULL, period) == MA_SUCCESS);
+    capture_collect(owner, trace);
+    assert(!trace->count);
+    assert(ma_device_handle_backend_data_callback(d, NULL, zero, period) == MA_SUCCESS);
+    for (unsigned int i = 0u; i < 24u; ++i) {
+        assert(ma_device_handle_backend_data_callback(d, out, NULL, period) == MA_SUCCESS);
+        capture_collect(owner, trace);
+        const int16_t *input = fresh && i < 2u ? fresh_marker : zero;
+        assert(ma_device_handle_backend_data_callback(d, NULL, input, period) == MA_SUCCESS);
+    }
+    assert(!snag_audio_fault(owner) && trace->count);
+    release_backend(owner);
+}
+
+static void
+capture_boundaries(void)
+{
+    const unsigned int rates[] = {12000u, 24000u, 44100u, 48000u, 96000u};
+    for (size_t i = 0u; i < sizeof(rates) / sizeof(rates[0]); ++i) {
+        for (unsigned int fixed = 0u; fixed < 2u; ++fixed) {
+            for (unsigned int split = 0u; split < 2u; ++split) {
+                struct capture_trace old = {0}, fresh = {0}, both = {0};
+                capture_boundary_run(rates[i], fixed, split, true, false, &old);
+                for (uint32_t j = 0u; j < old.count; ++j) assert(old.samples[j] == 0);
+                capture_boundary_run(rates[i], fixed, split, false, true, &fresh);
+                capture_boundary_run(rates[i], fixed, split, true, true, &both);
+                assert(fresh.count == both.count && fresh.next == both.next);
+                assert(!memcmp(fresh.samples, both.samples, fresh.count * sizeof(int16_t)));
+                unsigned int nonzero = 0u;
+                for (uint32_t j = 0u; j < fresh.count; ++j)
+                    if (fresh.samples[j]) ++nonzero;
+                assert(nonzero >= 950u);
+            }
+        }
+    }
+}
+
+struct capture_race {
+    pthread_mutex_t lock;
+    pthread_cond_t changed;
+    bool entered, release;
+    ma_resampling_backend *backend;
+    ma_device *device;
+};
+static struct capture_race *capture_race;
+
+static ma_result
+capture_process(void *user, ma_resampling_backend *backend, const void *input,
+    ma_uint64 *in_count, void *output, ma_uint64 *out_count)
+{
+    struct capture_race *race = capture_race;
+    if (backend == race->backend) {
+        pthread_mutex_lock(&race->lock);
+        if (!race->entered) {
+            race->entered = true;
+            pthread_cond_broadcast(&race->changed);
+            while (!race->release) pthread_cond_wait(&race->changed, &race->lock);
+        }
+        pthread_mutex_unlock(&race->lock);
+    }
+    return ma_resampling_backend_process__linear(user, backend, input, in_count, output,
+        out_count);
+}
+
+static void *
+capture_racing_producer(void *opaque)
+{
+    struct capture_race *race = opaque;
+    int16_t private_marker[882];
+    for (unsigned int i = 0u; i < 882u; ++i) private_marker[i] = 1777;
+    assert(ma_device_handle_backend_data_callback(race->device, NULL, private_marker, 882u) ==
+        MA_SUCCESS);
+    return NULL;
+}
+
+static void
+capture_inflight(void)
+{
+    struct snag_audio_device *owner = backend_rate(44100u, true);
+    ma_device *d = &owner->device;
+    owner->device_ready = true;
+    int16_t zero[882] = {0}, out[882];
+    assert(snag_audio_mute(owner, true) == 0);
+    for (unsigned int i = 0u; i < 4u; ++i) {
+        assert(ma_device_handle_backend_data_callback(d, NULL, zero, 882u) == MA_SUCCESS);
+        assert(ma_device_handle_backend_data_callback(d, out, NULL, 882u) == MA_SUCCESS);
+    }
+    struct capture_race race = {.backend = d->capture.converter.resampler.pBackend,
+        .device = d};
+    assert(pthread_mutex_init(&race.lock, NULL) == 0);
+    assert(pthread_cond_init(&race.changed, NULL) == 0);
+    capture_race = &race;
+    g_ma_linear_resampler_vtable.onProcess = capture_process;
+    pthread_t producer;
+    assert(pthread_create(&producer, NULL, capture_racing_producer, &race) == 0);
+    pthread_mutex_lock(&race.lock);
+    while (!race.entered) pthread_cond_wait(&race.changed, &race.lock);
+    pthread_mutex_unlock(&race.lock);
+    assert(snag_audio_mute(owner, false) == 0);
+    struct capture_trace trace = {0};
+    assert(ma_device_handle_backend_data_callback(d, out, NULL, 882u) == MA_SUCCESS);
+    capture_collect(owner, &trace);
+    assert(!trace.count);
+    pthread_mutex_lock(&race.lock);
+    race.release = true;
+    pthread_cond_broadcast(&race.changed);
+    pthread_mutex_unlock(&race.lock);
+    assert(pthread_join(producer, NULL) == 0);
+    g_ma_linear_resampler_vtable.onProcess = ma_resampling_backend_process__linear;
+    /* The old in-flight producer must not acknowledge the later request. */
+    ma_uint64 boundary;
+    assert(ma_device_capture_boundary(d, atomic_load(&owner->mute) - 1u, &boundary) == MA_BUSY);
+    for (unsigned int i = 0u; i < 12u; ++i) {
+        assert(ma_device_handle_backend_data_callback(d, out, NULL, 882u) == MA_SUCCESS);
+        capture_collect(owner, &trace);
+        assert(ma_device_handle_backend_data_callback(d, NULL, zero, 882u) == MA_SUCCESS);
+    }
+    assert(trace.count && !snag_audio_fault(owner));
+    for (uint32_t i = 0u; i < trace.count; ++i) assert(!trace.samples[i]);
+    pthread_cond_destroy(&race.changed);
+    pthread_mutex_destroy(&race.lock);
+    capture_race = NULL;
+    release_backend(owner);
+}
+
+static void
+capture_repeated_mute(void)
+{
+    struct snag_audio_device *owner = backend_rate(24000u, true);
+    ma_device *d = &owner->device;
+    owner->device_ready = true;
+    int16_t source[9600], private_marker[480], zero[480] = {0}, out[30720];
+    for (unsigned int i = 0u; i < 9600u; ++i) source[i] = (int16_t)(1000u + i);
+    for (unsigned int i = 0u; i < 480u; ++i) private_marker[i] = 1777;
+    assert(snag_audio_play(owner, source, 9600u) == 9600u);
+    snag_audio_finish(owner);
+    unsigned int written = 0u;
+    for (unsigned int cycle = 0u; cycle < 4u; ++cycle) {
+        assert(snag_audio_mute(owner, true) == 0);
+        if (cycle == 2u) atomic_store(&owner->mute, UINT32_MAX);
+        for (unsigned int i = 0u; i < 4u; ++i) {
+            assert(ma_device_handle_backend_data_callback(d, NULL, private_marker, 480u) ==
+                MA_SUCCESS);
+            assert(ma_device_handle_backend_data_callback(d, out + written, NULL, 480u) ==
+                MA_SUCCESS);
+            written += 480u;
+        }
+        assert(snag_audio_mute(owner, false) == 0);
+        struct capture_trace trace = {0};
+        for (unsigned int i = 0u; i < 12u; ++i) {
+            assert(ma_device_handle_backend_data_callback(d, NULL, zero, 480u) == MA_SUCCESS);
+            assert(ma_device_handle_backend_data_callback(d, out + written, NULL, 480u) ==
+                MA_SUCCESS);
+            written += 480u;
+            capture_collect(owner, &trace);
+        }
+        assert(trace.count);
+        for (uint32_t i = 0u; i < trace.count; ++i) assert(!trace.samples[i]);
+    }
+    unsigned int start = 0u;
+    while (start < written && !out[start]) ++start;
+    assert(start + 9600u <= written);
+    assert(!memcmp(out + start, source, sizeof(source)));
+    for (unsigned int i = start + 9600u; i < written; ++i) assert(!out[i]);
+    assert(snag_audio_delivered(owner) == 9600u && !snag_audio_fault(owner));
+    release_backend(owner);
+}
+
+static void
+capture_converter_phase(void)
+{
+    ma_data_converter actual, reference;
+    ma_data_converter_config config = ma_data_converter_config_init(
+        ma_format_s16, ma_format_s16, 1u, 1u, 44100u, 24000u);
+    assert(ma_data_converter_init(&config, NULL, &actual) == MA_SUCCESS);
+    assert(ma_data_converter_init(&config, NULL, &reference) == MA_SUCCESS);
+    int16_t marker[97], zero[97] = {0}, a[128], b[128];
+    for (unsigned int i = 0u; i < 97u; ++i) marker[i] = 1777;
+    for (unsigned int i = 0u; i < 40u; ++i) {
+        if (i == 13u) {
+            ma_linear_resampler *linear = &actual.resampler.state.linear;
+            ma_uint32 integer = linear->inTimeInt, fraction = linear->inTimeFrac;
+            assert(fraction);
+            assert(ma_data_converter_clear_cache(&actual) == MA_SUCCESS);
+            assert(integer == linear->inTimeInt && fraction == linear->inTimeFrac);
+        }
+        ma_uint64 in_a = 97u, in_b = 97u, out_a = 128u, out_b = 128u;
+        assert(ma_data_converter_process_pcm_frames(&actual, i < 13u ? marker : zero,
+                   &in_a, a, &out_a) == MA_SUCCESS);
+        assert(ma_data_converter_process_pcm_frames(&reference, zero, &in_b, b, &out_b) ==
+            MA_SUCCESS);
+        assert(in_a == in_b && out_a == out_b);
+        if (i >= 13u) assert(!memcmp(a, b, (size_t)out_a * sizeof(*a)));
+    }
+    ma_data_converter_uninit(&actual, NULL);
+    ma_data_converter_uninit(&reference, NULL);
+}
+
+static void
+capture_only(bool private_input, struct capture_trace *trace)
+{
+    struct snag_audio_device *owner = audio_buffers(true, false, 1u);
+    assert(owner);
+    ma_device *d = &owner->device;
+    d->pUserData = owner;
+    d->pContext = &owner->context;
+    d->type = ma_device_type_capture;
+    d->state.value = ma_device_state_started;
+    d->onData = callback;
+    d->onNotification = notification;
+    d->sampleRate = 24000u;
+    d->capture.format = ma_format_s16;
+    d->capture.internalFormat = ma_format_f32;
+    d->capture.channels = d->capture.internalChannels = 1u;
+    d->capture.internalSampleRate = 48000u;
+    d->capture.intermediaryBufferCap = d->capture.intermediaryBufferLen = 480u;
+    d->capture.pIntermediaryBuffer = calloc(480u, sizeof(int16_t));
+    assert(d->capture.pIntermediaryBuffer);
+    assert(ma_device_set_master_volume(d, 1.0f) == MA_SUCCESS);
+    ma_data_converter_config config = ma_data_converter_config_init(
+        ma_format_f32, ma_format_s16, 1u, 1u, 48000u, 24000u);
+    assert(ma_data_converter_init(&config, NULL, &d->capture.converter) == MA_SUCCESS);
+    ma_device__capture_counters_init(d);
+    owner->device_ready = true;
+    assert(snag_audio_mute(owner, true) == 0);
+    float input[960];
+    for (unsigned int i = 0u; i < 16u; ++i) {
+        if (i == 4u) assert(snag_audio_mute(owner, false) == 0);
+        float sample = i < 4u ? (private_input ? 0.1f : 0.0f) : i < 6u ? -0.2f : 0.0f;
+        for (unsigned int j = 0u; j < 960u; ++j) input[j] = sample;
+        assert(ma_device_handle_backend_data_callback(d, NULL, input, 960u) == MA_SUCCESS);
+        capture_collect(owner, trace);
+    }
+    assert(trace->count && !snag_audio_fault(owner));
+    ma_data_converter_uninit(&d->capture.converter, NULL);
+    free(d->capture.pIntermediaryBuffer);
+    owner->device_ready = false;
+    snag_audio_close(owner);
+}
+
+static struct {
+    bool private_input;
+    unsigned int reads;
+    struct capture_trace *trace;
+} blocking_capture;
+
+static ma_result
+capture_read(ma_device *d, void *frames, ma_uint32 count, ma_uint32 *read)
+{
+    *read = 0u;
+    if (blocking_capture.reads == 16u) return MA_AT_END;
+    struct snag_audio_device *owner = d->pUserData;
+    if (blocking_capture.reads == 4u) assert(snag_audio_mute(owner, false) == 0);
+    int16_t sample = blocking_capture.reads < 4u ?
+        (blocking_capture.private_input ? 1777 : 0) : blocking_capture.reads < 6u ? -2222 : 0;
+    int16_t *input = frames;
+    for (ma_uint32 i = 0u; i < count; ++i) input[i] = sample;
+    ++blocking_capture.reads;
+    *read = count;
+    return MA_SUCCESS;
+}
+
+static ma_result
+capture_write(ma_device *d, const void *frames, ma_uint32 count, ma_uint32 *written)
+{
+    (void)frames;
+    capture_collect(d->pUserData, blocking_capture.trace);
+    if (written) *written = count;
+    return MA_SUCCESS;
+}
+
+static void
+capture_blocking(bool private_input, struct capture_trace *trace)
+{
+    struct snag_audio_device *owner = backend_rate(48000u, true);
+    owner->device_ready = true;
+    /* The blocking backend does not consume asynchronous duplex-ring padding. */
+    owner->device.capture.producedFrames = owner->device.capture.intermediaryBufferLen;
+    owner->context.callbacks.onDeviceRead = capture_read;
+    owner->context.callbacks.onDeviceWrite = capture_write;
+    blocking_capture.private_input = private_input;
+    blocking_capture.reads = 0u;
+    blocking_capture.trace = trace;
+    assert(snag_audio_mute(owner, true) == 0);
+    assert(ma_device_audio_thread__default_read_write(&owner->device) == MA_AT_END);
+    assert(trace->count && !snag_audio_fault(owner));
+    release_backend(owner);
+}
+
+static void
+capture_other_backends(void)
+{
+    for (unsigned int blocking = 0u; blocking < 2u; ++blocking) {
+        struct capture_trace fresh = {0}, both = {0};
+        void (*run)(bool, struct capture_trace *) = blocking ? capture_blocking : capture_only;
+        run(false, &fresh);
+        run(true, &both);
+        assert(fresh.count == both.count && fresh.next == both.next);
+        assert(!memcmp(fresh.samples, both.samples, fresh.count * sizeof(int16_t)));
+        unsigned int nonzero = 0u;
+        for (uint32_t i = 0u; i < fresh.count; ++i)
+            if (fresh.samples[i]) ++nonzero;
+        assert(nonzero >= 950u);
+    }
+}
 #endif /* SNAJPAGENT_AUDIO_DEVICE */
 
 int
@@ -472,8 +829,18 @@ main(int argc, char **argv)
 {
     assert(argc == 1 || (argc == 2 &&
         (!strcmp(argv[1], "cache-sizing") || !strcmp(argv[1], "cache-pause") ||
-            !strcmp(argv[1], "coreaudio-capture") || !strcmp(argv[1], "coreaudio-clock"))));
+            !strcmp(argv[1], "coreaudio-capture") || !strcmp(argv[1], "coreaudio-clock") ||
+            !strcmp(argv[1], "capture-boundary"))));
 #if SNAJPAGENT_AUDIO_DEVICE
+    if (argc == 1 || !strcmp(argv[1], "capture-boundary")) {
+        capture_boundaries();
+        capture_inflight();
+        capture_repeated_mute();
+        capture_converter_phase();
+        capture_other_backends();
+        puts("test_audio_backend: capture boundary: ok");
+        if (argc == 2) return 0;
+    }
     if (argc == 1 || !strcmp(argv[1], "coreaudio-capture")) {
 #ifdef MA_HAS_COREAUDIO
         for (unsigned int fixed = 0u; fixed < 2u; ++fixed) {

@@ -368,6 +368,17 @@ checks received packet timestamps against callback sample positions across a
 mute interval and discarded partial input, with no packets forwarded while
 muted. Capture tests also cover partial reads and sample-counter wrap.
 
+`tests/test_audio_backend capture-boundary` exercises backend conversion and
+buffering before the application callback. It checks muted-input exclusion and
+fresh-input preservation at five sample rates with fixed, variable and fragmented
+callbacks. A held converter call forces unmute during capture production. Other
+cases cover repeated mute, generation wrap, unchanged reply playback, resampling
+phase, capture-only conversion and the blocking duplex worker. The file-backed
+owner evaluator can use `SNAG_VOICE_EVAL_BACKEND=1` to initialize a custom 24 kHz
+backend through miniaudio without opening hardware. Its ordinary file pacing and
+input-mute behavior remain unchanged; synthetic rates do not describe a physical
+device's negotiated format.
+
 This covers synthetic sample flow. Physical devices, nonlinear loudspeaker echo,
 clock drift, human speech intelligibility and live ASR require separate evidence.
 
