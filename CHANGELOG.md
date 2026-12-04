@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Report ALSA capture overruns and fatal read/wait errors through the capture-loss
+  path. Preserve temporary read retries and explicit stop without publishing a
+  negative error code as a frame count. Playback underrun recovery is unchanged.
+
 - Retain the resident voice stop record during immediate application exit after
   readiness, including an already-reported capture failure.
 

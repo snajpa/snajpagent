@@ -10,5 +10,6 @@ pkgs.applyPatches {
     ./miniaudio-playback-cache.patch
     ./miniaudio-capture-clock.patch
     ./miniaudio-capture-boundary.patch
+    ./miniaudio-alsa-capture-error.patch
   ];
 }

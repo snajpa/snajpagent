@@ -1,0 +1,65 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -29861,6 +29861,10 @@
+         }
+ 
+         if ((revents & POLLERR) != 0) {
++            /* Capture continuity is lost; playback can retain its existing recovery. */
++            if (requiredEvent == POLLIN) {
++                return MA_IO_ERROR;
++            }
+             ma_snd_pcm_state_t state = ((ma_snd_pcm_state_proc)pDevice->pContext->alsa.snd_pcm_state)(pPCM);
+             if (state == MA_SND_PCM_STATE_XRUN) {
+                 /* The PCM is in a xrun state. This will be recovered from at a higher level. We can disregard this. */
+@@ -29904,6 +29908,9 @@
+         /* The first thing to do is wait for data to become available for reading. This will return an error code if the device has been stopped. */
+         result = ma_device_wait_read__alsa(pDevice);
+         if (result != MA_SUCCESS) {
++            if (result != MA_DEVICE_NOT_STARTED) {
++                ma_device__on_notification(ma_device_notification_init(pDevice, ma_device_notification_type_capture_error));
++            }
+             return result;
+         }
+ 
+@@ -29911,29 +29918,18 @@
+         resultALSA = ((ma_snd_pcm_readi_proc)pDevice->pContext->alsa.snd_pcm_readi)((ma_snd_pcm_t*)pDevice->alsa.pPCMCapture, pFramesOut, frameCount);
+         if (resultALSA >= 0) {
+             break;  /* Success. */
+-        } else {
+-            if (resultALSA == -EAGAIN) {
+-                /*ma_log_postf(ma_device_get_log(pDevice), MA_LOG_LEVEL_DEBUG, "EGAIN (read)\n");*/
+-                continue;   /* Try again. */
+-            } else if (resultALSA == -EPIPE) {
+-                ma_log_postf(ma_device_get_log(pDevice), MA_LOG_LEVEL_DEBUG, "EPIPE (read)\n");
+-
+-                /* Overrun. Recover and try again. If this fails we need to return an error. */
+-                resultALSA = ((ma_snd_pcm_recover_proc)pDevice->pContext->alsa.snd_pcm_recover)((ma_snd_pcm_t*)pDevice->alsa.pPCMCapture, resultALSA, MA_TRUE);
+-                if (resultALSA < 0) {
+-                    ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[ALSA] Failed to recover device after overrun.");
+-                    return ma_result_from_errno((int)-resultALSA);
+-                }
+-
+-                resultALSA = ((ma_snd_pcm_start_proc)pDevice->pContext->alsa.snd_pcm_start)((ma_snd_pcm_t*)pDevice->alsa.pPCMCapture);
+-                if (resultALSA < 0) {
+-                    ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[ALSA] Failed to start device after underrun.");
+-                    return ma_result_from_errno((int)-resultALSA);
+-                }
+-
+-                continue;   /* Try reading again. */
+-            }
+-        }
++        }
++        if (resultALSA == -EAGAIN || resultALSA == -EINTR) {
++            continue;
++        }
++        /* Recovery cannot reconstruct lost capture or preserve its source clock. */
++        ma_device__on_notification(ma_device_notification_init(pDevice, ma_device_notification_type_capture_error));
++        return ma_result_from_errno((int)-resultALSA);
++    }
++
++    /* A stop following a temporary read result must not publish that errno as frames. */
++    if (resultALSA < 0) {
++        return MA_DEVICE_NOT_STARTED;
+     }
+ 
+     if (pFramesRead != NULL) {

@@ -3746,6 +3746,9 @@ callbacks rather than replaying old output-buffer contents.
 If the asynchronous duplex handler cannot convert or retain incoming capture,
 voice stops with a capture-loss error.
 CoreAudio input-read and capture-buffer allocation failures also stop voice.
+ALSA capture overruns and fatal read or wait errors stop voice through the same
+capture-loss path. Temporary unavailable or interrupted reads remain retryable;
+playback underrun recovery is unchanged.
 When CoreAudio supplies valid capture sample timestamps, missing or repeated
 intervals trigger the same capture-loss error. A device restart begins a new
 timestamp sequence.
