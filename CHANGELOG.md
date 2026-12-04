@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Detect discontinuities in valid CoreAudio capture sample timestamps. Stop voice
+  through the existing capture-loss path before missing or repeated intervals can
+  appear as contiguous source. Reset the comparison when the device starts.
+
 - Prevent a superseded resident draft from holding a completed work result after
   delayed source acceptance. Preserve valid new input and the accepted request's
   follow-up reads.

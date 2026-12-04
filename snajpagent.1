@@ -3746,7 +3746,10 @@ callbacks rather than replaying old output-buffer contents.
 If the asynchronous duplex handler cannot convert or retain incoming capture,
 voice stops with a capture-loss error.
 CoreAudio input-read and capture-buffer allocation failures also stop voice.
-It does not continue treating the truncated input as a complete utterance.
+When CoreAudio supplies valid capture sample timestamps, missing or repeated
+intervals trigger the same capture-loss error. A device restart begins a new
+timestamp sequence.
+Voice does not continue treating the truncated input as a complete utterance.
 Missing audio cannot be recovered from the remaining samples.
 .PP
 Experimental resident builds can instead use an explicit conversation_model and

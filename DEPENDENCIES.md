@@ -219,8 +219,8 @@ the first-party adapter remains GPL-2.0-only. FFmpeg's enabled components and
 Poppler's GPL terms must be retained in each final release closure.
 
 Apply `nix/miniaudio-duplex-underrun.patch`, `nix/miniaudio-capture-error.patch`,
-`nix/miniaudio-duplex-resampling.patch` and `nix/miniaudio-playback-cache.patch`,
-in that order, before compiling.
+`nix/miniaudio-duplex-resampling.patch`, `nix/miniaudio-playback-cache.patch`
+and `nix/miniaudio-capture-clock.patch`, in that order, before compiling.
 The underrun patch silences the unwritten backend-output tail when duplex capture
 runs short, preserving the converted prefix and queued speech. The portable
 recipes share this patch through `nix/miniaudio-source.nix`. Native builds must
@@ -230,6 +230,10 @@ opening physical devices. The capture patch reports conversion/ring failures
 through a capture-error notification and returns their status to the backend
 caller. The application closes forwarding on that notification. Filling the
 ring exactly remains valid; only a failure to retain incoming source is an error.
+The capture-clock patch detects missing or repeated intervals in valid CoreAudio
+sample timestamps through the same notification. Device start and capture-device
+replacement reset its timestamp comparison. No hardware clock is inferred when
+the driver does not supply valid sample timestamps.
 The resampling patch backports miniaudio 0.11.26's output-pointer and startup-padding
 corrections from commit `877ea4a7c2601c7b0f2a44e83dfac42e6470fea6`. It preserves
 output ordering across repeated conversion and computes capture padding in the

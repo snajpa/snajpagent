@@ -8,5 +8,6 @@ pkgs.applyPatches {
     ./miniaudio-capture-error.patch
     ./miniaudio-duplex-resampling.patch
     ./miniaudio-playback-cache.patch
+    ./miniaudio-capture-clock.patch
   ];
 }

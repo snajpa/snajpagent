@@ -652,6 +652,14 @@ opening hardware. It exercises the real capture callback and buffer allocation,
 including normal growth, both failure paths and later successful reads. A later
 read cannot restore the broken source or release a queued pre-error prefix.
 
+CoreAudio capture checks consecutive valid sample timestamps against the preceding
+callback's frame count. A missing or repeated interval reports capture loss before
+forwarding the affected buffer. Device start and capture-device replacement reset
+this comparison. A timestamp without the sample-time validity flag leaves the
+comparison unavailable until a new valid timestamp arrives. These checks use the
+driver's sample timeline, without inferring physical acquisition time from host
+callback scheduling or application sample counts.
+
 The startup fixture checks instruction/data separation, bounded previews and
 complete journal retention through HTTP and backpressured TLS 1.3. Diagnostics
 are tested enabled and disabled. The TLS cases require a Python runtime with

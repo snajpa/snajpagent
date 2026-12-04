@@ -1,0 +1,55 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -7976,6 +7976,8 @@
+             /*AudioUnit*/ ma_ptr audioUnitCapture;
+             /*AudioBufferList**/ ma_ptr pAudioBufferList;   /* Only used for input devices. */
+             ma_uint32 audioBufferCapInFrames;               /* Only used for input devices. The capacity in frames of each buffer in pAudioBufferList. */
++            double captureSampleTimeEnd;
++            ma_bool32 captureSampleTimeValid;
+             ma_event stopEvent;
+             ma_uint32 originalPeriodSizeInFrames;
+             ma_uint32 originalPeriodSizeInMilliseconds;
+@@ -35158,6 +35160,22 @@
+ 
+     MA_ASSERT(pDevice != NULL);
+ 
++    if (frameCount > 0) {
++        if (pTimeStamp != NULL && (pTimeStamp->mFlags & kAudioTimeStampSampleTimeValid)) {
++            if (pDevice->coreaudio.captureSampleTimeValid &&
++                pTimeStamp->mSampleTime != pDevice->coreaudio.captureSampleTimeEnd) {
++                /* Missing or repeated source must not look contiguous to the client. */
++                ma_device__on_notification(
++                    ma_device_notification_init(pDevice, ma_device_notification_type_capture_error));
++                return noErr;
++            }
++            pDevice->coreaudio.captureSampleTimeEnd = pTimeStamp->mSampleTime + frameCount;
++            pDevice->coreaudio.captureSampleTimeValid = MA_TRUE;
++        } else {
++            pDevice->coreaudio.captureSampleTimeValid = MA_FALSE;
++        }
++    }
++
+     pRenderedBufferList = (AudioBufferList*)pDevice->coreaudio.pAudioBufferList;
+     MA_ASSERT(pRenderedBufferList);
+ 
+@@ -36215,6 +36233,7 @@
+         pDevice->coreaudio.audioUnitCapture          = (ma_ptr)data.audioUnit;
+         pDevice->coreaudio.pAudioBufferList          = (ma_ptr)data.pAudioBufferList;
+         pDevice->coreaudio.audioBufferCapInFrames    = data.periodSizeInFramesOut;
++        pDevice->coreaudio.captureSampleTimeValid    = MA_FALSE;
+ 
+         pDevice->capture.internalFormat              = data.formatOut;
+         pDevice->capture.internalChannels            = data.channelsOut;
+@@ -36404,7 +36423,11 @@
+     MA_ASSERT(pDevice != NULL);
+ 
+     if (pDevice->type == ma_device_type_capture || pDevice->type == ma_device_type_duplex) {
+-        OSStatus status = ((ma_AudioOutputUnitStart_proc)pDevice->pContext->coreaudio.AudioOutputUnitStart)((AudioUnit)pDevice->coreaudio.audioUnitCapture);
++        OSStatus status;
++        /* A newly started AudioUnit begins a new capture timeline. */
++        pDevice->coreaudio.captureSampleTimeValid = MA_FALSE;
++        status = ((ma_AudioOutputUnitStart_proc)pDevice->pContext->coreaudio.AudioOutputUnitStart)(
++            (AudioUnit)pDevice->coreaudio.audioUnitCapture);
+         if (status != noErr) {
+             return ma_result_from_OSStatus(status);
+         }
