@@ -961,6 +961,25 @@ snag_app_voice_fixture_resident_completion(void)
     snag_audio_fixture_io(owner->device, rendered, input, 480u);
     if (memcmp(samples, rendered, sizeof(input)) || snag_audio_delivered(owner->device) != 1440u)
         goto done;
+    /* A producer chunk must not depend on one owner step per device period. */
+    r.output = samples;
+    r.output_count = 960u;
+    r.output_offset = r.sent = 0u;
+    r.output_base = 1440u;
+    r.output_started = r.output_finished = r.output_end_queued = false;
+    r.paused = true;
+    if (snag_audio_pause(owner->device, true, NULL) || resident_play(&r) || r.sent ||
+        snag_audio_pending(owner->device))
+        goto done;
+    r.paused = false;
+    if (snag_audio_pause(owner->device, false, NULL) || resident_play(&r) ||
+        r.sent != 960u || snag_audio_pending(owner->device) != 960u)
+        goto done;
+    snag_audio_fixture_io(owner->device, rendered, input, 480u);
+    snag_audio_fixture_io(owner->device, rendered + 480u, input, 480u);
+    if (memcmp(samples, rendered, sizeof(samples)) || resident_play(&r) ||
+        !r.output_finished || snag_audio_delivered(owner->device) != 2400u)
+        goto done;
     rc = 0;
 done:
     snag_audio_close(owner->device);

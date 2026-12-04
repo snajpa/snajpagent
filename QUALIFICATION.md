@@ -388,6 +388,14 @@ interval and require zero recognition or voice-model calls. They qualify control
 handling under this backlog, not the original native first-turn hang or physical
 capture behavior.
 
+The `playback-capture` case enables that delay only after reply playback starts.
+The old drain strands the synthesis producer after 1,920 frames of a 44,160-frame
+reply. The corrected owner services synthesis and playback between input batches
+and delivers the complete expected PCM without a gap or pause in the selected
+file-backed Mac control. The case checks both the delayed-reader intervals and
+exact rendered output; successful process exit alone does not pass. This covers
+resident output scheduling, not native-provider recognition or physical hearing.
+
 The `exit-capture` case requests application exit during established capture
 and requires one final public stop record. The old resident owner exits cleanly
 but omits that record because it never marks readiness as announced. Lifecycle

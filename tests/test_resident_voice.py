@@ -47,6 +47,7 @@ def run(driver, synthesizer, assets, mode):
     synthesis_control = mode in ("mute-synthesis", "off-synthesis")
     exit_control = mode == "exit-capture"
     capture_control = mode in ("mute-capture", "off-capture", "exit-capture")
+    capture_playback = mode == "playback-capture"
     lifecycle_control = provider_control or asr_control or synthesis_control or capture_control
     context_case = mode in ("context-budget", "context-invalid", "context-still-large",
                            "context-estimate", "context-late-result")
@@ -68,7 +69,7 @@ def run(driver, synthesizer, assets, mode):
         question = (root / "fixture.pcm").read_bytes()
         assert 0 < len(question) < 6 * 24000 * 2
     expected = b""
-    if mode == "no-diagnostics":
+    if mode == "no-diagnostics" or capture_playback:
         (root / "expected").mkdir()
         subprocess.run([str(synthesizer), str(assets / "speech/config.json"),
                         str(assets / "speech/alba.safetensors"), str(root / "expected"),
@@ -93,7 +94,7 @@ def run(driver, synthesizer, assets, mode):
     second_at = (20 if mode == "working-window" or context_case else 6) * 24000 * 2
     single_input = lifecycle_control or mode in (
         "work", "asr-correction", "early-result", "no-diagnostics", "local-secret",
-        "background-completion", "capture-overrun")
+        "background-completion", "capture-overrun", "playback-capture")
     for start in ([0] if single_input else [0, second_at]):
         pcm = correction if start else question
         input_pcm[start:start + len(pcm)] = pcm
@@ -327,7 +328,8 @@ def run(driver, synthesizer, assets, mode):
             speech = ("Two plus two is four. The diagnostic answer contains three parts. "
                       "First inspect the label, then read the battery type. Finally check "
                       "the date and keep the original label intact. This is the complete ending.")
-            if mode in ("no-diagnostics", "local-secret", "background-completion") or synthesis_control:
+            if mode in ("no-diagnostics", "local-secret", "background-completion") or \
+                    synthesis_control or capture_playback:
                 speech = "Two plus two is four."
             if mode == "working-window" or context_case:
                 speech = "The diagnostic word is saffron. " + speech
@@ -417,6 +419,9 @@ def run(driver, synthesizer, assets, mode):
             environment["SNAG_VOICE_EVAL_CAPTURE_OVERRUN"] = "1"
         if capture_control:
             environment["SNAG_VOICE_EVAL_SLOW_CAPTURE"] = "1"
+        if capture_playback:
+            environment["SNAG_VOICE_EVAL_SLOW_CAPTURE"] = "after-output"
+            environment["SNAG_VOICE_EVAL_BACKEND"] = "1"
         fault_trigger = root / "capture-fault.trigger"
         if capture_fault:
             environment["SNAG_VOICE_EVAL_CAPTURE_OVERRUN_FILE"] = str(fault_trigger)
@@ -446,6 +451,7 @@ def run(driver, synthesizer, assets, mode):
         read_result_at = None
         background_wait_at = None
         capture_seen_at = None
+        synthesis_seen_at = None
         fault_requested = None
         began = time.monotonic()
         with (root / "terminal.bin").open("wb") as terminal:
@@ -580,6 +586,11 @@ def run(driver, synthesizer, assets, mode):
                         os.write(master, b"\x15/voice mute\r")
                         mute_sent = True
                 delivered = sum(event["kind"] == "output_delivered" for event in events)
+                if capture_playback and not delivered and any(
+                        event["kind"] == "synthesis_started" for event in events):
+                    synthesis_seen_at = synthesis_seen_at or time.monotonic()
+                    if time.monotonic() - synthesis_seen_at > len(expected) / 48000 + 2:
+                        raise AssertionError("capture drain stranded the running spoken reply")
                 if mode == "background-completion" and delivered == 1 and len(requests) == 2:
                     first_delivery_at = first_delivery_at or time.monotonic()
                     if time.monotonic() - first_delivery_at > 3 and len(voice_requests) == 1:
@@ -895,6 +906,24 @@ def run(driver, synthesizer, assets, mode):
                             not trace_path.exists() and not outputs and
                             not (root / "resident-input-16k.pcm").exists() and
                             report["journal_models"] == ["voice-fixture"])
+    if capture_playback:
+        captures = [event for event in events if event["kind"] == "capture"]
+        intervals = [b["time_ms"] - a["time_ms"]
+                     for a, b in zip(captures[-4:], captures[-3:])]
+        report["late_capture_intervals_ms"] = intervals
+        report["expected_frames"] = len(expected) // 2
+        report["exact_pcm"] = retained_stream(rendered, expected, [])
+        report["passed"] = (not failure and report["exit_code"] == 0 and len(requests) == 1 and
+                            len(voice_requests) == 1 and len(user_finals) == 1 and
+                            len(intervals) == 3 and min(intervals) >= 25 and
+                            generated == expected and report["exact_pcm"] and not pauses and
+                            any(event["kind"] == "synthesized" and
+                                event["frames"] == len(expected) // 2 for event in events) and
+                            any(event["kind"] == "output_delivered" and
+                                event["frames"] == len(expected) // 2 for event in events) and
+                            any(event["kind"] == "owner_exit" and event["status"] == 0
+                                for event in events) and
+                            report["journal_models"] == ["voice-fixture"])
     if mode in ("late-result", "stale-source", "unclear-source"):
         report["passed"] = (report["passed"] and len(source_states) == 1 and
                             source_states[0]["recognized_source_current"] is False and
@@ -1035,6 +1064,7 @@ if __name__ == "__main__":
                                                        "mute-provider", "off-provider",
                                                        "mute-asr", "off-asr",
                                                        "mute-capture", "off-capture", "exit-capture",
+                                                       "playback-capture",
                                                        "inspect-resume", "inspect-replace",
                                                        "paused-background",
                                                        "mute-synthesis", "off-synthesis",
@@ -1046,7 +1076,7 @@ if __name__ == "__main__":
                          "mute|work|asr-correction|late-result|stale-source|early-result|resume-result|unclear-source|"
                          "no-diagnostics|local-secret|working-window|background-completion|mute-provider|off-provider|"
                          "mute-asr|off-asr|mute-synthesis|off-synthesis|"
-                         "mute-capture|off-capture|exit-capture|"
+                         "mute-capture|off-capture|exit-capture|playback-capture|"
                          "inspect-resume|inspect-replace|paused-background|"
                          "context-budget|context-invalid|"
                          "context-still-large|"
