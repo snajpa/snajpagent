@@ -45,7 +45,8 @@ def run(driver, synthesizer, assets, mode):
     provider_control = capture_fault or mode in ("mute-provider", "off-provider")
     asr_control = mode in ("mute-asr", "off-asr")
     synthesis_control = mode in ("mute-synthesis", "off-synthesis")
-    capture_control = mode in ("mute-capture", "off-capture")
+    exit_control = mode == "exit-capture"
+    capture_control = mode in ("mute-capture", "off-capture", "exit-capture")
     lifecycle_control = provider_control or asr_control or synthesis_control or capture_control
     context_case = mode in ("context-budget", "context-invalid", "context-still-large",
                            "context-estimate", "context-late-result")
@@ -449,6 +450,8 @@ def run(driver, synthesizer, assets, mode):
         began = time.monotonic()
         with (root / "terminal.bin").open("wb") as terminal:
             while child.poll() is None:
+                if exit_control and control_sent is not None and time.monotonic() - control_sent > 3:
+                    raise AssertionError("resident exit did not settle")
                 # The completion test also exercises old native CPUs whose
                 # local recognition/synthesis is known not to be realtime.
                 if time.monotonic() - began > (300 if mode == "background-completion" else 90):
@@ -516,9 +519,17 @@ def run(driver, synthesizer, assets, mode):
                     if control_sent is None:
                         if asr_control and any(event["kind"] == "recognition" for event in events):
                             raise AssertionError("recognition finished before control injection")
-                        command = b"/voice mute\r" if mode.startswith("mute-") else b"/voice off\r"
+                        if exit_control:
+                            command = b"/exit\r"
+                        elif mode.startswith("mute-"):
+                            command = b"/voice mute\r"
+                        else:
+                            command = b"/voice off\r"
                         os.write(master, b"\x15" + command)
                         control_sent = time.monotonic()
+                        if exit_control:
+                            phase = 3
+                            continue
                     if mode.startswith("mute-"):
                         acknowledgements = [i for i, event in enumerate(events)
                                             if event["kind"] == "capture_gate" and event["muted"]]
@@ -891,7 +902,15 @@ def run(driver, synthesizer, assets, mode):
                             source_states[0]["recognized_revision"])
     report["assistant_transcript_ids"] = assistant_ids
     if lifecycle_control and not capture_fault:
+        if exit_control:
+            control_index = next((i for i, event in enumerate(events)
+                                  if event["kind"] == "owner_exit"), None)
+            if control_index is not None:
+                control_applied.set()
         stopped = [event for event in events if event["kind"] == "owner_exit"]
+        public_stops = [row["event"] for row in voice_records
+                        if row["event"].get("type") == "voice_stopped"]
+        report["voice_stopped"] = public_stops
         decisions = [event for event in events if event["kind"] == "voice_decision"]
         captures_after = [event for event in events[(control_index or 0) + 1:]
                           if event["kind"] == "capture"]
@@ -905,6 +924,7 @@ def run(driver, synthesizer, assets, mode):
                             len(requests) == 1 and
                             len(voice_requests) == (0 if asr_control or capture_control else 1) and
                             len(stopped) == 1 and stopped[0]["status"] == 0 and
+                            len(public_stops) == 1 and
                             (synthesis_control or not assistant_ids and not user_finals) and
                             (mode == "mute-synthesis" or not any(rendered)) and
                             not any(event["kind"] == "source_consumed" for event in events) and
@@ -1014,7 +1034,7 @@ if __name__ == "__main__":
                                                        "background-completion",
                                                        "mute-provider", "off-provider",
                                                        "mute-asr", "off-asr",
-                                                       "mute-capture", "off-capture",
+                                                       "mute-capture", "off-capture", "exit-capture",
                                                        "inspect-resume", "inspect-replace",
                                                        "paused-background",
                                                        "mute-synthesis", "off-synthesis",
@@ -1026,7 +1046,7 @@ if __name__ == "__main__":
                          "mute|work|asr-correction|late-result|stale-source|early-result|resume-result|unclear-source|"
                          "no-diagnostics|local-secret|working-window|background-completion|mute-provider|off-provider|"
                          "mute-asr|off-asr|mute-synthesis|off-synthesis|"
-                         "mute-capture|off-capture|"
+                         "mute-capture|off-capture|exit-capture|"
                          "inspect-resume|inspect-replace|paused-background|"
                          "context-budget|context-invalid|"
                          "context-still-large|"

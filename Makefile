@@ -848,6 +848,8 @@ resident-voice-check: build/voice-eval-driver build/test-native-speech build/tes
 		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" mute-capture
 	SNAG_VOICE_EVAL_BACKEND=1 python3 tests/test_resident_voice.py ./build/voice-eval-driver \
 		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" off-capture
+	SNAG_VOICE_EVAL_BACKEND=1 python3 tests/test_resident_voice.py ./build/voice-eval-driver \
+		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" exit-capture
 	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
 		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" mute-asr
 	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
