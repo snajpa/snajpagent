@@ -395,6 +395,14 @@ controls also check for a single public stop record. Capture-failure cases retai
 their existing reason assertion and can exit as soon as the worker ends, covering
 shutdown before normal completion publication.
 
+`tests/test_audio_backend alsa-capture` injects ALSA read and poll results through
+the real backend functions and application notification handler, using eventfd
+descriptors without opening audio hardware. Fatal read, overrun and wait errors
+must report capture loss and make queued input unavailable. Short reads,
+temporary unavailable/interrupted reads, explicit stop and playback underrun
+recovery are separate controls. A stop following a temporary result must return
+zero frames. Builds without ALSA report a skip for this group.
+
 This covers synthetic sample flow. Physical devices, nonlinear loudspeaker echo,
 clock drift, human speech intelligibility and live ASR require separate evidence.
 

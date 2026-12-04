@@ -822,6 +822,190 @@ capture_other_backends(void)
         assert(nonzero >= 950u);
     }
 }
+
+#ifdef MA_HAS_ALSA
+static struct {
+    ma_device *device;
+    const char *mode;
+    unsigned int polls;
+    unsigned int reads;
+    unsigned int recovers;
+    unsigned int starts;
+    unsigned int notices;
+    int wakeup;
+    bool playback;
+} alsa_test;
+
+static int
+alsa_revents(ma_snd_pcm_t *pcm, struct pollfd *fds, unsigned int count,
+    unsigned short *events)
+{
+    (void)pcm;
+    (void)fds;
+    assert(count == 1u);
+    ++alsa_test.polls;
+    *events = alsa_test.playback ? POLLOUT : POLLIN;
+    if (!strcmp(alsa_test.mode, "wait-error")) return -EIO;
+    if (!strcmp(alsa_test.mode, "wait-xrun-ready")) *events |= POLLERR;
+    if (!strcmp(alsa_test.mode, "wait-xrun")) {
+        *events = POLLERR;
+        /* Bound the old consumer: its next poll receives an explicit stop.
+         * The loss notification must already exist before that later wakeup. */
+        uint64_t value = 1u;
+        assert(write(alsa_test.wakeup, &value, sizeof(value)) == sizeof(value));
+    }
+    return 0;
+}
+
+static ma_snd_pcm_state_t
+alsa_state(ma_snd_pcm_t *pcm)
+{
+    (void)pcm;
+    return MA_SND_PCM_STATE_XRUN;
+}
+
+static ma_snd_pcm_sframes_t
+alsa_read(ma_snd_pcm_t *pcm, void *output, ma_snd_pcm_uframes_t count)
+{
+    (void)pcm;
+    ++alsa_test.reads;
+    if (!strcmp(alsa_test.mode, "read-error")) {
+        if (alsa_test.reads > 1u) {
+            alsa_test.device->state.value = ma_device_state_stopped;
+        }
+        return -EIO;
+    }
+    if (alsa_test.reads == 1u) {
+        if (!strcmp(alsa_test.mode, "read-overrun")) return -EPIPE;
+        if (!strcmp(alsa_test.mode, "again")) return -EAGAIN;
+        if (!strcmp(alsa_test.mode, "intr")) return -EINTR;
+        if (!strcmp(alsa_test.mode, "stop-again") || !strcmp(alsa_test.mode, "stop-intr")) {
+            alsa_test.device->state.value = ma_device_state_stopped;
+            return !strcmp(alsa_test.mode, "stop-again") ? -EAGAIN : -EINTR;
+        }
+    }
+    ma_snd_pcm_uframes_t got = count < 7u ? count : 7u;
+    for (ma_snd_pcm_uframes_t i = 0u; i < got; ++i) {
+        ((int16_t *)output)[i] = (int16_t)(1234u + i);
+    }
+    return (ma_snd_pcm_sframes_t)got;
+}
+
+static ma_snd_pcm_sframes_t
+alsa_write(ma_snd_pcm_t *pcm, const void *input, ma_snd_pcm_uframes_t count)
+{
+    (void)pcm;
+    (void)input;
+    ++alsa_test.reads;
+    return alsa_test.reads == 1u ? -EPIPE : (ma_snd_pcm_sframes_t)count;
+}
+
+static int
+alsa_recover(ma_snd_pcm_t *pcm, int error, int silent)
+{
+    (void)pcm;
+    assert(error == -EPIPE && silent);
+    ++alsa_test.recovers;
+    return 0;
+}
+
+static int
+alsa_start(ma_snd_pcm_t *pcm)
+{
+    (void)pcm;
+    ++alsa_test.starts;
+    return 0;
+}
+
+static void
+alsa_notice(const ma_device_notification *event)
+{
+    if (event->type == ma_device_notification_type_capture_error) ++alsa_test.notices;
+    notification(event);
+}
+
+static void
+alsa_capture_case(const char *mode)
+{
+    memset(&alsa_test, 0, sizeof(alsa_test));
+    struct snag_audio_device *owner = backend(false, 1u, ma_format_s16);
+    ma_device *device = &owner->device;
+    int wakeup = eventfd(0u, EFD_NONBLOCK | EFD_CLOEXEC);
+    int data = eventfd(1u, EFD_NONBLOCK | EFD_CLOEXEC);
+    assert(wakeup >= 0 && data >= 0);
+    struct pollfd descriptors[2] = {{wakeup, POLLIN, 0}, {data, POLLIN, 0}};
+    alsa_test.device = device;
+    alsa_test.mode = mode;
+    alsa_test.wakeup = wakeup;
+    alsa_test.playback = !strcmp(mode, "playback");
+    device->onNotification = alsa_notice;
+    device->alsa.pPollDescriptorsCapture = descriptors;
+    device->alsa.pollDescriptorCountCapture = 1u;
+    device->alsa.pPollDescriptorsPlayback = descriptors;
+    device->alsa.pollDescriptorCountPlayback = 1u;
+    device->alsa.pPCMCapture = (ma_ptr)&alsa_test;
+    device->alsa.pPCMPlayback = (ma_ptr)device;
+    owner->context.alsa.snd_pcm_poll_descriptors_revents = (ma_proc)alsa_revents;
+    owner->context.alsa.snd_pcm_state = (ma_proc)alsa_state;
+    owner->context.alsa.snd_pcm_readi = (ma_proc)alsa_read;
+    owner->context.alsa.snd_pcm_writei = (ma_proc)alsa_write;
+    owner->context.alsa.snd_pcm_recover = (ma_proc)alsa_recover;
+    owner->context.alsa.snd_pcm_start = (ma_proc)alsa_start;
+    /* Already-buffered source must become unavailable after a loss notification. */
+    int16_t input[480] = {0};
+    int16_t output[480] = {0};
+    callback(device, output, input, 480u);
+    assert(snag_pcm_available(&owner->input) > 0u);
+    if (!strcmp(mode, "stop")) {
+        uint64_t value = 1u;
+        assert(write(wakeup, &value, sizeof(value)) == sizeof(value));
+    }
+    ma_uint32 frames = 999u;
+    ma_result result = alsa_test.playback ?
+        ma_device_write__alsa(device, input, 480u, &frames) :
+        ma_device_read__alsa(device, output, 480u, &frames);
+    int fault = snag_audio_fault(owner);
+    uint32_t available = snag_audio_capture(owner, input, 480u, NULL);
+    bool lost = !strcmp(mode, "read-overrun") || !strcmp(mode, "read-error") ||
+        !strcmp(mode, "wait-xrun") || !strcmp(mode, "wait-xrun-ready") ||
+        !strcmp(mode, "wait-error");
+    bool good;
+    if (lost) {
+        good = result != MA_SUCCESS && frames == 0u && fault == SNAG_AUDIO_CAPTURE_LOST &&
+            !available && alsa_test.notices == 1u && !alsa_test.recovers && !alsa_test.starts &&
+            alsa_test.reads <= 1u;
+    } else if (alsa_test.playback) {
+        good = result == MA_SUCCESS && frames == 480u && !fault && !alsa_test.notices &&
+            alsa_test.recovers == 1u && alsa_test.starts == 1u && alsa_test.reads == 2u;
+    } else if (!strcmp(mode, "stop") || !strcmp(mode, "stop-again") ||
+        !strcmp(mode, "stop-intr")) {
+        good = result == MA_DEVICE_NOT_STARTED && frames == 0u && !fault && !alsa_test.notices &&
+            alsa_test.reads == (!strcmp(mode, "stop") ? 0u : 1u);
+    } else {
+        good = result == MA_SUCCESS && frames == 7u && output[0] == 1234 && output[6] == 1240 &&
+            !fault && !alsa_test.notices && !alsa_test.recovers && !alsa_test.starts &&
+            alsa_test.reads == ((!strcmp(mode, "again") || !strcmp(mode, "intr")) ? 2u : 1u);
+    }
+    printf("%s result=%d frames=%u fault=%d available=%u polls=%u reads=%u "
+        "recover=%u start=%u notices=%u passed=%d\n", mode, result, frames, fault, available,
+        alsa_test.polls, alsa_test.reads, alsa_test.recovers, alsa_test.starts,
+        alsa_test.notices, good);
+    assert(close(wakeup) == 0 && close(data) == 0);
+    release_backend(owner);
+    assert(good);
+}
+
+static void
+alsa_capture_failures(void)
+{
+    const char *cases[] = {"short", "again", "intr", "stop", "stop-again", "stop-intr",
+        "playback", "read-overrun", "read-error", "wait-xrun", "wait-xrun-ready", "wait-error"};
+    for (size_t i = 0u; i < sizeof(cases) / sizeof(*cases); ++i) {
+        alsa_capture_case(cases[i]);
+    }
+}
+#endif /* MA_HAS_ALSA */
+
 #endif /* SNAJPAGENT_AUDIO_DEVICE */
 
 int
@@ -830,8 +1014,17 @@ main(int argc, char **argv)
     assert(argc == 1 || (argc == 2 &&
         (!strcmp(argv[1], "cache-sizing") || !strcmp(argv[1], "cache-pause") ||
             !strcmp(argv[1], "coreaudio-capture") || !strcmp(argv[1], "coreaudio-clock") ||
-            !strcmp(argv[1], "capture-boundary"))));
+            !strcmp(argv[1], "capture-boundary") || !strcmp(argv[1], "alsa-capture"))));
 #if SNAJPAGENT_AUDIO_DEVICE
+    if (argc == 1 || !strcmp(argv[1], "alsa-capture")) {
+#ifdef MA_HAS_ALSA
+        alsa_capture_failures();
+        puts("test_audio_backend: ALSA capture failures: ok");
+#else
+        puts("test_audio_backend: ALSA capture: skipped (backend unavailable)");
+#endif
+        if (argc == 2) return 0;
+    }
     if (argc == 1 || !strcmp(argv[1], "capture-boundary")) {
         capture_boundaries();
         capture_inflight();
