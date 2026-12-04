@@ -151,6 +151,8 @@ def check_miniaudio_source() -> None:
             "shared miniaudio source lacks duplex resampling correction")
     require("./miniaudio-playback-cache.patch" in source,
             "shared miniaudio source lacks playback-cache rate correction")
+    require("./miniaudio-capture-clock.patch" in source,
+            "shared miniaudio source lacks CoreAudio capture-clock validation")
     for platform in ("linux", "macos", "windows", "freebsd", "openbsd", "netbsd"):
         text = (ROOT / f"nix/{platform}.nix").read_text(encoding="utf-8")
         require("import ./miniaudio-source.nix" in text,

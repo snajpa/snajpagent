@@ -272,6 +272,89 @@ coreaudio_capture(bool fixed, unsigned int mode, bool queued)
     ma_log_uninit(&owner->context.log);
     release_backend(owner);
 }
+
+static OSStatus
+coreaudio_start(AudioUnit unit)
+{
+    (void)unit;
+    return noErr;
+}
+
+static void
+coreaudio_clock(bool fixed, unsigned int mode, bool queued)
+{
+    struct snag_audio_device *owner = backend(fixed, 1u, ma_format_s16);
+    ma_device *device = &owner->device;
+    struct coreaudio_test test = {0};
+    owner->context.allocationCallbacks = ma_allocation_callbacks_init_default();
+    assert(ma_log_init(NULL, &owner->context.log) == MA_SUCCESS);
+    owner->context.pLog = &owner->context.log;
+    owner->context.coreaudio.AudioUnitRender = (ma_proc)coreaudio_render;
+    owner->context.coreaudio.AudioOutputUnitStart = (ma_proc)coreaudio_start;
+    device->coreaudio.audioUnitCapture = (ma_handle)&test;
+    assert(ma_device_realloc_AudioBufferList__coreaudio(device, 480u, ma_format_s16,
+               1u, ma_stream_layout_interleaved) == MA_SUCCESS);
+    AudioTimeStamp time = {0};
+    time.mFlags = kAudioTimeStampSampleTimeValid;
+    time.mSampleTime = 24000.25;
+    AudioUnitRenderActionFlags flags = 0;
+    int16_t output[480], input[480];
+    uint32_t position = UINT32_MAX;
+    assert(ma_on_input__coreaudio(device, &flags, &time, 1u, 480u, NULL) == noErr);
+    pull(owner, output);
+    if (!queued) assert(snag_audio_capture(owner, input, 480u, &position) == 480u);
+
+    time.mSampleTime += mode == 1u ? 960.0 : mode == 2u ? 0.0 : 480.0;
+    if (mode == 3u) {
+        /* Missing timestamp metadata must not be interpreted as a clock jump. */
+        time.mFlags = 0u;
+        time.mSampleTime = -1000.0;
+    }
+    if (mode == 4u) {
+        /* Exercise the real backend start, with only AudioUnitStart stubbed. */
+        assert(ma_device_start__coreaudio(device) == MA_SUCCESS);
+        time.mSampleTime = -1000.25;
+    }
+    bool loss = mode == 1u || mode == 2u;
+    assert(ma_on_input__coreaudio(device, &flags, &time, 1u, 960u, NULL) == noErr);
+    pull(owner, output);
+    fprintf(stderr, "CoreAudio clock: fixed=%d mode=%u queued=%d fault=%d\n",
+        fixed, mode, queued, snag_audio_fault(owner));
+    if (loss) {
+        assert(snag_audio_fault(owner) == SNAG_AUDIO_CAPTURE_LOST);
+        assert(test.render_calls == 1u);
+        position = UINT32_MAX;
+        assert(!snag_audio_capture(owner, input, 480u, &position) && position == UINT32_MAX);
+        /* A later read at the old expected position cannot restore source. */
+        time.mSampleTime = 24480.25;
+        assert(ma_on_input__coreaudio(device, &flags, &time, 1u, 480u, NULL) == noErr);
+        pull(owner, output);
+        assert(test.render_calls == 2u && snag_audio_fault(owner) == SNAG_AUDIO_CAPTURE_LOST);
+        assert(!snag_audio_capture(owner, input, 480u, &position) && position == UINT32_MAX);
+    } else {
+        assert(!snag_audio_fault(owner) && test.render_calls == 2u);
+        pull(owner, output);
+        for (unsigned int i = 0u; i < (queued ? 3u : 2u); ++i)
+            assert(snag_audio_capture(owner, input, 480u, &position) == 480u);
+        /* Variable callback sizes and a newly valid timestamp keep their own
+         * timeline; a constant fractional origin is also valid. */
+        time.mSampleTime = mode == 3u ? 50000.25 : time.mSampleTime + 960.0;
+        time.mFlags = kAudioTimeStampSampleTimeValid;
+        for (unsigned int i = 0u; i < 2u; ++i) {
+            assert(ma_on_input__coreaudio(device, &flags, &time, 1u, 480u, NULL) == noErr);
+            pull(owner, output);
+            assert(!snag_audio_fault(owner));
+            uint32_t next = UINT32_MAX;
+            assert(snag_audio_capture(owner, input, 480u, &next) == 480u);
+            assert(next == position + 480u);
+            position = next;
+            time.mSampleTime += 480.0;
+        }
+    }
+    ma_free(device->coreaudio.pAudioBufferList, &owner->context.allocationCallbacks);
+    ma_log_uninit(&owner->context.log);
+    release_backend(owner);
+}
 #endif /* MA_HAS_COREAUDIO */
 
 static struct snag_audio_device *
@@ -389,7 +472,7 @@ main(int argc, char **argv)
 {
     assert(argc == 1 || (argc == 2 &&
         (!strcmp(argv[1], "cache-sizing") || !strcmp(argv[1], "cache-pause") ||
-            !strcmp(argv[1], "coreaudio-capture"))));
+            !strcmp(argv[1], "coreaudio-capture") || !strcmp(argv[1], "coreaudio-clock"))));
 #if SNAJPAGENT_AUDIO_DEVICE
     if (argc == 1 || !strcmp(argv[1], "coreaudio-capture")) {
 #ifdef MA_HAS_COREAUDIO
@@ -402,6 +485,17 @@ main(int argc, char **argv)
         puts("test_audio_backend: CoreAudio capture failures: ok");
 #else
         puts("test_audio_backend: CoreAudio capture: skipped (backend unavailable)");
+#endif
+    }
+    if (argc == 1 || !strcmp(argv[1], "coreaudio-clock")) {
+#ifdef MA_HAS_COREAUDIO
+        for (unsigned int fixed = 0u; fixed < 2u; ++fixed)
+            for (unsigned int mode = 0u; mode < 5u; ++mode)
+                for (unsigned int queued = 0u; queued < 2u; ++queued)
+                    coreaudio_clock(fixed != 0u, mode, queued != 0u);
+        puts("test_audio_backend: CoreAudio capture clock: ok");
+#else
+        puts("test_audio_backend: CoreAudio capture clock: skipped (backend unavailable)");
 #endif
     }
     if (argc == 1 || !strcmp(argv[1], "cache-sizing")) cache_units();
