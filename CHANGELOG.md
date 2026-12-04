@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Keep resident speech generation and playback moving while capture remains
+  queued. Submit available speech chunks through the existing output queue,
+  preserving input-driven pauses and source-freshness checks.
+
 - Report ALSA capture overruns and fatal read/wait errors through the capture-loss
   path. Preserve temporary read retries and explicit stop without publishing a
   negative error code as a frame count. Playback underrun recovery is unchanged.

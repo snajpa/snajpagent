@@ -3792,7 +3792,10 @@ by the application callback; the backend may still buffer them. They do not
 confirm hearing or exact word boundaries. Normal operation writes no PCM files.
 Off closes the audio device before waiting for recognition and synthesis cleanup.
 Resident capture services control requests between input batches, including when
-input remains queued.
+input remains queued. It also services speech generation and playback between
+batches, so an input backlog does not strand a running reply. Available speech
+chunks enter the existing playback queue; genuine input activity still pauses
+that queue.
 Once resident readiness is queued, shutdown retains one final stop record and
 its reason, including when exit precedes normal completion handling.
 Recognition cancellation is checked between computation operators; an active

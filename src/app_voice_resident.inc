@@ -291,6 +291,9 @@ resident_controls(struct resident_voice *r)
     return 0;
 }
 
+static int resident_tts_collect(struct resident_voice *r);
+static int resident_play(struct resident_voice *r);
+
 static int
 resident_ingest(struct resident_voice *r)
 {
@@ -378,6 +381,9 @@ resident_ingest(struct resident_voice *r)
                     return -1;
             }
         }
+        /* Sustained capture must not strand the synthesis producer or playout.
+         * Recognition and model admission still wait for the fresh source. */
+        if (resident_tts_collect(r) || resident_play(r)) return -1;
     }
     int fault = snag_audio_fault(v->device);
     if (!fault) return 0;
@@ -386,9 +392,6 @@ resident_ingest(struct resident_voice *r)
             : "Audio device stopped, rerouted or overflowed");
     return -1;
 }
-
-static int resident_tts_collect(struct resident_voice *r);
-static int resident_play(struct resident_voice *r);
 
 struct resident_request {
     struct resident_voice *voice;
@@ -870,7 +873,7 @@ resident_play(struct resident_voice *r)
     }
     if (!r->paused && r->sent < r->output_count) {
         size_t left = r->output_count - r->sent;
-        uint32_t n = left < 480u ? (uint32_t)left : 480u;
+        uint32_t n = left < UINT32_MAX ? (uint32_t)left : UINT32_MAX;
         uint32_t queued = snag_audio_play(v->device, r->output + r->sent - r->output_offset, n);
         r->sent += queued;
         v->queued_frames += queued;

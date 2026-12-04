@@ -60,6 +60,12 @@ encoder pass. Device closure precedes worker joins during shutdown.
 Each capture batch starts with the existing control handler. Mute, off and
 lost-attachment handling remain reachable while capture stays queued. Gated
 capture still uses the shared device-failure exit.
+After processing each batch's activity, the owner services the synthesis handoff
+and playback queue. A sustained capture backlog therefore cannot strand a
+producer waiting to deliver its next speech chunk. Playback submits the available
+chunk up to the device queue's capacity, preserving any unqueued suffix. Activity
+can still pause that queue before more output is submitted. Recognition, model
+decisions and work admission retain their existing source-freshness boundaries.
 After queuing readiness, the resident owner marks the shared lifecycle as
 announced. Direct shutdown then retains a final stop record when the normal
 service loop has not yet published completion. The existing recorded flag
