@@ -41,7 +41,8 @@ def retained_stream(rendered, generated, events):
 
 def run(driver, synthesizer, assets, mode):
     read_chain = mode in ("inspect-resume", "inspect-replace")
-    provider_control = mode in ("mute-provider", "off-provider")
+    capture_fault = mode in ("capture-pending", "capture-muted", "capture-muted-startup")
+    provider_control = capture_fault or mode in ("mute-provider", "off-provider")
     asr_control = mode in ("mute-asr", "off-asr")
     synthesis_control = mode in ("mute-synthesis", "off-synthesis")
     lifecycle_control = provider_control or asr_control or synthesis_control
@@ -54,7 +55,7 @@ def run(driver, synthesizer, assets, mode):
     shutil.copy2(Path(__file__).resolve().with_name("test_store"), root / "history-reader")
     store_history.READER = root / "history-reader"
     work_case = mode in ("work", "asr-correction", "late-result", "stale-source", "unclear-source",
-                        "context-late-result")
+                        "context-late-result", "capture-pending", "capture-muted")
     question_text = ("Please inspect the clock label and report its battery type."
                      if work_case else "What is two plus two?")
     subprocess.run([str(synthesizer), str(assets / "speech/config.json"),
@@ -106,6 +107,7 @@ def run(driver, synthesizer, assets, mode):
     child = children = None
     master = slave = -1
     failure = None
+    fault_ack = None
     fixture_stop = threading.Event()
     provider_waiting = threading.Event()
     control_applied = threading.Event()
@@ -392,7 +394,7 @@ def run(driver, synthesizer, assets, mode):
                      "SNAG_RESIDENT_INPUT_MANIFEST", "SNAG_TEST_RESIDENT_EMPTY_AFTER_COMMIT",
                      "SNAG_TEST_RESIDENT_DELAY_RECOGNITION",
                      "SNAG_TEST_RESIDENT_FINISH_AFTER_INPUT",
-                     "SNAG_VOICE_EVAL_CAPTURE_OVERRUN",
+                     "SNAG_VOICE_EVAL_CAPTURE_OVERRUN", "SNAG_VOICE_EVAL_CAPTURE_OVERRUN_FILE",
                      "SNAG_TEST_RESIDENT_COMPACT_AFTER_REPLY",
                      "SNAG_TEST_RESIDENT_EMPTY_AFTER_RECOGNITION", "SNAG_TEST_RESIDENT_DELAY_SYNTHESIS"):
             environment.pop(name, None)
@@ -408,6 +410,9 @@ def run(driver, synthesizer, assets, mode):
             environment.pop("SNAG_RESIDENT_OUTPUT", None)
         if mode == "capture-overrun":
             environment["SNAG_VOICE_EVAL_CAPTURE_OVERRUN"] = "1"
+        fault_trigger = root / "capture-fault.trigger"
+        if capture_fault:
+            environment["SNAG_VOICE_EVAL_CAPTURE_OVERRUN_FILE"] = str(fault_trigger)
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
         child = subprocess.Popen([str(driver), "--config", str(root / "config.ini"),
@@ -433,6 +438,7 @@ def run(driver, synthesizer, assets, mode):
         read_result_at = None
         background_wait_at = None
         capture_seen_at = None
+        fault_requested = None
         began = time.monotonic()
         with (root / "terminal.bin").open("wb") as terminal:
             while child.poll() is None:
@@ -470,7 +476,34 @@ def run(driver, synthesizer, assets, mode):
                                  asr_control and any(event["kind"] == "asr_started" for event in events) or
                                  synthesis_control and any(event["kind"] == "synthesis_started"
                                                            for event in events))
-                if lifecycle_control and phase == 1 and control_ready:
+                fault_ready = (provider_waiting.is_set() or mode == "capture-muted-startup" and
+                               any(event["kind"] == "capture" for event in events))
+                if capture_fault and phase == 1 and fault_ready:
+                    if mode in ("capture-muted", "capture-muted-startup") and control_sent is None:
+                        os.write(master, b"\x15/voice mute\r")
+                        control_sent = time.monotonic()
+                    muted = [i for i, event in enumerate(events)
+                             if event["kind"] == "capture_gate" and event["muted"]]
+                    if mode in ("capture-muted", "capture-muted-startup") and not muted and \
+                            time.monotonic() - control_sent > 3:
+                        raise AssertionError("mute acknowledgement did not arrive")
+                    if (mode == "capture-pending" or muted) and fault_requested is None:
+                        fault_trigger.touch(exist_ok=False)
+                        fault_requested = time.monotonic()
+                    if fault_requested is not None:
+                        fields = fault_trigger.read_text().split()
+                        if len(fields) == 3:
+                            fault_ack = [int(value) for value in fields]
+                            if fault_ack[1] != 3 or fault_ack[2] == 0:
+                                raise AssertionError("actual backend did not report capture loss")
+                            control_applied.set()
+                        if any(event["kind"] == "owner_exit" for event in events):
+                            os.write(master, b"\x15/exit\r")
+                            phase = 3
+                            continue
+                        if time.monotonic() - fault_requested > 3:
+                            raise AssertionError("voice did not stop after observed capture loss")
+                if lifecycle_control and not capture_fault and phase == 1 and control_ready:
                     if control_sent is None:
                         if asr_control and any(event["kind"] == "recognition" for event in events):
                             raise AssertionError("recognition finished before control injection")
@@ -577,7 +610,7 @@ def run(driver, synthesizer, assets, mode):
                 if phase == 2 and any(event["kind"] == "owner_exit" for event in events):
                     os.write(master, b"\x15/exit\r")
                     phase = 3
-                if mode != "capture-overrun" and any(
+                if mode != "capture-overrun" and not capture_fault and any(
                         event["kind"] == "owner_exit" and event["status"] for event in events):
                     raise RuntimeError("resident owner stopped with an error")
             child.wait()
@@ -846,7 +879,7 @@ def run(driver, synthesizer, assets, mode):
                             source_states[0]["capture_revision"] >
                             source_states[0]["recognized_revision"])
     report["assistant_transcript_ids"] = assistant_ids
-    if lifecycle_control:
+    if lifecycle_control and not capture_fault:
         stopped = [event for event in events if event["kind"] == "owner_exit"]
         decisions = [event for event in events if event["kind"] == "voice_decision"]
         captures_after = [event for event in events[(control_index or 0) + 1:]
@@ -910,6 +943,34 @@ def run(driver, synthesizer, assets, mode):
                                 preserved and len(user_finals) == 1 and report["exact_pcm"] and
                                 any(event["kind"] == "owner_exit" and event["status"]
                                     for event in events))
+    if capture_fault:
+        stopped = [row["event"] for row in voice_records
+                   if row["event"].get("type") == "voice_stopped"]
+        exits = [event for event in events if event["kind"] == "owner_exit"]
+        report["voice_stopped"] = stopped
+        report["owner_exits"] = exits
+        report["fault_ack"] = fault_ack
+        report["fault_stop_ms"] = (exits[0]["time_ms"] - fault_ack[0]
+                                   if exits and fault_ack else None)
+        report["passed"] = (not failure and report["exit_code"] == 0 and len(requests) == 1 and
+                            len(voice_requests) == (0 if mode == "capture-muted-startup" else 1) and
+                            not user_finals and not outputs and fault_ack is not None and fault_ack[1] == 3 and fault_ack[2] != 0 and
+                            any(event["status"] and event["error"] ==
+                                "Audio capture lost data; voice stopped" for event in exits) and
+                            any(row.get("reason") == "Audio capture lost data; voice stopped"
+                                for row in stopped) and
+                            not any(event["kind"] == "source_consumed" for event in events))
+        if mode in ("capture-muted", "capture-muted-startup"):
+            gates = [i for i, event in enumerate(events)
+                     if event["kind"] == "capture_gate" and event["muted"]]
+            report["mute_ack_ms"] = events[gates[-1]]["time_ms"] if gates else None
+            report["passed"] = (report["passed"] and bool(gates) and
+                                fault_ack[0] >= report["mute_ack_ms"] and not any(
+                                    event["kind"] == "capture"
+                                    for event in events[gates[-1] + 1:]))
+        if mode != "capture-muted-startup":
+            report["passed"] = (report["passed"] and
+                                voice_requests[0]["tool_choice"] == "auto")
     report["passed"] = report["passed"] and len(assistant_ids) == len(set(assistant_ids))
     (root / "journal.json").write_text(json.dumps(records, indent=2) + "\n")
     (root / "report.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -923,7 +984,9 @@ def run(driver, synthesizer, assets, mode):
 
 if __name__ == "__main__":
     if len(sys.argv) not in (4, 5) or (len(sys.argv) == 5 and
-                                    sys.argv[4] not in ("mute", "work", "late-result", "stale-source",
+                                    sys.argv[4] not in ("capture-pending", "capture-muted",
+                                                       "capture-muted-startup", "mute", "work",
+                                                       "late-result", "stale-source",
                                                        "asr-correction", "capture-overrun",
                                                        "early-result", "resume-result", "unclear-source",
                                                        "no-diagnostics", "local-secret", "working-window",
@@ -937,7 +1000,8 @@ if __name__ == "__main__":
                                                        "context-invalid", "context-still-large",
                                                        "context-estimate", "context-late-result")):
         raise SystemExit("usage: test_resident_voice.py DRIVER SYNTHESIZER ASSET_DIRECTORY "
-                         "[mute|work|asr-correction|late-result|stale-source|early-result|resume-result|unclear-source|"
+                         "[capture-pending|capture-muted|capture-muted-startup|"
+                         "mute|work|asr-correction|late-result|stale-source|early-result|resume-result|unclear-source|"
                          "no-diagnostics|local-secret|working-window|background-completion|mute-provider|off-provider|"
                          "mute-asr|off-asr|mute-synthesis|off-synthesis|"
                          "inspect-resume|inspect-replace|paused-background|"
