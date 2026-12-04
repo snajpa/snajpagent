@@ -388,6 +388,13 @@ interval and require zero recognition or voice-model calls. They qualify control
 handling under this backlog, not the original native first-turn hang or physical
 capture behavior.
 
+The `exit-capture` case requests application exit during established capture
+and requires one final public stop record. The old resident owner exits cleanly
+but omits that record because it never marks readiness as announced. Lifecycle
+controls also check for a single public stop record. Capture-failure cases retain
+their existing reason assertion and can exit as soon as the worker ends, covering
+shutdown before normal completion publication.
+
 This covers synthetic sample flow. Physical devices, nonlinear loudspeaker echo,
 clock drift, human speech intelligibility and live ASR require separate evidence.
 

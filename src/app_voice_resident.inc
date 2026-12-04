@@ -1761,6 +1761,7 @@ voice_owner_resident(void *opaque)
     atomic_store(&v->history_sent, true);
     v->start_ms = snag_monotonic_ms();
     if (resident_notice(&r, json_pack("{s:s}", "type", "voice_ready"))) goto done;
+    v->announced = true;
     snag_ui_wake(v->ui);
     while (!owner_controls(v, 0u)) {
         if (!v->device_started && voice_capture_ready(v)) {

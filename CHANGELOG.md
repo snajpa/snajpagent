@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Retain the resident voice stop record during immediate application exit after
+  readiness, including an already-reported capture failure.
+
 - Service resident voice controls between capture batches so a sustained input
   backlog cannot defer mute, off or attachment-loss handling until the queue drains.
 

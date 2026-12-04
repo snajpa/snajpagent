@@ -60,6 +60,10 @@ encoder pass. Device closure precedes worker joins during shutdown.
 Each capture batch starts with the existing control handler. Mute, off and
 lost-attachment handling remain reachable while capture stays queued. Gated
 capture still uses the shared device-failure exit.
+After queuing readiness, the resident owner marks the shared lifecycle as
+announced. Direct shutdown then retains a final stop record when the normal
+service loop has not yet published completion. The existing recorded flag
+prevents duplicate stop records.
 
 Recognition evaluates no-speech probability from the current window's
 start-of-transcription token. The pinned decoder explicitly computes that logits

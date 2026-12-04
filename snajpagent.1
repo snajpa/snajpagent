@@ -3790,6 +3790,8 @@ confirm hearing or exact word boundaries. Normal operation writes no PCM files.
 Off closes the audio device before waiting for recognition and synthesis cleanup.
 Resident capture services control requests between input batches, including when
 input remains queued.
+Once resident readiness is queued, shutdown retains one final stop record and
+its reason, including when exit precedes normal completion handling.
 Recognition cancellation is checked between computation operators; an active
 operator finishes before the worker exits.
 Recognized audio remains in memory until conversation completion, a correlated
