@@ -1,0 +1,221 @@
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -5658,6 +5658,8 @@
+ MA_API ma_result ma_data_converter_get_input_channel_map(const ma_data_converter* pConverter, ma_channel* pChannelMap, size_t channelMapCap);
+ MA_API ma_result ma_data_converter_get_output_channel_map(const ma_data_converter* pConverter, ma_channel* pChannelMap, size_t channelMapCap);
+ MA_API ma_result ma_data_converter_reset(ma_data_converter* pConverter);
++/* Clear retained samples while preserving resampling phase. Built-in linear only. */
++MA_API ma_result ma_data_converter_clear_cache(ma_data_converter* pConverter);
+ 
+ 
+ /************************************************************************************************************************************************************
+@@ -7859,6 +7861,12 @@
+         void* pIntermediaryBuffer;          /* For implementing fixed sized buffer callbacks. Will be null if using variable sized callbacks. */
+         ma_uint32 intermediaryBufferCap;
+         ma_uint32 intermediaryBufferLen;    /* How many valid frames are sitting in the intermediary buffer. */
++        ma_uint64 producedFrames;          /* Capture producer only. Includes startup padding. */
++        ma_uint64 consumedFrames;          /* Client callback owner only. */
++        ma_uint64 callbackFrameIndex;      /* First input frame of the current client callback. */
++        MA_ATOMIC(4, ma_uint32) resetRequest;
++        MA_ATOMIC(4, ma_uint32) resetAck;
++        MA_ATOMIC(8, ma_uint64) resetBoundary;
+     } capture;
+ 
+     union
+@@ -9598,6 +9606,13 @@
+ If you are implementing a custom backend, and that backend uses a callback for data delivery, you'll need to call this from inside that
+ callback.
+ */
++/* Request a nonzero capture generation from the single control owner.
++   The producer clears retained samples without changing its resampling phase.
++   In the data callback, get the boundary for that same generation and exclude
++   preceding frames using capture.callbackFrameIndex. Busy means no fresh input.
++   Playback state is unchanged. This describes client buffering, not ADC time. */
++MA_API ma_result ma_device_reset_capture(ma_device* pDevice, ma_uint32 generation);
++MA_API ma_result ma_device_capture_boundary(ma_device* pDevice, ma_uint32 generation, ma_uint64* pBoundary);
+ MA_API ma_result ma_device_handle_backend_data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount);
+ 
+ 
+@@ -20208,6 +20223,36 @@
+ #endif
+ 
+ 
++/* Called while the backend is stopped, after all capture padding is allocated. */
++static void ma_device__capture_counters_init(ma_device* pDevice)
++{
++    pDevice->capture.producedFrames = pDevice->capture.intermediaryBufferLen;
++    if (pDevice->duplexRB.rb.rb.pBuffer != NULL) {
++        pDevice->capture.producedFrames += ma_pcm_rb_available_read(&pDevice->duplexRB.rb);
++    }
++    pDevice->capture.consumedFrames = 0;
++    pDevice->capture.callbackFrameIndex = 0;
++    ma_atomic_store_32(&pDevice->capture.resetRequest, 0);
++    ma_atomic_store_32(&pDevice->capture.resetAck, 0);
++    ma_atomic_store_64(&pDevice->capture.resetBoundary, 0);
++}
++
++/* The producer owns the converter. A control thread must never reset it in flight. */
++static ma_result ma_device__capture_begin(ma_device* pDevice)
++{
++    ma_uint32 generation = ma_atomic_load_32(&pDevice->capture.resetRequest);
++    if (generation != ma_atomic_load_32(&pDevice->capture.resetAck)) {
++        ma_result result = ma_data_converter_clear_cache(&pDevice->capture.converter);
++        if (result != MA_SUCCESS) {
++            ma_device__on_notification(ma_device_notification_init(pDevice, ma_device_notification_type_capture_error));
++            return result;
++        }
++        ma_atomic_store_64(&pDevice->capture.resetBoundary, pDevice->capture.producedFrames);
++        ma_atomic_store_32(&pDevice->capture.resetAck, generation);
++    }
++    return MA_SUCCESS;
++}
++
+ static void ma_device__on_data_inner(ma_device* pDevice, void* pFramesOut, const void* pFramesIn, ma_uint32 frameCount)
+ {
+     MA_ASSERT(pDevice != NULL);
+@@ -20217,6 +20262,10 @@
+         ma_silence_pcm_frames(pFramesOut, frameCount, pDevice->playback.format, pDevice->playback.channels);
+     }
+ 
++    if (pFramesIn != NULL) {
++        pDevice->capture.callbackFrameIndex = pDevice->capture.consumedFrames;
++        pDevice->capture.consumedFrames += frameCount;
++    }
+     pDevice->onData(pDevice, pFramesOut, pFramesIn, frameCount);
+ }
+ 
+@@ -20488,7 +20537,9 @@
+     MA_ASSERT(frameCountInDeviceFormat > 0);
+     MA_ASSERT(pFramesInDeviceFormat != NULL);
+ 
++    if (ma_device__capture_begin(pDevice) != MA_SUCCESS) return;
+     if (pDevice->capture.converter.isPassthrough) {
++        pDevice->capture.producedFrames += frameCountInDeviceFormat;
+         ma_device__handle_data_callback(pDevice, NULL, pFramesInDeviceFormat, frameCountInDeviceFormat);
+     } else {
+         ma_result result;
+@@ -20511,6 +20562,7 @@
+                 break;
+             }
+ 
++            pDevice->capture.producedFrames += clientFramesProcessedThisIteration;
+             if (clientFramesProcessedThisIteration > 0) {
+                 ma_device__handle_data_callback(pDevice, NULL, pFramesInClientFormat, (ma_uint32)clientFramesProcessedThisIteration);    /* Safe cast. */
+             }
+@@ -20539,6 +20591,9 @@
+     MA_ASSERT(frameCountInDeviceFormat > 0);
+     MA_ASSERT(pFramesInDeviceFormat != NULL);
+     MA_ASSERT(pRB != NULL);
++
++    result = ma_device__capture_begin(pDevice);
++    if (result != MA_SUCCESS) return result;
+ 
+     /* Write to the ring buffer. The ring buffer is in the client format which means we need to convert. */
+     for (;;) {
+@@ -20568,6 +20623,7 @@
+             break;
+         }
+ 
++        pDevice->capture.producedFrames += framesProcessedInClientFormat;
+         result = ma_pcm_rb_commit_write(pRB, (ma_uint32)framesProcessedInClientFormat);  /* Safe cast. */
+         if (result != MA_SUCCESS) {
+             ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "Failed to commit capture PCM frames to ring buffer.");
+@@ -20768,6 +20824,11 @@
+                         break;
+                     }
+ 
++                    result = ma_device__capture_begin(pDevice);
++                    if (result != MA_SUCCESS) {
++                        exitLoop = MA_TRUE;
++                        break;
++                    }
+                     capturedDeviceFramesRemaining = capturedDeviceFramesToProcess;
+                     capturedDeviceFramesProcessed = 0;
+ 
+@@ -20787,6 +20848,7 @@
+                         if (result != MA_SUCCESS) {
+                             break;
+                         }
++                        pDevice->capture.producedFrames += capturedClientFramesToProcessThisIteration;
+ 
+                         /*
+                         If we weren't able to generate any output frames it must mean we've exhausted all of our input. The only time this would not be the case is if capturedClientData was too small
+@@ -26473,6 +26535,8 @@
+                     continue; /* Nothing is available in the capture buffer. */
+                 }
+ 
++                result = ma_device__capture_begin(pDevice);
++                if (result != MA_SUCCESS) return result;
+                 hr = ma_IDirectSoundCaptureBuffer_Lock((ma_IDirectSoundCaptureBuffer*)pDevice->dsound.pCaptureBuffer, lockOffsetInBytesCapture, lockSizeInBytesCapture, &pMappedDeviceBufferCapture, &mappedSizeInBytesCapture, NULL, NULL, 0);
+                 if (FAILED(hr)) {
+                     ma_log_post(ma_device_get_log(pDevice), MA_LOG_LEVEL_ERROR, "[DirectSound] Failed to map buffer from capture device in preparation for writing to the device.");
+@@ -26499,6 +26563,7 @@
+                         break;
+                     }
+ 
++                    pDevice->capture.producedFrames += clientCapturedFramesToProcess;
+                     outputFramesInClientFormatCount     = (ma_uint32)clientCapturedFramesToProcess;
+                     mappedDeviceFramesProcessedCapture += (ma_uint32)deviceCapturedFramesToProcess;
+ 
+@@ -43929,6 +43994,8 @@
+         ma_device__set_state(pDevice, ma_device_state_stopped);
+     }
+ 
++    ma_device__capture_counters_init(pDevice);
++
+     /* Log device information. */
+     {
+         ma_log_postf(ma_device_get_log(pDevice), MA_LOG_LEVEL_INFO, "[%s]\n", ma_get_backend_name(pDevice->pContext->backend));
+@@ -44461,6 +44528,27 @@
+     return MA_SUCCESS;
+ }
+ 
++
++MA_API ma_result ma_device_reset_capture(ma_device* pDevice, ma_uint32 generation)
++{
++    if (pDevice == NULL || generation == 0 || pDevice->type == ma_device_type_playback) {
++        return MA_INVALID_ARGS;
++    }
++    ma_atomic_store_32(&pDevice->capture.resetRequest, generation);
++    return MA_SUCCESS;
++}
++
++MA_API ma_result ma_device_capture_boundary(ma_device* pDevice, ma_uint32 generation, ma_uint64* pBoundary)
++{
++    if (pDevice == NULL || pBoundary == NULL || generation == 0) return MA_INVALID_ARGS;
++    if (ma_atomic_load_32(&pDevice->capture.resetRequest) == 0) {
++        *pBoundary = 0;
++        return MA_SUCCESS;
++    }
++    if (ma_atomic_load_32(&pDevice->capture.resetAck) != generation) return MA_BUSY;
++    *pBoundary = ma_atomic_load_64(&pDevice->capture.resetBoundary);
++    return MA_SUCCESS;
++}
+ 
+ MA_API ma_result ma_device_handle_backend_data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount)
+ {
+@@ -57031,6 +57119,24 @@
+     }
+ 
+     return MA_SUCCESS;
++}
++
++MA_API ma_result ma_data_converter_clear_cache(ma_data_converter* pConverter)
++{
++    ma_linear_resampler* pLinear;
++    ma_uint32 inTimeInt;
++    ma_uint32 inTimeFrac;
++    ma_result result;
++    if (pConverter == NULL) return MA_INVALID_ARGS;
++    if (!pConverter->hasResampler) return MA_SUCCESS;
++    if (pConverter->resampler.pBackendVTable != &g_ma_linear_resampler_vtable) return MA_NOT_IMPLEMENTED;
++    pLinear = &pConverter->resampler.state.linear;
++    inTimeInt = pLinear->inTimeInt;
++    inTimeFrac = pLinear->inTimeFrac;
++    result = ma_linear_resampler_reset(pLinear);
++    pLinear->inTimeInt = inTimeInt;
++    pLinear->inTimeFrac = inTimeFrac;
++    return result;
+ }
+ 
+ MA_API ma_result ma_data_converter_reset(ma_data_converter* pConverter)

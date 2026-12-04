@@ -4070,6 +4070,9 @@ allow speaker audio to reach speech recognition.
 .B /voice mute, /voice unmute
 Pause or resume microphone forwarding. Unmute discards old capture samples,
 including partial and retained processing frames, and resets the echo filter.
+The capture backend clears retained conversion samples and excludes older
+duplex and fixed-callback buffers before forwarding fresh input. Resampling
+phase and the capture sample clock continue across this boundary.
 Native voice also clears encoder lookahead at mute and preserves the muted
 interval in subsequent audio timestamps. Audio already transmitted
 cannot be recalled. Speaker output and coding work

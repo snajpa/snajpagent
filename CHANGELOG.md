@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Exclude muted input retained in backend conversion, duplex and fixed-callback
+  buffers when microphone forwarding resumes. Preserve fresh samples, capture
+  clock phase and ongoing reply playback across the boundary.
 - Keep resident voice device-failure handling active while the microphone is
   muted. Report capture loss and stop the owner without waiting for unmute.
 

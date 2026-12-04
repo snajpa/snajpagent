@@ -159,6 +159,25 @@ callback(ma_device *device, void *output, const void *input, ma_uint32 frames)
         /* No DSP access follows this acknowledgement; unmute may reset it. */
         atomic_store_explicit(&owner->silenced, gate, memory_order_release);
     } else if (!atomic_load_explicit(&owner->fault, memory_order_relaxed)) {
+        /* The capture producer owns converter history. Its acknowledged
+         * boundary also excludes older duplex/fixed-callback buffers. */
+        if (owner->device_ready) {
+            ma_uint64 boundary;
+            ma_result result = ma_device_capture_boundary(device, gate - 1u, &boundary);
+            if (result == MA_BUSY) return;
+            if (result != MA_SUCCESS) {
+                atomic_store_explicit(&owner->fault, SNAG_AUDIO_BUFFER_FAULT, memory_order_release);
+                return;
+            }
+            if (device->capture.callbackFrameIndex < boundary) {
+                uint64_t stale = boundary - device->capture.callbackFrameIndex;
+                if (stale >= frames) return;
+                frames -= (uint32_t)stale;
+                position += stale;
+                if (input) input = (const int16_t *)input + stale;
+                if (output) output = (int16_t *)output + stale * owner->channels;
+            }
+        }
         if (!owner->capturing) {
             /* Published before the first ring write after unmute. */
             atomic_store_explicit(&owner->capture_base, position, memory_order_relaxed);
@@ -440,6 +459,8 @@ snag_audio_mute(struct snag_audio_device *owner, bool mute)
     }
     if (!(gate & 1u)) return 0;
     if (atomic_load_explicit(&owner->silenced, memory_order_acquire) != gate) return 1;
+    if (owner->device_ready && ma_device_reset_capture(&owner->device, gate) != MA_SUCCESS)
+        return -1;
     snag_pcm_discard(&owner->input);
     owner->capture_read = 0u;
     if (owner->echo) {

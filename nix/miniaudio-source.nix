@@ -9,5 +9,6 @@ pkgs.applyPatches {
     ./miniaudio-duplex-resampling.patch
     ./miniaudio-playback-cache.patch
     ./miniaudio-capture-clock.patch
+    ./miniaudio-capture-boundary.patch
   ];
 }

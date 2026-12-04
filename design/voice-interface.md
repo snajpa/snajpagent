@@ -397,6 +397,14 @@ with the RTP clock, and a partial encoder frame accepts only contiguous samples.
 Hardware-free echo/double-talk tests cover sample flow; device qualification
 remains separate (see `QUALIFICATION.md`).
 
+Unmute requests a capture generation from the backend producer. That producer
+clears cached conversion samples without resetting linear-resampling phase and
+publishes the first fresh client-frame coordinate. The data callback excludes
+earlier duplex-ring and fixed-callback samples, including an old prefix sharing
+a callback with fresh input. Capture waits for the matching generation; playback
+continues independently. Only the producer accesses converter state. These
+coordinates describe buffered client frames, not physical ADC timestamps.
+
 Keep the existing audio/connection owner and the existing coding/session owner.
 The voice owner continues capture, playback, speech interruption and transcript
 processing while coding is idle, queued, running or awaiting a tool. The session
