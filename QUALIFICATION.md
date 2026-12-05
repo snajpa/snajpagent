@@ -368,6 +368,16 @@ checks received packet timestamps against callback sample positions across a
 mute interval and discarded partial input, with no packets forwarded while
 muted. Capture tests also cover partial reads and sample-counter wrap.
 
+`tests/test_audio_backend echo-residual` compares identical linear output through
+attached and detached residual postprocessors with zero render history. Synthetic
+quiet tones and noise must remain byte-identical for mono and stereo render,
+including an echo-filter reset. The prior dependency patch fails this assertion
+at the first frame. The corrected estimate passes without changing the linear
+canceller's output or generic noise attenuation. Existing acoustic and backend
+checks cover the surrounding device behavior. Cold speech echo still causes
+false pauses in actual-owner feedback controls; this signal-integrity correction
+does not qualify recognition reliability, quiet interruption or physical hearing.
+
 `tests/test_audio_backend capture-boundary` exercises backend conversion and
 buffering before the application callback. It checks muted-input exclusion and
 fresh-input preservation at five sample rates with fixed, variable and fragmented

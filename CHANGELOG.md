@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Derive residual echo from the adaptive filter's echo estimate, preserving quiet
+  input that was attenuated because microphone DC removal counted as echo.
+
 - Keep resident speech generation and playback moving while capture remains
   queued. Submit available speech chunks through the existing output queue,
   preserving input-driven pauses and source-freshness checks.

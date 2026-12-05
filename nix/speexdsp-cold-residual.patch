@@ -1,9 +1,41 @@
 --- a/libspeexdsp/mdf.c
 +++ b/libspeexdsp/mdf.c
-@@ -1173,16 +1173,10 @@
-    /* FIXME: MC conversion required */
+@@ -959,15 +959,27 @@
+    Sey = Syy = Sdd = 0;
+    for (chan = 0; chan < C; chan++)
+    {
++      spx_word16_t previous_echo = st->last_y[N-1];
+       /* Compute error signal (for the output with de-emphasis) */
        for (i=0;i<st->frame_size;i++)
-          st->last_y[i] = st->last_y[st->frame_size+i];
+       {
+          spx_word32_t tmp_out;
++         spx_word16_t echo_sample;
+ #ifdef TWO_PATH
+-         tmp_out = SUB32(EXTEND32(st->input[chan*st->frame_size+i]), EXTEND32(st->e[chan*N+i+st->frame_size]));
+-#else
+-         tmp_out = SUB32(EXTEND32(st->input[chan*st->frame_size+i]), EXTEND32(st->y[chan*N+i+st->frame_size]));
+-#endif
++         echo_sample = st->e[chan*N+i+st->frame_size];
++#else
++         echo_sample = st->y[chan*N+i+st->frame_size];
++#endif
++         tmp_out = SUB32(EXTEND32(st->input[chan*st->frame_size+i]), EXTEND32(echo_sample));
++         /* The residual post-filter consumes the first microphone's echo.
++            De-emphasize the filter estimate itself: raw input minus output
++            also includes near-end DC filtering and output quantization. */
++         if (chan == 0)
++         {
++            st->last_y[i] = st->last_y[st->frame_size+i];
++            previous_echo = ADD32(EXTEND32(echo_sample), EXTEND32(MULT16_16_P15(st->preemph, previous_echo)));
++            st->last_y[st->frame_size+i] = previous_echo;
++         }
+          tmp_out = ADD32(tmp_out, EXTEND32(MULT16_16_P15(st->preemph, st->memE[chan])));
+       /* This is an arbitrary test for saturation in the microphone signal */
+          if (in[i*C+chan] <= -32000 || in[i*C+chan] >= 32000)
+@@ -1173,16 +1185,3 @@
+-   /* FIXME: MC conversion required */
+-      for (i=0;i<st->frame_size;i++)
+-         st->last_y[i] = st->last_y[st->frame_size+i];
 -   if (st->adapted)
 -   {
 -      /* If the filter is adapted, take the filtered echo */
@@ -14,10 +46,6 @@
 -      /* moved earlier: for (i=0;i<N;i++)
 -      st->last_y[i] = st->x[i];*/
 -   }
-+   /* Feed the current echo estimate to residual suppression during initial
-+      adaptation too; an all-zero estimate otherwise admits the first echo. */
-+   for (i=0;i<st->frame_size;i++)
-+      st->last_y[st->frame_size+i] = in[i]-out[i];
  
  }
  

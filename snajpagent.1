@@ -3734,6 +3734,8 @@ trusted network.
 .PP
 Duplex capture applies echo cancellation and residual-echo suppression. Generic
 noise attenuation is disabled to preserve quiet microphone input during playback.
+The residual estimate uses the adaptive filter's echo signal, excluding changes
+from microphone DC removal and output rounding.
 Capture and playback device rates may differ from the voice stream's rate.
 Conversion preserves output order across backend writes and sizes startup
 capture padding at the converted rate.

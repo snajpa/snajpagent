@@ -380,11 +380,14 @@ behavior only when subsequently started from the new executable.
 
 ## Ownership and lifetime
 
-Duplex capture uses SpeexDSP's adaptive echo filter and residual echo and noise
-suppressor inside the existing device owner. The reference is the actual
-rendered PCM, including prefill silence. The SpeexDSP source patch supplies the
-current echo estimate to residual suppression during cold adaptation, rather than
-leaving that estimate zero until the filter declares itself adapted.
+Duplex capture uses SpeexDSP's adaptive echo filter and residual-echo suppressor
+inside the existing device owner. Generic noise attenuation is disabled. The
+reference is the actual rendered PCM, including prefill silence. The SpeexDSP
+source patch supplies the current echo estimate during cold adaptation. It
+de-emphasizes the selected adaptive-filter estimate into the existing residual
+history. Subtracting output from raw microphone input would also count the
+microphone's DC-filter response and output rounding as echo. The correction
+preserves linear output, filter adaptation, the history buffer and its frame copy.
 Callback sizes adapt to 20 ms frames with a requested 250 ms filter tail for
 device delay and room reflections. Outside rendered echo and its tail, capture
 preserves the raw microphone samples; idle suppression can obscure quiet speech.
