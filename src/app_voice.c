@@ -1806,6 +1806,43 @@ snag_app_voice_fixture_background(struct app_state *app, bool ready)
 }
 #endif /* SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS */
 
+#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+json_t *
+snag_app_voice_fixture_exchange(struct app_state *app, const json_t *event)
+{
+    struct app_voice *v = app->voice;
+    if (!v || v->thread_started || !voice_native(v)) return NULL;
+    if (!v->protocol) {
+        struct snag_voice_io io = {owner_send, owner_notice, owner_play, owner_interrupt};
+        json_t *tools = json_array();
+        v->protocol = tools ? snag_voice_new(&io, v, "fixture", "asr", "voice", tools) : NULL;
+        json_decref(tools);
+        if (!v->protocol) return NULL;
+        json_decref(snag_voice_native_session(v->protocol));
+        if (snag_voice_begin(v->protocol, v->error, sizeof(v->error))) return NULL;
+        atomic_store(&v->history_queued, true);
+        atomic_store(&v->history_sent, true);
+    }
+    if (event && snag_voice_event(v->protocol, event, v->error, sizeof(v->error))) return NULL;
+    bool ready = snag_voice_background_ready(v->protocol, 0u, snag_monotonic_ms());
+    if (owner_feedback(v, ready)) return NULL;
+    json_t *events = json_array();
+    while (events && v->send_count) {
+        struct snag_buf *wire = &v->send[v->send_read];
+        json_t *sent = snag_json_load_strict(wire->data, wire->len, VOICE_MESSAGE, NULL, 0u);
+        if (!sent || json_array_append_new(events, sent)) {
+            json_decref(events);
+            return NULL;
+        }
+        v->send_bytes -= wire->len;
+        snag_buf_reset(wire);
+        v->send_read = (v->send_read + 1u) % 8u;
+        --v->send_count;
+    }
+    return events;
+}
+#endif /* SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS */
+
 /* The connection owner consumes protocol events before admitting more capture,
  * results or background updates. A terminal event wins over a later socket close. */
 static int

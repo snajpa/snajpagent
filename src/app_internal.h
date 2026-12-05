@@ -259,6 +259,7 @@ int snag_app_voice_fixture(struct app_state *, const json_t *notices, bool done)
 int snag_app_voice_fixture_notice(struct app_state *, const json_t *);
 json_t *snag_app_voice_fixture_captions(const json_t *events);
 json_t *snag_app_voice_fixture_result(struct app_state *);
+json_t *snag_app_voice_fixture_exchange(struct app_state *, const json_t *);
 json_t *snag_app_voice_fixture_observation(struct app_state *);
 bool snag_app_voice_fixture_capture_ready(struct app_state *);
 bool snag_app_voice_fixture_credential_ready(struct app_state *);

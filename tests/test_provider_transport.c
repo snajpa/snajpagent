@@ -4714,6 +4714,144 @@ test_voice_output_tool(void)
     snag_config_free(&config);
 }
 
+struct voice_priority_log {
+    char id[33];
+    unsigned int queued, prepared, unsent;
+};
+
+static int
+voice_priority_record(void *opaque, const struct snag_session *session, uint64_t seq,
+    const char *type, const json_t *data, char *error, size_t size)
+{
+    (void)session; (void)seq; (void)error; (void)size;
+    if (strcmp(type, "voice_event")) return 0;
+    struct voice_priority_log *log = opaque;
+    const json_t *event = json_object_get(data, "event");
+    const char *operation = snag_json_string(event, "operation");
+    if (!operation) return 0;
+    if (!strcmp(operation, "agent_output_queued")) {
+        const char *id = snag_json_string(json_object_get(event, "output"), "id");
+        assert(id && strlen(id) == 32u && !log->queued);
+        strcpy(log->id, id);
+        ++log->queued;
+    } else if (snag_string_in(operation, "agent_output_prepared agent_output_not_sent")) {
+        assert(!strcmp(log->id, snag_json_string(event, "output_id")));
+        if (!strcmp(operation, "agent_output_prepared")) ++log->prepared;
+        else ++log->unsent;
+    }
+    return 0;
+}
+
+static void
+test_voice_result_priority_case(unsigned int mode)
+{
+    bool output_first = mode != 1u;
+    char path[4096], error[256];
+    const char *tmp = getenv("TMPDIR");
+    assert(snprintf(path, sizeof(path), "%s/snajpagent-voice-priority-XXXXXX",
+        tmp ? tmp : "/tmp") > 0 && mkdtemp(path));
+    struct snag_config config;
+    snag_config_init(&config);
+    strcpy(config.providers[0].base_url, "http://127.0.0.1:9/backend-api/codex");
+    struct app_state app = {.config = &config};
+    snag_store_init(&app.store);
+    snag_session_init(&app.session);
+    assert(!snag_ui_init(&app.ui));
+    assert(!snag_store_open(&app.store, path, error, sizeof(error)));
+    assert(!snag_session_create(&app.store, &app.session, path, config.providers[0].name, "fixture",
+        "medium", error, sizeof(error)));
+    assert(!snag_app_voice_fixture(&app, NULL, false));
+    struct snag_response_item update = {.kind = SNAG_ITEM_TOOL_CALL, .name = "voice_output",
+        .arguments = json_pack("{s:s}", "text", "The background check is complete.")};
+    json_t *reply = NULL;
+    if (output_first) {
+        assert(!snag_app_voice_output(&app, &update, &reply, error, sizeof(error)));
+        assert(strstr(snag_json_string(reply, "model_text"), "queued"));
+        json_decref(reply);
+    }
+    if (mode == 3u) {
+        assert(snag_app_voice_fixture_failure(&app, NULL, NULL) == SNAG_VOICE_RETRY);
+        struct snag_credential credential = {.value = "priority-fixture", .len = 16u,
+            .root_fd = -1};
+        assert(!snag_app_voice_fixture_restart(&app, &credential));
+        snag_credential_clear(&credential);
+        assert(!snag_app_voice_fixture_result(&app));
+        goto close;
+    }
+    json_t *event = json_pack("{s:s,s:{s:s,s:s}}", "type", "turn.created", "turn",
+        "id", "priority-input", "role", "user");
+    json_t *sent = snag_app_voice_fixture_exchange(&app, event);
+    json_decref(event);
+    assert(sent && !json_array_size(sent));
+    json_decref(sent);
+    event = json_pack("{s:s,s:{s:s,s:s,s:s,s:[{s:s,s:s}]}}", "type", "delegation.created",
+        "item", "id", "priority-inspection", "target", "client", "user_bidi_turn_id",
+        "priority-input", "content", "type", "input_text", "text",
+        "{\"tool\":\"inspect_session\",\"arguments\":{}}");
+    sent = snag_app_voice_fixture_exchange(&app, event);
+    json_decref(event);
+    assert(sent && !json_array_size(sent));
+    json_decref(sent);
+    /* The real session owner answers inspection without a synthetic work completion. */
+    assert(!snag_app_voice_service(&app));
+    if (!output_first) {
+        assert(!snag_app_voice_output(&app, &update, &reply, error, sizeof(error)));
+        assert(strstr(snag_json_string(reply, "model_text"), "queued"));
+        json_decref(reply);
+    }
+    sent = snag_app_voice_fixture_exchange(&app, NULL);
+    assert(sent && json_array_size(sent) == 1u);
+    json_t *packet = json_array_get(sent, 0u);
+    assert(!strcmp(snag_json_string(packet, "type"), "delegation.context.append"));
+    assert(!strcmp(snag_json_string(packet, "delegation_item_id"), "priority-inspection"));
+    json_decref(sent);
+    assert(!snag_app_voice_service(&app));
+    sent = snag_app_voice_fixture_exchange(&app, NULL);
+    assert(sent && !json_array_size(sent));
+    json_decref(sent);
+    /* Optional output stays pending, refuses a duplicate, and is delivered only
+     * after the final input boundary, rather than blocking its correlated reply. */
+    assert(!snag_app_voice_output(&app, &update, &reply, error, sizeof(error)));
+    assert(strstr(snag_json_string(reply, "model_text"), "not accepted"));
+    json_decref(reply);
+    if (mode < 2u) {
+        event = json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn", "id",
+            "priority-input", "role", "user", "transcript", "What is the status?");
+        sent = snag_app_voice_fixture_exchange(&app, event);
+        json_decref(event);
+        assert(sent);
+        size_t spoken = 0u;
+        for (size_t i = 0u; i < json_array_size(sent); ++i) {
+            packet = json_array_get(sent, i);
+            if (strcmp(snag_json_string(packet, "type"), "session.context.append")) continue;
+            if (strcmp(snag_json_string(packet, "channel"), "speakable")) continue;
+            const char *text = snag_json_string(
+                json_array_get(json_object_get(packet, "content"), 0u), "text");
+            assert(text && strstr(text, "The background check is complete."));
+            ++spoken;
+        }
+        assert(spoken == 1u && !app.session.pending_queue_count);
+        json_decref(sent);
+    }
+close:
+    json_decref(update.arguments);
+    snag_app_voice_close(&app);
+    struct voice_priority_log log = {0};
+    assert(!snag_session_each_event(&app.session, voice_priority_record, &log,
+        error, sizeof(error)));
+    assert(log.queued == 1u && log.prepared == (mode < 2u) && log.unsent == (mode >= 2u));
+    snag_ui_free(&app.ui);
+    snag_session_close(&app.session);
+    snag_store_close(&app.store);
+    snag_config_free(&config);
+}
+
+static void
+test_voice_result_priority(void)
+{
+    for (unsigned int mode = 0u; mode < 4u; ++mode) test_voice_result_priority_case(mode);
+}
+
 static void
 test_voice_owner_mute(void)
 {
@@ -13012,6 +13150,12 @@ main(int argc, char **argv)
         puts("test_provider_transport native local stop: ok");
         return 0;
     }
+    if (argc == 2 && !strcmp(argv[1], "--voice-result-priority")) {
+        test_voice_result_priority();
+        test_voice_output_tool();
+        puts("test_provider_transport voice result priority: ok");
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--voice-control")) {
         test_voice_owner_mute();
         test_voice_control_plane();
@@ -13192,6 +13336,7 @@ main(int argc, char **argv)
     test_voice_session_controls();
     test_voice_owner_mute();
     test_voice_output_tool();
+    test_voice_result_priority();
     test_voice_context_frames();
     test_voice_socket();
     test_audio_transport();
