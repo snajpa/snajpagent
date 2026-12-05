@@ -195,8 +195,13 @@ path, with no intermediary reasoning conversation. The voice model has only
 working-model interaction capabilities: inspect state/output, submit or steer
 work, and request exact-turn cancellation. It does not independently read files,
 execute commands, or operate the UI. The existing working-model
-`voice_output` tool queries readiness or queues speech through the existing
-output mailbox. Native speech uses speakable session context; public Realtime
+`voice_output` tool queries readiness or queues optional speech separately from
+correlated replies. Each has one pending slot. The connection owner delivers
+correlated replies first; optional speech still waits for the safe conversation
+boundary. A native input turn can therefore receive its required reply before
+final ASR even when optional speech is queued. Connection renewal and close
+retain the unsent-output notice without replaying either pending message.
+Native speech uses speakable session context; public Realtime
 uses a host-labelled message and its normal response scheduler. Queue and
 protocol-preparation records make no playback claim. Advertised expiry and validated
 temporary provider-service errors renew the physical connection while retaining

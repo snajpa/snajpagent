@@ -148,6 +148,7 @@ struct app_voice {
     struct snag_voice *protocol;
     struct snag_audio_device *device;
     json_t *notices[VOICE_NOTICES], *result, *context;
+    json_t *output; /* Optional speech cannot occupy a correlated result slot. */
     json_t *observation;
     json_t *observation_record; /* Owner-only source for the next bounded fragment. */
     struct snag_journal_cursor observation_cursor;
@@ -713,7 +714,7 @@ snag_app_voice_output(struct app_state *app, const struct snag_response_item *ca
     bool busy = false;
     if (v) {
         pthread_mutex_lock(&v->mutex);
-        busy = v->result != NULL;
+        busy = v->output != NULL;
         pthread_mutex_unlock(&v->mutex);
     }
     if (!text) {
@@ -757,7 +758,7 @@ snag_app_voice_output(struct app_state *app, const struct snag_response_item *ca
         return -1;
     }
     pthread_mutex_lock(&v->mutex);
-    v->result = message;
+    v->output = message;
     pthread_mutex_unlock(&v->mutex);
     char status[160];
     snprintf(status, sizeof(status), "Voice output %s queued; playback is not confirmed.", id);
@@ -1026,8 +1027,9 @@ snag_app_voice_fixture_result(struct app_state *app)
     struct app_voice *v = app->voice;
     if (!v) return NULL;
     pthread_mutex_lock(&v->mutex);
-    json_t *result = v->result;
-    v->result = NULL;
+    json_t *result = v->result ? v->result : v->output;
+    if (v->result) v->result = NULL;
+    else v->output = NULL;
     pthread_mutex_unlock(&v->mutex);
     return result;
 }
@@ -1614,7 +1616,8 @@ snag_app_voice_fixture_state(struct app_state *app)
     if (!v || (v->thread_started && atomic_load(&v->credential_accepted))) return NULL;
     return json_pack("{s:s,s:b,s:b,s:i,s:I,s:I,s:I,s:I,s:I,s:s}", "connection_id",
         v->connection, "muted", atomic_load(&v->muted), "transport_empty",
-        !v->send_count && !v->send_bytes && !v->send_offset && !v->receive.len && !v->result,
+        !v->send_count && !v->send_bytes && !v->send_offset && !v->receive.len &&
+            !v->result && !v->output,
         "pending_handoffs", (int)atomic_load(&v->pending_handoffs), "reconnects",
         (json_int_t)v->reconnects, "retry_after_ms", (json_int_t)v->retry_after_ms, "reconnect_at",
         (json_int_t)v->reconnect_at, "history_before_seq", (json_int_t)v->native_restore_before,
@@ -1730,6 +1733,48 @@ owner_background(struct app_voice *v, bool ready)
     json_decref(context);
     json_decref(observation);
     return rc;
+}
+
+static int
+owner_feedback(struct app_voice *v, bool background_ready)
+{
+    pthread_mutex_lock(&v->mutex);
+    json_t *result = NULL;
+    if (snag_voice_result_ready(v->protocol)) {
+        if (v->result) {
+            result = v->result;
+            v->result = NULL;
+        } else if (background_ready) {
+            result = v->output;
+            v->output = NULL;
+        }
+    }
+    pthread_mutex_unlock(&v->mutex);
+    if (owner_background(v, background_ready) < 0) {
+        json_decref(result);
+        return -1;
+    }
+    if (result) {
+        int rc;
+        if (json_is_true(json_object_get(result, "standalone"))) {
+            rc = snag_voice_output(
+                v->protocol, snag_json_string(result, "text"), v->error, sizeof(v->error));
+            json_t *notice = json_pack("{s:s,s:s,s:s}", "type", "voice_response", "operation",
+                rc ? "agent_output_failed" : "agent_output_prepared", "output_id",
+                snag_json_string(result, "id"));
+            if (!notice || owner_notice(v, notice) < 0) rc = -1;
+            json_decref(notice);
+        } else {
+            rc = json_is_false(json_object_get(result, "final"))
+                     ? snag_voice_progress(v->protocol, snag_json_string(result, "call_id"),
+                           snag_json_string(result, "text"), v->error, sizeof(v->error))
+                     : snag_voice_result(v->protocol, snag_json_string(result, "call_id"),
+                           snag_json_string(result, "text"), v->error, sizeof(v->error));
+        }
+        json_decref(result);
+        if (rc < 0) return -1;
+    }
+    return 0;
 }
 
 #ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
@@ -2098,38 +2143,7 @@ voice_owner(void *opaque)
             24u * snag_audio_latency_ms(v->device) : 0u;
         bool background_ready =
             snag_voice_background_ready(v->protocol, pending, snag_monotonic_ms());
-        pthread_mutex_lock(&v->mutex);
-        json_t *result = NULL;
-        if (snag_voice_result_ready(v->protocol) &&
-            (!json_is_true(json_object_get(v->result, "standalone")) || background_ready)) {
-            result = v->result;
-            v->result = NULL;
-        }
-        pthread_mutex_unlock(&v->mutex);
-        if (owner_background(v, background_ready) < 0) {
-            json_decref(result);
-            break;
-        }
-        if (result) {
-            int rc;
-            if (json_is_true(json_object_get(result, "standalone"))) {
-                rc = snag_voice_output(
-                    v->protocol, snag_json_string(result, "text"), v->error, sizeof(v->error));
-                json_t *notice = json_pack("{s:s,s:s,s:s}", "type", "voice_response", "operation",
-                    rc ? "agent_output_failed" : "agent_output_prepared", "output_id",
-                    snag_json_string(result, "id"));
-                if (!notice || owner_notice(v, notice) < 0) rc = -1;
-                json_decref(notice);
-            } else {
-                rc = json_is_false(json_object_get(result, "final"))
-                         ? snag_voice_progress(v->protocol, snag_json_string(result, "call_id"),
-                               snag_json_string(result, "text"), v->error, sizeof(v->error))
-                         : snag_voice_result(v->protocol, snag_json_string(result, "call_id"),
-                               snag_json_string(result, "text"), v->error, sizeof(v->error));
-            }
-            json_decref(result);
-            if (rc < 0) break;
-        }
+        if (owner_feedback(v, background_ready) < 0) break;
         if (owner_controls(v, 0u)) break;
         if (v->device) {
             bool drained = snag_audio_pending(v->device) == 0u;
@@ -2163,16 +2177,17 @@ connection_reset(struct app_state *app)
     struct app_voice *v = app->voice;
     char connection[33];
     if (snag_random_id(connection) < 0) return -1;
-    if (json_is_true(json_object_get(v->result, "standalone")) &&
+    if (v->output &&
         voice_record(app, v,
             json_pack("{s:s,s:s,s:s}", "type", "voice_response", "operation",
-                "agent_output_not_sent", "output_id", snag_json_string(v->result, "id"))) < 0)
+                "agent_output_not_sent", "output_id", snag_json_string(v->output, "id"))) < 0)
         return -1;
 
     /* The old worker has joined. Its call IDs, media and transport buffers
      * cannot cross generations; original history and accepted work stay owned. */
+    json_decref(v->output);
     json_decref(v->result);
-    v->result = NULL;
+    v->output = v->result = NULL;
     v->diagnostic_at = v->diagnostic_dropped = v->loop_last = v->loop_max = 0u;
     v->captured_frames = v->queued_frames = v->context_frames = v->context_bytes = 0u;
     v->receive_messages = v->receive_bytes = 0u;
@@ -2269,10 +2284,10 @@ snag_app_voice_close(struct app_state *app)
     bool protected = atomic_load(&v->credential_accepted) ||
                      snag_secret_set_build(&v->secrets, NULL, &v->credential, NULL, 0u) == 0;
     bool failed = !protected || v->finalization_record_failed;
-    if (protected && json_is_true(json_object_get(v->result, "standalone")) &&
+    if (protected && v->output &&
         voice_record(app, v,
             json_pack("{s:s,s:s,s:s}", "type", "voice_response", "operation",
-                "agent_output_not_sent", "output_id", snag_json_string(v->result, "id"))) < 0) {
+                "agent_output_not_sent", "output_id", snag_json_string(v->output, "id"))) < 0) {
         failed = true;
     }
     while (v->notice_count) {
@@ -2318,6 +2333,7 @@ snag_app_voice_close(struct app_state *app)
     json_decref(v->initial_items);
     snag_credential_clear(&v->credential);
     snag_secret_set_free(&v->secrets);
+    json_decref(v->output);
     json_decref(v->result);
     json_decref(v->context);
     pthread_mutex_destroy(&v->mutex);

@@ -6983,6 +6983,10 @@ It requires an already-ready voice connection and playback device; it never
 starts voice or reactivates a detached terminal. Microphone mute permits playback.
 Read-only turns can inspect availability but cannot send speech.
 .PP
+Optional speech waits for a safe conversation boundary. Replies to requests
+from the voice model have a separate pending slot, so an optional update cannot
+block a result that the voice service needs before finishing its input turn.
+.PP
 Use this tool for meaningful updates or decisions. Routine tool work stays
 quiet. Voice-originated tasks already return their results to the conversation.
 The voice model may choose to stay silent.

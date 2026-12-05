@@ -1443,6 +1443,10 @@ resident_mailbox(struct resident_voice *r)
     pthread_mutex_lock(&v->mutex);
     json_t *context = v->context, *observation = v->observation, *result = v->result;
     v->context = v->observation = v->result = NULL;
+    if (!result) {
+        result = v->output;
+        v->output = NULL;
+    }
 #ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
     bool receipt_wait = false, receipt_release = false;
     /* Hold the acceptance receipt until another draft has been recognized. */

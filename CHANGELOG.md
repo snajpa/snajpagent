@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Keep optional voice updates from blocking replies to the voice model's requests.
+  Correlated replies can release an unfinished native input turn while optional
+  speech waits for a safe boundary.
+
 - Close completed pinned commands' output writers after capture drains, while
   preserving retained status and inspectable output. Long-lived sessions can
   keep completed jobs without exhausting their file descriptors. Skills settings
