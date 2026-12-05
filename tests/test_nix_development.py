@@ -5,8 +5,10 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,6 +59,24 @@ class NixDevelopment(unittest.TestCase):
                                  "libavformat", "poppler", "yaml-0.1", "libzstd"],
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_audio_flags_link_the_native_transport(self):
+        code = (
+            "#include <miniaudio.h>\n#include <rtc/rtc.h>\n#include <opus/opus.h>\n"
+            "#include <speex/speex_echo.h>\n"
+            "int main(void) { return rtcIsOpen(-1) || opus_get_version_string()==0 || "
+            "speex_echo_state_init(480,6000)==0; }\n")
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "audio.c"
+            source.write_text(code)
+            command = shlex.split(os.environ.get("CC", "cc"))
+            for name in ("MINIAUDIO_CFLAGS", "RTC_CFLAGS", "AEC_CFLAGS"):
+                command.extend(shlex.split(os.environ[name]))
+            command += [str(source), "-o", str(Path(directory) / "audio")]
+            for name in ("RTC_LIBS", "AEC_LIBS"):
+                command.extend(shlex.split(os.environ[name]))
+            result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":
