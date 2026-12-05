@@ -14,6 +14,123 @@
 
 #if SNAJPAGENT_AUDIO_DEVICE
 static void
+reference_partition(unsigned int channels)
+{
+    enum { SOURCE = 144000, TOTAL = SOURCE + 1440 };
+    const uint32_t blocks[] = {240u, 480u, 733u, 960u, 1920u, 4096u};
+    int16_t *input = calloc(TOTAL, sizeof(*input));
+    int16_t *expected = calloc(TOTAL, sizeof(*expected));
+    int16_t *captured = calloc(TOTAL, sizeof(*captured));
+    assert(input && expected && captured);
+    uint32_t random = 0x7d984ac3;
+    double previous = 0;
+    for (size_t i = 0u; i < SOURCE; ++i) {
+        random = random * 1664525u + 1013904223u;
+        previous = previous * 0.75 + ((int)(random >> 16) - 32768) / 32.0;
+        input[i] = (int16_t)previous;
+    }
+    for (size_t test = 0u; test < sizeof(blocks) / sizeof(*blocks); ++test) {
+        struct snag_audio_device *owner = audio_buffers(true, true, channels);
+        assert(owner);
+        owner->device.pUserData = owner;
+        snag_audio_fixture_period(owner, blocks[test]);
+        int16_t silence[480] = {0}, output[8192], reference[8192], block[4096];
+        /* Keep the same initial capture coordinate for every partition. */
+        snag_audio_fixture_io(owner, output, silence, 480u);
+        assert(!snag_audio_mute(owner, false));
+        size_t made = 0u;
+        for (size_t at = 0u; at < TOTAL;) {
+            uint32_t count = (uint32_t)(TOTAL - at);
+            if (count > blocks[test]) count = blocks[test];
+            for (size_t i = 0u; i < count; ++i) {
+                size_t position = at + i;
+                bool on = (position >= 18000u && position < 39600u) ||
+                          (position >= 60000u && position < 86400u);
+                int16_t value = on ? (int16_t)(1800 * sin(
+                    2 * 3.141592653589793 * 913 * position / 24000)) : 0;
+                reference[i * channels] = value;
+                if (channels == 2u) reference[i * channels + 1u] = -value;
+            }
+            assert(snag_audio_play(owner, reference, count) == count);
+            snag_audio_finish(owner);
+            snag_audio_fixture_io(owner, output, input + at, count);
+            assert(!memcmp(output, reference, count * channels * sizeof(*output)));
+            uint32_t taken;
+            while ((taken = snag_audio_capture(owner, block, 4096u, NULL))) {
+                assert(made + taken <= TOTAL);
+                memcpy(captured + made, block, taken * sizeof(*block));
+                made += taken;
+            }
+            assert(!snag_audio_fault(owner));
+            at += count;
+        }
+        assert(made == TOTAL);
+        /* Later reference in a large callback cannot filter earlier quiet input. */
+        assert(!memcmp(captured + 480u, input, (18000u / 480u * 480u) * sizeof(*input)));
+        if (!test) memcpy(expected, captured, TOTAL * sizeof(*expected));
+        else assert(!memcmp(expected, captured, TOTAL * sizeof(*expected)));
+        snag_audio_close(owner);
+    }
+    free(input);
+    free(expected);
+    free(captured);
+}
+
+static void
+reference_muted_tail(void)
+{
+    struct snag_audio_device *owner = snag_audio_fixture_duplex();
+    assert(owner);
+    int16_t input[480], output[480], captured[480];
+    for (size_t i = 0u; i < 480u; ++i) input[i] = 100;
+    assert(snag_audio_play(owner, input, 480u) == 480u);
+    snag_audio_finish(owner);
+    snag_audio_fixture_io(owner, output, input, 480u);
+    assert(!memcmp(output, input, sizeof(output)));
+    assert(!snag_audio_capture(owner, captured, 480u, NULL));
+    assert(atomic_load(&owner->echo_until) == 6480u);
+    assert(!snag_audio_mute(owner, false));
+    for (size_t i = 0u; i < 16u; ++i) {
+        snag_audio_fixture_io(owner, output, input, 480u);
+        assert(snag_audio_capture(owner, captured, 480u, NULL) == 480u);
+        assert(atomic_load(&owner->echo_until) == 6480u);
+        for (size_t j = 0u; j < 480u; ++j) {
+            assert(output[j] == 0);
+            if (i == 15u) assert(captured[j] == input[j]);
+        }
+    }
+    assert(!snag_audio_fault(owner));
+    snag_audio_close(owner);
+}
+
+static void
+reference_pending_capture(void)
+{
+    for (unsigned int mode = 0u; mode < 3u; ++mode) {
+        struct snag_audio_device *owner = snag_audio_fixture_duplex();
+        assert(owner);
+        int16_t input[480] = {0}, output[480], captured[480];
+        snag_audio_fixture_io(owner, output, input, 480u);
+        assert(!snag_audio_mute(owner, false));
+        owner->device_ready = true;
+        ma_atomic_store_32(&owner->device.capture.resetRequest, 1u);
+        ma_atomic_store_32(&owner->device.capture.resetAck, mode ? 1u : 0u);
+        ma_atomic_store_64(&owner->device.capture.resetBoundary, mode == 2u ? 240u : 480u);
+        for (size_t i = 0u; i < 480u; ++i) input[i] = 100;
+        assert(snag_audio_play(owner, input, 480u) == 480u);
+        snag_audio_finish(owner);
+        snag_audio_fixture_io(owner, output, input, 480u);
+        assert(!memcmp(output, input, sizeof(output)));
+        assert(!snag_audio_capture(owner, captured, 480u, NULL));
+        assert(atomic_load(&owner->echo_until) == (mode == 2u ? 6720u : 6960u));
+        assert(!snag_audio_fault(owner));
+        /* This fixture exercises boundary lookup without initializing a device. */
+        owner->device_ready = false;
+        snag_audio_close(owner);
+    }
+}
+
+static void
 capture_clock_snapshot(void)
 {
     struct snag_audio_device *owner = snag_audio_fixture_duplex();
@@ -1094,8 +1211,17 @@ main(int argc, char **argv)
         (!strcmp(argv[1], "cache-sizing") || !strcmp(argv[1], "cache-pause") ||
             !strcmp(argv[1], "coreaudio-capture") || !strcmp(argv[1], "coreaudio-clock") ||
             !strcmp(argv[1], "capture-boundary") || !strcmp(argv[1], "alsa-capture") ||
-            !strcmp(argv[1], "echo-residual") || !strcmp(argv[1], "capture-clock"))));
+            !strcmp(argv[1], "echo-residual") || !strcmp(argv[1], "capture-clock") ||
+            !strcmp(argv[1], "reference-partition"))));
 #if SNAJPAGENT_AUDIO_DEVICE
+    if (argc == 1 || !strcmp(argv[1], "reference-partition")) {
+        reference_partition(1u);
+        reference_partition(2u);
+        reference_muted_tail();
+        reference_pending_capture();
+        puts("test_audio_backend: reference partition: ok");
+        if (argc == 2) return 0;
+    }
     if (argc == 1 || !strcmp(argv[1], "capture-clock")) {
         capture_clock_snapshot();
         puts("test_audio_backend: capture clock snapshot: ok");

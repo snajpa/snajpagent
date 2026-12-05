@@ -902,7 +902,8 @@ def run(driver, synthesizer, assets, mode):
         report["exact_pcm"] = retained_stream(rendered, expected, [])
         report["passed"] = (not failure and report["exit_code"] == 0 and len(requests) == 1 and
                             len(voice_requests) == 1 and len(user_finals) == 1 and
-                            report["exact_pcm"] and not any(row.get("reason") for row in stopped) and
+                            report["exact_pcm"] and len(stopped) == 1 and
+                            stopped[0].get("reason") == "Voice stopped." and
                             not trace_path.exists() and not outputs and
                             not (root / "resident-input-16k.pcm").exists() and
                             report["journal_models"] == ["voice-fixture"])
