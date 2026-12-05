@@ -647,6 +647,14 @@ def run(driver, synthesizer, assets, mode):
             terminal_text = (root / "terminal.bin").read_bytes()
             passed = passed and b"audio to transcription" in terminal_text and \
                 b"context go to voice" in terminal_text
+    if mode != "unavailable":
+        recognizer = "transcription" if split else "voice"
+        started = [row["data"] for row in records if row["type"] == "voice_event" and
+                   row["data"]["event"].get("type") == "voice_started"]
+        passed = passed and len(started) == 1 and started[0]["provider"] == "voice" and \
+            started[0]["model"] == "voice-fixture" and \
+            started[0]["event"].get("transcription_provider") == recognizer and \
+            started[0]["event"].get("requested_transcription_model") == "fixture-transcriber"
     report = {"mode": selected_mode, "failure": failure, "passed": passed,
               "separate_transcription_provider": split,
               "transcription_requests": len(transcription_requests),
