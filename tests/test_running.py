@@ -8,6 +8,8 @@ import re
 import threading
 from pathlib import Path
 import shlex
+import subprocess
+import sys
 import time
 import unittest
 
@@ -159,6 +161,41 @@ class RunningCommands(unittest.TestCase):
         self.assertEqual(state["exit_code"], 7)
         self.assertEqual(marker.read_text(), "once\n")
         self.assertEqual(json.loads(self.outputs(requests[3])[-1])[0]["state"], "failed")
+
+    @unittest.skipIf(os.name == "nt", "requires the Unix descriptor limit")
+    def test_completed_jobs_release_descriptors_but_keep_status_and_output(self):
+        provider = self.configured_provider()
+        calls = []
+        for index in range(36):
+            calls.extend([
+                {"action": "start", "name": f"finite-{index}",
+                 "command": f"printf 'output-{index}'; exit {index % 2 * 7}"},
+                {"action": "show", "id": f"finite-{index}"},
+            ])
+        calls.extend([{"action": "show", "id": "finite-0"}, {"action": "list"}])
+        # Give the owner time to observe the preceding child's natural exit.
+        requests = self.plan(provider, calls,
+            lambda index: time.sleep(.03) if index % 2 else None)
+        arguments = [BINARY, "--dotdir", str(self.dotdir), "--no-listen", "--no-client",
+                     "-e", "--", "Retain completed jobs without keeping output writers open."]
+        result = subprocess.run([sys.executable, "-c",
+            "import os,resource,sys; resource.setrlimit(resource.RLIMIT_NOFILE,(64,64)); "
+            "os.execv(sys.argv[1],sys.argv[1:])", *arguments], cwd=self.workspace,
+            env=self.environment, input="", capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(requests), len(calls) + 1)
+        for index in range(36):
+            shown = json.loads(self.outputs(requests[2 * index + 2])[-1])
+            self.assertEqual(shown["state"], "failed" if index % 2 else "exited")
+            self.assertEqual(shown["exit_code"], index % 2 * 7)
+            self.assertEqual(base64.b64decode(shown["output_base64"]),
+                             f"output-{index}".encode())
+        shown = json.loads(self.outputs(requests[-2])[-1])
+        self.assertEqual(base64.b64decode(shown["output_base64"]), b"output-0")
+        listed = json.loads(self.outputs(requests[-1])[-1])
+        self.assertEqual(len(listed), 36)
+        self.assertEqual({job["state"] for job in listed}, {"exited", "failed"})
+        self.assertFalse(any(event["type"] == "turn_recovery" for event in self.runtime_events()))
 
     def test_concurrency_start_failure_and_ambiguous_name(self):
         provider = self.configured_provider()

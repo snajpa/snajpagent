@@ -13,6 +13,7 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdbool.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -1258,9 +1259,89 @@ test_many_secret_sources(void)
     snag_config_free(&config);
 }
 
+static void
+test_pinned_output_lifetime(void)
+{
+    struct snag_config config;
+    char error[256] = {0};
+    char *shell = snag_default_shell();
+    int reused[3];
+    snag_config_init(&config);
+    assert(shell && snag_config_add_secret(&config, "\"pinned-secret\"", NULL,
+        error, sizeof(error)) == 0);
+    for (unsigned int trial = 0u; trial < 3u; ++trial) {
+        char id[33];
+        (void)snprintf(id, sizeof(id), "%032x", trial + 1u);
+        FILE *files[2] = {tmpfile(), tmpfile()};
+        assert(files[0] && files[1]);
+        int fds[2] = {dup(fileno(files[0])), dup(fileno(files[1]))};
+        assert(fds[0] >= 0 && fds[1] >= 0);
+        const char *command =
+            trial == 2u ? "printf ready-abcdefghijklmnopqrstuvwxyz; exec sleep 30" :
+            trial == 1u ? "printf 'retained\\303\\251\\303'; printf pinned-secret >&2; exit 7" :
+                          "printf 'retained\\303\\251\\303'; printf pinned-secret >&2";
+        assert(snag_tools_pinned_start(id, command, "/", shell, fds,
+            &config, NULL, error, sizeof(error)) == 0);
+        uint64_t deadline = snag_monotonic_ms() + 5000u;
+        bool stopped = false;
+        while (!snag_tools_ready(id) && snag_monotonic_ms() < deadline) {
+            assert(snag_tools_service(10, SNAG_WAKE_INVALID, error, sizeof(error)) == 0);
+            if (trial == 2u && !stopped) {
+                struct stat st;
+                assert(fstat(fileno(files[0]), &st) == 0);
+                if (st.st_size >= 5) {
+                    assert(snag_tools_signal(id) == 0);
+                    stopped = true;
+                }
+            }
+        }
+        assert(snag_tools_ready(id));
+        assert(trial != 2u || stopped);
+        for (unsigned int s = 0u; s < 2u; ++s) {
+            errno = 0;
+            assert(fcntl(fds[s], F_GETFD) < 0 && errno == EBADF);
+        }
+        json_t *state = snag_tools_pinned_state(id);
+        assert(state);
+        if (trial < 2u) {
+            assert(!strcmp(snag_json_string(state, "state"), trial ? "failed" : "exited"));
+            assert(json_integer_value(json_object_get(state, "exit_code")) == (trial ? 7 : 0));
+        } else {
+            assert(!strcmp(snag_json_string(state, "state"), "signaled"));
+        }
+        json_decref(state);
+        unsigned char bytes[128];
+        rewind(files[0]);
+        size_t length = fread(bytes, 1u, sizeof(bytes), files[0]);
+        const char *expected = trial == 2u ? "ready-abcdefghijklmnopqrstuvwxyz" :
+                                           "retained\303\251\303<redacted:secret>";
+        assert(length == strlen(expected) && !memcmp(bytes, expected, length));
+        rewind(files[1]);
+        assert(fread(bytes, 1u, sizeof(bytes), files[1]) == 0u);
+        assert(snag_tools_pinned_flush(id, error, sizeof(error)) == 0);
+        fclose(files[0]);
+        fclose(files[1]);
+        reused[trial] = open("/dev/null", O_RDONLY);
+        assert(reused[trial] >= 0);
+    }
+    /* Retained exit states must not close descriptors reused by another owner. */
+    snag_tools_shutdown();
+    for (unsigned int trial = 0u; trial < 3u; ++trial) {
+        assert(fcntl(reused[trial], F_GETFD) >= 0);
+        close(reused[trial]);
+    }
+    free(shell);
+    snag_config_free(&config);
+}
+
 int
 main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--pinned-output-lifetime")) {
+        test_pinned_output_lifetime();
+        puts("test_tools pinned output lifetime: ok");
+        return 0;
+    }
     if (argc == 2 && snag_string_in(argv[1], "--output-recovery --output-partial")) {
         (void)signal(SIGPIPE, SIG_IGN);
         snag_tools_journal(retain_output, read_output, NULL);
@@ -1316,6 +1397,7 @@ main(int argc, char **argv)
     test_all_provider_secrets_removed_and_redacted();
     test_secret_snapshot_rotation();
     test_many_secret_sources();
+    test_pinned_output_lifetime();
     test_apply_patch_rejects_null_result();
     test_provider_secret_redacted("printf secret-value-for-test");
     test_provider_secret_redacted("printf '%8190ssecret-value-for-test' ''");

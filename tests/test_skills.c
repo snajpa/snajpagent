@@ -3,11 +3,15 @@
 #include "json.h"
 
 #include <assert.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
 #include <unistd.h>
 #if defined(__linux__)
 #include <sys/syscall.h>
@@ -29,6 +33,53 @@ read(int fd, void *data, size_t size)
     return result;
 }
 #endif
+
+#ifndef _WIN32
+static void
+settings_descriptor_failure(void)
+{
+    char temporary[] = "/tmp/snag-settings-XXXXXX";
+    char error[512] = {0};
+    assert(mkdtemp(temporary));
+    char *directory = realpath(temporary, NULL);
+    assert(directory);
+    char *path = snag_path_join(directory, "skills.json");
+    assert(path);
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    assert(fd >= 0 && write(fd, "{}", 2u) == 2 && close(fd) == 0);
+    struct rlimit saved;
+    assert(getrlimit(RLIMIT_NOFILE, &saved) == 0);
+    struct rlimit limited = saved;
+    if (limited.rlim_cur > 64u) limited.rlim_cur = 64u;
+    assert(setrlimit(RLIMIT_NOFILE, &limited) == 0);
+    int occupied[64];
+    size_t count = 0u;
+    while ((fd = open("/dev/null", O_RDONLY)) >= 0) {
+        assert(count < 64u);
+        occupied[count++] = fd;
+    }
+    assert(errno == EMFILE);
+    /* Directory inspection fits; its child file needs one extra descriptor. */
+    size_t available = 1u;
+    for (const char *p = directory; *p; ++p) available += *p == '/';
+    assert(count > available);
+    while (available--) assert(close(occupied[--count]) == 0);
+    json_t *settings = snag_skills_settings_load(directory, error, sizeof(error));
+    while (count) assert(close(occupied[--count]) == 0);
+    assert(setrlimit(RLIMIT_NOFILE, &saved) == 0);
+    assert(!settings && strstr(error, "cannot inspect skills settings file") &&
+        strstr(error, strerror(EMFILE)) && !strstr(error, "owned private"));
+    settings = snag_skills_settings_load(directory, error, sizeof(error));
+    assert(settings);
+    json_decref(settings);
+    assert(chmod(path, 0644) == 0);
+    assert(!snag_skills_settings_load(directory, error, sizeof(error)));
+    assert(strstr(error, "owned private"));
+    assert(unlink(path) == 0 && rmdir(directory) == 0);
+    free(path);
+    free(directory);
+}
+#endif /* !_WIN32 */
 
 static json_malloc_t original_malloc;
 static json_free_t original_free;
@@ -175,6 +226,9 @@ test_reports_borrow_metadata_and_omit_unrequested_payloads(void)
 int
 main(int argc, char **argv)
 {
+#ifndef _WIN32
+    settings_descriptor_failure();
+#endif
     test_reports_borrow_metadata_and_omit_unrequested_payloads();
     if (argc == 2 && !strcmp(argv[1], "--lazy-resource-cost")) {
         lazy_resource_cost();
