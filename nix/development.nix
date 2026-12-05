@@ -14,7 +14,16 @@ let
       "-DCMAKE_INSTALL_INCLUDEDIR=include"
     ];
   });
-  miniaudio = import ./miniaudio-source.nix { inherit pkgs; };
+  # These patches target 0.11.23; unstable has already moved to a newer header.
+  miniaudio = import ./miniaudio-source.nix {
+    inherit pkgs;
+    src = pkgs.fetchFromGitHub {
+      owner = "mackron";
+      repo = "miniaudio";
+      tag = "0.11.23";
+      hash = "sha256-ZrfKw5a3AtIER2btCKWhuvygasNaHNf9EURf1Kv96Vc=";
+    };
+  };
   voice = import ./voice-rtc.nix { inherit pkgs; target = pkgs; };
   whisper = pkgs.stdenv.mkDerivation ((import ./whisper-source.nix { inherit pkgs; }) // {
     nativeBuildInputs = [ pkgs.cmake pkgs.ninja ];

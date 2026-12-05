@@ -32,6 +32,8 @@ libraries and the patched `snajpagent-vterm` terminal library.
 
 Audio development uses the repository's patched miniaudio, libdatachannel,
 SpeexDSP and Whisper inputs, plus Opus and the ICE/DTLS/SRTP libraries.
+Miniaudio stays pinned to 0.11.23, the version targeted by these patches,
+independently of the development nixpkgs update.
 Resident voice links the pinned Rust speech library. ALSA and PulseAudio
 libraries are available on Linux. Model files, credentials and physical
 devices remain runtime inputs; entering the shell downloads no speech models

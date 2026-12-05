@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
-{ pkgs }:
+{ pkgs, src ? pkgs.miniaudio.src }:
 pkgs.applyPatches {
   name = "miniaudio-duplex-source";
-  src = pkgs.miniaudio.src;
+  inherit src;
   patches = [
     ./miniaudio-duplex-underrun.patch
     ./miniaudio-capture-error.patch
