@@ -176,6 +176,7 @@ struct snag_audio_config {
     char speech_model[SNAG_CONFIG_MODEL_MAX];
     char realtime_model[SNAG_CONFIG_MODEL_MAX];
     char conversation_model[SNAG_CONFIG_MODEL_MAX];
+    char transcription_provider[SNAG_CONFIG_PROVIDER_NAME_MAX + 1u];
     char voice_assets[SNAG_CONFIG_PATH_MAX];
     bool provider_transcription;
     char voice[128];

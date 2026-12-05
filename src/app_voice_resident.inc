@@ -452,6 +452,10 @@ resident_transcribe(struct resident_asr_job *job)
     struct snag_buf audio = {.max = SNAG_MEDIA_REQUEST_MAX};
     struct snag_buf response = {.max = 65536u};
     json_t *request = NULL, *result = NULL;
+    struct snag_credential transcription_credential = {.root_fd = -1};
+    struct snag_secret_set protection = {0};
+    const struct snag_provider_config *provider = &v->provider;
+    const struct snag_credential *credential = &v->credential;
     int rc = -1;
     if (snag_av_flac(job->input, frames, &audio, resident_transcription_pump, job,
                      job->error, sizeof(job->error)))
@@ -468,8 +472,22 @@ resident_transcribe(struct resident_asr_job *job)
         goto done;
     }
 #endif
+    if (v->config.transcription_provider[0]) {
+        provider = snag_config_provider(v->root_config, v->config.transcription_provider);
+        if (!provider || snag_auth_read(v->root_fd, provider, false, NULL,
+                &transcription_credential, resident_transcription_pump, job,
+                job->error, sizeof(job->error)))
+            goto done;
+        /* Acquire after encoding. Use this same authenticated snapshot for the
+         * upload and redaction, rather than reacquiring a second token in setup. */
+        transcription_credential.root_fd = -1;
+        credential = &transcription_credential;
+        if (snag_secret_set_build(&protection, NULL, credential,
+                job->error, sizeof(job->error)))
+            goto done;
+    }
     rc = snag_provider_audio(SNAG_AUDIO_TRANSCRIBE, request, &audio, v->root_config,
-        &v->provider, &v->credential, resident_transcription_pump, job, &response,
+        provider, credential, resident_transcription_pump, job, &response,
         job->error, sizeof(job->error));
     if (rc || resident_abort(job)) goto done;
     rc = -1;
@@ -478,11 +496,21 @@ resident_transcribe(struct resident_asr_job *job)
     if (!json_is_string(text) || !snag_utf8_valid((const unsigned char *)json_string_value(text),
                                     json_string_length(text), true))
         goto done;
-    job->text = strdup(json_string_value(json_object_get(result, "text")));
+    if (v->config.transcription_provider[0]) {
+        /* A separate recognizer can use credentials absent from the conversation
+         * provider's protection set. Filter before diagnostics or publication. */
+        if (json_object_set(result, "model_text", text) ||
+            snag_secret_result(&protection, result, job->error, sizeof(job->error)))
+            goto done;
+        text = json_object_get(result, "model_text");
+    }
+    job->text = strdup(json_string_value(text));
     if (job->text) rc = 0;
 done:
     if (rc && !job->error[0])
         snag_strcpy(job->error, sizeof(job->error), "Resident transcription failed");
+    snag_secret_set_free(&protection);
+    snag_credential_clear(&transcription_credential);
     json_decref(result);
     json_decref(request);
     snag_secret_clear(response.data, response.len);

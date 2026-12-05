@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Allow an explicit transcription provider for resident voice, separate from its
+  conversation provider. The default route is unchanged; startup identifies both
+  destinations, and each request uses its own provider credentials.
+
 - Keep quiet microphone input before playback independent of device callback
   size. Reference activity now follows the echo processor's frame clock instead
   of applying later playback to earlier input within a large callback.

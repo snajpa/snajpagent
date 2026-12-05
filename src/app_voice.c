@@ -4197,6 +4197,13 @@ voice_start(struct app_state *app, bool muted, uint64_t attachment)
     const struct snag_audio_config *cfg = &resolved;
     if (!provider)
         return snag_ui_text(&app->ui, SNAG_UI_ERROR, "Selected voice provider is not configured.");
+    if (cfg->transcription_provider[0]) {
+        const struct snag_provider_config *transcription =
+            snag_config_provider(app->config, cfg->transcription_provider);
+        char error[256];
+        if (snag_auth_config_check(transcription, error, sizeof(error)))
+            return snag_ui_text(&app->ui, SNAG_UI_ERROR, error);
+    }
 #if !SNAJPAGENT_RESIDENT_VOICE
     if (cfg->conversation_model[0])
         return snag_ui_text(&app->ui, SNAG_UI_ERROR,
@@ -4217,7 +4224,13 @@ voice_start(struct app_state *app, bool muted, uint64_t attachment)
         snag_ui_audio(&app->ui, "", false);
         return snag_ui_text(&app->ui, SNAG_UI_ERROR, error);
     }
-    snprintf(message, sizeof(message),
+    if (cfg->transcription_provider[0]) {
+        snprintf(message, sizeof(message),
+            "Voice sends microphone audio to %.*s; recognized text and coding context go to %.*s. "
+            "Use /voice mute or /voice off.",
+            (int)sizeof(cfg->transcription_provider) - 1, cfg->transcription_provider,
+            (int)sizeof(cfg->provider) - 1, cfg->provider);
+    } else snprintf(message, sizeof(message),
         cfg->conversation_model[0] && !cfg->provider_transcription ?
             "Voice recognizes and synthesizes locally; conversation and coding context go to %.*s. "
             "Use /voice mute or /voice off." :

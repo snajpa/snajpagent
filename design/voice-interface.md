@@ -18,6 +18,13 @@ build alone changes neither `/voice` selection nor the installed configuration.
 
 Resident recognition defaults to local Whisper. The explicit `provider_transcription`
 setting uses the existing audio-provider transcription API and `transcribe_model`.
+An explicit `transcription_provider` can route resident recognition to a different
+configured provider. It defaults to the conversation's audio provider. Microphone
+audio goes to the recognizer; recognized text and coding context go to the
+conversation provider. Each request uses its selected provider's credentials and
+the recognizer's credential is filtered from its returned text before publication.
+Missing selected credentials stop startup before capture. The choice neither
+changes native Realtime nor selects a fallback after an error.
 This changes the audio disclosure and billing boundary, so it has no automatic
 fallback. The same worker owns an immutable full-source snapshot, cancellation and
 join. The linked media encoder writes lossless FLAC from the mono 16 kHz PCM16

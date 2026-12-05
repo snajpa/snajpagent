@@ -5573,7 +5573,8 @@ completed files. The command changes no application settings and opens no device
 .B provider_transcription
 Boolean, false by default. Requires conversation_model, voice_assets, linked media
 support (WITH_AV=1) and a transcription endpoint that accepts FLAC.
-When true, resident voice uses the selected audio provider's transcription endpoint
+When true, resident voice uses transcription_provider, or the selected audio provider
+when that setting is empty, for its transcription endpoint
 and transcribe_model instead of local Whisper recognition. Silero activity detection
 and speech synthesis remain local; ggml-small.bin is unused.
 Each activity checkpoint sends the complete uncommitted source snapshot as a
@@ -5591,6 +5592,17 @@ frames and uploads no partial file on failure. An oversized file, invalid respon
 or request failure stops voice with an error; source is not silently trimmed and
 recognition does not fall back to another route. Retained source memory can still
 grow during long idle or incomplete input.
+.TP
+.B transcription_provider
+Optional configured provider name for resident recognition. Requires
+provider_transcription=true. Empty uses the selected audio provider.
+Microphone snapshots go to this recognizer; recognized text and coding context
+go to the audio provider that runs conversation_model. Each route uses its own
+credentials. A missing selected credential stops startup before capture.
+The voice startup notice names both destinations. This setting changes neither
+dictation and file-audio tools nor native or public Realtime, and errors do not
+switch providers. It adds no conversational model: the voice conversation still
+uses the existing working owner for actions.
 .TP
 .B speech_model
 Speech-generation model for speak_text. Set together with voice.
