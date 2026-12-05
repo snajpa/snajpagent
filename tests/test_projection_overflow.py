@@ -399,8 +399,8 @@ def check_capacity_recovery(binary, native, mode, switch=False, reject_all=False
             body = provider.response_body(sequence, 'seed answer')
         else:
             ordinary.append(request)
-            if request['model'] != 'one-model' and (
-                    reject_all or (mode == 'rejection' and size(request) > hard)):
+            if request['model'] != 'one-model' and (reject_all or (
+                    mode in ('rejection', 'estimated_rejection') and size(request) > hard)):
                 rejected.append(request)
                 reject(handler)
                 return
@@ -460,7 +460,7 @@ def check_capacity_recovery(binary, native, mode, switch=False, reject_all=False
                 finally:
                     child.close()
                 before = read_events(journal)[-1]['seq']
-            if mode == 'estimated':
+            if mode in ('estimated', 'estimated_rejection'):
                 config.write_text(config.read_text().replace('auto_compact_input_tokens = 0',
                                                             'auto_compact_input_tokens = 40000'))
             seeded = True
@@ -474,6 +474,11 @@ def check_capacity_recovery(binary, native, mode, switch=False, reject_all=False
             completed = [e for e in events if e['type'] == 'compaction_completed']
             if switch and not native:
                 assert not completed, 'portable summary needlessly rebuilt'
+            elif mode == 'estimated':
+                first = next(e['seq'] for e in events if e['type'] == 'response_started')
+                before_first = sum(e['seq'] < first for e in completed)
+                assert before_first == 1, ('speculative compaction delayed response', before_first)
+                assert 'fixture answer 89:' in json.dumps(ordinary[0]['input'])
             else:
                 assert len(completed) >= 2, (
                     'must fit in multiple stages', len(completed), result.stderr)
@@ -496,13 +501,13 @@ def check_capacity_recovery(binary, native, mode, switch=False, reject_all=False
                 outputs = [i['output'] for i in ordinary[-1]['input']
                            if i.get('type') == 'function_call_output']
                 assert any('retained capacity tool result' in r for r in outputs), outputs
-                if mode in ('estimated', 'exact', 'counter_rejection'):
+                if mode in ('exact', 'counter_rejection'):
                     assert all(size(r) <= hard for r in ordinary), [size(r) for r in ordinary]
                 if mode in ('estimated', 'exact'):
                     assert not rejected, len(rejected)
                 else:
                     assert rejected, 'fixture did not exercise rejection'
-                if completed:
+                if completed and mode != 'estimated':
                     first = next(e['seq'] for e in events if e['type'] == 'response_completed')
                     assert sum(e['seq'] < first for e in completed) >= 2
             assert provider.failure is None, provider.failure
@@ -534,7 +539,7 @@ if __name__ == '__main__':
             check_source_fit(binary, native, True, model_switch=model_switch)
 
     for native in (False, True):
-        for mode in ('estimated', 'exact', 'rejection', 'counter_rejection'):
+        for mode in ('estimated', 'exact', 'rejection', 'counter_rejection', 'estimated_rejection'):
             check_capacity_recovery(binary, native, mode)
         check_capacity_recovery(binary, native, 'estimated', switch=True)
         check_capacity_recovery(binary, native, 'rejection', reject_all=True)
