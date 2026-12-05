@@ -7155,7 +7155,10 @@ run_tracked_turn(struct app_state *app, const char *prompt, const struct snag_qu
         }
         bool goal = snag_goals_status(&app->session) == SNAG_GOAL_ACTIVE &&
             snag_app_retry_allowed(app);
-        if (app->turn_policy_stopped || (retry.settings_invalid && app->execute) ||
+        /* An irreducible compaction has already failed the turn. Active goals
+         * must not restart that unchanged source through the outer retry loop. */
+        if (app->turn_policy_stopped || retry.compaction_bounded ||
+            (retry.settings_invalid && app->execute) ||
             (!retry.settings_invalid && !goal && !retry.pending) || app->input_closed ||
             app->interrupt_requested || rc == 0 ||
             (rc == SNAG_APP_INPUT_READY && !app->session.active_turn))

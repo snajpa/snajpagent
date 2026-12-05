@@ -5489,6 +5489,8 @@ reports the timeout and retries with a strictly smaller source, without switchin
 models or treating the timeout as token overflow. Each failed attempt retains the
 previous checkpoint and original journal. If the source cannot shrink further,
 the operation fails explicitly instead of restarting the same turn recovery loop.
+An active goal remains active, but automatic continuation waits for new input or
+.BR /retry .
 Other provider and transport failures keep the source unchanged. Set
 .B native_compaction=false
 for a provider that supports textual Responses summarization instead of native

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from store_history import create_legacy, journal_paths, read_events
@@ -757,7 +758,8 @@ def check_post_turn_usage(binary):
             thread.join(timeout=5)
 
 
-def check_compact_timeout(binary, always=False, automatic=False, *, retry=True, headers=False):
+def check_compact_timeout(binary, always=False, automatic=False, *, retry=True, headers=False,
+                          goal=False):
     with tempfile.TemporaryDirectory(prefix="snag-compact-timeout-") as directory:
         root = Path(directory).resolve()
         state, config = root / "state", root / "config.ini"
@@ -785,12 +787,18 @@ def check_compact_timeout(binary, always=False, automatic=False, *, retry=True, 
         prefix = [str(binary), "--dotdir", str(state), "--config", str(config)]
         child = None
         try:
+            if goal:
+                assert automatic and always and retry
+                create_legacy(state, root, "fixture", "gpt-fixture")
             for index in range(5):
-                result = subprocess.run([*prefix, "-e", *(["--resume", "--last"] if index else [])],
+                result = subprocess.run([*prefix, "-e", *(["--resume", "--last"] if index or goal else [])],
                                         input=f"retained-{index}:" + "x" * 24000, text=True,
                                         capture_output=True, cwd=root, env=env, timeout=10)
                 assert result.returncode == 0, result.stderr
             journal, = journal_paths(state)
+            if goal:
+                append_event(journal, "goal_started", {"goal_id": "a" * 32,
+                             "prompt": "Keep the explicitly requested fixture goal active."})
             original = read_events(journal)
             server.requests.clear()
             server.compact_timeout = "always" if always else "once"
@@ -798,11 +806,22 @@ def check_compact_timeout(binary, always=False, automatic=False, *, retry=True, 
             if automatic:
                 config.write_text(text.replace("auto_compact_input_tokens=0",
                                                "auto_compact_input_tokens=30000"))
-                result = subprocess.run([*prefix, "--resume", journal.parent.name, "-e"],
-                                        input="continue without replay", text=True,
-                                        capture_output=True, cwd=root, env=env, timeout=12)
-                assert (result.returncode != 0) == (always or not retry), result.stderr
-                shown = (result.stdout + result.stderr).encode()
+                if goal:
+                    child = RemoteProcess(root, [*prefix, "--resume", journal.parent.name],
+                                          wrapped=None, extra_env=env, winsize=(24, 180))
+                    child.until("›".encode(), timeout=10)
+                    os.write(child.master, b"continue without replay\r")
+                    marker = b"compaction source cannot shrink"
+                    shown = child.until(marker, timeout=20)
+                    shown += child.until_after(marker, "›".encode(), timeout=5)
+                    # The active goal must not restart the whole bounded operation.
+                    time.sleep(1.5)
+                else:
+                    result = subprocess.run([*prefix, "--resume", journal.parent.name, "-e"],
+                                            input="continue without replay", text=True,
+                                            capture_output=True, cwd=root, env=env, timeout=12)
+                    assert (result.returncode != 0) == (always or not retry), result.stderr
+                    shown = (result.stdout + result.stderr).encode()
             else:
                 child = RemoteProcess(root, [*prefix, "--resume", journal.parent.name],
                                       wrapped=None, extra_env=env, winsize=(24, 180))
@@ -830,6 +849,10 @@ def check_compact_timeout(binary, always=False, automatic=False, *, retry=True, 
             assert bool(completed) == (retry and not always)
             assert not any(e["type"] in ("turn_recovery", "turn_fallback_started",
                                          "response_capacity_rejected") for e in events)
+            if goal:
+                assert any(e["type"] == "turn_failed" for e in events)
+                assert not any(e["type"] in ("goal_paused", "goal_completed", "goal_cancelled")
+                               for e in events)
             if always and retry:
                 assert b"cannot shrink" in shown or b"no smaller complete history prefix" in shown, shown
             assert b"Timeout was reached" in shown, shown
@@ -841,7 +864,7 @@ def check_compact_timeout(binary, always=False, automatic=False, *, retry=True, 
             server.server_close()
             thread.join(timeout=5)
     print(f"Compact timeout always={always}, automatic={automatic}, retry={retry}, "
-          f"headers={headers}: bounded smaller attempts: ok", flush=True)
+          f"headers={headers}, goal={goal}: bounded smaller attempts: ok", flush=True)
 
 
 if __name__ == "__main__":
@@ -851,6 +874,7 @@ if __name__ == "__main__":
             check_compact_timeout(binary, always, automatic)
         check_compact_timeout(binary, automatic=automatic, retry=False)
         check_compact_timeout(binary, automatic=automatic, headers=True)
+    check_compact_timeout(binary, always=True, automatic=True, goal=True)
     check_smaller_model_rate_limit(binary)
     check_smaller_model_rate_limit(binary, code="insufficient_quota")
     check_smaller_model_rate_limit(binary, code="cyber_policy")
