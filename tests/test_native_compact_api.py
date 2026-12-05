@@ -82,6 +82,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.reply(200, body)
             return
         assert self.path == "/v1/responses/compact", self.path
+        if getattr(self.server, "compact_timeout", False):
+            self.server.compact_timeouts.append(raw)
+            if self.server.compact_timeout == "always" or len(self.server.compact_timeouts) == 1:
+                if getattr(self.server, "compact_headers", False):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", "1000000")
+                    self.end_headers()
+                # Keep the HTTP body silent beyond the client's request deadline.
+                self.server.compact_release.wait(10)
+                self.close_connection = True
+                return
         if self.server.failure == 429:
             code = getattr(self.server, "failure_code", "proxy_overloaded")
             self.reply(429, json.dumps({"error": {"code": code,
@@ -745,8 +757,100 @@ def check_post_turn_usage(binary):
             thread.join(timeout=5)
 
 
+def check_compact_timeout(binary, always=False, automatic=False, *, retry=True, headers=False):
+    with tempfile.TemporaryDirectory(prefix="snag-compact-timeout-") as directory:
+        root = Path(directory).resolve()
+        state, config = root / "state", root / "config.ini"
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.requests, server.count_requests, server.compact_timeouts = [], [], []
+        server.v2, server.catalog_status, server.catalog_delay = True, 200, False
+        server.failure, server.invalid_output = 0, None
+        server.input_usage = 50000
+        server.compact_headers = headers
+        server.compact_release = threading.Event()
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        text = ("[agent]\nmodel=gpt-fixture\nread_agents_md=false\nmax_turn_retries=2\n"
+                f"[provider fixture]\nbase_url=http://127.0.0.1:{server.server_port}/v1\n"
+                'api_key="fixture-secret"\nnative_compaction=true\nexact_token_count=false\n'
+                "request_timeout_ms=1000\nconnect_timeout_ms=1000\nidle_timeout_ms=1000\n"
+                "auto_compact_input_tokens=0\n[ui]\ncolor=never\nresume_history_turns=0\n")
+        if not retry:
+            text = text.replace("max_turn_retries=2", "max_turn_retries=2\nretry_auto=false")
+        config.write_text(text)
+        config.chmod(0o600)
+        env = {**os.environ, "PAGER": "", "HOME": str(root), "SNAJPAGENT_DOTDIR": str(state),
+               "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+        env.pop("OPENAI_API_KEY", None)
+        prefix = [str(binary), "--dotdir", str(state), "--config", str(config)]
+        child = None
+        try:
+            for index in range(5):
+                result = subprocess.run([*prefix, "-e", *(["--resume", "--last"] if index else [])],
+                                        input=f"retained-{index}:" + "x" * 24000, text=True,
+                                        capture_output=True, cwd=root, env=env, timeout=10)
+                assert result.returncode == 0, result.stderr
+            journal, = journal_paths(state)
+            original = read_events(journal)
+            server.requests.clear()
+            server.compact_timeout = "always" if always else "once"
+            server.input_usage = 1
+            if automatic:
+                config.write_text(text.replace("auto_compact_input_tokens=0",
+                                               "auto_compact_input_tokens=30000"))
+                result = subprocess.run([*prefix, "--resume", journal.parent.name, "-e"],
+                                        input="continue without replay", text=True,
+                                        capture_output=True, cwd=root, env=env, timeout=12)
+                assert (result.returncode != 0) == (always or not retry), result.stderr
+                shown = (result.stdout + result.stderr).encode()
+            else:
+                child = RemoteProcess(root, [*prefix, "--resume", journal.parent.name],
+                                      wrapped=None, extra_env=env, winsize=(24, 180))
+                child.until("›".encode(), timeout=10)
+                os.write(child.master, b"/compact\r")
+                failed = always or not retry
+                shown = child.until(b"compaction failed" if failed else b"Compacted", timeout=20)
+                if failed:
+                    shown += child.until_after(b"compaction failed", "›".encode(), timeout=5)
+            attempts = [body for path, body, _, _ in server.requests
+                        if path == "/v1/responses/compact"]
+            assert (2 <= len(attempts) < 16) if retry else len(attempts) == 1, (len(attempts), shown)
+            encoded = [json.dumps(body, sort_keys=True).encode() for body in attempts]
+            events = read_events(journal)
+            started = [e["data"] for e in events if e["type"] == "compaction_started"]
+            assert len(started) == len(encoded), (started, len(encoded))
+            # A completed checkpoint renews source selection. Failed attempts
+            # against the same predecessor must shrink instead of replaying.
+            for index in range(1, len(encoded)):
+                if started[index]["predecessor_compact_id"] == started[index - 1]["predecessor_compact_id"]:
+                    assert len(encoded[index]) < len(encoded[index - 1]), [len(x) for x in encoded]
+                    assert encoded[index] != encoded[index - 1], "identical timed-out request was retried"
+            assert events[:len(original)] == original, "source history changed"
+            completed = [e for e in events if e["type"] == "compaction_completed"]
+            assert bool(completed) == (retry and not always)
+            assert not any(e["type"] in ("turn_recovery", "turn_fallback_started",
+                                         "response_capacity_rejected") for e in events)
+            if always and retry:
+                assert b"cannot shrink" in shown or b"no smaller complete history prefix" in shown, shown
+            assert b"Timeout was reached" in shown, shown
+        finally:
+            server.compact_release.set()
+            if child is not None:
+                child.close()
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+    print(f"Compact timeout always={always}, automatic={automatic}, retry={retry}, "
+          f"headers={headers}: bounded smaller attempts: ok", flush=True)
+
+
 if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve()
+    for automatic in (False, True):
+        for always in (False, True):
+            check_compact_timeout(binary, always, automatic)
+        check_compact_timeout(binary, automatic=automatic, retry=False)
+        check_compact_timeout(binary, automatic=automatic, headers=True)
     check_smaller_model_rate_limit(binary)
     check_smaller_model_rate_limit(binary, code="insufficient_quota")
     check_smaller_model_rate_limit(binary, code="cyber_policy")
