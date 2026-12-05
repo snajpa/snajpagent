@@ -9,14 +9,31 @@
  	[[deprecated]] void setNeedsToReport();
  
  	void outgoing(message_vector &messages, const message_callback &send) override;
-@@ -40,6 +42,7 @@
- 	uint32_t mPayloadOctets = 0;
- 	uint32_t mLastReportedTimestamp = 0;
- 	std::chrono::steady_clock::time_point mLastReportTime;
-+	optional<std::pair<uint32_t, std::chrono::steady_clock::time_point>> mClock;
- };
+--- a/include/rtc/rtppacketizationconfig.hpp
++++ b/include/rtc/rtppacketizationconfig.hpp
+@@ -22,11 +22,13 @@
+ 	SSRC ssrc;
+ 	std::string cname;
+ 	uint8_t payloadType;
+-	uint32_t clockRate;
+ 	uint8_t videoOrientationId;
  
- } // namespace rtc
+ 	// current sequence number
+ 	uint16_t sequenceNumber;
++	uint32_t clockRate;
++	// Modular steady-clock offset used by the sender reporter.
++	uint32_t reportClockOffset = 0;
+ 
+ 	// current timestamp
+ 	uint32_t timestamp;
+@@ -56,6 +58,7 @@
+ 
+ 	// MID Extension Header
+ 	uint8_t midId = 0;
++	bool reportClockValid = false;
+ 	optional<std::string> mid;
+ 
+ 	// RID Extension Header
 --- a/include/rtc/rtc.h
 +++ b/include/rtc/rtc.h
 @@ -435,6 +435,9 @@
@@ -31,28 +48,44 @@
  
 --- a/src/rtcpsrreporter.cpp
 +++ b/src/rtcpsrreporter.cpp
-@@ -34,6 +34,10 @@
+@@ -34,6 +34,13 @@
  
  RtcpSrReporter::~RtcpSrReporter() {}
  
 +void RtcpSrReporter::setRtpClock(uint32_t timestamp) {
-+	mClock = std::make_pair(timestamp, std::chrono::steady_clock::now());
++	auto elapsed = std::chrono::steady_clock::now().time_since_epoch();
++	rtpConfig->reportClockOffset = timestamp -
++	    rtpConfig->secondsToTimestamp(std::chrono::duration<double>(elapsed).count());
++	rtpConfig->reportClockValid = true;
 +}
 +
  void RtcpSrReporter::setNeedsToReport() {
  	// Dummy
  }
-@@ -63,6 +67,10 @@
+@@ -63,6 +70,10 @@
  
  	auto now = std::chrono::steady_clock::now();
  	if (now >= mLastReportTime + 1s) {
-+		if (mClock) {
-+			auto elapsed = std::chrono::duration<double>(now - mClock->second).count();
-+			timestamp = mClock->first + rtpConfig->secondsToTimestamp(elapsed);
++		if (rtpConfig->reportClockValid) {
++			auto elapsed = std::chrono::duration<double>(now.time_since_epoch()).count();
++			timestamp = rtpConfig->reportClockOffset + rtpConfig->secondsToTimestamp(elapsed);
 +		}
  		send(getSenderReport(timestamp));
  		mLastReportedTimestamp = timestamp;
  		mLastReportTime = now;
+--- a/src/rtppacketizationconfig.cpp
++++ b/src/rtppacketizationconfig.cpp
+@@ -23,8 +23,8 @@
+ 
+ RtpPacketizationConfig::RtpPacketizationConfig(SSRC ssrc, string cname, uint8_t payloadType,
+                                                uint32_t clockRate, uint8_t videoOrientationId)
+-    : ssrc(ssrc), cname(cname), payloadType(payloadType), clockRate(clockRate),
+-      videoOrientationId(videoOrientationId) {
++    : ssrc(ssrc), cname(cname), payloadType(payloadType), videoOrientationId(videoOrientationId),
++      clockRate(clockRate) {
+ 	assert(clockRate > 0);
+ 
+ 	// RFC 3550: The initial value of the sequence number SHOULD be random (unpredictable) to make
 --- a/src/capi.cpp
 +++ b/src/capi.cpp
 @@ -1450,6 +1450,13 @@

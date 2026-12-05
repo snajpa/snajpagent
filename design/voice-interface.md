@@ -417,7 +417,10 @@ packets. Sender reports project this source clock to report time instead of pair
 the last queued packet's timestamp with the current wall clock. This keeps sender
 backlog out of the clock relationship required by RFC 3550 section 6.4.1. A busy
 snapshot leaves microphone PCM queued for the next owner iteration. Callback
-coordinates describe application delivery, not physical acquisition or presentation.
+coordinates describe application delivery, not physical acquisition or presentation. The
+packetization configuration stores the report reference as a modular steady-clock
+offset. Grouped metadata fields retain the original object footprint; report
+updates allocate no buffers and copy no PCM.
 
 Hardware-free echo/double-talk tests cover sample flow; device qualification
 remains separate (see `QUALIFICATION.md`).
