@@ -43,7 +43,7 @@ let
     pkgs.cargo pkgs.rustc pkgs.tmux pkgs.less pkgs.groff pkgs.mandoc pkgs.nix
   ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.libreoffice ];
   environment = ''
-    export MINIAUDIO_CFLAGS="-I${miniaudio}"
+    export MINIAUDIO_CFLAGS="-isystem ${miniaudio}"
     export RTC_CFLAGS="-DRTC_STATIC -I${lib.getDev voice.rtc}/include"
     export RTC_LIBS="-L${lib.getLib voice.rtc}/lib -ldatachannel \
       -L${lib.getLib voice.juice}/lib -ljuice \
@@ -66,12 +66,15 @@ let
 in {
   shell = pkgs.mkShell {
     name = "snajpagent-development";
+    # Debug builds use -O0; glibc fortify requires optimization.
+    hardeningDisable = [ "fortify" ];
     nativeBuildInputs = tools;
     buildInputs = libraries;
     shellHook = environment;
   };
   check = pkgs.stdenv.mkDerivation {
     name = "snajpagent-development-check";
+    hardeningDisable = [ "fortify" ];
     src = lib.cleanSource source;
     nativeBuildInputs = tools;
     buildInputs = libraries;

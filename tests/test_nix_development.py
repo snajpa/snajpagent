@@ -51,7 +51,7 @@ class NixDevelopment(unittest.TestCase):
     def test_shell_exposes_the_patched_native_voice_inputs(self):
         self.assertEqual(os.environ.get("WITH_RESIDENT_VOICE"), "1")
         self.assertTrue(Path(os.environ["RESIDENT_SPEECH_LIB"]).is_file())
-        miniaudio = re.search(r"-I(\S+)", os.environ["MINIAUDIO_CFLAGS"])
+        miniaudio = re.search(r"-isystem\s+(\S+)", os.environ["MINIAUDIO_CFLAGS"])
         self.assertIsNotNone(miniaudio)
         header = (Path(miniaudio.group(1)) / "miniaudio.h").read_text()
         self.assertRegex(header, r"#define MA_VERSION_REVISION\s+23\b")
@@ -70,6 +70,7 @@ class NixDevelopment(unittest.TestCase):
             source = Path(directory) / "audio.c"
             source.write_text(code)
             command = shlex.split(os.environ.get("CC", "cc"))
+            command += ["-O0", "-Wall", "-Wextra", "-Werror"]
             for name in ("MINIAUDIO_CFLAGS", "RTC_CFLAGS", "AEC_CFLAGS"):
                 command.extend(shlex.split(os.environ[name]))
             command += [str(source), "-o", str(Path(directory) / "audio")]
