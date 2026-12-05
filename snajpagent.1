@@ -4662,9 +4662,10 @@ limits apply independently.
 when provider source, model, effort or compaction no longer matches, and
 context-selection advice uses that compatibility check.
 The percentage can fall after a completed
-compaction; each new attempt announces itself. The host rebuilds and checks the
-uncovered tail after each checkpoint, continuing in stages while input shrinks.
-Hard-budget overflow requires fitting before the next ordinary provider call.
+compaction; each new attempt announces itself. Before an ordinary model request,
+the soft threshold can trigger one successful checkpoint. The host then rebuilds
+with the uncovered tail and checks the request. Confirmed hard-budget overflow,
+provider capacity rejections and request-body limits can require several stages.
 A long turn can compact completed response/tool groups before its next call.  A recovery rebase clears the
 previous usage measurement while a fresh display estimate remains available.
 Native compaction is used when enabled. Direct ChatGPT/Codex sends a compaction

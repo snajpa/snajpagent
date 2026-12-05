@@ -5940,12 +5940,12 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
     const char *report_message = error;
     char provider_source_hash[SNAG_SHA256_HEX_LEN + 1u];
     char rejected_request_hash[SNAG_SHA256_HEX_LEN + 1u] = {0};
-    uint64_t compacted_input = 0u;
+    bool compacted_before_response = false;
     unsigned int cyber_clarifications = 0u;
     bool continuing = app->session.active_turn;
     bool retry_skills = app->retry_skill_binding ||
         (!continuing && app->session.last_turn_failed && !strcmp(prompt, "/retry"));
-    bool fallback_started = false;
+    enum { FALLBACK_NONE, FALLBACK_PREPARE, FALLBACK_READY } fallback = FALLBACK_NONE;
     unsigned int next_cycle = continuing ? app->session.active_cycle + 1u : 1u;
     struct snag_credential credential;
     struct snag_response_graph graph;
@@ -6126,7 +6126,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
         bool selected_new_model =
             app->session.active_turn &&
             (!app->session.turn_fallback_active || app->model_switch_requested ||
-                !fallback_started) &&
+                fallback == FALLBACK_NONE) &&
             (app->session.turn_fallback_active ||
                 strcmp(app->session.active_turn_provider, app->session.default_provider) != 0 ||
                 strcmp(app->session.active_turn_model, app->session.default_model) != 0 ||
@@ -6140,11 +6140,11 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                     "old_effort", app->session.active_turn_effort, "turn_id", turn_id),
                 error, sizeof(error)) < 0)
             goto fail;
-        bool settings_changed = fallback_started || reconfigured || selected_new_model ||
+        bool settings_changed = fallback == FALLBACK_PREPARE || reconfigured ||
+            selected_new_model ||
             strcmp(app->turn_provider->name, app->session.active_turn_provider) ||
             strcmp(app->turn_model, app->session.active_turn_model) ||
             strcmp(app->turn_effort, app->session.active_turn_effort);
-        if (settings_changed) compacted_input = 0u;
         app->model_switch_requested = false;
         if (settings_changed) {
             if (prepare_turn_settings(app, error, sizeof(error)) < 0) {
@@ -6156,6 +6156,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                 app->turn_provider, app->turn_model, provider_source_hash);
             if (!app->execute && set_input_prompt(app, true) < 0) goto fail;
         }
+        if (fallback == FALLBACK_PREPARE) fallback = FALLBACK_READY;
         if (!app->execute && ensure_turn_prompt(app) < 0) goto fail;
 #ifndef SNAJPAGENT_TEST_FIXTURE
         /* Recovery must apply /model and /configure before checking credentials;
@@ -6341,20 +6342,16 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                 goto out;
             }
             compact_rc = 0;
-            uint64_t current_input = !strcmp(count_method, "exact")
-                                         ? projection.input_tokens_bound
-                                         : app->request_context_estimate;
-            /* A soft threshold may remain above target even after a summary.
-             * Continue stages while input shrinks; a proven hard overflow must
-             * still fit or fail before an ordinary provider call. */
+            /* A decreasing estimate can still keep an ordinary request waiting
+             * through the entire archive. One successful checkpoint is enough
+             * for a soft threshold; confirmed overflow still requires fitting. */
             /* Retained overlap can leave the request unchanged despite an
              * advancing checkpoint. Keep fitting without resending it; the
              * compact builder requires strictly advancing source coverage. */
             if (!pure_history_recovery && repeated_rejection)
                 compact_rc = snag_app_compact_for_capacity(app, "provider_rejection",
                     &credential, &compacted, error, sizeof(error));
-            else if (!pure_history_recovery &&
-                (over_hard || !compacted_input || current_input < compacted_input))
+            else if (!pure_history_recovery && (over_hard || !compacted_before_response))
                 compact_rc = snag_app_compact_before_response(app, &credential,
                     projection.input_tokens_bound, count_method, &compacted, error, sizeof(error));
             if (compact_rc == 1 &&
@@ -6382,7 +6379,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                 goto out;
             }
             if (compacted) {
-                compacted_input = current_input;
+                compacted_before_response = true;
                 goto rebuild_request;
             }
             if (repeated_rejection && !pure_history_recovery) {
@@ -6399,7 +6396,6 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                 app, retry, turn_id, NULL, "context", failure, error, sizeof(error));
             goto out;
         }
-        compacted_input = 0u;
         const char *request_tier =
             snag_json_string(projection.create_request.value, "service_tier");
         if (app->control_requested ||
@@ -6425,7 +6421,8 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
         }
         /* Preparation can loop before sending; consume the override only here.
          * Subsequent calls, including recovery in a new run_turn, use primary. */
-        fallback_started = false;
+        fallback = FALLBACK_NONE;
+        compacted_before_response = false;
         app->history_orientation = SNAG_HISTORY_ORIENTATION_NONE;
         app->history_recovery_rebase = false;
         json_decref(projection.count_request.value);
@@ -6568,7 +6565,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                 provider_retry_count, &provider_failure, error, sizeof(error));
             if (fallback_rc < 0) goto fail;
             if (fallback_rc > 0) {
-                fallback_started = true;
+                fallback = FALLBACK_PREPARE;
                 continue;
             }
         }

@@ -11,6 +11,10 @@
 - Preserve bounded converters' executable aliases so multicall tools receive
   their selected command name.
 
+- Limit proactive compaction to one successful checkpoint before an ordinary
+  model request. This keeps a restored archive from delaying replies through
+  repeated soft-threshold compactions. Confirmed overflow still fits in stages.
+
 - Allow an explicit transcription provider for resident voice, separate from its
   conversation provider. The default route is unchanged; startup identifies both
   destinations, and each request uses its own provider credentials.
