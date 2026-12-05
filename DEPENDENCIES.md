@@ -2,6 +2,20 @@
 
 # Dependency and vendoring inventory
 
+## Native Nix development
+
+`nix develop` and classic `nix-shell` use the same checked-in `flake.lock`,
+tracking the `nixos-unstable` branch. The [development guide](nix/README.md)
+covers entrypoints, native feature coverage and dependency updates.
+`nix/development.nix` applies the same terminal, miniaudio, RTC source-clock,
+SpeexDSP and Whisper patches used by the portable recipes. Rust speech sources
+and Cargo dependencies retain their existing content pins. The shell supplies
+the required compiler and linker flags, including the native C++ runtime.
+
+The portable-release input remains pinned separately in `nix/nixpkgs.nix`.
+The development updater only changes `flake.lock`; advancing the portable pin
+still requires deliberate release-matrix qualification.
+
 ## Skill metadata
 
 Every build profile links libyaml 0.2.5 (MIT license) for data-only parsing of

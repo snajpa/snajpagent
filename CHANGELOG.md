@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Add locked native Nix development shells for Linux and macOS, including the
+  patched media, terminal and voice dependencies. Test and propose weekly
+  `nixos-unstable` development-lock updates through GitHub Actions.
+
 - Allow an explicit transcription provider for resident voice, separate from its
   conversation provider. The default route is unchanged; startup identifies both
   destinations, and each request uses its own provider credentials.

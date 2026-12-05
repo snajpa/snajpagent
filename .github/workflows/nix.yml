@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: GPL-2.0-only
+name: Nix development
+
+on:
+  push:
+    branches: [master, staging]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      lock:
+        description: Base64-encoded candidate flake.lock from the updater
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  development:
+    name: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Apply candidate dependency lock
+        if: inputs.lock != ''
+        env:
+          CANDIDATE_LOCK: ${{ inputs.lock }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import os
+          from pathlib import Path
+          Path('flake.lock').write_bytes(base64.b64decode(os.environ['CANDIDATE_LOCK'], validate=True))
+          PY
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            max-jobs = 2
+            cores = 2
+      - name: Build and test the locked environment
+        run: nix flake check --no-update-lock-file --print-build-logs
+      - name: Verify the native development shell contract
+        run: nix develop --no-update-lock-file --command python3 tests/test_nix_development.py
+      - name: Exercise classic nix-shell from the same lock
+        run: nix-shell --pure --run 'sh tools/check_nix_development.sh'

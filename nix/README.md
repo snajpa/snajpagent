@@ -1,0 +1,77 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+
+# Native Nix development
+
+Use the checked-in development environment on Linux x86_64/ARM64 or macOS
+ARM64. Install Nix with the `nix-command` and `flakes` experimental features
+enabled, then enter the shell from this checkout:
+
+```sh
+nix develop
+./configure --debug --require-av --require-pdf --require-audio-device
+make -j2
+make check
+```
+
+Classic `nix-shell` loads the same environment and lock without requiring the
+flake CLI. For a one-shot command, use `nix develop --command COMMAND` or
+`nix-shell --pure --run 'COMMAND'`. Shell entry only prepares dependencies;
+`./configure` explicitly updates the checkout's tracked `config.mk`.
+Keep those local configuration changes out of unrelated commits.
+
+Current `nixos-unstable` no longer supports Intel macOS. Its development shell
+is therefore unavailable. The existing portable Intel Mac release cross-build
+keeps its separate pinned toolchain.
+
+## Dependency profile
+
+The shell includes the native C/C++ toolchain, GNU make, pkg-config, CMake,
+Ninja, Rust/Cargo, Python, Git, tmux, less and manual formatters. It supplies
+Jansson, libyaml, zlib, Zstandard, curl, FFmpeg, Poppler, PNG, archive/XML
+libraries and the patched `snajpagent-vterm` terminal library.
+
+Audio development uses the repository's patched miniaudio, libdatachannel,
+SpeexDSP and Whisper inputs, plus Opus and the ICE/DTLS/SRTP libraries.
+Resident voice links the pinned Rust speech library. ALSA and PulseAudio
+libraries are available on Linux. Model files, credentials and physical
+devices remain runtime inputs; entering the shell downloads no speech models
+and opens no devices.
+
+Linux includes LibreOffice for the command-based Office importer. On macOS,
+install LibreOffice separately if Office conversion is needed. The shell does
+not bundle a linked LibreOfficeKit runtime. Configure reports the available
+Office backend.
+
+To rebuild edited Rust speech sources, use `make native-speech`, then pass
+`RESIDENT_SPEECH_LIB="$PWD/build/native-speech/release/libsnajpagent_speech.a"`
+to make. The default shell uses its immutable Nix-built archive. Changes to
+the pinned speech source regenerate that dependency when the shell is entered
+again.
+
+## Checks and updates
+
+`nix flake check` builds the native application with required media, PDF,
+terminal and audio dependencies, then runs the focused lifecycle and skills
+checks. It fails if configure would disable a required feature.
+`nix develop --command python3 tests/test_nix_development.py` also checks both
+shell entrypoints and evaluates all three supported platform/architecture pairs.
+
+`flake.lock` pins the exact development `nixos-unstable` revision and content
+hash. To update it manually:
+
+```sh
+nix flake update nixpkgs
+nix flake check --print-build-logs
+```
+
+The **Update development nixpkgs** GitHub workflow runs on Mondays at 06:17 UTC
+and through manual dispatch. It tests the candidate lock on Linux x86_64/ARM64
+and macOS ARM64 before creating or updating the
+`automation/nixpkgs-unstable` pull request. Only the tested lock is committed.
+Updates require normal review and merge. The workflow uses `GITHUB_TOKEN`;
+repository settings must allow GitHub Actions to create pull requests.
+Only its final PR job has contents/PR write permissions.
+
+Release cross-builds keep their existing separate pin in `nix/nixpkgs.nix`.
+The scheduled development update leaves that input and the release matrix
+unchanged.

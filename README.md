@@ -436,9 +436,8 @@ Use `:history` for retained transcript search, selection and yanking. The
 terminal access. `WITH_VM=0` omits the frontend. The experimental Windows
 workspace supports one live agent; persistent detach is unavailable.
 
-POSIX builds need C11/pthreads, GNU make, pkg-config and
-[development libraries](DEPENDENCIES.md), including patched snajpagent-vterm for
-Vim mode. On BSD, use `gmake`. On Linux and macOS:
+System-library builds require C11/pthreads, GNU make, pkg-config and the
+[patched development libraries](DEPENDENCIES.md). Use `gmake` on BSD:
 
 ```sh
 git clone https://github.com/snajpa/snajpagent.git
@@ -448,12 +447,12 @@ make
 make PREFIX="$HOME/.local" install
 ```
 
-This installs the binary and manual under `$HOME/.local`; the default prefix
-is `/usr/local`. Production builds need `strip` and ELF `objcopy` or macOS
-`dsymutil`. `make DEBUG=1` enables debugging.
-`make prod-matrix` builds standalone targets into `build/matrix/` without
-installation. [Dependency notes](DEPENDENCIES.md) cover recipes, ABI requirements
-and experimental platforms.
+Installation defaults to `/usr/local`; the example uses `$HOME/.local`.
+`make DEBUG=1` enables debugging. `make prod-matrix` builds standalone
+targets; see [release builds](RELEASE.md).
+
+For locked development, enter `nix develop` or `nix-shell`; the [Nix guide](nix/README.md)
+covers supported hosts, dependencies, tests and `nixos-unstable` updates.
 
 First-launch setup offers ChatGPT/Codex or Meta subscription, OpenRouter, OpenAI
 or a custom provider. Choose a [supported model](#supported-providers).

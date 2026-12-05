@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: GPL-2.0-only
+name: Update development nixpkgs
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nixpkgs-unstable-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    outputs:
+      lock: ${{ steps.lock.outputs.value }}
+      changed: ${{ steps.lock.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: Refresh nixos-unstable
+        id: lock
+        run: |
+          nix flake update nixpkgs
+          if git diff --quiet -- flake.lock; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+          python3 - <<'PY'
+          import base64
+          import os
+          from pathlib import Path
+          value = base64.b64encode(Path('flake.lock').read_bytes()).decode()
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('value=' + value + '\n')
+          PY
+  check:
+    needs: update
+    if: needs.update.outputs.changed == 'true'
+    uses: ./.github/workflows/nix.yml
+    with:
+      lock: ${{ needs.update.outputs.lock }}
+  pull-request:
+    needs: [update, check]
+    if: needs.update.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Apply the tested lock
+        env:
+          CANDIDATE_LOCK: ${{ needs.update.outputs.lock }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import os
+          from pathlib import Path
+          Path('flake.lock').write_bytes(base64.b64decode(os.environ['CANDIDATE_LOCK'], validate=True))
+          PY
+      - uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          branch: automation/nixpkgs-unstable
+          base: master
+          delete-branch: true
+          add-paths: flake.lock
+          author: Pavel Snajdr <snajpa@snajpa.net>
+          committer: Pavel Snajdr <snajpa@snajpa.net>
+          commit-message: Update development nixpkgs from nixos-unstable
+          title: Update development nixpkgs from nixos-unstable
+          body: |
+            Refresh the locked development dependencies from nixos-unstable.
+
+            The candidate lock passed the Nix development workflow on Linux x86_64/ARM64
+            and macOS ARM64 before this pull request was created or updated.
+            The separate portable-release pin in nix/nixpkgs.nix is unchanged.
+            Review and merge this dependency update normally; no automatic merge is enabled.
