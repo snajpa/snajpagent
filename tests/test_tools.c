@@ -77,13 +77,18 @@ test_child_wait_ownership(void)
 }
 
 static void
-test_child_interrupt_mask(void)
+test_child_interrupt_mask(const char *self)
 {
     sigset_t blocked, saved, current;
     struct sigaction action = {0};
     struct sigaction saved_action;
     char *shell = snag_default_shell();
-    assert(shell);
+    char *program = snag_realpath(self);
+    assert(shell && program);
+    size_t size = strlen(program) + sizeof("SNAG_TEST_HELPER=");
+    char *search = malloc(size);
+    assert(search && snprintf(search, size, "SNAG_TEST_HELPER=%s", program) > 0);
+    char *environment[] = {search, NULL};
     sigemptyset(&blocked);
     sigaddset(&blocked, SIGINT);
     sigemptyset(&action.sa_mask);
@@ -95,8 +100,8 @@ test_child_interrupt_mask(void)
         action.sa_handler = trial >= 2u ? SIG_IGN : SIG_DFL;
         assert(sigaction(SIGINT, &action, NULL) == 0);
         snag_child_init(&child);
-        assert(snag_child_spawn(&child, shell, "printf ready; exec sleep 30", "/", NULL,
-                   (trial & 1u) != 0u) == 0);
+        assert(snag_child_spawn(&child, shell, "exec \"$SNAG_TEST_HELPER\" --interrupt-child", "/",
+                   environment, (trial & 1u) != 0u) == 0);
         struct snag_child_event event = {&child, 0u, SNAG_CHILD_READ, 0};
         assert(snag_child_wait(&event, 1u, SNAG_WAKE_INVALID, 1000) > 0);
         char bytes[32];
@@ -122,20 +127,23 @@ test_child_interrupt_mask(void)
     assert(sigaction(SIGINT, &saved_action, NULL) == 0);
     assert(sigprocmask(SIG_SETMASK, &saved, NULL) == 0);
     free(shell);
+    free(program);
+    free(search);
 }
 
 static void
-test_direct_argv(void)
+test_direct_argv(const char *self)
 {
     struct snag_child child;
-    char *program = snag_program_path("printf");
+    char *environment[] = {NULL};
+    char *program = snag_realpath(self);
     assert(program);
     const char *args[] = {
-        program, "%s|%s|%s", "$(touch forbidden)", "with spaces", "", NULL};
+        program, "--direct-argv-child", "$(touch forbidden)", "with spaces", "", NULL};
     char bytes[256];
     size_t used = 0;
     snag_child_init(&child);
-    assert(snag_child_spawn_argv(&child, args, "/", NULL) == 0);
+    assert(snag_child_spawn_argv(&child, args, "/", environment) == 0);
     snag_child_close_stream(&child, 2u);
     uint64_t deadline = snag_monotonic_ms() + 3000u;
     bool eof = false;
@@ -1338,6 +1346,14 @@ test_pinned_output_lifetime(void)
 int
 main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--interrupt-child")) {
+        assert(write(STDOUT_FILENO, "ready", 5u) == 5);
+        for (;;) pause();
+    }
+    if (argc == 5 && !strcmp(argv[1], "--direct-argv-child")) {
+        printf("%s|%s|%s", argv[2], argv[3], argv[4]);
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--pinned-output-lifetime")) {
         test_pinned_output_lifetime();
         puts("test_tools pinned output lifetime: ok");
@@ -1367,8 +1383,8 @@ main(int argc, char **argv)
     test_command_argument_feedback();
     test_atomic_sequence();
     test_child_wait_ownership();
-    test_child_interrupt_mask();
-    test_direct_argv();
+    test_child_interrupt_mask(argv[0]);
+    test_direct_argv(argv[0]);
 #ifdef __APPLE__
     test_memory_before_exec();
     test_direct_memory(argv[0]);
