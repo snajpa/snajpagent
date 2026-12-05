@@ -10166,6 +10166,185 @@ test_native_media_loss_burst(void)
     snag_voice_rtc_close(media);
 }
 
+struct native_clock_fixture {
+    pthread_mutex_t lock;
+    atomic_bool gathered, stop;
+    struct snag_audio_device *device;
+    uint64_t first_ntp;
+    uint32_t first_report, last_timestamp;
+    uint16_t last_sequence;
+    unsigned packets, reports, gaps;
+    double max_skew;
+};
+static uint32_t
+native_clock_u32(const unsigned char *p)
+{
+    return (uint32_t)p[0] << 24u | (uint32_t)p[1] << 16u | (uint32_t)p[2] << 8u | p[3];
+}
+static void *
+native_clock_received(int pc, const char *data, int length, void *opaque)
+{
+    (void)pc;
+    struct native_clock_fixture *o = opaque;
+    const unsigned char *p = (const unsigned char *)data;
+    if (length < 12) return (void *)data;
+    pthread_mutex_lock(&o->lock);
+    if (p[1] == 200u && length >= 28) {
+        uint64_t ntp = (uint64_t)native_clock_u32(p + 8) << 32u | native_clock_u32(p + 12);
+        uint32_t timestamp = native_clock_u32(p + 16);
+        if (!o->reports) {
+            o->first_ntp = ntp;
+            o->first_report = timestamp;
+        }
+        double ntp_ms = (double)(ntp - o->first_ntp) * 1000.0 / 4294967296.0;
+        double rtp_ms = (double)(uint32_t)(timestamp - o->first_report) / 48.0;
+        double skew = ntp_ms - rtp_ms;
+        if (fabs(skew) > o->max_skew) o->max_skew = fabs(skew);
+        ++o->reports;
+    } else if ((p[1] & 127u) == 111u) {
+        uint16_t seq = (uint16_t)((uint16_t)p[2] << 8u | p[3]);
+        uint32_t timestamp = native_clock_u32(p + 4);
+        if (o->packets) {
+            assert(seq == (uint16_t)(o->last_sequence + 1u));
+            if (timestamp - o->last_timestamp > 960u) ++o->gaps;
+        }
+        o->last_sequence = seq;
+        o->last_timestamp = timestamp;
+        ++o->packets;
+    }
+    pthread_mutex_unlock(&o->lock);
+    return (void *)data;
+}
+static void
+native_clock_gathered(int pc, rtcGatheringState state, void *opaque)
+{
+    (void)pc;
+    struct native_clock_fixture *fixture = opaque;
+    if (state == RTC_GATHERING_COMPLETE) atomic_store(&fixture->gathered, true);
+}
+static void *
+native_clock_produce(void *opaque)
+{
+    struct native_clock_fixture *o = opaque;
+    int16_t input[480] = {0}, output[480];
+    uint64_t next = snag_monotonic_ms();
+    while (!atomic_load(&o->stop)) {
+        uint64_t now = snag_monotonic_ms();
+        if (now < next) {
+            snag_sleep_ms(1u);
+            continue;
+        }
+        snag_audio_fixture_io(o->device, output, input, 480u);
+        next += 20u;
+    }
+    return NULL;
+}
+static void
+test_native_report_clock(void)
+{
+    struct app_state app = {0};
+    assert(!snag_app_voice_fixture(&app, NULL, false));
+    struct snag_voice_rtc *r = NULL;
+    char error[256] = {0}, answer[32768];
+    struct snag_buf offer = {.max = 32768u};
+    struct native_clock_fixture o = {0};
+    assert(!pthread_mutex_init(&o.lock, NULL));
+    atomic_init(&o.gathered, false);
+    atomic_init(&o.stop, false);
+    assert(!snag_voice_rtc_open(&r, error, sizeof(error)));
+    uint64_t deadline = snag_monotonic_ms() + 10000u;
+    int rc = 0;
+    while (!rc && snag_monotonic_ms() < deadline) {
+        rc = snag_voice_rtc_offer(r, &offer);
+        snag_sleep_ms(2u);
+    }
+    assert(rc == 1);
+    rtcConfiguration configuration = {.disableAutoNegotiation = true, .forceMediaTransport = true};
+    int pc = rtcCreatePeerConnection(&configuration);
+    assert(pc >= 0);
+    rtcSetUserPointer(pc, &o);
+    assert(!rtcSetGatheringStateChangeCallback(pc, native_clock_gathered));
+    assert(!rtcSetMediaInterceptorCallback(pc, native_clock_received));
+    rtcTrackInit init = {.direction = RTC_DIRECTION_SENDRECV, .codec = RTC_CODEC_OPUS,
+        .payloadType = 111, .ssrc = 88, .mid = "0"};
+    int track = rtcAddTrackEx(pc, &init);
+    assert(track >= 0);
+    assert(rtcSetTrackRtpClock(track, 123u) < 0); /* No reporter on receiving track. */
+    assert(!rtcSetRemoteDescription(pc, (char *)offer.data, "offer"));
+    assert(!rtcSetLocalDescription(pc, "answer"));
+    while (!atomic_load(&o.gathered) && snag_monotonic_ms() < deadline) snag_sleep_ms(2u);
+    assert(atomic_load(&o.gathered));
+    assert(rtcGetLocalDescription(pc, answer, sizeof(answer)) > 0);
+    assert(!snag_voice_rtc_answer(r, answer));
+    while (!snag_voice_rtc_ready(r) && snag_monotonic_ms() < deadline) snag_sleep_ms(2u);
+    assert(snag_voice_rtc_ready(r));
+    o.device = snag_audio_fixture_duplex();
+    assert(o.device);
+    int16_t input[480] = {0}, rendered[480];
+    snag_audio_fixture_io(o.device, rendered, input, 480u);
+    assert(!snag_audio_mute(o.device, false));
+    pthread_t producer;
+    assert(!pthread_create(&producer, NULL, native_clock_produce, &o));
+    uint64_t began = snag_monotonic_ms();
+    bool stalled = false, muted = false, unmuted = false;
+    while (snag_monotonic_ms() - began < 4700u) {
+        uint64_t elapsed = snag_monotonic_ms() - began;
+        if (!muted && elapsed >= 1100u) {
+            assert(!snag_audio_mute(o.device, true));
+            muted = true;
+            assert(!snag_voice_rtc_input(r, NULL, 0u, 0u));
+        }
+        if (muted && !unmuted && elapsed >= 2100u) {
+            int status = snag_audio_mute(o.device, false);
+            assert(status >= 0);
+            unmuted = !status;
+        }
+        if (!stalled && elapsed >= 2990u) {
+            snag_sleep_ms(350u);
+            stalled = true;
+        }
+        assert(!snag_app_voice_fixture_capture(&app, o.device, r));
+        snag_sleep_ms(1u);
+    }
+    atomic_store(&o.stop, true);
+    assert(!pthread_join(producer, NULL));
+    snag_audio_close(o.device);
+    snag_sleep_ms(100u);
+    snag_voice_rtc_close(r);
+    assert(!rtcSetMediaInterceptorCallback(pc, NULL));
+    rtcDeleteTrack(track);
+    rtcDeletePeerConnection(pc);
+    rtcCleanup();
+    snag_buf_free(&offer);
+    assert(stalled && unmuted && o.packets > 150u && o.reports >= 4u && o.gaps);
+    fprintf(stderr, "native sender clock: packets=%u reports=%u max-skew=%.3f ms\n",
+        o.packets, o.reports, o.max_skew);
+    /* The source callback keeps running during a 350 ms sender stall. */
+    assert(o.max_skew < 80.0);
+    pthread_mutex_destroy(&o.lock);
+    char path[4096];
+    const char *tmp = getenv("TMPDIR");
+    char *temporary = snag_realpath(tmp ? tmp : "/tmp");
+    assert(temporary);
+    assert(snprintf(path, sizeof(path), "%s/snajpagent-native-clock-XXXXXX", temporary) > 0);
+    free(temporary);
+    assert(mkdtemp(path));
+    struct snag_config config;
+    snag_config_init(&config);
+    app.config = &config;
+    snag_store_init(&app.store);
+    snag_session_init(&app.session);
+    assert(!snag_ui_init(&app.ui));
+    assert(!snag_store_open(&app.store, path, error, sizeof(error)));
+    assert(!snag_session_create(&app.store, &app.session, path, "default", "fixture", "medium",
+        error, sizeof(error)));
+    snag_app_voice_close(&app);
+    snag_session_close(&app.session);
+    snag_store_close(&app.store);
+    snag_ui_free(&app.ui);
+    snag_config_free(&config);
+}
+
 struct native_media_echo {
     atomic_uint packets;
     atomic_uint timestamp;
@@ -12859,6 +13038,13 @@ main(int argc, char **argv)
         puts("test_provider_transport voice acoustic: ok");
         return 0;
     }
+    if (argc == 2 && !strcmp(argv[1], "--voice-clock")) {
+#if SNAJPAGENT_AUDIO_DEVICE
+        test_native_report_clock();
+#endif
+        puts("test_provider_transport native report clock: ok");
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--voice-media")) {
         test_native_media_transcript_boundaries();
         test_native_background_boundary();
@@ -12959,6 +13145,7 @@ main(int argc, char **argv)
     test_native_voice_transport();
 #if SNAJPAGENT_AUDIO_DEVICE
     test_native_media();
+    test_native_report_clock();
 #endif
     test_irc_steering_mode();
     test_channel_receipt_admission();

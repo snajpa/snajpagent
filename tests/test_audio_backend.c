@@ -14,6 +14,44 @@
 
 #if SNAJPAGENT_AUDIO_DEVICE
 static void
+capture_clock_snapshot(void)
+{
+    struct snag_audio_device *owner = snag_audio_fixture_duplex();
+    assert(owner);
+    uint32_t position = 999u;
+    uint64_t when = 999u;
+    assert(!snag_audio_capture_clock(owner, &position, &when));
+    assert(position == 999u && when == 999u);
+    int16_t input[480] = {0}, output[480], captured[480];
+    snag_audio_fixture_io(owner, output, input, 480u);
+    assert(snag_audio_capture_clock(owner, &position, &when) && position == 0u && when);
+    assert(!snag_audio_mute(owner, false));
+    owner->capture_clock = UINT32_MAX - 239u;
+    snag_audio_fixture_io(owner, output, input, 480u);
+    assert(snag_audio_capture_clock(owner, &position, &when) && position == UINT32_MAX - 239u);
+    assert(snag_audio_capture(owner, captured, 200u, &position) == 200u);
+    assert(position == UINT32_MAX - 239u);
+    assert(snag_audio_capture(owner, captured + 200, 280u, &position) == 280u);
+    assert(position == UINT32_MAX - 39u);
+    assert(!atomic_flag_test_and_set(&owner->clock_gate));
+    position = 444u;
+    when = 555u;
+    assert(!snag_audio_capture_clock(owner, &position, &when));
+    assert(position == 444u && when == 555u);
+    uint64_t before = owner->capture_clock;
+    snag_audio_fixture_io(owner, output, input, 480u);
+    assert(owner->capture_clock == before + 480u);
+    atomic_flag_clear(&owner->clock_gate);
+    snag_audio_fixture_io(owner, output, input, 480u);
+    assert(snag_audio_capture_clock(owner, &position, &when) && position == 720u);
+    assert(!snag_audio_mute(owner, true));
+    snag_audio_fixture_io(owner, output, input, 480u);
+    assert(snag_audio_capture_clock(owner, &position, &when) && position == 1200u);
+    assert(!snag_audio_capture(owner, captured, 480u, NULL));
+    snag_audio_close(owner);
+}
+
+static void
 residual_echo_reference(void)
 {
     for (unsigned int channels = 1u; channels <= 2u; ++channels) {
@@ -1056,8 +1094,13 @@ main(int argc, char **argv)
         (!strcmp(argv[1], "cache-sizing") || !strcmp(argv[1], "cache-pause") ||
             !strcmp(argv[1], "coreaudio-capture") || !strcmp(argv[1], "coreaudio-clock") ||
             !strcmp(argv[1], "capture-boundary") || !strcmp(argv[1], "alsa-capture") ||
-            !strcmp(argv[1], "echo-residual"))));
+            !strcmp(argv[1], "echo-residual") || !strcmp(argv[1], "capture-clock"))));
 #if SNAJPAGENT_AUDIO_DEVICE
+    if (argc == 1 || !strcmp(argv[1], "capture-clock")) {
+        capture_clock_snapshot();
+        puts("test_audio_backend: capture clock snapshot: ok");
+        if (argc == 2) return 0;
+    }
     if (argc == 1 || !strcmp(argv[1], "echo-residual")) {
         residual_echo_reference();
         puts("test_audio_backend: residual echo reference: ok");
