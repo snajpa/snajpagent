@@ -236,6 +236,7 @@ run_compaction_attempt(struct app_state *app, const char *reason, bool active_pr
     uint64_t threshold;
     bool use_exact;
     bool reduced = false;
+    bool timed_out = false;
     char prior_request[SNAG_SHA256_HEX_LEN + 1u] = {0};
     bool started = false;
     bool native;
@@ -314,8 +315,10 @@ run_compaction_attempt(struct app_state *app, const char *reason, bool active_pr
         }
         if (build_rc == 1) {
             if (reduced) {
-                (void)snag_fail(error, error_size, EOVERFLOW,
-                    "no complete history prefix fits the hard context budget");
+                (void)snag_fail(error, error_size, EOVERFLOW, "%s",
+                    timed_out ? "no smaller complete history prefix remains after "
+                                "compaction timeout"
+                              : "no complete history prefix fits the hard context budget");
                 app->compaction_bounded = true;
                 goto out;
             }
@@ -403,13 +406,14 @@ run_compaction_attempt(struct app_state *app, const char *reason, bool active_pr
             if (errno == EOVERFLOW) goto reduce_source;
             goto out;
         }
-        /* A repeated request is only irreducible when it still exceeds the
-         * budget: once the cut source fits, it is sendable and the loop must
-         * try it instead of declaring the group irreducible. */
+        /* Never resend a timed-out request. Capacity fitting may retry an
+         * unchanged request only once the cut source fits its reduced budget. */
         if (reduced && !strcmp(prior_request, projection.create_request.sha256) &&
-            projection.model_input.bytes > source_budget) {
-            snprintf(
-                error, error_size, "irreducible complete history group exceeds provider context");
+            (timed_out || projection.model_input.bytes > source_budget)) {
+            snprintf(error, error_size, "%s",
+                timed_out ? "compaction source cannot shrink after timeout; "
+                            "previous context retained"
+                          : "irreducible complete history group exceeds provider context");
             app->compaction_bounded = true;
             goto out;
         }
@@ -465,8 +469,17 @@ run_compaction_attempt(struct app_state *app, const char *reason, bool active_pr
                                     credential, &output, error, error_size);
             if (snag_app_provider_activity(app, false) < 0) goto out;
             if (stage_rc == 0) break;
+            if (stage_rc == SNAG_PROVIDER_COMPACT_TIMEOUT) {
+                timed_out = true;
+                if (snag_ui_text(&app->ui, SNAG_UI_WARNING, error) < 0 ||
+                    snag_ui_text(&app->ui, SNAG_UI_WARNING,
+                        "native compaction timed out; retrying with a smaller source; "
+                        "previous context retained") < 0)
+                    goto out;
+            }
             if (stage_rc == SNAG_PROVIDER_UNSUPPORTED ||
-                stage_rc == SNAG_PROVIDER_CONTEXT_OVERFLOW || stage_rc == SNAG_PROVIDER_REJECTED) {
+                stage_rc == SNAG_PROVIDER_CONTEXT_OVERFLOW || stage_rc == SNAG_PROVIDER_REJECTED ||
+                stage_rc == SNAG_PROVIDER_COMPACT_TIMEOUT) {
                 if (commit_rendered(app, "compaction_interrupted",
                         compaction_interrupted_data(compact_id,
                             stage_rc == SNAG_PROVIDER_UNSUPPORTED        ? "endpoint_unavailable"
@@ -476,14 +489,14 @@ run_compaction_attempt(struct app_state *app, const char *reason, bool active_pr
                     goto out;
                 started = false;
             }
-            if (stage_rc != SNAG_PROVIDER_CONTEXT_OVERFLOW) {
+            if (stage_rc != SNAG_PROVIDER_CONTEXT_OVERFLOW &&
+                stage_rc != SNAG_PROVIDER_COMPACT_TIMEOUT) {
                 rc = stage_rc == SNAG_PROVIDER_REJECTED ? -1 : stage_rc;
                 goto out;
             }
         }
-        /* Both local wire limits and measured provider rejection require a
-         * smaller source. Envelope/tools can exceed the reserved source slack;
-         * retry those bounds here too, before committing a provider attempt. */
+        /* Fit local limits, measured overflow or a timed-out native summary.
+         * A timeout does not change the model's token capacity. */
         memcpy(prior_request, projection.create_request.sha256, sizeof(prior_request));
 reduce_source:
         reduced = true;
@@ -500,8 +513,10 @@ reduce_source:
         /* A strictly smaller positive source budget bounds retries without
          * abandoning a fitting prefix just beyond an arbitrary attempt count. */
         if (!next_budget || next_budget >= source_budget) {
-            (void)snag_fail(error, error_size, EOVERFLOW,
-                "compaction source cannot shrink further within the provider context");
+            (void)snag_fail(error, error_size, EOVERFLOW, "%s",
+                timed_out ? "compaction source cannot shrink further after timeout; "
+                            "previous context retained"
+                          : "compaction source cannot shrink further within the provider context");
             app->compaction_bounded = true;
             goto out;
         }

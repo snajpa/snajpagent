@@ -5482,8 +5482,12 @@ Default:
 .PP
 Native compaction errors retain the original context and provider error.
 An unavailable native endpoint fails the operation. Source reduction follows
-measured capacity rejections; provider and transport failures keep the source
-unchanged. Set
+measured capacity rejections. A native summary that exhausts its request timeout
+reports the timeout and retries with a strictly smaller source, without switching
+models or treating the timeout as token overflow. Each failed attempt retains the
+previous checkpoint and original journal. If the source cannot shrink further,
+the operation fails explicitly instead of restarting the same turn recovery loop.
+Other provider and transport failures keep the source unchanged. Set
 .B native_compaction=false
 for a provider that supports textual Responses summarization instead of native
 compaction.

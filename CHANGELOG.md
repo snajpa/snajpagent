@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- Fit a smaller native compaction source after a silent request timeout instead
+  of repeatedly restarting the same summary through transport and turn recovery.
+  Preserve the previous checkpoint and journal, show the original timeout, and
+  fail explicitly when no smaller source is possible.
+
 - Keep resident speech generation and playback moving while capture remains
   queued. Submit available speech chunks through the existing output queue,
   preserving input-driven pauses and source-freshness checks.
