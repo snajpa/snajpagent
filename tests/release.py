@@ -1488,7 +1488,8 @@ assert ('buildInputs = [ vterm libyaml jansson curl av pdf png freetype expat fo
 assert 'libyaml = cmakeLibrary sourcePkgs.libyaml [' in macos
 assert '"YAML_CFLAGS=-I${libyaml}/include"' in macos
 assert '"YAML_LIBS=${libyaml}/lib/libyaml.a"' in macos
-assert "'MINIAUDIO_CFLAGS=-isystem ${pkgs.miniaudio.src}'" in macos
+assert 'miniaudio = import ./miniaudio-source.nix { inherit pkgs; };' in macos
+assert "'MINIAUDIO_CFLAGS=-isystem ${miniaudio}'" in macos
 mac_application = macos.split("  application = ", 1)[1]
 assert "'WITH_AUDIO_DEVICE=1'" in mac_application
 assert '"RTC_CFLAGS=${voiceRtc.cflags}"' in mac_application

@@ -7865,13 +7865,27 @@ def run_compacted_goal_cases(binary, root, modes=("resume", "recover", "manual",
                 "Persistent goal " in i.get("content", "") for i in current_host_context(r))]
             assert goal_requests
             for request in goal_requests:
+                goals = [i for i in current_host_context(request)
+                         if "Persistent goal " in i.get("content", "") and
+                         " is active " in i.get("content", "")]
+                assert len(goals) == 1
+                assert "Current goal wording:\nregression compacted objective\n" in goals[0]["content"]
+                assert gateway_conversation(request), "gateway received instruction-only input"
                 markers = [i for i in request["input"] if i.get("content", "").startswith(marker) and
                            ("Continue the active goal" in i["content"] or
                             "Continue from the existing instructions" in i["content"])]
-                assert len(markers) == 1, ("current goal request missing or duplicated across retries",
+                assert len(markers) <= 1, ("current goal request duplicated across retries",
                     mode, [(i.get("role"), i.get("content", "")[:500])
                            for i in request["input"] if i.get("content", "").startswith(marker)])
-                assert markers[0]["role"] == "user"
+                if markers:
+                    assert markers[0]["role"] == "user"
+                else:
+                    # Automatic fitting may summarize the active prompt. Its
+                    # durable goal remains explicit in the fresh host snapshot.
+                    assert mode in ("recover", "legacy")
+                    assert any(i.get("role") == "user" and
+                               "retained-summary" in i.get("content", "")
+                               for i in request["input"])
                 fallbacks = [i for i in markers if "Continue from the existing instructions" in i["content"]]
                 original_inputs = [i for i in request["input"] if i.get("role") == "user" and
                                    not i.get("content", "").startswith(marker)]
@@ -7883,6 +7897,7 @@ def run_compacted_goal_cases(binary, root, modes=("resume", "recover", "manual",
                     # Summary data already supplies nonempty input. The current
                     # goal request still needs its own conversation-level anchor.
                     assert not fallbacks
+                    assert len(markers) == 1
                     assert "Continue the active goal" in markers[0]["content"]
                     assert "seed-user-café" not in json.dumps(request["input"], ensure_ascii=False)
                     assert not any(i.get("content", "").startswith("[snajpagent input metadata")
