@@ -56,6 +56,7 @@ def run(driver, synthesizer, assets, mode):
     root.chmod(0o700)
     state = Path(tempfile.mkdtemp(prefix="sjrt.", dir=Path("/tmp").resolve()))
     shutil.copy2(Path(__file__).with_name("test_store"), root / "history-reader")
+    shutil.copy2(Path(__file__).with_name("test_audio_flac"), root / "audio-reader")
     store_history.READER = root / "history-reader"
     subprocess.run([str(synthesizer), str(assets / "speech/config.json"),
                     str(assets / "speech/alba.safetensors"), str(root), "fixture",
@@ -236,7 +237,7 @@ def run(driver, synthesizer, assets, mode):
                 encoded_sizes.append(len(encoded))
                 if format == "flac":
                     samples = subprocess.check_output([
-                        str(Path(__file__).with_name("test_audio_flac").resolve()),
+                        str(root / "audio-reader"),
                         "decode", str(path)], timeout=30)
                 else:
                     with wave.open(io.BytesIO(encoded), "rb") as wav:
