@@ -101,6 +101,8 @@ struct provider_ctx {
     const char *accept;
     bool has_body;
     bool multipart;
+    bool compact;
+    bool compact_timed_out;
     struct snag_buf *audio_output;
     char *location;
     size_t location_size;
@@ -803,6 +805,14 @@ perform_with_retry(
             request_size > 0)
             ctx->request_may_have_been_sent = true;
         if (code == CURLE_ABORTED_BY_CALLBACK && (ctx->cancel_code == 1 || ctx->cancel_code == 2)) {
+            break;
+        }
+        /* Repeating a silent native summary can consume hours before the
+         * owning turn sees the failure. Return its deadline to source fitting. */
+        if (ctx->compact && code == CURLE_OPERATION_TIMEDOUT && retry_allowed(ctx) &&
+            !ctx->stream.failed &&
+            (!ctx->http_status || (ctx->http_status >= 200 && ctx->http_status < 300))) {
+            ctx->compact_timed_out = true;
             break;
         }
         if (!retry_allowed(ctx) || !retryable_attempt(ctx, code) ||
@@ -1790,6 +1800,7 @@ snag_provider_responses_compact(const struct snag_provider_connection *connectio
         return snag_fail(error, error_size, EINVAL, "invalid compact request");
     bool codex = snag_auth_uses_codex(connection->provider->auth);
     provider_ctx_init(&ctx, connection, SNAG_CONTEXT_MAX_COMPACT, SNAG_CONTEXT_MAX_COMPACT);
+    ctx.compact = true;
     /* A summary can stay silent for minutes while the provider ingests a large
      * source; the request timeout bounds it, not the provider idle timeout. */
     ctx.low_speed_ms = connection->provider->request_timeout_ms;
@@ -1809,6 +1820,7 @@ snag_provider_responses_compact(const struct snag_provider_connection *connectio
     const struct snag_provider_failure_classification classification =
         snag_provider_failure_classify(failure);
     long status = ctx.http_status ? ctx.http_status : ctx.last_http_status;
+    if (rc < 0 && ctx.compact_timed_out) rc = SNAG_PROVIDER_COMPACT_TIMEOUT;
     if (rc < 0 && classification.capacity) rc = SNAG_PROVIDER_CONTEXT_OVERFLOW;
     if (rc < 0 && status == 429 && !classification.policy &&
         ((!strcmp(failure->code, "proxy_overloaded") &&

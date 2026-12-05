@@ -36,6 +36,10 @@ typedef int (*snag_provider_progress_fn)(void *opaque, size_t output_bytes);
  * an error for ordinary callers; oversized turns may recover from durable history. */
 #define SNAG_PROVIDER_COMPACT_BUSY (-2)
 
+/* A native summary exhausted its request deadline without a provider error.
+ * Its caller may fit a smaller source; this is not evidence of token overflow. */
+#define SNAG_PROVIDER_COMPACT_TIMEOUT (-3)
+
 /* One synchronous caller owns this connection cache; nested requests use their
  * own transport while it is busy. Close after the owner's requests have joined. */
 struct snag_provider_transport {

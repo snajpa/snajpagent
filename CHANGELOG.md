@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- Fit a smaller native compaction source after a silent request timeout instead
+  of repeatedly restarting the same summary through transport and turn recovery.
+  Preserve the previous checkpoint and journal, show the original timeout, and
+  fail explicitly when no smaller source is possible.
+
 - Derive residual echo from the adaptive filter's echo estimate, preserving quiet
   input that was attenuated because microphone DC removal counted as echo.
 
