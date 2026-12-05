@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Keep quiet microphone input before playback independent of device callback
+  size. Reference activity now follows the echo processor's frame clock instead
+  of applying later playback to earlier input within a large callback.
+
 - Release provider transcription's temporary raw audio snapshot after lossless
   encoding, reducing retained memory during uploads and response waits. Original
   uncommitted audio remains available for corrections.

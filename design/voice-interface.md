@@ -94,6 +94,11 @@ noise attenuation is disabled because it can remove recognizable quiet speech
 during playback. The microphone gain, echo filters and constant frame delay stay
 unchanged. This capture behavior also applies to the native and public Realtime
 paths; cold-echo and doubletalk qualification remain open.
+Active capture measures playback-reference activity on the same 20 ms frames
+used by the echo processor. The selection applies to the delayed microphone
+frame before advancing the reference tail. Later playback in a large callback
+cannot activate echo processing for earlier complete frames. Muted capture retains the
+rendered playback tail for unmute.
 
 The owner keeps recognition's source revision separate from a model request's
 revision. Later activity invalidates earlier unadmitted words even if a subsequent

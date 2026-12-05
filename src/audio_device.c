@@ -66,6 +66,21 @@ snag_audio_capture_clock(struct snag_audio_device *owner, uint32_t *position, ui
     return when != 0u;
 }
 
+static void
+reference_activity(struct snag_audio_device *owner, const int16_t *samples, uint32_t count,
+    uint64_t through)
+{
+    uint64_t energy = 0u;
+    for (uint32_t i = 0u; i < count; ++i) {
+        int64_t sample = samples[i];
+        energy += (uint64_t)(sample * sample);
+    }
+    /* Codec silence is quiet. Protect the existing 250 ms echo tail only
+     * after an actually rendered reference. */
+    if (count && energy / count >= 32u * 32u)
+        atomic_store_explicit(&owner->echo_until, through + 6000u, memory_order_release);
+}
+
 static int
 capture_pcm(
     struct snag_audio_device *owner, const int16_t *input, const int16_t *output, uint32_t frames)
@@ -100,6 +115,10 @@ capture_pcm(
             const int16_t *captured = delayed <
                 atomic_load_explicit(&owner->echo_until, memory_order_relaxed)
                 ? filtered : owner->echo_capture[owner->echo_capture_slot ^ 1u];
+            /* This reference belongs after the delayed microphone frame.
+             * Later playback in a large callback cannot affect earlier input. */
+            reference_activity(owner, owner->echo_render, SNAG_ECHO_FRAMES * owner->channels,
+                position + SNAG_ECHO_FRAMES);
             position += SNAG_ECHO_FRAMES;
             if (atomic_load_explicit(&owner->debug, memory_order_relaxed)) {
                 uint64_t raw = 0u, clean = 0u, reference = 0u;
@@ -161,20 +180,10 @@ callback(ma_device *device, void *output, const void *input, ma_uint32 frames)
             }
             atomic_flag_clear_explicit(&owner->playback_gate, memory_order_release);
         }
-        if (owner->capture && count) {
-            const int16_t *samples = output;
-            uint64_t energy = 0u;
-            for (uint32_t i = 0u; i < count; ++i) {
-                int64_t sample = samples[i];
-                energy += (uint64_t)(sample * sample);
-            }
-            /* Codec silence is quiet. Only an actually rendered reference can
-             * require echo protection, including the configured 250 ms tail. */
-            if (energy / count >= 32u * 32u) {
-                atomic_store_explicit(&owner->echo_until,
-                    owner->capture_clock + frames + 6000u, memory_order_release);
-            }
-        }
+        /* Muted capture does not enter the DSP. Retain its playback tail for
+         * unmute; active capture measures each complete DSP reference frame. */
+        if (owner->capture && (gate & 1u))
+            reference_activity(owner, output, count, owner->capture_clock + frames);
     }
     if (!owner->capture) return;
     uint64_t position = owner->capture_clock;
@@ -189,13 +198,20 @@ callback(ma_device *device, void *output, const void *input, ma_uint32 frames)
         if (owner->device_ready) {
             ma_uint64 boundary;
             ma_result result = ma_device_capture_boundary(device, gate - 1u, &boundary);
-            if (result == MA_BUSY) return;
+            if (result == MA_BUSY) {
+                if (output) reference_activity(owner, output, frames * owner->channels,
+                    owner->capture_clock);
+                return;
+            }
             if (result != MA_SUCCESS) {
                 atomic_store_explicit(&owner->fault, SNAG_AUDIO_BUFFER_FAULT, memory_order_release);
                 return;
             }
             if (device->capture.callbackFrameIndex < boundary) {
                 uint64_t stale = boundary - device->capture.callbackFrameIndex;
+                uint32_t skipped = stale < frames ? (uint32_t)stale : frames;
+                if (output) reference_activity(owner, output, skipped * owner->channels,
+                    position + skipped);
                 if (stale >= frames) return;
                 frames -= (uint32_t)stale;
                 position += stale;

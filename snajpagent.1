@@ -3736,6 +3736,9 @@ Duplex capture applies echo cancellation and residual-echo suppression. Generic
 noise attenuation is disabled to preserve quiet microphone input during playback.
 The residual estimate uses the adaptive filter's echo signal, excluding changes
 from microphone DC removal and output rounding.
+Active capture measures reference activity at its 20 ms processing boundary,
+so later playback in a large device callback cannot activate echo processing for
+earlier complete microphone frames. The echo tail remains active across capture mute and unmute.
 Capture and playback device rates may differ from the voice stream's rate.
 Conversion preserves output order across backend writes and sizes startup
 capture padding at the converted rate.
