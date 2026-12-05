@@ -13,6 +13,9 @@ int snag_voice_rtc_open(struct snag_voice_rtc **, char *, size_t);
 int snag_voice_rtc_offer(struct snag_voice_rtc *, struct snag_buf *);
 int snag_voice_rtc_answer(struct snag_voice_rtc *, const char *);
 bool snag_voice_rtc_ready(struct snag_voice_rtc *);
+/* Observe a 24 kHz callback coordinate and its monotonic time for sender
+ * reports. Serialize with input; queued packet timestamps stay source-based. */
+int snag_voice_rtc_clock(struct snag_voice_rtc *, uint32_t, uint64_t);
 /* Position is the first sample on the continuous 24 kHz capture clock (modulo
  * 2^32). Partial input must be contiguous. Zero frames discard partial capture
  * and reset encoder lookahead at mute; position is then ignored. */

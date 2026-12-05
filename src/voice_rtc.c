@@ -158,6 +158,14 @@ bool snag_voice_rtc_ready(struct snag_voice_rtc *r)
     return !atomic_load(&r->failed) && rtcIsOpen(r->track);
 }
 int
+snag_voice_rtc_clock(struct snag_voice_rtc *r, uint32_t position, uint64_t at_ms)
+{
+    uint64_t now = snag_monotonic_ms();
+    if (atomic_load(&r->failed) || now < at_ms) return -1;
+    uint32_t timestamp = r->timestamp_base + position * 2u + (uint32_t)(now - at_ms) * 48u;
+    return rtcSetTrackRtpClock(r->track, timestamp);
+}
+int
 snag_voice_rtc_input(struct snag_voice_rtc *r, const int16_t *pcm, uint32_t frames,
     uint32_t position)
 {
@@ -292,6 +300,14 @@ int snag_voice_rtc_open(struct snag_voice_rtc **out,char *e,size_t n)
 int snag_voice_rtc_offer(struct snag_voice_rtc *r,struct snag_buf *b) {(void)r;(void)b;return -1;}
 int snag_voice_rtc_answer(struct snag_voice_rtc *r,const char *s) {(void)r;(void)s;return -1;}
 bool snag_voice_rtc_ready(struct snag_voice_rtc *r) {(void)r;return false;}
+int
+snag_voice_rtc_clock(struct snag_voice_rtc *r, uint32_t position, uint64_t at_ms)
+{
+    (void)r;
+    (void)position;
+    (void)at_ms;
+    return -1;
+}
 int
 snag_voice_rtc_input(struct snag_voice_rtc *r, const int16_t *p, uint32_t n, uint32_t position)
 {

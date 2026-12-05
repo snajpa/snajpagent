@@ -29,6 +29,10 @@ void snag_audio_close(struct snag_audio_device *);
  * modulo 2^32. It includes muted callbacks, not physical timestamps. Capture
  * faults end forwarding; an empty read leaves the supplied position alone. */
 uint32_t snag_audio_capture(struct snag_audio_device *, int16_t *, uint32_t, uint32_t *);
+/* Snapshot the latest callback first coordinate and monotonic milliseconds.
+ * False leaves both outputs unchanged. The callback never waits for a reader.
+ * This clock includes muted frames; it is not a physical ADC timestamp. */
+bool snag_audio_capture_clock(struct snag_audio_device *, uint32_t *, uint64_t *);
 uint32_t snag_audio_play(struct snag_audio_device *, const int16_t *, uint32_t);
 /* Pause rendering at a callback boundary while retaining the queued PCM.
  * Capture stays active. Resume preserves the exact queue and its end marker.

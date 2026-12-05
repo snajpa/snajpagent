@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Keep native sender reports on the capture callback clock when queued microphone
+  audio is delayed, preserving packet positions and muted intervals.
+
 - Fit a smaller native compaction source after a silent request timeout instead
   of repeatedly restarting the same summary through transport and turn recovery.
   Preserve the previous checkpoint and journal, show the original timeout, and

@@ -14,6 +14,29 @@ Live evaluation requires explicit opt-in, configured credentials and synthetic
 speech fixtures. A passing scenario does not qualify native generation pause,
 physical-room acoustics, public Realtime or working-model execution.
 
+## Native sender-report clock
+
+The hardware-free owner test sends real Opus through two local RTC peers. Capture
+continues during a 350 ms sender stall and a one-second forwarding mute. Removing
+only source-clock publication reproduces a 343 ms sender-report error; the corrected
+owner keeps the observed error below 1 ms in the recorded Mac run. Packet sequence
+and source positions remain independent of sender-report timing. Backend coverage
+checks snapshot contention, partial reads, counter wrap and muted capture.
+
+The first prototype paired callback arrival with the block end, while capture
+positions identify the first sample. Two configured-provider calls with that phase
+produced no user captions. After correcting the reference coordinate, one call
+recognized all three retained questions; an unchanged repeat recognized only one.
+The control without clock publication returned three captions with recognition
+errors. These calls do not establish recognition improvement or a causal provider
+phase effect. A permanent snapshot test checks the first-sample reference.
+
+Each provider call confirmed client-requested closure. The first runner failed in
+report formatting after retaining the journal, so its CLI exit code is unavailable;
+the other four calls exited zero. Local timing coverage establishes the report-clock
+repair, not native recognition reliability, the original two-minute hang or physical
+audio behavior.
+
 ## 0.99.9 native regression scope
 
 Release preparation uses a native Linux x86_64 executable with workspace VM,

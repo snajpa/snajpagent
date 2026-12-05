@@ -28,6 +28,8 @@ struct snag_audio_device {
     atomic_uint mute, silenced, fault, delivered;
     atomic_flag playback_gate;
     bool playback_paused; /* Protected by playback_gate, including callback reads. */
+    atomic_flag clock_gate;
+    uint32_t clock_frames;
     atomic_uint_fast64_t capture_base, echo_until;
     atomic_bool debug;
     atomic_uint_fast64_t callbacks, callback_ms, capture_frames;
@@ -48,6 +50,21 @@ struct snag_audio_device {
     void *interrupt_opaque;
 #endif
 };
+
+bool
+snag_audio_capture_clock(struct snag_audio_device *owner, uint32_t *position, uint64_t *at_ms)
+{
+    if (!owner->capture || atomic_flag_test_and_set_explicit(&owner->clock_gate,
+                               memory_order_acquire))
+        return false;
+    uint64_t when = atomic_load_explicit(&owner->callback_ms, memory_order_relaxed);
+    if (when) {
+        *position = owner->clock_frames;
+        *at_ms = when;
+    }
+    atomic_flag_clear_explicit(&owner->clock_gate, memory_order_release);
+    return when != 0u;
+}
 
 static int
 capture_pcm(
@@ -114,10 +131,18 @@ static void
 callback(ma_device *device, void *output, const void *input, ma_uint32 frames)
 {
     struct snag_audio_device *owner = device->pUserData;
-    if (atomic_load_explicit(&owner->debug, memory_order_relaxed)) {
-        atomic_fetch_add_explicit(&owner->callbacks, 1u, memory_order_relaxed);
+    bool debug = atomic_load_explicit(&owner->debug, memory_order_relaxed);
+    if (owner->capture &&
+        !atomic_flag_test_and_set_explicit(&owner->clock_gate, memory_order_acquire)) {
+        /* Use the block's first coordinate, as in the capture ring. This
+         * application callback clock is not a physical ADC timestamp. */
+        owner->clock_frames = (uint32_t)owner->capture_clock;
+        atomic_store_explicit(&owner->callback_ms, snag_monotonic_ms(), memory_order_relaxed);
+        atomic_flag_clear_explicit(&owner->clock_gate, memory_order_release);
+    } else if (!owner->capture && debug) {
         atomic_store_explicit(&owner->callback_ms, snag_monotonic_ms(), memory_order_relaxed);
     }
+    if (debug) atomic_fetch_add_explicit(&owner->callbacks, 1u, memory_order_relaxed);
     unsigned int gate = atomic_load_explicit(&owner->mute, memory_order_acquire);
     /* The reference includes exactly what this callback renders, including silence. */
     if (owner->playback && output) {
@@ -281,6 +306,7 @@ audio_buffers(bool capture, bool playback, unsigned int channels)
     atomic_init(&owner->fault, 0u);
     atomic_init(&owner->delivered, 0u);
     atomic_flag_clear(&owner->playback_gate);
+    atomic_flag_clear(&owner->clock_gate);
     atomic_init(&owner->capture_base, 0u);
     atomic_init(&owner->echo_until, 0u);
     atomic_init(&owner->debug, false);
@@ -641,6 +667,14 @@ snag_audio_latency_ms(const struct snag_audio_device *owner)
     return rate ? (uint32_t)(frames * 1000u / rate) : 0;
 }
 #else
+bool
+snag_audio_capture_clock(struct snag_audio_device *owner, uint32_t *position, uint64_t *at_ms)
+{
+    (void)owner;
+    (void)position;
+    (void)at_ms;
+    return false;
+}
 void
 snag_audio_debug(struct snag_audio_device *owner, bool enabled)
 {

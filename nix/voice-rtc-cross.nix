@@ -40,7 +40,7 @@ let
     "-DUSE_NICE=OFF" "-DUSE_MBEDTLS=ON" "-DPREFER_SYSTEM_LIB=ON" "-DUSE_SYSTEM_JUICE=ON"
     "-DNO_WEBSOCKET=ON" "-DNO_EXAMPLES=ON" "-DNO_TESTS=ON"
   ] [ juice srtp sctp plog tls ]).overrideAttrs (old: {
-    patches = (old.patches or []) ++ rtcPatches;
+    patches = (old.patches or []) ++ [ ./libdatachannel-source-clock.patch ] ++ rtcPatches;
     preConfigure = old.preConfigure
       + pkgs.lib.optionalString (rtcFlags != [])
           ("cmakeFlagsArray+=(" + pkgs.lib.concatStringsSep " " (map pkgs.lib.escapeShellArg rtcFlags) + ")\n")

@@ -1,0 +1,71 @@
+--- a/include/rtc/rtcpsrreporter.hpp
++++ b/include/rtc/rtcpsrreporter.hpp
+@@ -25,6 +25,8 @@
+ 	~RtcpSrReporter();
+ 
+ 	uint32_t lastReportedTimestamp() const;
++	// Observe the source clock; serialize with outgoing as for rtpConfig updates.
++	void setRtpClock(uint32_t timestamp);
+ 	[[deprecated]] void setNeedsToReport();
+ 
+ 	void outgoing(message_vector &messages, const message_callback &send) override;
+@@ -40,6 +42,7 @@
+ 	uint32_t mPayloadOctets = 0;
+ 	uint32_t mLastReportedTimestamp = 0;
+ 	std::chrono::steady_clock::time_point mLastReportTime;
++	optional<std::pair<uint32_t, std::chrono::steady_clock::time_point>> mClock;
+ };
+ 
+ } // namespace rtc
+--- a/include/rtc/rtc.h
++++ b/include/rtc/rtc.h
+@@ -435,6 +435,9 @@
+ // Set RTP timestamp for track identified by given id
+ RTC_C_EXPORT int rtcSetTrackRtpTimestamp(int id, uint32_t timestamp);
+ 
++// Observe the current RTP source clock for sender reports, independently of queued packets.
++RTC_C_EXPORT int rtcSetTrackRtpClock(int id, uint32_t timestamp);
++
+ // Get timestamp of last RTCP SR, result is written to timestamp
+ RTC_C_EXPORT int rtcGetLastTrackSenderReportTimestamp(int id, uint32_t *timestamp);
+ 
+--- a/src/rtcpsrreporter.cpp
++++ b/src/rtcpsrreporter.cpp
+@@ -34,6 +34,10 @@
+ 
+ RtcpSrReporter::~RtcpSrReporter() {}
+ 
++void RtcpSrReporter::setRtpClock(uint32_t timestamp) {
++	mClock = std::make_pair(timestamp, std::chrono::steady_clock::now());
++}
++
+ void RtcpSrReporter::setNeedsToReport() {
+ 	// Dummy
+ }
+@@ -63,6 +67,10 @@
+ 
+ 	auto now = std::chrono::steady_clock::now();
+ 	if (now >= mLastReportTime + 1s) {
++		if (mClock) {
++			auto elapsed = std::chrono::duration<double>(now - mClock->second).count();
++			timestamp = mClock->first + rtpConfig->secondsToTimestamp(elapsed);
++		}
+ 		send(getSenderReport(timestamp));
+ 		mLastReportedTimestamp = timestamp;
+ 		mLastReportTime = now;
+--- a/src/capi.cpp
++++ b/src/capi.cpp
+@@ -1450,6 +1450,13 @@
+ 	});
+ }
+ 
++int rtcSetTrackRtpClock(int id, uint32_t timestamp) {
++	return wrap([&] {
++		getRtcpSrReporter(id)->setRtpClock(timestamp);
++		return RTC_ERR_SUCCESS;
++	});
++}
++
+ int rtcGetLastTrackSenderReportTimestamp(int id, uint32_t *timestamp) {
+ 	return wrap([&] {
+ 		auto sender = getRtcpSrReporter(id);

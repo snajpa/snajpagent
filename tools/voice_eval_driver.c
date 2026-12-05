@@ -274,7 +274,10 @@ conversation(struct evaluation *e, const char *name, FILE *input, FILE *near)
             if (fixture_source(e, input, near, now - media_start, now, &source) < 0)
                 goto done;
             if (source && read_pcm(source, pcm) < 0) goto done;
-            if (snag_voice_rtc_input(e->rtc, pcm, 480u, position) < 0) goto done;
+            /* File samples use the scheduled source timeline even when the
+             * sender drains a backlog after a delayed control response. */
+            if (snag_voice_rtc_clock(e->rtc, position, next_audio) < 0 ||
+                snag_voice_rtc_input(e->rtc, pcm, 480u, position) < 0) goto done;
             position += 480u;
             next_audio += 20u;
             if (now > next_audio && now - next_audio > 2000u) {

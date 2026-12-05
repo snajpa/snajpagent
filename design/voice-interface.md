@@ -410,6 +410,15 @@ an explicit timestamp gap; packet send timing does not define sample time
 (RFC 3550 section 5.1; RFC 7587 section 4.1). The mute acknowledgement protects
 the capture-ring reset and its read position together. Counter arithmetic wraps
 with the RTP clock, and a partial encoder frame accepts only contiguous samples.
+
+The callback publishes its first-sample coordinate with monotonic time through a nonblocking
+snapshot. The native owner maps that observation to the same RTP origin used for
+packets. Sender reports project this source clock to report time instead of pairing
+the last queued packet's timestamp with the current wall clock. This keeps sender
+backlog out of the clock relationship required by RFC 3550 section 6.4.1. A busy
+snapshot leaves microphone PCM queued for the next owner iteration. Callback
+coordinates describe application delivery, not physical acquisition or presentation.
+
 Hardware-free echo/double-talk tests cover sample flow; device qualification
 remains separate (see `QUALIFICATION.md`).
 

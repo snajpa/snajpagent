@@ -1340,6 +1340,12 @@ owner_capture(struct app_voice *v)
     if (atomic_load(&v->stop) || atomic_load(&v->muted) || v->applied_mute ||
         (!v->rtc && v->send_count))
         return 0;
+    if (v->rtc) {
+        uint32_t clock;
+        uint64_t at_ms;
+        if (!snag_audio_capture_clock(v->device, &clock, &at_ms)) return 0;
+        if (snag_voice_rtc_clock(v->rtc, clock, at_ms) < 0) return -1;
+    }
     int16_t pcm[480];
     uint32_t position = 0u;
     uint32_t count = snag_audio_capture(v->device, pcm, 480u, &position);

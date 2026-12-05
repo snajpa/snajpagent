@@ -4086,8 +4086,10 @@ The capture backend clears retained conversion samples and excludes older
 duplex and fixed-callback buffers before forwarding fresh input. Resampling
 phase and the capture sample clock continue across this boundary.
 Native voice also clears encoder lookahead at mute and preserves the muted
-interval in subsequent audio timestamps. Audio already transmitted
-cannot be recalled. Speaker output and coding work
+interval in subsequent audio timestamps. Sender reports follow the capture
+callback clock even when sending queued audio is delayed. Callback timing does
+not measure physical microphone acquisition or speaker presentation.
+Audio already transmitted cannot be recalled. Speaker output and coding work
 are independent of microphone mute.
 The prompt shows starting or muting until the device owner applies the change.
 Duplex startup gates forwarding until old capture is discarded; a mute during

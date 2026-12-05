@@ -31,7 +31,8 @@ let
     libnice = null;
     openssl = null;
     inherit srtp;
-  }).overrideAttrs (_: {
+  }).overrideAttrs (old: {
+    patches = (old.patches or []) ++ [ ./libdatachannel-source-clock.patch ];
     buildInputs = [ juice tls srtp target.usrsctp target.plog ];
     cmakeFlags = [
       "-DBUILD_SHARED_LIBS=OFF" "-DUSE_MBEDTLS=ON"
