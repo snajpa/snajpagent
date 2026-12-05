@@ -7,11 +7,52 @@
 #endif
 #include "../src/audio_device.c"
 #include <assert.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 
 #if SNAJPAGENT_AUDIO_DEVICE
+static void
+residual_echo_reference(void)
+{
+    for (unsigned int channels = 1u; channels <= 2u; ++channels) {
+        struct snag_audio_device *owner = audio_buffers(true, true, channels);
+        SpeexPreprocessState *control = speex_preprocess_state_init(SNAG_ECHO_FRAMES, 24000);
+        int noise = 0;
+        assert(owner && control);
+        assert(!speex_preprocess_ctl(control, SPEEX_PREPROCESS_SET_NOISE_SUPPRESS, &noise));
+        int16_t near[480], far[960] = {0}, attached[480], detached[480];
+        uint32_t random = 0x9ea8c125u;
+        uint64_t energy = 0u;
+        /* With no render history, the residual stage must not attenuate the
+         * microphone's DC-filter response as echo. Use normal device settings
+         * and compare the same linear output with an unattached postprocessor. */
+        for (size_t block = 0u; block < 200u; ++block) {
+            if (block == 100u) speex_echo_state_reset(owner->echo);
+            for (size_t i = 0u; i < 480u; ++i) {
+                random = random * 1103515245u + 12345u;
+                double time = (double)(block * 480u + i) / 24000.0;
+                near[i] = (int16_t)(75.0 * sin(2.0 * 3.141592653589793 * 217.0 * time) +
+                    50.0 * sin(2.0 * 3.141592653589793 * 479.0 * time)) +
+                    (int16_t)(((int32_t)(random >> 16u) - 32768) / 1024);
+            }
+            speex_echo_cancellation(owner->echo, near, far, attached);
+            memcpy(detached, attached, sizeof(attached));
+            (void)speex_preprocess_run(owner->preprocess, attached);
+            (void)speex_preprocess_run(control, detached);
+            assert(!memcmp(attached, detached, sizeof(attached)));
+            for (size_t i = 0u; i < 480u; ++i) {
+                int64_t sample = attached[i];
+                energy += (uint64_t)(sample * sample);
+            }
+        }
+        assert(energy > 0u);
+        speex_preprocess_state_destroy(control);
+        snag_audio_close(owner);
+    }
+}
+
 static struct snag_audio_device *
 backend(bool fixed, unsigned int channels, ma_format format)
 {
@@ -1014,8 +1055,14 @@ main(int argc, char **argv)
     assert(argc == 1 || (argc == 2 &&
         (!strcmp(argv[1], "cache-sizing") || !strcmp(argv[1], "cache-pause") ||
             !strcmp(argv[1], "coreaudio-capture") || !strcmp(argv[1], "coreaudio-clock") ||
-            !strcmp(argv[1], "capture-boundary") || !strcmp(argv[1], "alsa-capture"))));
+            !strcmp(argv[1], "capture-boundary") || !strcmp(argv[1], "alsa-capture") ||
+            !strcmp(argv[1], "echo-residual"))));
 #if SNAJPAGENT_AUDIO_DEVICE
+    if (argc == 1 || !strcmp(argv[1], "echo-residual")) {
+        residual_echo_reference();
+        puts("test_audio_backend: residual echo reference: ok");
+        if (argc == 2) return 0;
+    }
     if (argc == 1 || !strcmp(argv[1], "alsa-capture")) {
 #ifdef MA_HAS_ALSA
         alsa_capture_failures();
