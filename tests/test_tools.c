@@ -92,11 +92,10 @@ test_child_interrupt_mask(void)
     /* Default and ignored parent dispositions, each with pipes and a PTY. */
     for (unsigned int trial = 0u; trial < 4u; ++trial) {
         struct snag_child child;
-        char *environment[] = {"PATH=/usr/bin:/bin:/system/bin", NULL};
         action.sa_handler = trial >= 2u ? SIG_IGN : SIG_DFL;
         assert(sigaction(SIGINT, &action, NULL) == 0);
         snag_child_init(&child);
-        assert(snag_child_spawn(&child, shell, "printf ready; exec sleep 30", "/", environment,
+        assert(snag_child_spawn(&child, shell, "printf ready; exec sleep 30", "/", NULL,
                    (trial & 1u) != 0u) == 0);
         struct snag_child_event event = {&child, 0u, SNAG_CHILD_READ, 0};
         assert(snag_child_wait(&event, 1u, SNAG_WAKE_INVALID, 1000) > 0);
@@ -129,13 +128,14 @@ static void
 test_direct_argv(void)
 {
     struct snag_child child;
-    char *environment[] = {"PATH=/usr/bin:/bin", NULL};
+    char *program = snag_program_path("printf");
+    assert(program);
     const char *args[] = {
-        "/usr/bin/printf", "%s|%s|%s", "$(touch forbidden)", "with spaces", "", NULL};
+        program, "%s|%s|%s", "$(touch forbidden)", "with spaces", "", NULL};
     char bytes[256];
     size_t used = 0;
     snag_child_init(&child);
-    assert(snag_child_spawn_argv(&child, args, "/", environment) == 0);
+    assert(snag_child_spawn_argv(&child, args, "/", NULL) == 0);
     snag_child_close_stream(&child, 2u);
     uint64_t deadline = snag_monotonic_ms() + 3000u;
     bool eof = false;
@@ -157,6 +157,7 @@ test_direct_argv(void)
     while (!snag_child_exited(&child) && snag_monotonic_ms() < deadline) (void)snag_sleep_ms(1u);
     assert(snag_child_exited(&child) == 1 && snag_child_reap(&child) == 0 && child.exit_code == 0);
     snag_child_free(&child);
+    free(program);
 }
 
 #ifdef __APPLE__
