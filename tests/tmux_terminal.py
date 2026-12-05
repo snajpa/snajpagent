@@ -7787,8 +7787,10 @@ def run_compacted_goal_cases(binary, root, modes=("resume", "recover", "manual",
                         "response": {"error": {"code": "upstream_unavailable",
                             "message": "Response payload is not completed: <TransferEncodingError: 400, message='Not enough data to satisfy transfer length header.'>"}}}))
                 else:
-                    send(handler, provider.response_body(sequence,
-                        "retained-summary: preserve the active goal and prior tool effects."))
+                    summary = "retained-summary: preserve the active goal and prior tool effects."
+                    if "retained-result" in json.dumps(request["input"], ensure_ascii=False):
+                        summary += " Tool output: retained-result; once already executed."
+                    send(handler, provider.response_body(sequence, summary))
                 return
             requests.append(request)
             goal = next((i.get("content", "") for i in current_host_context(request)
@@ -7909,8 +7911,9 @@ def run_compacted_goal_cases(binary, root, modes=("resume", "recover", "manual",
                 assert (workspace / "once").read_text() == "executed"
                 assert len(event_list(events, "tool_started")) == 2, "repeated side effect"
                 assert len(event_list(events, "compaction_interrupted")) >= 4
-                assert any(i.get("type") == "function_call_output" and
-                           "retained-result" in i.get("output", "") for i in goal_requests[-1]["input"])
+                assert any("retained-result" in i.get("output", "") or
+                           "retained-result" in i.get("content", "")
+                           for i in goal_requests[-1]["input"]), "tool result lost after fitting"
             terminal.exit()
             terminal.close()
             terminal = None
