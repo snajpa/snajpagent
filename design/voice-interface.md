@@ -25,6 +25,9 @@ conversation provider. Each request uses its selected provider's credentials and
 the recognizer's credential is filtered from its returned text before publication.
 Missing selected credentials stop startup before capture. The choice neither
 changes native Realtime nor selects a fallback after an error.
+The voice-start journal event retains the recognition provider and requested
+transcription model. Its enclosing provider/model fields still identify the
+conversation configuration, not the recognizer's effective account or model.
 This changes the audio disclosure and billing boundary, so it has no automatic
 fallback. The same worker owns an immutable full-source snapshot, cancellation and
 join. The linked media encoder writes lossless FLAC from the mono 16 kHz PCM16

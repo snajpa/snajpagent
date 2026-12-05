@@ -3795,7 +3795,14 @@ snag_app_voice_service(struct app_state *app)
                                 : mute ? "[voice mic off; /voice unmute | off] "
                                        : "[voice starting mic; /voice mute | off] ";
             if (snag_ui_voice(&app->ui, label) == 0) {
-                if (voice_record(app, v, json_pack("{s:s}", "type", "voice_started")) < 0) {
+                json_t *started =
+                    v->config.conversation_model[0] && v->config.provider_transcription
+                    ? json_pack("{s:s,s:s,s:s}", "type", "voice_started", "transcription_provider",
+                          v->config.transcription_provider[0] ? v->config.transcription_provider :
+                              v->config.provider,
+                          "requested_transcription_model", v->config.transcribe_model)
+                    : json_pack("{s:s}", "type", "voice_started");
+                if (voice_record(app, v, started) < 0) {
                     json_decref(event);
                     goto failed;
                 }

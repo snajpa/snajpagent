@@ -5599,7 +5599,9 @@ provider_transcription=true. Empty uses the selected audio provider.
 Microphone snapshots go to this recognizer; recognized text and coding context
 go to the audio provider that runs conversation_model. Each route uses its own
 credentials. A missing selected credential stops startup before capture.
-The voice startup notice names both destinations. This setting changes neither
+The voice startup notice names both destinations. The retained voice-start event
+also records the recognition provider and requested transcription model; it does
+not attest the provider's effective account or model. This setting changes neither
 dictation and file-audio tools nor native or public Realtime, and errors do not
 switch providers. It adds no conversational model: the voice conversation still
 uses the existing working owner for actions.
