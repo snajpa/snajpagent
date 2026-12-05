@@ -51,7 +51,8 @@ class NixDevelopment(unittest.TestCase):
         self.assertTrue(Path(os.environ["RESIDENT_SPEECH_LIB"]).is_file())
         miniaudio = re.search(r"-I(\S+)", os.environ["MINIAUDIO_CFLAGS"])
         self.assertIsNotNone(miniaudio)
-        self.assertTrue((Path(miniaudio.group(1)) / "miniaudio.h").is_file())
+        header = (Path(miniaudio.group(1)) / "miniaudio.h").read_text()
+        self.assertRegex(header, r"#define MA_VERSION_REVISION\s+23\b")
         result = subprocess.run(["pkg-config", "--exists", "snajpagent-vterm", "speexdsp",
                                  "libavformat", "poppler", "yaml-0.1", "libzstd"],
                                 capture_output=True, text=True, timeout=30)
