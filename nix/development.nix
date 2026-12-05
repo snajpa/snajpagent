@@ -47,7 +47,7 @@ let
     export RTC_CFLAGS="-DRTC_STATIC -I${lib.getDev voice.rtc}/include"
     export RTC_LIBS="-L${lib.getLib voice.rtc}/lib -ldatachannel \
       -L${lib.getLib voice.juice}/lib -ljuice \
-      $(pkg-config --libs opus libsrtp2 usrsctp mbedtls) ${cxxRuntime}"
+      $(pkg-config --static --libs opus libsrtp2 usrsctp mbedtls) ${cxxRuntime}"
     export AEC_CFLAGS="$(pkg-config --cflags speexdsp)"
     export AEC_LIBS="$(pkg-config --libs speexdsp)"
     export PDF_LIBS="$(pkg-config --libs poppler libpng) ${cxxRuntime}"
