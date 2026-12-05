@@ -461,6 +461,13 @@ resident_transcribe(struct resident_asr_job *job)
     job->input = NULL;
     request = json_pack("{s:s}", "model", v->config.transcribe_model);
     if (!request || resident_abort(job)) goto done;
+#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
+    if (getenv("SNAG_TEST_RESIDENT_TRANSCRIPTION_RELEASED") && job->input) {
+        snag_errorf(job->error, sizeof(job->error),
+            "Encoded transcription still retains its raw snapshot");
+        goto done;
+    }
+#endif
     rc = snag_provider_audio(SNAG_AUDIO_TRANSCRIBE, request, &audio, v->root_config,
         &v->provider, &v->credential, resident_transcription_pump, job, &response,
         job->error, sizeof(job->error));

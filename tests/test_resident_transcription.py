@@ -298,6 +298,7 @@ def run(driver, synthesizer, assets, mode):
             if name.startswith("SNAG_TEST_RESIDENT_") or name in (
                     "SNAJPAGENT_DOTDIR", "SNAG_RESIDENT_INPUT_MANIFEST"):
                 environment.pop(name, None)
+        environment["SNAG_TEST_RESIDENT_TRANSCRIPTION_RELEASED"] = "1"
         if finished_boundary:
             environment["SNAG_TEST_RESIDENT_FINISH_AFTER_INPUT"] = "1"
         if receipt_case:
