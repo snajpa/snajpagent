@@ -60,6 +60,20 @@ class NixDevelopment(unittest.TestCase):
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_classic_shell_bootstraps_without_host_bash(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bash = Path(directory) / "bash"
+            bash.write_text("#!" + shutil.which("sh") + "\nexit 97\n")
+            bash.chmod(0o755)
+            environment = dict(os.environ, NIX_PATH="",
+                               PATH=directory + os.pathsep + os.environ["PATH"])
+            environment.pop("NIX_BUILD_SHELL", None)
+            result = subprocess.run(
+                [shutil.which("nix-shell"), "--pure", "--run",
+                 'test "${BASH_VERSINFO[0]}" -ge 5 && test "$WITH_RESIDENT_VOICE" = 1'],
+                cwd=ROOT, env=environment, capture_output=True, text=True, timeout=300)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_shell_provides_native_process_inspection(self):
         program = shutil.which("ps")
         self.assertIsNotNone(program)

@@ -70,6 +70,8 @@ in {
     hardeningDisable = [ "fortify" ];
     nativeBuildInputs = tools;
     buildInputs = libraries;
+    # Channel-free nix-shell falls back to PATH before sourcing stdenv/setup.
+    PATH = lib.makeBinPath [ pkgs.bashInteractive pkgs.coreutils ];
     shellHook = environment;
   };
   check = pkgs.stdenv.mkDerivation {

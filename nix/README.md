@@ -20,6 +20,8 @@ flake CLI. For a one-shot command, use `nix develop --command COMMAND` or
 Keep those local configuration changes out of unrelated commits.
 The development toolchain disables fortify to support unoptimized debug and
 test builds; release recipes retain their existing hardening flags.
+On channel-free installations, classic `nix-shell` may report a failed global
+nixpkgs lookup before using the locked Bash supplied by this environment.
 
 Current `nixos-unstable` no longer supports Intel macOS. Its development shell
 is therefore unavailable. The existing portable Intel Mac release cross-build
