@@ -1173,13 +1173,16 @@ snag_skills_settings_load(const char *dotdir, char *error, size_t size)
     }
     int fd = snag_open_inspect_path(NULL, path);
     struct snag_file_privacy privacy;
-    if (fd >= 0 && (snag_fd_privacy(fd, &privacy) < 0 ||
-        !privacy.effective_owner || !privacy.private_access)) {
-        close(fd);
-        fd = -1;
-    }
     if (fd < 0) {
+        (void)snag_errorf(error, size, "cannot inspect skills settings file %s: %s",
+            path, strerror(errno));
+    } else if (snag_fd_privacy(fd, &privacy) < 0) {
+        (void)snag_errorf(error, size, "cannot inspect skills settings privacy %s: %s",
+            path, strerror(errno));
+        close(fd);
+    } else if (!privacy.effective_owner || !privacy.private_access) {
         (void)snag_errorf(error, size, "skills settings require an owned private file: %s", path);
+        close(fd);
     } else if (read_descriptor(fd, path, &text, error, size) == 0) {
         json_error_t parse;
         settings = json_loadb((const char *)text.data, text.len, JSON_REJECT_DUPLICATES, &parse);

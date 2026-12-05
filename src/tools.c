@@ -442,8 +442,8 @@ managed_release(struct managed_process *proc)
     if (!proc) return;
     snag_child_free(&proc->child);
     if (proc->pinned) {
-        close(proc->pinned_fd[0]);
-        close(proc->pinned_fd[1]);
+        for (unsigned int s = 0u; s < 2u; ++s)
+            if (proc->pinned_fd[s] >= 0) close(proc->pinned_fd[s]);
     }
     for (unsigned int s = 0u; s < 2u; ++s) {
         snag_buf_free(&proc->output[s].pending);
@@ -745,14 +745,23 @@ snag_tools_service(int timeout_ms, snag_wake_fd wake_fd, char *error, size_t err
     now = snag_monotonic_ms();
     for (size_t i = 0u; i < process_capacity; ++i) {
         struct managed_process *proc = processes[i];
-        if (!proc || !proc->child_done || now < proc->drain_deadline_ms) continue;
+        if (!proc) continue;
         /* A separate server can retain a passed writer after the child exits.
          * Bound capture, not that unrelated process's lifetime. Output activity
          * never extends this deadline. */
         for (unsigned int s = 0u; s < 2u; ++s) {
-            if (!proc->output[s].open) continue;
+            if (!proc->child_done || now < proc->drain_deadline_ms ||
+                !proc->output[s].open) continue;
             proc->output_incomplete = true;
             if (close_output(proc, s, error, error_size) < 0) goto fail;
+        }
+        /* Retain status and file-backed output, not completed jobs' writers. */
+        if (proc->pinned && process_ready(proc)) {
+            for (unsigned int s = 0u; s < 2u; ++s) {
+                if (proc->pinned_fd[s] < 0) continue;
+                close(proc->pinned_fd[s]);
+                proc->pinned_fd[s] = -1;
+            }
         }
     }
     free(fds);

@@ -6258,6 +6258,10 @@ delivered. Inspection returns at most 4096 bytes per stream, base64-encoded;
 output files remain private in the session directory. Output is captured quietly
 until explicitly inspected. Existing command concurrency limits apply.
 .PP
+After a child exits and its output finishes draining, its log writers close.
+Completed jobs retain their exit status and output for later inspection without
+consuming file descriptors for each retained job.
+.PP
 A new owner runs each enabled nonempty on_resume hook once, creating a new child
 under the same job ID. Attaching to a live owner, compaction and ordinary later
 requests do not run hooks. Hooks are explicit saved commands; natural child exit

@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- Close completed pinned commands' output writers after capture drains, while
+  preserving retained status and inspectable output. Long-lived sessions can
+  keep completed jobs without exhausting their file descriptors. Skills settings
+  inspection now reports file-open failures separately from privacy violations.
+
 - Keep native sender reports on the capture callback clock when queued microphone
   audio is delayed, preserving packet positions and muted intervals.
 
