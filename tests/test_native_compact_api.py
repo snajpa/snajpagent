@@ -83,6 +83,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.reply(200, body)
             return
         assert self.path == "/v1/responses/compact", self.path
+        if getattr(self.server, "compact_prior_status", 0):
+            status, self.server.compact_prior_status = self.server.compact_prior_status, 0
+            self.reply(status, json.dumps({"error": {"code": "server_error",
+                "type": "server_error", "message": "transient before timeout"}}).encode())
+            return
         if getattr(self.server, "compact_timeout", False):
             self.server.compact_timeouts.append(raw)
             if self.server.compact_timeout == "always" or len(self.server.compact_timeouts) == 1:
@@ -759,7 +764,7 @@ def check_post_turn_usage(binary):
 
 
 def check_compact_timeout(binary, always=False, automatic=False, *, retry=True, headers=False,
-                          goal=False):
+                          goal=False, prior_status=0):
     with tempfile.TemporaryDirectory(prefix="snag-compact-timeout-") as directory:
         root = Path(directory).resolve()
         state, config = root / "state", root / "config.ini"
@@ -802,6 +807,7 @@ def check_compact_timeout(binary, always=False, automatic=False, *, retry=True, 
             original = read_events(journal)
             server.requests.clear()
             server.compact_timeout = "always" if always else "once"
+            server.compact_prior_status = prior_status
             server.input_usage = 1
             if automatic:
                 config.write_text(text.replace("auto_compact_input_tokens=0",
@@ -833,6 +839,10 @@ def check_compact_timeout(binary, always=False, automatic=False, *, retry=True, 
                     shown += child.until_after(b"compaction failed", "›".encode(), timeout=5)
             attempts = [body for path, body, _, _ in server.requests
                         if path == "/v1/responses/compact"]
+            if prior_status:
+                # The transient HTTP failure can replay within its one durable
+                # attempt. The later timeout must start smaller source fitting.
+                attempts = attempts[1:]
             assert (2 <= len(attempts) < 16) if retry else len(attempts) == 1, (len(attempts), shown)
             encoded = [json.dumps(body, sort_keys=True).encode() for body in attempts]
             events = read_events(journal)
@@ -864,7 +874,8 @@ def check_compact_timeout(binary, always=False, automatic=False, *, retry=True, 
             server.server_close()
             thread.join(timeout=5)
     print(f"Compact timeout always={always}, automatic={automatic}, retry={retry}, "
-          f"headers={headers}, goal={goal}: bounded smaller attempts: ok", flush=True)
+          f"headers={headers}, goal={goal}, prior_status={prior_status}: "
+          "bounded smaller attempts: ok", flush=True)
 
 
 if __name__ == "__main__":
@@ -875,6 +886,8 @@ if __name__ == "__main__":
         check_compact_timeout(binary, automatic=automatic, retry=False)
         check_compact_timeout(binary, automatic=automatic, headers=True)
     check_compact_timeout(binary, always=True, automatic=True, goal=True)
+    for status in (429, 503):
+        check_compact_timeout(binary, prior_status=status)
     check_smaller_model_rate_limit(binary)
     check_smaller_model_rate_limit(binary, code="insufficient_quota")
     check_smaller_model_rate_limit(binary, code="cyber_policy")

@@ -1819,7 +1819,9 @@ snag_provider_responses_compact(const struct snag_provider_connection *connectio
         ctx.stream.failed ? &ctx.stream.provider_failure : &ctx.provider_failure;
     const struct snag_provider_failure_classification classification =
         snag_provider_failure_classify(failure);
-    long status = ctx.http_status ? ctx.http_status : ctx.last_http_status;
+    /* A prior transport retry's HTTP status cannot classify this deadline. */
+    long status = ctx.compact_timed_out ? ctx.http_status
+                                      : (ctx.http_status ? ctx.http_status : ctx.last_http_status);
     if (rc < 0 && ctx.compact_timed_out) rc = SNAG_PROVIDER_COMPACT_TIMEOUT;
     if (rc < 0 && classification.capacity) rc = SNAG_PROVIDER_CONTEXT_OVERFLOW;
     if (rc < 0 && status == 429 && !classification.policy &&
@@ -1832,12 +1834,9 @@ snag_provider_responses_compact(const struct snag_provider_connection *connectio
         rc = codex ? codex_compact_output(&ctx, compact_request, output, error, error_size)
                    : parse_compact_body(&ctx, output, error, error_size);
     }
-    {
-        long status = ctx.http_status ? ctx.http_status : ctx.last_http_status;
-        if (rc < 0 &&
-            (status == 404 || status == 405 || status == 501 || status == 502 || status == 503))
-            rc = SNAG_PROVIDER_UNSUPPORTED;
-    }
+    if (rc < 0 &&
+        (status == 404 || status == 405 || status == 501 || status == 502 || status == 503))
+        rc = SNAG_PROVIDER_UNSUPPORTED;
     return provider_ctx_finish(&ctx, rc, error, error_size);
 }
 
