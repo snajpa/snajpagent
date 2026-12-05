@@ -40,7 +40,7 @@ let
   ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.alsa-lib pkgs.libpulseaudio ];
   tools = [
     pkgs.pkg-config pkgs.gnumake pkgs.python3 pkgs.git pkgs.cmake pkgs.ninja
-    pkgs.cargo pkgs.rustc pkgs.tmux pkgs.less pkgs.groff pkgs.mandoc pkgs.nix
+    pkgs.cargo pkgs.rustc pkgs.tmux pkgs.unixtools.ps pkgs.less pkgs.groff pkgs.mandoc pkgs.nix
   ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.libreoffice ];
   environment = ''
     export MINIAUDIO_CFLAGS="-isystem ${miniaudio}"

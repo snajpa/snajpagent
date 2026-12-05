@@ -28,7 +28,7 @@ keeps its separate pinned toolchain.
 ## Dependency profile
 
 The shell includes the native C/C++ toolchain, GNU make, pkg-config, CMake,
-Ninja, Rust/Cargo, Python, Git, tmux, less and manual formatters. It supplies
+Ninja, Rust/Cargo, Python, Git, tmux, ps, less and manual formatters. It supplies
 Jansson, libyaml, zlib, Zstandard, curl, FFmpeg, Poppler, PNG, archive/XML
 libraries and the patched `snajpagent-vterm` terminal library.
 

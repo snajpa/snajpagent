@@ -60,6 +60,16 @@ class NixDevelopment(unittest.TestCase):
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_shell_provides_native_process_inspection(self):
+        program = shutil.which("ps")
+        self.assertIsNotNone(program)
+        self.assertTrue(program.startswith("/nix/store/"), program)
+        result = subprocess.run([program, "-axo", "pid=,ppid=,lstart=,command="],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(str(os.getpid()), [row.split()[0] for row in result.stdout.splitlines()
+                                       if row.split()])
+
     def test_audio_flags_link_the_native_transport(self):
         code = (
             "#include <miniaudio.h>\n#include <rtc/rtc.h>\n#include <opus/opus.h>\n"
