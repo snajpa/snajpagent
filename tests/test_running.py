@@ -178,10 +178,11 @@ class RunningCommands(unittest.TestCase):
             lambda index: time.sleep(.03) if index % 2 else None)
         arguments = [BINARY, "--dotdir", str(self.dotdir), "--no-listen", "--no-client",
                      "-e", "--", "Retain completed jobs without keeping output writers open."]
+        # Allow debug-build headroom for 75 requests and durable journal checkpoints.
         result = subprocess.run([sys.executable, "-c",
             "import os,resource,sys; resource.setrlimit(resource.RLIMIT_NOFILE,(64,64)); "
             "os.execv(sys.argv[1],sys.argv[1:])", *arguments], cwd=self.workspace,
-            env=self.environment, input="", capture_output=True, text=True, timeout=30)
+            env=self.environment, input="", capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(requests), len(calls) + 1)
         for index in range(36):

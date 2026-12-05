@@ -18,6 +18,8 @@ flake CLI. For a one-shot command, use `nix develop --command COMMAND` or
 `nix-shell --pure --run 'COMMAND'`. Shell entry only prepares dependencies;
 `./configure` explicitly updates the checkout's tracked `config.mk`.
 Keep those local configuration changes out of unrelated commits.
+The development toolchain disables fortify to support unoptimized debug and
+test builds; release recipes retain their existing hardening flags.
 
 Current `nixos-unstable` no longer supports Intel macOS. Its development shell
 is therefore unavailable. The existing portable Intel Mac release cross-build
