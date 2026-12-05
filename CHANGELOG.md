@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Release provider transcription's temporary raw audio snapshot after lossless
+  encoding, reducing retained memory during uploads and response waits. Original
+  uncommitted audio remains available for corrections.
+
 - Keep optional voice updates from blocking replies to the voice model's requests.
   Correlated replies can release an unfinished native input turn while optional
   speech waits for a safe boundary.

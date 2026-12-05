@@ -5575,7 +5575,9 @@ and transcribe_model instead of local Whisper recognition. Silero activity detec
 and speech synthesis remain local; ggml-small.bin is unused.
 Each activity checkpoint sends the complete uncommitted source snapshot as a
 lossless 16 kHz mono PCM16 FLAC, including preceding quiet audio. Activity detection
-does not crop the input. Continued speech cancels an obsolete request; the next request
+does not crop the input. Encoding releases the worker's temporary raw snapshot before
+upload; the original uncommitted source remains available for corrections.
+Continued speech cancels an obsolete request; the next request
 includes the retained source and correction. Mute and off cancel pending requests.
 Cancelled uploads may still be billed or retained by the provider. New snapshots
 can overlap earlier uploads; failures are not retried automatically.

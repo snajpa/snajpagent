@@ -456,6 +456,9 @@ resident_transcribe(struct resident_asr_job *job)
     if (snag_av_flac(job->input, frames, &audio, resident_transcription_pump, job,
                      job->error, sizeof(job->error)))
         goto done;
+    /* The encoded file now owns every sample needed by the request. */
+    free(job->input);
+    job->input = NULL;
     request = json_pack("{s:s}", "model", v->config.transcribe_model);
     if (!request || resident_abort(job)) goto done;
     rc = snag_provider_audio(SNAG_AUDIO_TRANSCRIBE, request, &audio, v->root_config,

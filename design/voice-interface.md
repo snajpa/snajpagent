@@ -21,7 +21,9 @@ setting uses the existing audio-provider transcription API and `transcribe_model
 This changes the audio disclosure and billing boundary, so it has no automatic
 fallback. The same worker owns an immutable full-source snapshot, cancellation and
 join. The linked media encoder writes lossless FLAC from the mono 16 kHz PCM16
-snapshot, preserving every sample without activity-based trimming. The existing
+snapshot, preserving every sample without activity-based trimming. The worker
+releases its temporary raw snapshot after encoding, before uploading the
+FLAC. The owner retains the original uncommitted source for corrections. The
 12 MiB limit bounds encoded output throughout writing. Encoding checks cancellation
 between frames; partial output is never uploaded. Custom builds without linked media reject this
 mode before opening capture. Superseded
