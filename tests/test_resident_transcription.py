@@ -29,6 +29,18 @@ from test_resident_voice import retained_stream
 
 
 def run(driver, synthesizer, assets, mode):
+    split = mode.startswith("split-")
+    split_stored = mode == "split-stored"
+    split_missing = mode == "split-missing"
+    selected_mode = mode
+    if split:
+        mode = mode[len("split-"):]
+    if split_stored:
+        mode = "secret"
+    if split_missing:
+        mode = "unavailable"
+    unavailable_reason = (b"use /configure after correcting the login" if split_missing else
+                          b"Provider transcription requires linked media encoding")
     receipt_empty = mode == "receipt-empty"
     receipt_current = mode == "receipt-current"
     receipt_case = receipt_empty or receipt_current
@@ -69,7 +81,8 @@ def run(driver, synthesizer, assets, mode):
     decision_closed = threading.Event()
     terminal_assessed = threading.Event()
     uploads, requests, decisions, counts, compacts, formats, encoded_sizes = [], [], [], [], [], [], []
-    working = voice = child = children = None
+    working = voice = transcription = child = children = None
+    transcription_requests = []
     master = slave = -1
     failure = None
     unavailable_output = bytearray()
@@ -180,6 +193,8 @@ def run(driver, synthesizer, assets, mode):
     try:
         working = harness.FakeResponses(credential="transcription-working-key")
         voice = harness.FakeResponses(credential="transcription-voice-key")
+        if split:
+            transcription = harness.FakeResponses(credential="isolated-recognition-fixture")
         voice.AGENTS = dict(voice.AGENTS, **{"voice-fixture": "voice-fixture"})
         working.runtime_handler = working_reply
         voice.runtime_handler = voice_reply
@@ -190,10 +205,15 @@ def run(driver, synthesizer, assets, mode):
         normal_handle = voice.handle
 
         def transcribe(handler):
-            if handler.path != "/v1/audio/transcriptions":
+            if not split and handler.path != "/v1/audio/transcriptions":
                 return normal_handle(handler)
             try:
-                assert handler.headers["Authorization"] == "Bearer " + voice.credential
+                assert handler.path == "/v1/audio/transcriptions"
+                peer = transcription if split else voice
+                assert handler.headers["Authorization"] == "Bearer " + peer.credential
+                if split_stored:
+                    assert not handler.headers.get("ChatGPT-Account-Id")
+                transcription_requests.append(handler.path)
                 raw = handler.rfile.read(int(handler.headers["Content-Length"]))
                 message = BytesParser(policy=default).parsebytes(
                     b"Content-Type: " + handler.headers["Content-Type"].encode() +
@@ -249,7 +269,7 @@ def run(driver, synthesizer, assets, mode):
                 elif mode == "empty":
                     text = ""
                 elif mode == "secret":
-                    text = "The fixture secret is " + voice.credential
+                    text = "The fixture secret is " + peer.credential
                 body = json.dumps({"text": text, "asset_pointer": "untrusted-private-pointer",
                                    "asset_ttl": "30d"}).encode()
                 status = 200
@@ -267,7 +287,10 @@ def run(driver, synthesizer, assets, mode):
                 voice.failure = error
                 handler.close_connection = True
 
-        voice.handle = transcribe
+        if split:
+            transcription.handle = transcribe
+        else:
+            voice.handle = transcribe
         config = configparser.ConfigParser(interpolation=None)
         config["agent"] = {"model": "host-model", "read_agents_md": "false", "retry_auto": "false"}
         for name, peer in (("working", working), ("voice", voice)):
@@ -279,6 +302,24 @@ def run(driver, synthesizer, assets, mode):
         config["audio"] = {"provider": "voice", "conversation_model": "voice-fixture",
                            "voice_assets": str(assets), "provider_transcription": "true",
                            "transcribe_model": "fixture-transcriber"}
+        if split:
+            config["provider transcription"] = {
+                "base_url": f"http://127.0.0.1:{transcription.port}/v1",
+                "api_key": "${SNAG_TRANSCRIPTION_RECOGNIZER}",
+                "request_timeout_ms": "30000"}
+            config["audio"]["transcription_provider"] = "transcription"
+            if split_stored:
+                base = f"http://127.0.0.1:{transcription.port}/v1"
+                config["provider transcription"] = {"base_url": base, "auth": "api_key"}
+                auth = state / "session" / "auth"
+                auth.mkdir(mode=0o700, parents=True)
+                auth.parent.chmod(0o700)
+                path = auth / "transcription.api_key.json"
+                path.write_text(json.dumps({
+                    "kind": "api_key", "base_url": base,
+                    "access_token": transcription.credential, "refresh_token": "",
+                    "account_id": "", "expires_at_ms": 0}))
+                path.chmod(0o600)
         if count_correction or compact_activity:
             config["provider voice"]["exact_token_count"] = "true"
         if compact_activity:
@@ -294,6 +335,10 @@ def run(driver, synthesizer, assets, mode):
                            SNAG_RESIDENT_OUTPUT=str(root),
                            SNAG_TRANSCRIPTION_WORKING=working.credential,
                            SNAG_TRANSCRIPTION_VOICE=voice.credential)
+        if split:
+            environment["SNAG_TRANSCRIPTION_RECOGNIZER"] = transcription.credential
+        if split_missing or split_stored:
+            environment.pop("SNAG_TRANSCRIPTION_RECOGNIZER", None)
         for name in list(environment):
             if name.startswith("SNAG_TEST_RESIDENT_") or name in (
                     "SNAJPAGENT_DOTDIR", "SNAG_RESIDENT_INPUT_MANIFEST"):
@@ -367,8 +412,7 @@ def run(driver, synthesizer, assets, mode):
                     children.remember()
                     os.write(master, b"\x15/voice on\r")
                     phase = 1
-                if phase == 1 and mode == "unavailable" and \
-                        b"Provider transcription requires linked media encoding" in unavailable_output:
+                if phase == 1 and mode == "unavailable" and unavailable_reason in unavailable_output:
                     os.write(master, b"\x15/exit\r")
                     phase = 3
                 if phase == 1 and mode in ("mute", "off") and pending.is_set():
@@ -415,7 +459,7 @@ def run(driver, synthesizer, assets, mode):
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait()
-        for resource in (children, voice, working):
+        for resource in (children, transcription, voice, working):
             if resource is not None:
                 try:
                     resource.close()
@@ -539,7 +583,8 @@ def run(driver, synthesizer, assets, mode):
         passed = passed and recognized[-1]["text"] == "" and activity_injected
         passed = passed and "The background result is saffron." in json.dumps(decisions[1:])
     if mode == "secret":
-        passed = passed and voice.credential not in json.dumps(events + decisions + records)
+        secret = transcription.credential if split else voice.credential
+        passed = passed and secret not in json.dumps(events + decisions + records)
         passed = passed and "The fixture secret is" in json.dumps(decisions)
     if mode == "work":
         passed = passed and "Please inspect the clock label." in json.dumps(requests[-1])
@@ -595,8 +640,16 @@ def run(driver, synthesizer, assets, mode):
     if mode == "unavailable":
         passed = (not failure and child.returncode == 0 and len(requests) == 1 and
                   not uploads and not decisions and not events and
-                  b"Provider transcription requires linked media encoding" in unavailable_output)
-    report = {"mode": mode, "failure": failure, "passed": passed,
+                  unavailable_reason in unavailable_output)
+    if split:
+        passed = passed and len(transcription_requests) == len(uploads)
+        if not split_missing:
+            terminal_text = (root / "terminal.bin").read_bytes()
+            passed = passed and b"audio to transcription" in terminal_text and \
+                b"context go to voice" in terminal_text
+    report = {"mode": selected_mode, "failure": failure, "passed": passed,
+              "separate_transcription_provider": split,
+              "transcription_requests": len(transcription_requests),
               "exit_code": child.returncode if child else None, "uploads": len(uploads),
               "exact_uploads": exact_uploads, "exact_output": exact_output,
               "working_requests": len(requests), "voice_requests": len(decisions),
@@ -621,6 +674,8 @@ if __name__ == "__main__":
     modes = ("success", "idle", "long-idle", "work", "correction", "empty", "error", "invalid", "nul",
              "mute", "off", "secret", "decision-correction", "count-correction", "result-activity",
              "compact-activity", "finished-boundary", "receipt-empty", "receipt-current", "unavailable")
+    modes += tuple("split-" + mode for mode in (
+        "success", "correction", "secret", "mute", "off", "error", "stored", "missing"))
     if len(sys.argv) != 5 or sys.argv[4] not in modes:
         raise SystemExit("usage: test_resident_transcription.py DRIVER SYNTHESIZER ASSETS MODE")
     raise SystemExit(0 if run(*(Path(arg).resolve() for arg in sys.argv[1:4]), sys.argv[4]) else 1)

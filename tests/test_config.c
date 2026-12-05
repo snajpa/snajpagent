@@ -1061,10 +1061,23 @@ test_resident_voice_configuration(const char *path)
     write_bytes(path, enabled, (size_t)size);
     load_config(&config, path, NULL);
     assert(config.audio.provider_transcription);
+    assert(!config.audio.transcription_provider[0]);
+    snag_config_free(&config);
+    size = snprintf(enabled, sizeof(enabled),
+        "%sprovider_transcription=true\ntranscription_provider=recognizer\n"
+        "[provider recognizer]\nbase_url=https://audio.example/v1\napi_key=fixture-key\n", valid);
+    assert(size > 0 && (size_t)size < sizeof(enabled));
+    write_bytes(path, enabled, (size_t)size);
+    load_config(&config, path, NULL);
+    assert(!strcmp(config.audio.transcription_provider, "recognizer"));
     snag_config_free(&config);
     const char *invalid[] = {
         "conversation_model=voice-conversation\n",
         "provider_transcription=true\n",
+        ("conversation_model=voice-conversation\nvoice_assets=/opt/voice-models\n"
+         "provider_transcription=true\ntranscription_provider=missing\n"),
+        ("conversation_model=voice-conversation\nvoice_assets=/opt/voice-models\n"
+         "transcription_provider=openai\n"),
         ("conversation_model=voice-conversation\nvoice_assets=/opt/voice-models\n"
          "provider_transcription=maybe\n"),
         "voice_assets=/opt/voice-models\n",
