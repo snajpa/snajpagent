@@ -234,15 +234,26 @@ cancel_conversion(void *opaque, unsigned int wait)
 }
 
 static void
-test_converter_boundary(void)
+test_converter_boundary(const char *self)
 {
-    struct snag_buf output;
+    struct snag_buf output, search;
     char error[256];
     char *root = snag_path_join(getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", "convert-XXXXXX");
     char *saved_path = snag_environment("PATH");
     assert(root && mkdtemp(root));
-    assert(setenv("PATH", ":relative::/usr/bin:/bin:", 1) == 0);
+    char *program = snag_realpath(self);
+    char *alias = snag_path_join(root, "snag-converter");
+    assert(program && alias && symlink(program, alias) == 0);
+    snag_buf_init(&search, SNAG_PATH_MAX_BYTES);
+    assert(snag_buf_printf(&search, ":relative::%s:%s:", root, saved_path ? saved_path : "") == 0);
+    assert(snag_buf_terminate(&search) == 0 && setenv("PATH", (char *)search.data, 1) == 0);
+    snag_buf_free(&search);
     snag_buf_init(&output, 128u);
+    const char *aliased[] = {"snag-converter", "--converter-argv0-child", NULL};
+    assert(snag_convert(aliased, root, &output, NULL, NULL, SNAG_WAKE_INVALID, error,
+               sizeof(error)) == 0);
+    assert(snag_buf_terminate(&output) == 0 && !strcmp((char *)output.data, "snag-converter"));
+    snag_buf_reset(&output);
     const char *args[] = {"printf", "%s", "literal $(touch no); | &", NULL};
     assert(snag_convert(args, root, &output, NULL, NULL, SNAG_WAKE_INVALID, error, sizeof(error)) ==
            0);
@@ -270,10 +281,13 @@ test_converter_boundary(void)
            output.len == retained);
     assert(unsetenv("SNAJ_TEST_SECRET") == 0);
     assert(saved_path ? setenv("PATH", saved_path, 1) == 0 : unsetenv("PATH") == 0);
+    assert(unlink(alias) == 0);
     assert(rmdir(root) == 0);
     snag_buf_free(&output);
     free(root);
     free(saved_path);
+    free(alias);
+    free(program);
 }
 
 static struct {
@@ -1346,6 +1360,11 @@ test_pinned_output_lifetime(void)
 int
 main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--converter-argv0-child")) {
+        const char *name = strrchr(argv[0], '/');
+        fputs(name ? name + 1 : argv[0], stdout);
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--interrupt-child")) {
         assert(write(STDOUT_FILENO, "ready", 5u) == 5);
         for (;;) pause();
@@ -1389,7 +1408,7 @@ main(int argc, char **argv)
     test_memory_before_exec();
     test_direct_memory(argv[0]);
 #endif
-    test_converter_boundary();
+    test_converter_boundary(argv[0]);
     (void)signal(SIGPIPE, SIG_IGN);
     snag_tools_journal(retain_output, read_output, NULL);
     test_output_journal_recovery(0u);

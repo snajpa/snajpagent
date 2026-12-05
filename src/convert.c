@@ -31,7 +31,8 @@ find_converter(const char *name)
             snag_buf_init(&full, SNAG_PATH_MAX_BYTES);
             if (snag_buf_printf(&full, "%s/%s%s", p, name, suffix) == 0 &&
                 snag_buf_terminate(&full) == 0 && snag_file_executable((char *)full.data) == 0)
-                found = snag_realpath((char *)full.data);
+                /* Multicall tools dispatch on their selected executable basename. */
+                found = snag_strdup_checked((char *)full.data, SNAG_PATH_MAX_BYTES);
             snag_buf_free(&full);
             if (found) break;
         }
