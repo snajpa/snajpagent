@@ -14,7 +14,7 @@ let
       "-DCMAKE_INSTALL_INCLUDEDIR=include"
     ];
   });
-  # These patches target 0.11.23; unstable has already moved to a newer header.
+  # Keep the header version matched to the curated 0.11.23 patch series.
   miniaudio = import ./miniaudio-source.nix {
     inherit pkgs;
     src = pkgs.fetchFromGitHub {

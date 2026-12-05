@@ -452,7 +452,7 @@ Installation defaults to `/usr/local`; the example uses `$HOME/.local`.
 targets; see [release builds](RELEASE.md).
 
 For locked development, enter `nix develop` or `nix-shell`; the [Nix guide](nix/README.md)
-covers supported hosts, dependencies, tests and `nixos-unstable` updates.
+covers supported hosts, dependencies, tests and `nixos-26.11` updates.
 
 First-launch setup offers ChatGPT/Codex or Meta subscription, OpenRouter, OpenAI
 or a custom provider. Choose a [supported model](#supported-providers).

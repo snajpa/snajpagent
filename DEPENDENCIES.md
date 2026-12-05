@@ -5,7 +5,7 @@
 ## Native Nix development
 
 `nix develop` and classic `nix-shell` use the same checked-in `flake.lock`,
-tracking the `nixos-unstable` branch. The [development guide](nix/README.md)
+tracking the `nixos-26.11` branch. The [development guide](nix/README.md)
 covers entrypoints, native feature coverage and dependency updates.
 `nix/development.nix` applies the same terminal, miniaudio, RTC source-clock,
 SpeexDSP and Whisper patches used by the portable recipes. Rust speech sources

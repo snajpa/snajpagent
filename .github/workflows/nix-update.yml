@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: nixpkgs-unstable-update
+  group: nixpkgs-stable-update
   cancel-in-progress: false
 
 jobs:
@@ -24,7 +24,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      - name: Refresh nixos-unstable
+      - name: Refresh nixos-26.11
         id: lock
         run: |
           nix flake update nixpkgs
@@ -70,16 +70,16 @@ jobs:
           PY
       - uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
-          branch: automation/nixpkgs-unstable
+          branch: automation/nixpkgs-stable
           base: master
           delete-branch: true
           add-paths: flake.lock
           author: Pavel Snajdr <snajpa@snajpa.net>
           committer: Pavel Snajdr <snajpa@snajpa.net>
-          commit-message: Update development nixpkgs from nixos-unstable
-          title: Update development nixpkgs from nixos-unstable
+          commit-message: Update development nixpkgs from nixos-26.11
+          title: Update development nixpkgs from nixos-26.11
           body: |
-            Refresh the locked development dependencies from nixos-unstable.
+            Refresh the locked development dependencies from nixos-26.11.
 
             The candidate lock passed the Nix development workflow on Linux x86_64/ARM64
             and macOS ARM64 before this pull request was created or updated.

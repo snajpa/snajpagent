@@ -6,7 +6,7 @@
 
 - Add locked native Nix development shells for Linux and macOS, including the
   patched media, terminal and voice dependencies. Test and propose weekly
-  `nixos-unstable` development-lock updates through GitHub Actions.
+  `nixos-26.11` development-lock updates through GitHub Actions.
 
 - Preserve bounded converters' executable aliases so multicall tools receive
   their selected command name.

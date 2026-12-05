@@ -23,11 +23,11 @@ class NixDevelopment(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.strip()
 
-    def test_lock_tracks_unstable_with_content_identity(self):
+    def test_lock_tracks_stable_with_content_identity(self):
         lock = json.loads((ROOT / "flake.lock").read_text())
         node = lock["nodes"][lock["nodes"][lock["root"]]["inputs"]["nixpkgs"]]
         self.assertEqual(node["original"], {
-            "owner": "NixOS", "repo": "nixpkgs", "ref": "nixos-unstable", "type": "github"})
+            "owner": "NixOS", "repo": "nixpkgs", "ref": "nixos-26.11", "type": "github"})
         self.assertRegex(node["locked"]["rev"], r"^[0-9a-f]{40}$")
         self.assertRegex(node["locked"]["narHash"], r"^sha256-[A-Za-z0-9+/]{43}=$")
 

@@ -3,7 +3,8 @@
 # Native Nix development
 
 Use the checked-in development environment on Linux x86_64/ARM64 or macOS
-ARM64. Install Nix with the `nix-command` and `flakes` experimental features
+ARM64. It tracks the NixOS 26.11 stable release branch. Install Nix with the
+`nix-command` and `flakes` experimental features
 enabled, then enter the shell from this checkout:
 
 ```sh
@@ -23,7 +24,7 @@ test builds; release recipes retain their existing hardening flags.
 On channel-free installations, classic `nix-shell` may report a failed global
 nixpkgs lookup before using the locked Bash supplied by this environment.
 
-Current `nixos-unstable` no longer supports Intel macOS. Its development shell
+Current `nixos-26.11` no longer supports Intel macOS. Its development shell
 is therefore unavailable. The existing portable Intel Mac release cross-build
 keeps its separate pinned toolchain.
 
@@ -62,7 +63,7 @@ checks. It fails if configure would disable a required feature.
 `nix develop --command python3 tests/test_nix_development.py` also checks both
 shell entrypoints and evaluates all three supported platform/architecture pairs.
 
-`flake.lock` pins the exact development `nixos-unstable` revision and content
+`flake.lock` pins the exact development `nixos-26.11` revision and content
 hash. To update it manually:
 
 ```sh
@@ -73,7 +74,7 @@ nix flake check --print-build-logs
 The **Update development nixpkgs** GitHub workflow runs on Mondays at 06:17 UTC
 and through manual dispatch. It tests the candidate lock on Linux x86_64/ARM64
 and macOS ARM64 before creating or updating the
-`automation/nixpkgs-unstable` pull request. Only the tested lock is committed.
+`automation/nixpkgs-stable` pull request. Only the tested lock is committed.
 Updates require normal review and merge. The workflow uses `GITHUB_TOKEN`;
 repository settings must allow GitHub Actions to create pull requests.
 Only its final PR job has contents/PR write permissions.
