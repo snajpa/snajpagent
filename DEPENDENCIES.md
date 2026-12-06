@@ -219,6 +219,7 @@ validates background proposals on subsequent frames, and avoids moving retained
 reference spectra and completed FFT results. Its first-party helper uses the
 project's GPL-2.0-only terms; upstream files retain their attribution. Both portable
 voice recipes apply the patches. Native builds need the same patched library.
+FFTW plans use `FFTW_ESTIMATE`; exhaustive planning would delay voice startup.
 `AEC_CFLAGS`/`AEC_LIBS` select nonstandard paths; the default uses
 `speexdsp` pkg-config metadata. Portable recipes build SpeexDSP with the
 existing Autoconf builders and scalar DSP for the supported CPU baselines.

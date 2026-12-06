@@ -11,6 +11,7 @@
 - Acquire cold echo paths through causal fitting and preserve quiet input with
   linear cancellation. Reset resident speech-detector state at acoustic boundaries
   while retaining cumulative uncommitted source and stale-decision protection.
+  Initialize FFTW plans without benchmarking on the voice-start path.
 
 - Add locked native Nix development shells for Linux and macOS, including the
   patched media, terminal and voice dependencies. Test and propose weekly

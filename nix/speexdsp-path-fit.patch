@@ -293,7 +293,44 @@
     return (void*)table;
  }
 
-@@ -446,3 +452,31 @@
+@@ -231,12 +237,22 @@
+ void *spx_fft_init(int size)
+ {
+   struct fftw_config *table = (struct fftw_config *) speex_alloc(sizeof(struct fftw_config));
++  if (!table) return NULL;
+   table->in = fftwf_malloc(sizeof(float) * (size+2));
+   table->out = fftwf_malloc(sizeof(float) * (size+2));
+
+-  table->fft = fftwf_plan_dft_r2c_1d(size, table->in, (fftwf_complex *) table->out, FFTW_PATIENT);
+-  table->ifft = fftwf_plan_dft_c2r_1d(size, (fftwf_complex *) table->in, table->out, FFTW_PATIENT);
+-
++  if (!table->in || !table->out) {
++    spx_fft_destroy(table);
++    return NULL;
++  }
++  /* Voice device startup must not benchmark FFT plans on the caller thread. */
++  table->fft = fftwf_plan_dft_r2c_1d(size, table->in, (fftwf_complex *) table->out, FFTW_ESTIMATE);
++  table->ifft = fftwf_plan_dft_c2r_1d(size, (fftwf_complex *) table->in, table->out, FFTW_ESTIMATE);
++
++  if (!table->fft || !table->ifft) {
++    spx_fft_destroy(table);
++    return NULL;
++  }
+   table->N = size;
+   return table;
+ }
+@@ -244,8 +260,8 @@
+ void spx_fft_destroy(void *table)
+ {
+   struct fftw_config *t = (struct fftw_config *) table;
+-  fftwf_destroy_plan(t->fft);
+-  fftwf_destroy_plan(t->ifft);
++  if (t->fft) fftwf_destroy_plan(t->fft);
++  if (t->ifft) fftwf_destroy_plan(t->ifft);
+   fftwf_free(t->in);
+   fftwf_free(t->out);
+   speex_free(table);
+@@ -446,3 +462,31 @@
  }
 
  #endif

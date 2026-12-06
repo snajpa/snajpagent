@@ -420,6 +420,8 @@ Reference spectra stay in a ring. The fit derives delayed prefix moments from
 its raw history and uses caller-owned FFT work buffers, avoiding spectrum
 relocation and completed-transform copies. All estimator storage is allocated
 when opening the filter. Callback processing allocates no new estimator memory.
+FFTW builds use estimated plans at initialization, keeping transform benchmarking
+off the voice-start path. Plan and buffer allocation failures return an error.
 Callback sizes adapt to 20 ms frames with a requested 250 ms filter tail for
 device delay and room reflections. Outside rendered echo and its tail, capture
 preserves the raw microphone samples; idle suppression can obscure quiet speech.
