@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Add an opt-in resident-owner idle case for a first status question after a
+  retained 35-second prefix, checking source identity and complete reply audio.
+
 - Preserve quiet local-recognition continuations as source-identified acoustic
   windows, retaining provisional words and complete audio until semantic admission.
 

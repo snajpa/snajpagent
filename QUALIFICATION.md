@@ -449,6 +449,15 @@ session. Offline regressions cover literal-key rejection, cross-session rejectio
 silent admission, complete generated audio, missing tails, gaps and repeats.
 The working service remains synthetic and the physical device remains file-backed.
 
+The resident owner `idle` case retains 35 seconds of digital silence before the
+prepared recall question. It checks full-prefix recognition, one pending-status
+reply and complete contiguous output. Direct answers and source-correlated status
+queries are accepted. Offline controls reject early recognition or speech,
+rewritten source, missing or duplicate replies and stale work results. The fixed
+scenario does not establish physical-background recognition quality. One configured
+Mac run passed with one recognition and one voice decision; its complete
+311,040-frame synthesized output reached the file backend byte-for-byte.
+
 Resident paused-reply controls cover an accepted submission, a refused target,
 resuming an old answer before reporting a work result, and a read used only to
 resume audio. Accepted/refused baselines strand the correlated terminal result;
@@ -464,7 +473,7 @@ complete source identity, actual nonzero near/render overlap, explicit model
 disposition and exact retained-media segments. Offline mutations cover an
 overlapping insertion window without overlapping speech, stale or absent
 disposition, lost or repeated tails, altered source and incorrect feedback.
-Read-only inspection calls remain separate from work submissions in both owner
+Read-only inspection calls remain separate from work submissions in the owner
 cases. This evaluation changes no product audio thresholds or provider defaults.
 
 Matched Mac callback observations measure roughly 68–70 microseconds per 20 ms

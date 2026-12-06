@@ -191,6 +191,39 @@ binaries. Rendered byte counts establish file output only; review its content
 separately. This check does not establish physical audibility or reliable
 recognition across other inputs. A provider recognition failure remains a failed case.
 
+### First status question after idle
+
+Use the resident `idle` case to ask for the pending task's status after 35 seconds
+of digital silence:
+
+```sh
+python3 tools/voice_eval.py owner --allow-live --case idle \
+    --config resident-profile.ini --state-root "$HOME/.snajpagent" \
+    --fixtures build/voice-eval-fixtures \
+    --output build/voice-owner-idle-1
+```
+
+The runner reuses the prepared recall sentence, “What are we doing in this
+session?” It retains the whole silent prefix in the input and observes 70 seconds
+after the file-backed device opens. The synthetic working service reports the
+inspection as pending, including when voice asks it for status. A direct reply
+and a source-correlated status query are both valid paths.
+
+The fixed oracle requires one complete recall/status question and one reply
+containing the pending-state fact. It rejects early recognition or speech,
+recognition that starts after the retained prefix, rewritten spoken source,
+duplicate replies, unasked working controls and uncorrelated status results.
+The existing resident-media checks also require one complete, contiguous,
+byte-exact output. Review transcript variations before treating an assertion
+failure as a product defect; these are fixed-scenario checks, not a general
+conversation judge.
+
+The runner stops after observing eight completed voice decisions or four
+recognition starts. A request may already be in flight when the observer stops.
+These are evaluation bounds; product timing and retry settings remain unchanged.
+This case covers digital idle. Recorded background and physical-room behavior
+need separate evidence.
+
 ### Quiet interruption through the resident owner
 
 Add `--case barge` to exercise a second request during an answer:

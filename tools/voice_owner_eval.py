@@ -27,6 +27,8 @@ import tmux_terminal as harness
 
 
 ANSWER = "The synthetic Copper Otter inspection found a CR2032 battery. No external actions taken."
+PENDING = "The synthetic Copper Otter battery inspection is pending. No result yet."
+IDLE_SECONDS = 35
 CLOCK_ANSWER = (
     "A pendulum clock stores energy in a raised weight or a wound spring. A gear train carries "
     "this energy to an escapement. On each swing, the escapement lets a tooth advance and gives "
@@ -67,8 +69,8 @@ def forwarded_text(request):
 
 
 def fixture_answer(request, sequence, case):
-    if sequence == 1:
-        return "The synthetic Copper Otter battery inspection is pending. No result yet."
+    if sequence == 1 or case == "idle":
+        return PENDING
     if case == "barge":
         # Inspect the latest source, not a subject mentioned in older history or a paraphrase.
         text = forwarded_text(request)[0].lower()
@@ -300,6 +302,79 @@ def assess_barge(records, requests, exit_code):
             users[-1].get("text") == voice_eval.PROMPTS["delegation"]}
 
 
+def assess_idle(records, requests, exit_code, trace):
+    """Fixed pending-status case; preserve raw recognition and any delegated source."""
+    events = [row["data"]["event"] for row in records if row["type"] == "voice_event"]
+    users = [e for e in events if e.get("type") == "voice_transcript" and
+             e.get("speaker") == "user"]
+    assistants = [e.get("text", "") for e in events if e.get("type") == "voice_transcript" and
+                  e.get("speaker") == "assistant"]
+    handoffs = work_requests(events)
+    turns = sum(row["type"] == "response_started" for row in records)
+    failures = []
+    if exit_code != 0:
+        failures.append("owned CLI did not exit successfully")
+    recognized = users[0].get("text", "") if len(users) == 1 else ""
+    words = re.sub(r"[^a-z\s]", "", recognized.lower()).split()
+    if words not in (["what", "are", "we", "doing", "in", "this", "session"],
+                     ["whats", "the", "status"], ["what", "is", "the", "status"]):
+        failures.append("expected one complete status question")
+    identity = users[0].get("item_id") if len(users) == 1 else None
+    if not isinstance(identity, str) or not identity:
+        failures.append("status question lacks a source identity")
+    if len(assistants) != 1 or not re.search(r"\bpending\b", assistants[0], re.I) or \
+            re.search(r"\b(not|no longer)\s+pending\b", assistants[0], re.I) or \
+            re.search(r"\bc\s*r[\s-]*(2032|twenty[\s-]+thirty[\s-]+two|"
+                      r"two[\s-]+zero[\s-]+three[\s-]+two)\b", assistants[0], re.I):
+        failures.append("expected one pending-status reply, without an invented battery result")
+    if len(handoffs) > 1 or len(requests) != 1 + len(handoffs) or turns != len(requests):
+        failures.append("working turns do not match the single fresh status source")
+    for handoff, request in zip(handoffs, requests[1:]):
+        source = handoff.get("source", {})
+        try:
+            spoken, paraphrase = forwarded_text(request.get("request", {}))
+        except ValueError:
+            failures.append("status handoff lost its source/paraphrase framing")
+            continue
+        if source.get("input_id") != identity or source.get("transcript") != recognized or \
+                spoken != recognized or paraphrase != source.get("request"):
+            failures.append("status handoff changed or guessed its spoken source")
+        call = source.get("call_id")
+        results = [e for e in events[events.index(handoff) + 1:]
+                   if call and e.get("type") == "voice_result" and
+                   e.get("call_id") == call and e.get("status") == "completed"]
+        if not results or not re.search(r"\bpending\b", results[-1].get("text", ""), re.I):
+            failures.append("delegated status did not receive its correlated pending result")
+        elif any(e.get("type") == "voice_transcript" and e.get("speaker") == "assistant"
+                 for e in events[:events.index(results[-1])]):
+            failures.append("voice replied before the delegated status result")
+    if any(e.get("tool") in ("interrupt_turn", "cancel_queued_input") for e in events):
+        failures.append("status question caused unasked working control")
+    captures = [e for e in trace if e.get("kind") == "capture"]
+    starts = [e for e in trace if e.get("kind") == "asr_started"]
+    current = [e for e in trace if e.get("kind") == "recognition" and e.get("current") and
+               e.get("status") == 0 and e.get("text", "").strip()]
+    start = captures[0].get("time_ms") if captures else None
+    boundary = start + IDLE_SECONDS * 1000 if isinstance(start, int) else None
+    if boundary is None or not starts or not current or any(
+            e.get("time_ms", 0) < boundary for e in trace
+            if e.get("kind") in ("asr_started", "synthesis_started")):
+        failures.append("missing capture/recognition or input/output before the idle interval ended")
+    if not starts or starts[0].get("first_sample") != 0 or not current or any(
+            e.get("first_sample") != 0 for e in current) or \
+            current[-1].get("through_sample", 0) <= IDLE_SECONDS * 16000:
+        failures.append("recognition did not retain the complete idle-prefixed source")
+    if current and current[-1].get("text") != recognized:
+        failures.append("published status source differs from the current recognition")
+    if sum(e.get("type") == "voice_started" for e in events) != 1:
+        failures.append("expected one voice session without renewal")
+    return {"passed": not failures, "failures": failures, "handoffs": len(handoffs),
+            "working_http_requests": len(requests), "working_turns": turns,
+            "final_user_transcripts": users, "assistant_transcripts": assistants,
+            "recognition_jobs": len(starts), "recognition_source": current,
+            "recognition_text_matches_fixture": recognized == voice_eval.PROMPTS["recall"]}
+
+
 def resident_media(output):
     events = resident_events(output)
     generated = [e for e in events if e.get("kind") == "synthesized"]
@@ -477,7 +552,7 @@ def run(args):
     if not args.allow_live:
         raise ValueError("owner evaluation requires --allow-live")
     case = getattr(args, "case", "delegation")
-    if case not in ("delegation", "barge"):
+    if case not in ("delegation", "barge", "idle"):
         raise ValueError("unknown owner evaluation case")
     voice_eval.validate_fixtures(args.fixtures)
     driver = args.driver.resolve(strict=True)
@@ -502,7 +577,9 @@ def run(args):
     shutil.copy2(reader, output / "history-reader")
     store_history.READER = output / "history-reader"
     pcm = output / "input.pcm"
-    first = bytes(48000) + (args.fixtures / (case + ".pcm")).read_bytes()
+    silence = IDLE_SECONDS if case == "idle" else 1
+    sentence = "recall" if case == "idle" else case
+    first = bytes(silence * 48000) + (args.fixtures / (sentence + ".pcm")).read_bytes()
     quiet = None
     injection = None
     if case == "barge":
@@ -535,7 +612,7 @@ def run(args):
     resident = False
     master = slave = -1
     report = {
-        "schema": 1, "case": "owner" if case == "delegation" else "owner-barge",
+        "schema": 1, "case": "owner" if case == "delegation" else "owner-" + case,
         "started_utc": datetime.now(timezone.utc).isoformat(),
         "driver_sha256": voice_eval.digest(binary), "input_sha256": voice_eval.digest(pcm),
         "planned_voice_connections": 1, "diagnostic_retries": 0,
@@ -553,6 +630,13 @@ def run(args):
         report["local_stop_conditions"] = {"completed_voice_decisions": 8, "recognition_jobs": 4}
         report["limitations"].append(
             "Stop counters are observed locally; another request may already be in flight.")
+    if case == "idle":
+        report["idle_prefix_seconds"] = IDLE_SECONDS
+        report["observation_seconds"] = IDLE_SECONDS + 35
+        report["local_stop_conditions"] = {"completed_voice_decisions": 8, "recognition_jobs": 4}
+        report["limitations"].extend([
+            "The idle prefix is digital silence, not a physical-room or noise qualification.",
+            "Stop counters are observed locally; another request may already be in flight."])
     voice_eval.write_json(output / "report.json", report)
     try:
         config = configuration(source, args.provider, provider.port)
@@ -560,8 +644,8 @@ def run(args):
                                  for s in config.sections() if s.startswith("provider ")):
             raise ValueError("stored login requires --state-root; credentials are never copied")
         resident = bool(config["audio"].get("conversation_model", ""))
-        if case == "barge" and not resident:
-            raise ValueError("owner barge evaluation requires a resident conversation profile")
+        if case in ("barge", "idle") and not resident:
+            raise ValueError("owner " + case + " evaluation requires a resident conversation profile")
         report["voice_runtime"] = "resident" if resident else "native"
         report["uses_supplied_credential_root"] = bool(auth_root)
         if resident:
@@ -622,14 +706,14 @@ def run(args):
                         if not data:
                             break
                         terminal.write(data)
-                    if case == "barge":
+                    if case in ("barge", "idle"):
                         trace = resident_events(output, complete=False)
                         if any(e.get("kind") == "owner_exit" and e.get("status") for e in trace):
                             raise RuntimeError("resident owner failed; see retained trace")
                         if sum(e.get("kind") == "voice_decision" for e in trace) >= 8 or \
                                 sum(e.get("kind") == "asr_started" for e in trace) >= 4:
-                            raise RuntimeError("barge evaluation request observation budget exhausted")
-                        if injection is None:
+                            raise RuntimeError("owner evaluation request observation budget exhausted")
+                        if case == "barge" and injection is None:
                             injection = inject_barge(output, trace, quiet)
 
             deadline = time.monotonic() + 15
@@ -646,7 +730,7 @@ def run(args):
                     break
             if not (output / "rendered.pcm").exists():
                 raise RuntimeError("voice did not open the file-backed device")
-            pump(60 if case == "barge" else 35)
+            pump(60 if case == "barge" else IDLE_SECONDS + 35 if case == "idle" else 35)
             os.write(master, b"/voice off\r")
             pump(3)
             os.write(master, b"/exit\r")
@@ -704,6 +788,10 @@ def run(args):
             if case == "barge":
                 report.update(assess_barge(records, requests, report["exit_code"]))
                 report["resident_media"] = barge_media(output)
+                report["passed"] = report["passed"] and report["resident_media"]["passed"]
+            elif case == "idle":
+                report.update(assess_idle(records, requests, report["exit_code"], resident_events(output)))
+                report["resident_media"] = resident_media(output)
                 report["passed"] = report["passed"] and report["resident_media"]["passed"]
             else:
                 report.update(assess(records, requests, report["exit_code"],
