@@ -386,6 +386,8 @@ def main():
     owner.add_argument("--reader", type=Path, default=Path("tests/test_store"))
     owner.add_argument("--config", type=Path, required=True)
     owner.add_argument("--provider", default="-")
+    owner.add_argument("--state-root", type=Path,
+                       help="stored-login credentials; adds a fresh synthetic session, no copying")
     owner.add_argument("--fixtures", type=Path, required=True)
     owner.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()

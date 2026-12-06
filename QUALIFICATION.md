@@ -429,6 +429,13 @@ capture. Local recognition still omits a quiet continuation from one cumulative
 questions from identical PCM. That failure remains open. Typing, physical-room
 behavior and original native-voice recognition remain separate qualifications.
 
+The opt-in full-owner evaluator accepts resident profiles with a separately
+configured recognizer. Stored-login checks require an explicit credential-state
+root, preserve provider names and read only their newly created synthetic
+session. Offline regressions cover literal-key rejection, cross-session rejection,
+silent admission, complete generated audio, missing tails, gaps and repeats.
+The working service remains synthetic and the physical device remains file-backed.
+
 Matched Mac callback observations measure roughly 68–70 microseconds per 20 ms
 frame during echo, versus 41–42 microseconds for the old failing path. Idle input
 is faster. The optimized candidate preserves all PCM bytes from the preceding

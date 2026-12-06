@@ -1189,12 +1189,16 @@ Use the existing synthetic device fixtures, then qualify the corrected Mac build
 
 ### Opt-in diagnostics
 
-The full-application `owner` evaluation also runs the normal CLI scheduler and
-correlated working HTTP result path with synthetic speech. Its test-only audio
+The full-application `owner` evaluation runs the normal CLI scheduler and
+correlated working HTTP result path with synthetic speech. It supports native
+and configured resident conversation/recognition routes. Stored-login checks use
+an explicit credential-state root and create one fresh synthetic session there;
+they never load an existing conversation or copy credentials. Its test-only audio
 device retains the production callback, DSP and rings while using paced files.
 The working endpoint returns fixture text and executes no tools. The private
 report distinguishes admission, actual working turns, result correlation and
-rendered media; it makes no physical-audibility claim.
+rendered media. Resident checks require the complete generated PCM exactly once,
+without an unexpected pause or discard; they make no physical-audibility claim.
 
 The [native voice evaluation suite](../tools/voice-evaluation.md) drives the real
 protocol and RTC media with synthetic PCM. It checks background silence,

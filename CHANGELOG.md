@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Extend opt-in full-owner voice evaluation to resident conversation, separate
+  recognition providers and stored login, with fresh-session isolation and
+  complete generated-audio checks.
+
 - Keep provider errors and retry diagnostics in the operator rollout and session
   journal. Exclude them from model requests, compaction and model history reads.
   A provider usage or spend limit stops automatic retries and pauses active goals.

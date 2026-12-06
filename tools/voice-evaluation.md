@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
 
-# Evaluate native voice behavior
+# Evaluate voice behavior
 
 Run this suite before a release or substantial voice change when live-provider
 calls are authorized. It opens four native voice calls, using the configured
@@ -121,8 +121,8 @@ those host paths where applicable.
 
 ## Replay through the complete application owner
 
-The `owner` case runs the normal CLI, capture callback, echo processing, native
-connection thread, idle scheduler and correlated result delivery. Its working
+The `owner` case runs the normal CLI, file-backed device callbacks, echo processing,
+configured voice runtime, idle scheduler and correlated result delivery. Its working
 HTTP service returns a deterministic battery-inspection result without executing
 tools. The same evaluation driver replaces physical audio with paced file input
 and rendered PCM output; the installed executable has no replay mode.
@@ -137,24 +137,54 @@ python3 tools/voice_eval.py owner --allow-live \
 
 Use the same device-enabled build flags and dependencies as the candidate.
 This case uses the synthetic delegation sentence from `prepare`, after one
-second of silence. The selected provider must use an environment or file key
-reference; stored-login and literal-key configurations are unsupported here.
-The fresh application state contains no existing conversation or working files.
-The private generated configuration retains the key reference, never its value.
+second of silence. API keys must use environment or file references; literal
+keys are rejected, including a separate resident transcription provider's key.
+Configured provider names and authentication options remain intact. The generated
+configuration retains references, never key contents.
+
+A resident profile supplies `audio.conversation_model`, an absolute prepared
+`audio.voice_assets` path and its recognition settings. Stored-login providers
+also need the normal credential-state directory:
+
+```sh
+python3 tools/voice_eval.py owner --allow-live \
+    --config resident-profile.ini --state-root "$HOME/.snajpagent" \
+    --fixtures build/voice-eval-fixtures \
+    --output build/voice-owner-resident-1
+```
+
+With `--state-root`, the normal CLI creates one new synthetic session in that
+directory. The runner rejects pre-existing session IDs and reads only the new
+session's journal. Existing conversations are never resumed or loaded. Without
+this option, API-key evaluations use fresh isolated application state. Both paths
+use an empty test home, disable skill roots and agent-document loading, and keep
+the working HTTP endpoint local. No credentials are copied and no global
+configuration changes. Ordinary stored-login refresh still applies.
 
 The runner observes 35 seconds after the file-backed device opens, then sends
 `/voice off` and `/exit`. Setup and cleanup have separate bounded waits; Ctrl-C
 terminates and reaps its child. It performs no diagnostic retries. The normal
-owner's retry policy remains active, and multiple observed connections fail the
-case. Existing evidence directories and output waveforms are never overwritten.
+voice transport's retry policy remains active, and multiple observed voice starts
+fail the case. Synthetic working retries are disabled. Resident mode uses several
+API requests within one voice session; its report counts completed decisions and
+recognition jobs. These are local observations, not remote billing receipts.
+Existing evidence directories and output waveforms are never overwritten.
 
 Success requires one delegation with the requested subject, one subsequent
 working HTTP request and working turn, a matching completed result, and a later
-assistant transcript containing the returned battery fact. Admission alone and
-an older assistant answer cannot satisfy those checks. `report.json`, the
-synthetic journal, working HTTP requests, uplink and rendered PCM remain private
-in the output directory. Copies of the driver and canonical journal reader pin
-the tested consumers even if another build replaces the original test binaries.
-Rendered byte counts establish file output only; review its content separately.
-This check does not establish physical audibility or reliable recognition across
-other inputs, and a provider recognition failure remains a failed case.
+assistant transcript containing the returned battery fact. Voice must remain
+silent before the correlated result. Admission alone and an older assistant
+answer cannot satisfy those checks.
+
+Resident mode also requires one complete synthesized output, its matching delivery
+boundary, and byte-exact PCM in the rendered stream. Missing endings, repeated
+audio, internal gaps, unexpected pauses and discards fail that case. Slow local
+synthesis therefore remains a failure even when every sample eventually arrives.
+
+The private output directory retains `report.json`, the verified journal events,
+working HTTP requests, uplink and rendered PCM. With `--state-root`, the original
+synthetic journal stays in that root. Copies of the driver and canonical journal
+reader pin the tested consumers even if another build replaces the original test
+binaries. Rendered byte counts establish file output only; review its content
+separately. This check does not establish physical audibility or reliable
+recognition across other inputs. A provider recognition failure remains a failed case.
