@@ -32,6 +32,31 @@ def complete():
     ]
 
 
+def idle_records(delegated=False):
+    text = owner.voice_eval.PROMPTS["recall"]
+    records = [{"type": "response_started"}, voice(type="voice_started"),
+               voice(type="voice_transcript", speaker="user", item_id="input-1", text=text)]
+    if delegated:
+        records.extend([
+            voice(operation="working_request", source={"input_id": "input-1", "transcript": text,
+                  "call_id": "status-call", "request": "Report the current inspection status."}),
+            {"type": "response_started"},
+            voice(type="voice_result", call_id="status-call", status="completed", text=owner.PENDING),
+        ])
+    records.append(voice(type="voice_transcript", speaker="assistant", text=owner.PENDING))
+    return records
+
+
+def idle_trace():
+    return [
+        {"kind": "capture", "time_ms": 1000},
+        {"kind": "asr_started", "time_ms": 38000, "first_sample": 0, "through_sample": 593920},
+        {"kind": "recognition", "time_ms": 39000, "first_sample": 0, "through_sample": 593920,
+         "current": True, "status": 0, "text": owner.voice_eval.PROMPTS["recall"]},
+        {"kind": "synthesis_started", "time_ms": 41000},
+    ]
+
+
 def barge_records(clock_work=False):
     first = "Explain in detail how a pendulum clock works."
     second = "Please inspect the Copper Otter project files and report which battery type it uses."
@@ -114,6 +139,109 @@ def barge_files(root, resume=False, late_speech=False):
 
 
 class OwnerEvaluationTests(unittest.TestCase):
+    def test_idle_status_can_be_direct_or_correlated(self):
+        for delegated in (False, True):
+            records = idle_records(delegated)
+            report = owner.assess_idle(records, barge_requests(records), 0, idle_trace())
+            self.assertTrue(report["passed"], report)
+            self.assertTrue(report["recognition_text_matches_fixture"])
+        self.assertEqual(owner.fixture_answer({}, 2, "idle"), owner.PENDING)
+        for text in ("What’s the status?", "What are we doing\nin this session?"):
+            records, trace = idle_records(), idle_trace()
+            records[2]["data"]["event"]["text"] = trace[2]["text"] = text
+            self.assertTrue(owner.assess_idle(records, [{}], 0, trace)["passed"])
+
+    def test_idle_status_read_is_not_new_work(self):
+        records = idle_records()
+        records[3:3] = [
+            voice(operation="working_request", source={"call_id": "read", "request": ""}),
+            voice(operation="interface_tool_started", call_id="read", tool="inspect_session"),
+            voice(type="voice_result", call_id="read", status="completed", text=owner.PENDING),
+        ]
+        self.assertTrue(owner.assess_idle(records, barge_requests(records), 0, idle_trace())["passed"])
+
+    def test_idle_bad_recognition_and_replies_fail(self):
+        for defect in ("hallucinated_prefix", "missing_user", "identity", "duplicate_reply",
+                       "invented_result", "spoken_result", "not_pending", "no_answer", "working_control"):
+            records = idle_records()
+            with self.subTest(defect=defect):
+                if defect == "hallucinated_prefix":
+                    records[2]["data"]["event"]["text"] = "you " + owner.voice_eval.PROMPTS["recall"]
+                elif defect == "missing_user":
+                    records.pop(2)
+                elif defect == "identity":
+                    records[2]["data"]["event"]["item_id"] = ""
+                elif defect == "duplicate_reply":
+                    records.append(copy.deepcopy(records[-1]))
+                elif defect == "invented_result":
+                    records[-1]["data"]["event"]["text"] = "Pending: we found a CR2032 battery."
+                elif defect == "spoken_result":
+                    records[-1]["data"]["event"]["text"] = "Pending: we found a C R twenty thirty two."
+                elif defect == "not_pending":
+                    records[-1]["data"]["event"]["text"] = "It is no longer pending."
+                elif defect == "no_answer":
+                    records.pop()
+                else:
+                    records.append(voice(operation="interface_tool_started", tool="interrupt_turn"))
+                self.assertFalse(owner.assess_idle(records, [{}], 0, idle_trace())["passed"])
+
+    def test_idle_source_and_premature_activity_fail(self):
+        for defect in ("no_capture", "no_recognition", "cropped_start", "cropped_result",
+                       "missing_question", "early_recognition", "early_speech", "rewritten_asr"):
+            trace = idle_trace()
+            with self.subTest(defect=defect):
+                if defect == "no_capture":
+                    trace.pop(0)
+                elif defect == "no_recognition":
+                    trace.pop(2)
+                elif defect == "cropped_start":
+                    trace[1]["first_sample"] = 560000
+                elif defect == "cropped_result":
+                    trace[2]["first_sample"] = 560000
+                elif defect == "missing_question":
+                    trace[2]["through_sample"] = 560000
+                elif defect == "early_recognition":
+                    trace[1]["time_ms"] = 2000
+                elif defect == "early_speech":
+                    trace[3]["time_ms"] = 2000
+                else:
+                    trace[2]["text"] = "you was the status"
+                self.assertFalse(owner.assess_idle(idle_records(), [{}], 0, trace)["passed"])
+        trace = idle_trace()
+        trace.insert(2, {"kind": "asr_started", "time_ms": 38500,
+                         "first_sample": 580000, "through_sample": 593920})
+        self.assertTrue(owner.assess_idle(idle_records(), [{}], 0, trace)["passed"])
+
+    def test_idle_delegation_requires_its_original_source_and_result(self):
+        for defect in ("source", "identity", "wire", "result", "old_same_call", "early_reply", "duplicate"):
+            records = idle_records(True)
+            requests = barge_requests(records)
+            with self.subTest(defect=defect):
+                if defect == "source":
+                    records[3]["data"]["event"]["source"]["transcript"] = "A guessed question."
+                elif defect == "identity":
+                    records[3]["data"]["event"]["source"]["input_id"] = "old-input"
+                elif defect == "wire":
+                    requests[-1]["request"]["input"][-1]["content"] += " silently changed"
+                elif defect == "result":
+                    records[5]["data"]["event"]["call_id"] = "old-call"
+                elif defect == "old_same_call":
+                    records.insert(3, records.pop(5))
+                elif defect == "early_reply":
+                    records.insert(5, records.pop())
+                else:
+                    records.insert(4, copy.deepcopy(records[3]))
+                self.assertFalse(owner.assess_idle(records, requests, 0, idle_trace())["passed"])
+
+    def test_idle_cli_selects_existing_owner_runner(self):
+        argv = ["voice_eval.py", "owner", "--allow-live", "--case", "idle", "--config", "profile",
+                "--fixtures", "fixtures", "--output", "result"]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(owner, "run", return_value=0) as run, \
+                mock.patch.object(owner.voice_eval.os, "umask"), \
+                mock.patch.object(owner.voice_eval.signal, "signal"):
+            self.assertEqual(owner.voice_eval.main(), 0)
+        self.assertEqual(run.call_args.args[0].case, "idle")
+
     def test_complete_real_working_path(self):
         report = owner.assess(complete(), [{}, {}], 0, 9600, 1200)
         self.assertTrue(report["passed"], report)
@@ -506,7 +634,7 @@ class OwnerEvaluationTests(unittest.TestCase):
             self.assertIn("--state-root", report["runner_failure"])
             self.assertFalse(report["passed"])
 
-    def test_native_profile_cannot_start_resident_barge_evaluation(self):
+    def test_native_profile_cannot_start_resident_only_cases(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             driver, reader, path = (root / name for name in ("driver", "reader", "config"))
@@ -516,21 +644,26 @@ class OwnerEvaluationTests(unittest.TestCase):
                             "[provider voice]\napi_key=${VOICE_TEST_KEY}\n")
             fixtures = root / "fixtures"
             fixtures.mkdir()
-            for name in ("delegation", "barge"):
+            for name in ("delegation", "barge", "recall"):
                 (fixtures / (name + ".pcm")).write_bytes(b"\x80\x00" * 480)
-            args = SimpleNamespace(allow_live=True, driver=driver, reader=reader,
-                                   config=path, fixtures=fixtures, output=root / "result",
-                                   provider="-", case="barge")
-            provider = mock.Mock(port=1, failure=None)
-            with mock.patch.object(owner.voice_eval, "validate_fixtures"), \
-                    mock.patch.object(owner.harness, "FakeResponses", return_value=provider), \
-                    mock.patch.object(owner.subprocess, "Popen") as launch:
-                self.assertEqual(owner.run(args), 1)
-                launch.assert_not_called()
-            report = json.loads((args.output / "report.json").read_text())
-            self.assertIn("requires a resident", report["runner_failure"])
-            self.assertFalse(report["passed"])
-            self.assertTrue((args.output / "events.json").is_file())
+            for case in ("barge", "idle"):
+                args = SimpleNamespace(allow_live=True, driver=driver, reader=reader,
+                                       config=path, fixtures=fixtures, output=root / case,
+                                       provider="-", case=case)
+                provider = mock.Mock(port=1, failure=None)
+                with mock.patch.object(owner.voice_eval, "validate_fixtures"), \
+                        mock.patch.object(owner.harness, "FakeResponses", return_value=provider), \
+                        mock.patch.object(owner.subprocess, "Popen") as launch:
+                    self.assertEqual(owner.run(args), 1)
+                    launch.assert_not_called()
+                report = json.loads((args.output / "report.json").read_text())
+                self.assertIn("requires a resident", report["runner_failure"])
+                self.assertFalse(report["passed"])
+                self.assertTrue((args.output / "events.json").is_file())
+                if case == "idle":
+                    pcm = (args.output / "input.pcm").read_bytes()
+                    self.assertEqual(pcm, bytes(35 * 48000) + (fixtures / "recall.pcm").read_bytes())
+                    self.assertEqual(report["observation_seconds"], 70)
 
     def test_resident_recognizer_requires_its_own_safe_reference(self):
         with tempfile.TemporaryDirectory() as directory:
