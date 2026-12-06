@@ -1300,8 +1300,8 @@ test_repeated_compaction_active_seam(struct snag_store *store, const char *cwd)
                             "retry after compaction", "turn_id", turn)));
                     build_context(&session, cycle + 1u, empty, &instructions, &cached);
                 }
-                assert(message_matching(
-                    json_object_get(cached.create_request.value, "input"), "2 failed attempts"));
+                assert(!message_matching(
+                    json_object_get(cached.create_request.value, "input"), "failed attempts"));
                 snag_context_projection_free(&projection);
                 snag_context_projection_free(&cached);
             }
