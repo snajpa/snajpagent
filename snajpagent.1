@@ -3732,10 +3732,10 @@ WebSocket, and HTTP uses an unencrypted WebSocket. HTTP sends credentials and
 voice control traffic without TLS; use HTTPS or a secure tunnel outside a
 trusted network.
 .PP
-Duplex capture applies echo cancellation and residual-echo suppression. Generic
-noise attenuation is disabled to preserve quiet microphone input during playback.
-The residual estimate uses the adaptive filter's echo signal, excluding changes
-from microphone DC removal and output rounding.
+Duplex capture subtracts an adaptive estimate of speaker echo. It learns the
+dominant path from captured and rendered audio, then validates each proposed
+filter on a subsequent frame. Capture preserves quiet speech without generic
+noise attenuation or nonlinear residual suppression.
 Active capture measures reference activity at its 20 ms processing boundary,
 so later playback in a large device callback cannot activate echo processing for
 earlier complete microphone frames. The echo tail remains active across capture mute and unmute.
@@ -3843,7 +3843,7 @@ replies or discard decoded audio. Correlated working-model results remain
 serviceable before final input transcription when the provider awaits them.
 Duplex capture preserves raw microphone samples while the speaker and its echo
 tail are silent. During rendered speaker audio and its 250 ms tail, capture uses
-echo cancellation and residual suppression. Both paths retain the same 20 ms
+linear echo cancellation. Both paths retain the same 20 ms
 processing delay. The native packetizer receives that processed capture directly.
 Mute clears retained microphone and encoder input while reply playback continues.
 Explicit stop discards pending output and retires received media sequence numbers.
@@ -4076,9 +4076,9 @@ starts; queue overflow remains a reported connection failure.
 Once capture is active, queued context or result messages do not pause native
 microphone forwarding: its media transport is separate from the control socket.
 Duplex capture uses rendered audio as the echo reference. During speaker activity
-and its echo tail, it suppresses residual echo and background noise before
-forwarding microphone audio. Idle capture preserves raw samples. Residual echo
-suppression uses the current echo estimate while the filter is still learning.
+and its echo tail, an adaptive linear filter removes the estimated echo before
+forwarding microphone audio. Idle capture preserves raw samples. Both paths
+retain the same 20 ms processing delay.
 The microphone remains available during replies. Headphones can help when the room or devices
 allow speaker audio to reach speech recognition.
 .TP

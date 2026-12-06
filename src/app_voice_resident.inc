@@ -375,6 +375,9 @@ resident_ingest(struct resident_voice *r)
                 r->checkpoint = r->inspected;
                 r->checkpoint_revision = r->revision;
                 r->recognize = true;
+                /* Activity state belongs to this acoustic region, not to the
+                 * later model decision. Recognition keeps cumulative source. */
+                whisper_vad_reset_state(r->vad);
                 if (resident_trace(r, json_pack("{s:s,s:I,s:I}", "kind", "checkpoint",
                                                 "through_sample", (json_int_t)r->checkpoint,
                                                 "revision", (json_int_t)r->revision)))

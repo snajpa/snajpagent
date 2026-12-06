@@ -6,7 +6,6 @@
 
 #if SNAJPAGENT_AUDIO_DEVICE
 #include <speex/speex_echo.h>
-#include <speex/speex_preprocess.h>
 
 /* Budget 20 ms frames and a 250 ms filter tail for device delay and reflections. */
 #define SNAG_ECHO_FRAMES 480u
@@ -39,9 +38,9 @@ struct snag_audio_device {
     bool capturing;
     unsigned int channels;
     SpeexEchoState *echo;
-    SpeexPreprocessState *preprocess;
     uint32_t echo_frames;
     int16_t echo_capture[2][SNAG_ECHO_FRAMES];
+    int16_t echo_filtered[2][SNAG_ECHO_FRAMES];
     unsigned int echo_capture_slot;
     int16_t echo_render[2u * SNAG_ECHO_FRAMES];
     bool context_ready, device_ready, capture, playback;
@@ -105,16 +104,16 @@ capture_pcm(
         output += count * owner->channels;
         frames -= count;
         if (owner->echo_frames == SNAG_ECHO_FRAMES) {
-            int16_t filtered[SNAG_ECHO_FRAMES];
+            int16_t *filtered = owner->echo_filtered[owner->echo_capture_slot];
             owner->echo_frames = 0u;
             speex_echo_cancellation(owner->echo, capture, owner->echo_render, filtered);
-            (void)speex_preprocess_run(owner->preprocess, filtered);
-            /* Idle filtering can obscure quiet speech. Keep it running for
-             * echo transitions, but preserve raw input with the same frame delay. */
+            /* Keep one frame of delay for both raw and cancelled microphone
+             * input. Neither selection needs nonlinear speech attenuation. */
             uint64_t delayed = position >= SNAG_ECHO_FRAMES ? position - SNAG_ECHO_FRAMES : 0u;
             const int16_t *captured = delayed <
                 atomic_load_explicit(&owner->echo_until, memory_order_relaxed)
-                ? filtered : owner->echo_capture[owner->echo_capture_slot ^ 1u];
+                ? owner->echo_filtered[owner->echo_capture_slot ^ 1u]
+                : owner->echo_capture[owner->echo_capture_slot ^ 1u];
             /* This reference belongs after the delayed microphone frame.
              * Later playback in a large callback cannot affect earlier input. */
             reference_activity(owner, owner->echo_render, SNAG_ECHO_FRAMES * owner->channels,
@@ -300,9 +299,9 @@ snag_audio_close(struct snag_audio_device *owner)
     if (!owner) return;
     if (owner->device_ready) ma_device_uninit(&owner->device);
     if (owner->context_ready) ma_context_uninit(&owner->context);
-    if (owner->preprocess) speex_preprocess_state_destroy(owner->preprocess);
     if (owner->echo) speex_echo_state_destroy(owner->echo);
     memset(owner->echo_capture, 0, sizeof(owner->echo_capture));
+    memset(owner->echo_filtered, 0, sizeof(owner->echo_filtered));
     if (owner->input_samples) memset(owner->input_samples, 0, 65536u * sizeof(int16_t));
     free(owner->input_samples);
     free(owner->output_samples);
@@ -344,19 +343,10 @@ audio_buffers(bool capture, bool playback, unsigned int channels)
     }
     if (capture && playback) {
         int rate = 24000;
-        int noise_suppression = 0;
         owner->echo = speex_echo_state_init_mc(SNAG_ECHO_FRAMES, rate / 4, 1, (int)channels);
-        owner->preprocess = speex_preprocess_state_init(SNAG_ECHO_FRAMES, rate);
-        /* Preserve quiet microphone input. Zero disables generic noise
-         * attenuation while retaining the residual-echo postprocessor. */
-        if (!owner->echo || !owner->preprocess ||
-            speex_echo_ctl(owner->echo, SPEEX_ECHO_SET_SAMPLING_RATE, &rate) < 0 ||
-            speex_preprocess_ctl(owner->preprocess, SPEEX_PREPROCESS_SET_NOISE_SUPPRESS,
-                &noise_suppression) < 0 ||
-            speex_preprocess_ctl(owner->preprocess, SPEEX_PREPROCESS_SET_ECHO_STATE,
-                owner->echo) < 0) {
+        if (!owner->echo ||
+            speex_echo_ctl(owner->echo, SPEEX_ECHO_SET_SAMPLING_RATE, &rate) < 0)
             goto failed;
-        }
     }
     return owner;
 failed:
@@ -508,13 +498,9 @@ snag_audio_mute(struct snag_audio_device *owner, bool mute)
     if (owner->echo) {
         owner->echo_frames = 0u;
         memset(owner->echo_capture, 0, sizeof(owner->echo_capture));
+        memset(owner->echo_filtered, 0, sizeof(owner->echo_filtered));
         memset(owner->echo_render, 0, sizeof(owner->echo_render));
         speex_echo_state_reset(owner->echo);
-        /* Flush the overlapping analysis/synthesis windows before capture reopens. */
-        int16_t silence[SNAG_ECHO_FRAMES] = {0};
-        (void)speex_preprocess_run(owner->preprocess, silence);
-        memset(silence, 0, sizeof(silence));
-        (void)speex_preprocess_run(owner->preprocess, silence);
     }
     atomic_store(&owner->mute, gate + 1u);
     return 0;

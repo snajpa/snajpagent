@@ -96,14 +96,18 @@ Silero's 512-sample windows with the preceding 64 input
 samples. The pinned dependency retains both waveform context and recurrent
 state across streaming calls and clears both on an explicit reset. Synthetic
 reference tests cover batch input, streaming, reset reuse and a partial final
-window. This contract correction preserves model weights and thresholds; it
-does not establish cold-echo rejection or quiet-speech reliability.
+window. The resident owner also resets neural activity state at each acoustic
+checkpoint, before waiting for recognition or a model decision. This reset keeps
+earlier loud speech from hiding a later quiet input. Recognition retains the
+complete uncommitted source; only semantic completion or an owner receipt consumes
+it. Model weights and thresholds stay unchanged.
 
-Duplex capture uses echo cancellation and residual-echo suppression. Generic
-noise attenuation is disabled because it can remove recognizable quiet speech
-during playback. The microphone gain, echo filters and constant frame delay stay
-unchanged. This capture behavior also applies to the native and public Realtime
-paths; cold-echo and doubletalk qualification remain open.
+Duplex capture uses linear echo cancellation. Nonlinear residual suppression and
+generic noise attenuation are absent because they can hide quiet input from
+speech detection. The microphone gain and constant frame delay stay unchanged.
+This capture behavior also applies to the native and public Realtime paths.
+Hardware-free tests cover cold echo and quiet doubletalk; physical-room behavior
+remains separate from these controls.
 Active capture measures playback-reference activity on the same 20 ms frames
 used by the echo processor. The selection applies to the delayed microphone
 frame before advancing the reference tail. Later playback in a large callback
@@ -402,26 +406,33 @@ behavior only when subsequently started from the new executable.
 
 ## Ownership and lifetime
 
-Duplex capture uses SpeexDSP's adaptive echo filter and residual-echo suppressor
-inside the existing device owner. Generic noise attenuation is disabled. The
-reference is the actual rendered PCM, including prefill silence. The SpeexDSP
-source patch supplies the current echo estimate during cold adaptation. It
-de-emphasizes the selected adaptive-filter estimate into the existing residual
-history. Subtracting output from raw microphone input would also count the
-microphone's DC-filter response and output rounding as echo. The correction
-preserves linear output, filter adaptation, the history buffer and its frame copy.
+Duplex capture uses SpeexDSP's adaptive linear echo filter inside the device
+owner. The reference is the actual rendered PCM, including prefill silence. A
+causal centered fit estimates the dominant delay and coefficient across the
+filter tail. It observes raw input before an aliased output can overwrite it.
+The fit includes the existing DC-notch response when proposing background
+weights. Publication follows current-frame output; the unchanged foreground
+rules validate the next frame before using those weights. The adaptive multipath
+filter remains active. Saturation prevents publication, and reset clears pending
+proposals and prefix statistics.
+
+Reference spectra stay in a ring. The fit derives delayed prefix moments from
+its raw history and uses caller-owned FFT work buffers, avoiding spectrum
+relocation and completed-transform copies. All estimator storage is allocated
+when opening the filter. Callback processing allocates no new estimator memory.
 Callback sizes adapt to 20 ms frames with a requested 250 ms filter tail for
 device delay and room reflections. Outside rendered echo and its tail, capture
 preserves the raw microphone samples; idle suppression can obscure quiet speech.
 The filter continues running to retain its state for playback transitions.
-Two alternating capture frames give raw and filtered output the same 20 ms delay
-without another per-frame copy. Capture and render keep their 24 kHz clock.
+Two alternating raw frames and two linear-output frames give both selections
+the same 20 ms delay without another per-frame copy. Capture and render keep
+their 24 kHz clock.
 The device owner also owns the filter state; processing adds no device, worker
 or provider connection. Standalone dictation and file playback retain their
 existing sample paths. Assistant activity does not gate the microphone, so
 near-end speech can interrupt a reply. While mute is acknowledged, unmute clears
-partial and retained capture, resets the echo filter, and clears the suppressor's overlap
-before admitting fresh samples. Native
+partial and retained raw/linear capture and resets the echo filter before
+admitting fresh samples. Native
 input clearing also resets Opus encoder lookahead, so previously captured
 samples cannot reappear in the next encoded frame. Autoconf dependency recipes
 supply the filter across portable targets.

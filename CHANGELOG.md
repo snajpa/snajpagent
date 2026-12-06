@@ -8,6 +8,10 @@
   journal. Exclude them from model requests, compaction and model history reads.
   A provider usage or spend limit stops automatic retries and pauses active goals.
 
+- Acquire cold echo paths through causal fitting and preserve quiet input with
+  linear cancellation. Reset resident speech-detector state at acoustic boundaries
+  while retaining cumulative uncommitted source and stale-decision protection.
+
 - Add locked native Nix development shells for Linux and macOS, including the
   patched media, terminal and voice dependencies. Test and propose weekly
   `nixos-26.11` development-lock updates through GitHub Actions.

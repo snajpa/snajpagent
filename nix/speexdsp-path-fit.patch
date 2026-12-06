@@ -1,0 +1,724 @@
+--- a/libspeexdsp/mdf.c
++++ b/libspeexdsp/mdf.c
+@@ -123,7 +123,22 @@
+
+
+ /** Speex echo cancellation state. */
++#ifndef FIXED_POINT
++struct EchoPathFit;
++static struct EchoPathFit *path_fit_create(int, int);
++static void path_fit_destroy(struct EchoPathFit *);
++static void path_fit_reset(struct EchoPathFit *);
++static int path_fit_begin(SpeexEchoState *);
++static void path_fit_prepare(SpeexEchoState *, spx_word32_t, spx_word32_t);
++static void path_fit_apply(SpeexEchoState *);
++static void path_fit_observe(SpeexEchoState *, const spx_int16_t *, const spx_int16_t *);
++#endif
++
+ struct SpeexEchoState_ {
++#ifndef FIXED_POINT
++   struct EchoPathFit *path_fit;
++   int X_head;
++#endif
+    int frame_size;           /**< Number of samples processed each time */
+    int window_size;
+    int M;
+@@ -306,25 +321,50 @@
+ }
+
+ #else
+-static inline void spectral_mul_accum(const spx_word16_t *X, const spx_word32_t *Y, spx_word16_t *acc, int N, int M)
+-{
+-   int i,j;
+-   for (i=0;i<N;i++)
+-      acc[i] = 0;
+-   for (j=0;j<M;j++)
+-   {
+-      acc[0] += X[0]*Y[0];
+-      for (i=1;i<N-1;i+=2)
+-      {
+-         acc[i] += (X[i]*Y[i] - X[i+1]*Y[i+1]);
+-         acc[i+1] += (X[i+1]*Y[i] + X[i]*Y[i+1]);
+-      }
+-      acc[i] += X[i]*Y[i];
+-      X += N;
+-      Y += N;
+-   }
+-}
+-#define spectral_mul_accum16 spectral_mul_accum
++static inline void spectral_add(const spx_word16_t *X, const spx_word32_t *Y,
++   spx_word16_t *acc, int N)
++{
++   int i;
++   acc[0] += X[0]*Y[0];
++   for (i=1;i<N-1;i+=2)
++   {
++      acc[i] += (X[i]*Y[i] - X[i+1]*Y[i+1]);
++      acc[i+1] += (X[i+1]*Y[i] + X[i]*Y[i+1]);
++   }
++   acc[i] += X[i]*Y[i];
++}
++#endif
++
++static inline spx_word16_t *mdf_reference(SpeexEchoState *st, int age, int speaker)
++{
++#ifndef FIXED_POINT
++   age += st->X_head;
++   if (age > st->M) age -= st->M + 1;
++#endif
++   return st->X + (age*st->K + speaker)*st->window_size;
++}
++
++static inline void mdf_spectral_mul_accum(SpeexEchoState *st,
++   const spx_word32_t *weights, spx_word16_t *acc)
++{
++#ifdef FIXED_POINT
++   spectral_mul_accum(st->X, weights, acc, st->window_size, st->M*st->K);
++#else
++   int i, j, k, N = st->window_size;
++   for (i=0;i<N;i++) acc[i] = 0;
++   for (j=0;j<st->M;j++)
++      for (k=0;k<st->K;k++)
++         spectral_add(mdf_reference(st, j, k), weights+(j*st->K+k)*N, acc, N);
++#endif
++}
++#ifdef FIXED_POINT
++static inline void mdf_spectral_mul_accum16(SpeexEchoState *st,
++   const spx_word16_t *weights, spx_word16_t *acc)
++{
++   spectral_mul_accum16(st->X, weights, acc, st->window_size, st->M*st->K);
++}
++#else
++#define mdf_spectral_mul_accum16 mdf_spectral_mul_accum
+ #endif
+
+ /** Compute weighted cross-power spectrum of a half-complex (packed) vector with conjugate */
+@@ -517,6 +557,16 @@
+    st->play_buf_pos = PLAYBACK_DELAY*st->frame_size;
+    st->play_buf_started = 0;
+
++#ifndef FIXED_POINT
++   st->X_head = 0;
++   if (C == 1 && K == 1) {
++      st->path_fit = path_fit_create(st->frame_size, st->M);
++      if (!st->path_fit) {
++         speex_echo_state_destroy(st);
++         return NULL;
++      }
++   }
++#endif
+    return st;
+ }
+
+@@ -577,6 +627,11 @@
+    st->play_buf_pos = PLAYBACK_DELAY*st->frame_size;
+    st->play_buf_started = 0;
+
++#ifndef FIXED_POINT
++   st->X_head = 0;
++   path_fit_reset(st->path_fit);
++#endif
++
+ }
+
+ /** Destroys an echo canceller state */
+@@ -617,6 +672,9 @@
+    speex_free(st->notch_mem);
+
+    speex_free(st->play_buf);
++#ifndef FIXED_POINT
++   path_fit_destroy(st->path_fit);
++#endif
+    speex_free(st);
+
+ #ifdef DUMP_ECHO_CANCEL_DATA
+@@ -691,6 +749,9 @@
+ #ifdef TWO_PATH
+    spx_word32_t Dbf;
+    int update_foreground;
++#ifndef FIXED_POINT
++   int path_seeded = path_fit_begin(st);
++#endif
+ #endif
+    spx_word32_t Sey;
+    spx_word16_t ss, ss_1;
+@@ -768,23 +829,30 @@
+       }
+    }
+
++#ifndef FIXED_POINT
++   if (st->path_fit) st->X_head = st->X_head ? st->X_head-1 : M;
++#endif
+    for (speak = 0; speak < K; speak++)
+    {
+-      /* Shift memory: this could be optimized eventually*/
++      /* The fitted mono path retains spectra in place. Other configurations
++       * keep their existing history layout. */
++#ifndef FIXED_POINT
++      if (!st->path_fit)
++#endif
+       for (j=M-1;j>=0;j--)
+       {
+          for (i=0;i<N;i++)
+             st->X[(j+1)*N*K+speak*N+i] = st->X[j*N*K+speak*N+i];
+       }
+       /* Convert x (echo input) to frequency domain */
+-      spx_fft(st->fft_table, st->x+speak*N, &st->X[speak*N]);
++      spx_fft(st->fft_table, st->x+speak*N, mdf_reference(st, 0, speak));
+    }
+
+    Sxx = 0;
+    for (speak = 0; speak < K; speak++)
+    {
+       Sxx += mdf_inner_prod(st->x+speak*N+st->frame_size, st->x+speak*N+st->frame_size, st->frame_size);
+-      power_spectrum_accum(st->X+speak*N, st->Xf, N);
++      power_spectrum_accum(mdf_reference(st, 0, speak), st->Xf, N);
+    }
+
+    Sff = 0;
+@@ -792,7 +860,7 @@
+    {
+ #ifdef TWO_PATH
+       /* Compute foreground filter */
+-      spectral_mul_accum16(st->X, st->foreground+chan*N*K*M, st->Y+chan*N, N, M*K);
++      mdf_spectral_mul_accum16(st, st->foreground+chan*N*K*M, st->Y+chan*N);
+       spx_ifft(st->fft_table, st->Y+chan*N, st->e+chan*N);
+       for (i=0;i<st->frame_size;i++)
+          st->e[chan*N+i] = SUB16(st->input[chan*st->frame_size+i], st->e[chan*N+i+st->frame_size]);
+@@ -804,8 +872,12 @@
+    /* FIXME: Adjust that for C, K*/
+    if (st->adapted)
+       mdf_adjust_prop (st->W, N, M, C*K, st->prop);
+-   /* Compute weight gradient */
+-   if (st->saturated == 0)
++   /* A newly proposed model has no matching previous error gradient yet. */
++   if (st->saturated == 0
++#ifndef FIXED_POINT
++       && !path_seeded
++#endif
++      )
+    {
+       for (chan = 0; chan < C; chan++)
+       {
+@@ -813,13 +885,13 @@
+          {
+             for (j=M-1;j>=0;j--)
+             {
+-               weighted_spectral_mul_conj(st->power_1, FLOAT_SHL(PSEUDOFLOAT(st->prop[j]),-15), &st->X[(j+1)*N*K+speak*N], st->E+chan*N, st->PHI, N);
++               weighted_spectral_mul_conj(st->power_1, FLOAT_SHL(PSEUDOFLOAT(st->prop[j]),-15), mdf_reference(st, j+1, speak), st->E+chan*N, st->PHI, N);
+                for (i=0;i<N;i++)
+                   st->W[chan*N*K*M + j*N*K + speak*N + i] += st->PHI[i];
+             }
+          }
+       }
+-   } else {
++   } else if (st->saturated) {
+       st->saturated--;
+    }
+
+@@ -874,7 +946,7 @@
+    /* Difference in response, this is used to estimate the variance of our residual power estimate */
+    for (chan = 0; chan < C; chan++)
+    {
+-      spectral_mul_accum(st->X, st->W+chan*N*K*M, st->Y+chan*N, N, M*K);
++      mdf_spectral_mul_accum(st, st->W+chan*N*K*M, st->Y+chan*N);
+       spx_ifft(st->fft_table, st->Y+chan*N, st->y+chan*N);
+       for (i=0;i<st->frame_size;i++)
+          st->e[chan*N+i] = SUB16(st->e[chan*N+i+st->frame_size], st->y[chan*N+i+st->frame_size]);
+@@ -918,6 +990,10 @@
+    /* Do we update? */
+    if (update_foreground)
+    {
++#ifndef FIXED_POINT
++      /* Independent-block validation supplies an acquired path directly. */
++      if (path_seeded) st->adapted = 1;
++#endif
+       st->Davg1 = st->Davg2 = 0;
+       st->Dvar1 = st->Dvar2 = FLOAT_ZERO;
+       /* Copy background filter to foreground filter */
+@@ -956,6 +1032,13 @@
+    }
+ #endif
+
++#ifndef FIXED_POINT
++   /* Observe before aliased output can overwrite the raw source. A model
++      currently under validation gets one fresh gradient step before reseeding. */
++   path_fit_observe(st, in, far_end);
++   if (!path_seeded) path_fit_prepare(st, Sff, See);
++#endif
++
+    Sey = Syy = Sdd = 0;
+    for (chan = 0; chan < C; chan++)
+    {
+@@ -1054,7 +1137,7 @@
+    for (speak = 0; speak < K; speak++)
+    {
+       Sxx += mdf_inner_prod(st->x+speak*N+st->frame_size, st->x+speak*N+st->frame_size, st->frame_size);
+-      power_spectrum_accum(st->X+speak*N, st->Xf, N);
++      power_spectrum_accum(mdf_reference(st, 0, speak), st->Xf, N);
+    }
+
+
+@@ -1183,6 +1266,10 @@
+    }
+
+
++
++#ifndef FIXED_POINT
++   path_fit_apply(st);
++#endif
+ }
+
+ /* Compute spectrum of estimated echo for use in an echo post-filter */
+@@ -1276,3 +1363,5 @@
+    }
+    return 0;
+ }
++
++#include "echo_path_fit.h"
+--- a/libspeexdsp/fftwrap.c
++++ b/libspeexdsp/fftwrap.c
+@@ -85,7 +85,13 @@
+ {
+    struct drft_lookup *table;
+    table = speex_alloc(sizeof(struct drft_lookup));
+-   spx_drft_init((struct drft_lookup *)table, size);
++   if (!table) return NULL;
++   spx_drft_init(table, size);
++   if (!table->trigcache || !table->splitcache) {
++      spx_drft_clear(table);
++      speex_free(table);
++      return NULL;
++   }
+    return (void*)table;
+ }
+
+@@ -446,3 +452,31 @@
+ }
+
+ #endif
++
++#ifndef FIXED_POINT
++/* Caller-owned disjoint buffers avoid copying a completed transform merely to
++ * satisfy an output-address convention. Neither array survives its next reuse. */
++float *spx_fft_view(void *table, float *data, float *work)
++{
++#ifdef USE_SMALLFT
++   struct drft_lookup *lookup = table;
++   float scale = 1. / lookup->n;
++   int i;
++   for (i=0;i<lookup->n;i++) data[i] = scale*data[i];
++   return spx_drft_forward_view(lookup, data, work);
++#else
++   spx_fft(table, data, work);
++   return work;
++#endif
++}
++
++float *spx_ifft_view(void *table, float *data, float *work)
++{
++#ifdef USE_SMALLFT
++   return spx_drft_backward_view(table, data, work);
++#else
++   spx_ifft(table, data, work);
++   return work;
++#endif
++}
++#endif
+--- a/libspeexdsp/fftwrap.h
++++ b/libspeexdsp/fftwrap.h
+@@ -55,4 +55,11 @@
+ /** Backward (half-complex to real) transform of float data */
+ void spx_ifft_float(void *table, float *in, float *out);
+
++#ifndef FIXED_POINT
++/* Disjoint data/work arrays of transform size; both may be overwritten.
++ * Returns either array. Copying is unnecessary when the consumer takes a view. */
++float *spx_fft_view(void *table, float *data, float *work);
++float *spx_ifft_view(void *table, float *data, float *work);
+ #endif
++
++#endif
+--- a/libspeexdsp/smallft.c
++++ b/libspeexdsp/smallft.c
+@@ -572,8 +572,8 @@
+   }
+ }
+
+-static void drftf1(int n,float *c,float *ch,float *wa,int *ifac){
+-  int i,k1,l1,l2;
++static float *drftf1(int n,float *c,float *ch,float *wa,int *ifac){
++  int k1,l1,l2;
+   int na,kh,nf;
+   int ip,iw,ido,idl1,ix2,ix3;
+
+@@ -628,9 +628,7 @@
+     l2=l1;
+   }
+
+-  if(na==1)return;
+-
+-  for(i=0;i<n;i++)c[i]=ch[i];
++  return na == 1 ? c : ch;
+ }
+
+ static void dradb2(int ido,int l1,float *cc,float *ch,float *wa1){
+@@ -1153,8 +1151,8 @@
+   }
+ }
+
+-static void drftb1(int n, float *c, float *ch, float *wa, int *ifac){
+-  int i,k1,l1,l2;
++static float *drftb1(int n, float *c, float *ch, float *wa, int *ifac){
++  int k1,l1,l2;
+   int na;
+   int nf,ip,iw,ix2,ix3,ido,idl1;
+
+@@ -1226,19 +1224,27 @@
+     iw+=(ip-1)*ido;
+   }
+
+-  if(na==0)return;
+-
+-  for(i=0;i<n;i++)c[i]=ch[i];
++  return na == 0 ? c : ch;
++}
++
++float *spx_drft_forward_view(struct drft_lookup *l, float *data, float *work){
++  if(l->n==1)return data;
++  return drftf1(l->n,data,work,l->trigcache+l->n,l->splitcache);
++}
++
++float *spx_drft_backward_view(struct drft_lookup *l, float *data, float *work){
++  if(l->n==1)return data;
++  return drftb1(l->n,data,work,l->trigcache+l->n,l->splitcache);
+ }
+
+ void spx_drft_forward(struct drft_lookup *l,float *data){
+-  if(l->n==1)return;
+-  drftf1(l->n,data,l->trigcache,l->trigcache+l->n,l->splitcache);
++  float *result=spx_drft_forward_view(l,data,l->trigcache);
++  if(result!=data)memcpy(data,result,l->n*sizeof(*data));
+ }
+
+ void spx_drft_backward(struct drft_lookup *l,float *data){
+-  if (l->n==1)return;
+-  drftb1(l->n,data,l->trigcache,l->trigcache+l->n,l->splitcache);
++  float *result=spx_drft_backward_view(l,data,l->trigcache);
++  if(result!=data)memcpy(data,result,l->n*sizeof(*data));
+ }
+
+ void spx_drft_init(struct drft_lookup *l,int n)
+@@ -1246,6 +1252,7 @@
+   l->n=n;
+   l->trigcache=(float*)speex_alloc(3*n*sizeof(*l->trigcache));
+   l->splitcache=(int*)speex_alloc(32*sizeof(*l->splitcache));
++  if (!l->trigcache || !l->splitcache) return;
+   fdrffti(n, l->trigcache, l->splitcache);
+ }
+
+--- a/libspeexdsp/smallft.h
++++ b/libspeexdsp/smallft.h
+@@ -34,6 +34,10 @@
+   int *splitcache;
+ };
+
++/* data and work are disjoint n-float arrays. Both may be overwritten.
++ * The result aliases one of them; the plan and its tables remain unchanged. */
++extern float *spx_drft_forward_view(struct drft_lookup *l, float *data, float *work);
++extern float *spx_drft_backward_view(struct drft_lookup *l, float *data, float *work);
+ extern void spx_drft_forward(struct drft_lookup *l,float *data);
+ extern void spx_drft_backward(struct drft_lookup *l,float *data);
+ extern void spx_drft_init(struct drft_lookup *l,int n);
+--- /dev/null
++++ b/libspeexdsp/echo_path_fit.h
+@@ -0,0 +1,289 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* Estimate a dominant echo path from the causal raw prefix. Its background
++ * proposal cannot change current output; the next block validates promotion. */
++#ifndef FIXED_POINT
++#include <limits.h>
++#include <stdint.h>
++#include <stddef.h>
++#include <math.h>
++
++struct EchoPathFit {
++    int block, length, history_length, fft_size;
++    int history_at, nonzero;
++    int proposed_lag, basis_lag, basis_head;
++    int pending, seeded;
++    double proposed_gain, pending_gain, microphone_sum, reference_sum, reference_energy;
++    uint64_t samples;
++    float basis_radius;
++    void *fft;
++    double *cross;
++    float *time, *reference_fft, *microphone_fft;
++    float *notch, *basis, *prediction;
++    spx_int16_t *history, *impulse;
++};
++
++static void
++path_fit_destroy(struct EchoPathFit *fit)
++{
++    if (!fit) return;
++    if (fit->fft) spx_fft_destroy(fit->fft);
++    speex_free(fit);
++}
++
++static void
++path_fit_reset(struct EchoPathFit *fit)
++{
++    if (!fit) return;
++    memset(fit->cross, 0,
++        (size_t)fit->length * sizeof(double));
++    memset(fit->history, 0, (size_t)fit->history_length * sizeof(*fit->history));
++    fit->history_at = fit->nonzero = 0;
++    fit->pending = fit->seeded = 0;
++    fit->pending_gain = 0;
++    fit->proposed_lag = fit->basis_lag = -1;
++    fit->proposed_gain = fit->microphone_sum = 0;
++    fit->reference_sum = fit->reference_energy = 0;
++    fit->basis_radius = 0;
++    fit->basis_head = 0;
++    fit->samples = 0;
++}
++
++static struct EchoPathFit *
++path_fit_create(int block, int partitions)
++{
++    if (block <= 0 || partitions <= 0 || block > INT_MAX / 2 ||
++        partitions > INT_MAX / block) return NULL;
++    int length = block * partitions;
++    if (length > INT_MAX - block + 1) return NULL;
++    int history = length + block - 1;
++    if (history == INT_MAX) return NULL;
++    size_t convolution = (size_t)history + block - 1;
++    if (convolution < 2u * (size_t)block) convolution = 2u * (size_t)block;
++    int fft_size = 1;
++    while ((size_t)fft_size < convolution) {
++        if (fft_size > INT_MAX / 2) return NULL;
++        fft_size *= 2;
++    }
++    size_t doubles = (size_t)length;
++    size_t floats = 3u * (size_t)fft_size + 3u * (size_t)length + 4u * (size_t)block;
++    size_t shorts = (size_t)history + block;
++    size_t bytes = sizeof(struct EchoPathFit);
++    if (doubles > (SIZE_MAX - bytes) / sizeof(double)) return NULL;
++    bytes += doubles * sizeof(double);
++    if (floats > (SIZE_MAX - bytes) / sizeof(float)) return NULL;
++    bytes += floats * sizeof(float);
++    if (shorts > (SIZE_MAX - bytes) / sizeof(spx_int16_t)) return NULL;
++    bytes += shorts * sizeof(spx_int16_t);
++    if (bytes > INT_MAX) return NULL; /* speex_alloc takes an int size. */
++    struct EchoPathFit *fit = speex_alloc((int)bytes);
++    if (!fit) return NULL;
++    fit->block = block;
++    fit->length = length;
++    fit->history_length = history;
++    fit->fft_size = fft_size;
++    /* Keep wider-aligned regions first in the single zeroed allocation. */
++    double *d = (double *)(fit + 1);
++    fit->cross = d; d += length;
++    float *f = (float *)d;
++    fit->time = f; f += fft_size;
++    fit->reference_fft = f; f += fft_size;
++    fit->microphone_fft = f; f += fft_size;
++    fit->notch = f; f += length;
++    fit->basis = f; f += 2u * (size_t)length + 2u * block;
++    fit->prediction = f; f += 2 * block;
++    fit->history = (spx_int16_t *)f;
++    fit->impulse = fit->history + history;
++    fit->fft = spx_fft_init(fft_size);
++    if (!fit->fft) {
++        path_fit_destroy(fit);
++        return NULL;
++    }
++    path_fit_reset(fit);
++    return fit;
++}
++
++static void
++path_fit_observe(SpeexEchoState *st, const spx_int16_t *microphone,
++    const spx_int16_t *reference)
++{
++    struct EchoPathFit *fit = st->path_fit;
++    if (!fit) return;
++    int block = fit->block, history = fit->history_length, fft_size = fit->fft_size;
++    double mic_sum = 0, window_sum = 0;
++    int variable = 0;
++    for (int i = 0; i < block; ++i) {
++        mic_sum += microphone[i];
++        variable |= microphone[i] != microphone[0];
++        int old = fit->history[fit->history_at];
++        int sample = reference[i];
++        fit->nonzero += (sample != 0) - (old != 0);
++        fit->history[fit->history_at] = (spx_int16_t)sample;
++        if (++fit->history_at == history) fit->history_at = 0;
++        window_sum += sample;
++        fit->reference_sum += sample;
++        fit->reference_energy += (double)sample * sample;
++        ++fit->samples;
++    }
++    fit->microphone_sum += mic_sum;
++    if (!fit->reference_energy) return;
++    int transformed = variable && fit->nonzero;
++    float *correlation = NULL;
++    if (transformed) {
++        int at = fit->history_at;
++        for (int i = 0; i < history; ++i) {
++            fit->time[i] = fit->history[at];
++            if (++at == history) at = 0;
++        }
++        memset(fit->time + history, 0, (size_t)(fft_size - history) * sizeof(float));
++        float *x = spx_fft_view(fit->fft, fit->time, fit->reference_fft);
++        float *spare = x == fit->time ? fit->reference_fft : fit->time;
++        double mean = mic_sum / block;
++        for (int i = 0; i < block; ++i)
++            fit->microphone_fft[i] = (float)(microphone[block - 1 - i] - mean);
++        memset(fit->microphone_fft + block, 0, (size_t)(fft_size - block) * sizeof(float));
++        float *y = spx_fft_view(fit->fft, fit->microphone_fft, spare);
++        y[0] *= x[0];
++        for (int i = 1; i < fft_size - 1; i += 2) {
++            float real = x[i] * y[i] - x[i + 1] * y[i + 1];
++            float imaginary = x[i] * y[i + 1] + x[i + 1] * y[i];
++            y[i] = real;
++            y[i + 1] = imaginary;
++        }
++        y[fft_size - 1] *= x[fft_size - 1];
++        correlation = spx_ifft_view(fit->fft, y, x);
++    }
++    double best = 0, gain = 0;
++    int lag = -1;
++    double count = (double)fit->samples;
++    double mean = mic_sum / block;
++    double sum = fit->reference_sum, energy = fit->reference_energy;
++    int newest = fit->history_at ? fit->history_at - 1 : history - 1;
++    int oldest = newest - block;
++    if (oldest < 0) oldest += history;
++    for (int i = 0; i < fit->length; ++i) {
++        double cross = transformed ? (double)correlation[history - 1 - i] * fft_size : 0;
++        fit->cross[i] += cross + mean * window_sum;
++        double covariance = fit->cross[i] - fit->microphone_sum * sum / count;
++        double variance = energy - sum * sum / count;
++        if (variance > 0) {
++            double score = covariance * covariance / variance;
++            if (isfinite(score) && score > best) {
++                best = score;
++                lag = i;
++                gain = covariance / variance;
++            }
++        }
++        if (i + 1 == fit->length) break;
++        double sample = fit->history[newest];
++        sum -= sample;
++        energy -= sample * sample;
++        window_sum += fit->history[oldest] - sample;
++        if (--newest < 0) newest = history - 1;
++        if (--oldest < 0) oldest = history - 1;
++    }
++    fit->proposed_lag = isfinite(gain) ? lag : -1;
++    fit->proposed_gain = gain;
++}
++
++static float *
++path_fit_partition(SpeexEchoState *st, int age)
++{
++    int at = st->path_fit->basis_head + age;
++    if (at > st->M) at -= st->M + 1;
++    return st->path_fit->basis + at * st->window_size;
++}
++
++static void
++path_fit_basis(SpeexEchoState *st)
++{
++    struct EchoPathFit *fit = st->path_fit;
++    int block = fit->block, n = st->window_size;
++    if (fit->basis_radius != st->notch_radius) {
++        spx_mem_t memory[2] = {0};
++        memset(fit->impulse, 0, (size_t)block * sizeof(*fit->impulse));
++        fit->impulse[0] = 32767;
++        for (int j = 0; j < st->M; ++j) {
++            filter_dc_notch16(fit->impulse, st->notch_radius,
++                fit->notch + j * block, block, memory, 1);
++            fit->impulse[0] = 0;
++        }
++        for (int i = 0; i < fit->length; ++i) fit->notch[i] /= 32767.f;
++        fit->basis_radius = st->notch_radius;
++        fit->basis_lag = -1;
++    }
++    if (fit->basis_lag == fit->proposed_lag) return;
++    float *spare = path_fit_partition(st, st->M);
++    int head = fit->basis_head;
++    for (int j = 0; j < st->M; ++j) {
++        float *data = path_fit_partition(st, j);
++        for (int i = 0; i < block; ++i) {
++            int source = j * block + i - fit->proposed_lag;
++            data[i] = source >= 0 ? fit->notch[source] : 0;
++        }
++        memset(data + block, 0, (size_t)block * sizeof(float));
++        float *result = spx_fft_view(st->fft_table, data, spare);
++        if (!j) head = (int)((result - fit->basis) / n);
++        for (int i = 0; i < n; ++i) result[i] *= n;
++        if (result != data) spare = data;
++    }
++    fit->basis_head = head;
++    fit->basis_lag = fit->proposed_lag;
++}
++
++static int
++path_fit_begin(SpeexEchoState *st)
++{
++    struct EchoPathFit *fit = st->path_fit;
++    if (!fit) return 0;
++    int seeded = fit->seeded;
++    fit->seeded = 0;
++    fit->pending = 0;
++    return seeded;
++}
++
++static void
++path_fit_prepare(SpeexEchoState *st, spx_word32_t foreground_error,
++    spx_word32_t background_error)
++{
++    struct EchoPathFit *fit = st->path_fit;
++    if (!fit || fit->proposed_lag < 0 || st->saturated) return;
++    /* Fitting this block can propose a background model. Only the next,
++     * unseen block may promote it to the foreground. */
++    path_fit_basis(st);
++    int block = fit->block, n = st->window_size;
++    float *frequency = path_fit_partition(st, st->M);
++    memset(frequency, 0, (size_t)n * sizeof(*frequency));
++    for (int j = 0; j < st->M; ++j)
++        spectral_add(mdf_reference(st, j, 0), path_fit_partition(st, j), frequency, n);
++    for (int i = 0; i < n; ++i) frequency[i] *= (float)fit->proposed_gain;
++    float *prediction = spx_ifft_view(st->fft_table, frequency, fit->prediction);
++    for (int i = 0; i < block; ++i)
++        fit->time[i] = st->input[i] - prediction[block + i];
++    spx_word32_t candidate_error = mdf_inner_prod(fit->time, fit->time, block);
++    int proposed = isfinite(candidate_error) &&
++        candidate_error < foreground_error && candidate_error < background_error;
++    if (!proposed) return;
++    fit->pending_gain = fit->proposed_gain;
++    fit->pending = 1;
++}
++
++static void
++path_fit_apply(SpeexEchoState *st)
++{
++    struct EchoPathFit *fit = st->path_fit;
++    if (!fit) return;
++    if (fit->pending && !st->saturated) {
++        /* The basis remains unchanged after preparation. Publishing here
++         * cannot affect this block's output or residual estimate. */
++        for (int j = 0; j < st->M; ++j) {
++            const float *basis = path_fit_partition(st, j);
++            for (int i = 0; i < st->window_size; ++i)
++                st->W[j * st->window_size + i] = basis[i] * (float)fit->pending_gain;
++        }
++        st->Davg1 = st->Davg2 = 0;
++        st->Dvar1 = st->Dvar2 = FLOAT_ZERO;
++        fit->seeded = 1;
++    }
++    fit->pending = 0;
++}
++#endif

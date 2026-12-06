@@ -212,11 +212,14 @@ changes. Miniaudio is compiled once in
 `src/miniaudio.c` from its dependency header. The low-level device callback
 moves native PCM and applies SpeexDSP 1.2.1 echo cancellation to duplex capture;
 engine, resource manager, node graph and file decoders are disabled. SpeexDSP
-uses BSD redistribution terms. Apply `nix/speexdsp-cold-residual.patch` to SpeexDSP
-1.2.1 before building it: the patch supplies residual echo suppression with the
-current estimate during initial filter adaptation. Both portable voice recipes
-apply it. Native builds must use the patched library for the same cold-start
-behavior. `AEC_CFLAGS`/`AEC_LIBS` select nonstandard paths; the default uses
+uses BSD redistribution terms. Apply `nix/speexdsp-cold-residual.patch`, then
+`nix/speexdsp-path-fit.patch`, to SpeexDSP 1.2.1 before building it. The first
+preserves the residual-estimate API. The second fits a causal dominant echo path,
+validates background proposals on subsequent frames, and avoids moving retained
+reference spectra and completed FFT results. Its first-party helper uses the
+project's GPL-2.0-only terms; upstream files retain their attribution. Both portable
+voice recipes apply the patches. Native builds need the same patched library.
+`AEC_CFLAGS`/`AEC_LIBS` select nonstandard paths; the default uses
 `speexdsp` pkg-config metadata. Portable recipes build SpeexDSP with the
 existing Autoconf builders and scalar DSP for the supported CPU baselines.
 Cross-platform Speex builds regenerate Autotools files after applying source
