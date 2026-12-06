@@ -407,6 +407,12 @@ within the measured 200–400 ms interval. The old library leaves a ratio of
 0.83983; the fitted candidate passes. Separate/in-place input and reset reuse
 cover three frame/rate geometries. Existing two-tap and independent-input checks
 protect near-end speech and continued multipath adaptation.
+A disappearing-path case removes echo while playback continues, then restores it.
+The baseline adds reference energy to the silent microphone before its emergency
+reset. Comparing the absent-path model through normal background validation
+eliminates that added tail and still acquires the restored echo. A byte-exact
+replay of a failed inspection conversation also locates the extra speech
+detections in the filter output after microphone input became zero.
 The separate `--voice-cold-start` invocation runs before any FFT plan can be reused.
 It catches runtime plan benchmarking: on the native QA CPU, patient plans took
 about 6.0 and 5.4 seconds for the frame and estimator transforms; estimated plans
@@ -441,9 +447,10 @@ resuming an old answer before reporting a work result, and a read used only to
 resume audio. Accepted/refused baselines strand the correlated terminal result;
 the corrected scheduler separates reply wakeups from background updates and
 preserves action permissions. These provider-transcription fixtures check exact
-source uploads and retained PCM. Older direct-callback/local-recognition
-inspection controls also exposed extra activity during playback; that acoustic
-behavior remains unqualified and is outside this scheduling correction.
+source uploads and retained PCM. Direct-callback/local-recognition inspection
+controls exposed the separate absent-path defect. After its correction, resume
+and replacement controls complete without extra activity; cold echo and quiet
+doubletalk controls also pass. Physical-room behavior remains unqualified.
 
 The resident owner `barge` case checks quiet generated speech during an answer,
 complete source identity, actual nonzero near/render overlap, explicit model

@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Let the echo filter validate an absent path, retiring learned playback estimates
+  that would otherwise introduce speech-like input after microphone speech ends.
+
 - Let correlated resident voice replies resolve an interrupted answer after work
   admission or refusal, while keeping background updates and action permissions separate.
 

@@ -477,7 +477,7 @@
  extern void spx_drft_init(struct drft_lookup *l,int n);
 --- /dev/null
 +++ b/libspeexdsp/echo_path_fit.h
-@@ -0,0 +1,289 @@
+@@ -0,0 +1,297 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/* Estimate a dominant echo path from the causal raw prefix. Its background
 + * proposal cannot change current output; the next block validates promotion. */
@@ -740,10 +740,18 @@
 +    for (int i = 0; i < block; ++i)
 +        fit->time[i] = st->input[i] - prediction[block + i];
 +    spx_word32_t candidate_error = mdf_inner_prod(fit->time, fit->time, block);
++    /* A missing path is also a model. Compare it before retaining a fitted
++     * echo estimate that adds playback to an independent microphone. */
++    double gain = fit->proposed_gain;
++    spx_word32_t no_echo_error = mdf_inner_prod(st->input, st->input, block);
++    if (isfinite(no_echo_error) && no_echo_error < candidate_error) {
++        candidate_error = no_echo_error;
++        gain = 0;
++    }
 +    int proposed = isfinite(candidate_error) &&
 +        candidate_error < foreground_error && candidate_error < background_error;
 +    if (!proposed) return;
-+    fit->pending_gain = fit->proposed_gain;
++    fit->pending_gain = gain;
 +    fit->pending = 1;
 +}
 +

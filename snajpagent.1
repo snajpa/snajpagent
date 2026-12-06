@@ -3734,7 +3734,9 @@ trusted network.
 .PP
 Duplex capture subtracts an adaptive estimate of speaker echo. It learns the
 dominant path from captured and rendered audio, then validates each proposed
-filter on a subsequent frame. Capture preserves quiet speech without generic
+filter on a subsequent frame. An absent echo path is also a candidate, allowing
+the filter to retire an estimate when it no longer improves the captured signal.
+Capture preserves quiet speech without generic
 noise attenuation or nonlinear residual suppression.
 Active capture measures reference activity at its 20 ms processing boundary,
 so later playback in a large device callback cannot activate echo processing for

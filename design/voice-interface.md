@@ -415,7 +415,9 @@ owner. The reference is the actual rendered PCM, including prefill silence. A
 causal centered fit estimates the dominant delay and coefficient across the
 filter tail. It observes raw input before an aliased output can overwrite it.
 The fit includes the existing DC-notch response when proposing background
-weights. Publication follows current-frame output; the unchanged foreground
+weights. It compares the fitted estimate with a zero-coefficient path, so absent
+echo can replace a retained estimate that adds playback to the microphone signal.
+Publication follows current-frame output; the unchanged foreground
 rules validate the next frame before using those weights. The adaptive multipath
 filter remains active. Saturation prevents publication, and reset clears pending
 proposals and prefix statistics.
