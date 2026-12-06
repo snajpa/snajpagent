@@ -13182,6 +13182,7 @@ main(int argc, char **argv)
         test_duplex_independent_input();
         test_duplex_echo_activity();
         test_echo_path_cold();
+        test_echo_path_disappears();
         test_echo_path_lifetime(480, 24000, 6000);
         test_echo_path_lifetime(160, 16000, 4000);
         test_echo_path_lifetime(80, 8000, 2000);
@@ -13276,6 +13277,7 @@ main(int argc, char **argv)
     test_duplex_independent_input();
     test_duplex_echo_activity();
     test_echo_path_cold();
+    test_echo_path_disappears();
     test_echo_path_lifetime(480, 24000, 6000);
     test_echo_path_lifetime(160, 16000, 4000);
     test_echo_path_lifetime(80, 8000, 2000);

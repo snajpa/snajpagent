@@ -46,6 +46,48 @@ test_echo_path_cold(void)
 }
 
 static void
+test_echo_path_disappears(void)
+{
+    enum { block = 480, delay = 1457, history_size = 8192 };
+    int16_t history[history_size] = {0};
+    int16_t reference[block];
+    int16_t microphone[block];
+    int16_t output[block];
+    SpeexEchoState *echo = speex_echo_state_init(block, 6000);
+    int rate = 24000;
+    assert(echo && !speex_echo_ctl(echo, SPEEX_ECHO_SET_SAMPLING_RATE, &rate));
+    uint32_t random = 0x9ea87461u;
+    unsigned int at = 0u;
+    double before = 0.0, residual = 0.0, added = 0.0;
+    for (int frame = 0; frame < 180; ++frame) {
+        bool path_exists = frame < 60 || frame >= 120;
+        for (int i = 0; i < block; ++i) {
+            random = random * 1664525u + 1013904223u;
+            reference[i] = (int16_t)(((int)(random >> 16u) - 32768) / 4);
+            microphone[i] = path_exists && at >= delay
+                ? history[(at - delay) % history_size] / 2 : 0;
+            history[at % history_size] = reference[i];
+            ++at;
+        }
+        speex_echo_cancellation(echo, microphone, reference, output);
+        if (frame >= 140) {
+            for (int i = 0; i < block; ++i) {
+                before += (double)microphone[i] * microphone[i];
+                residual += (double)output[i] * output[i];
+            }
+        } else if (frame >= 70 && frame < 120) {
+            for (int i = 0; i < block; ++i) added += (double)output[i] * output[i];
+        }
+    }
+    speex_echo_state_destroy(echo);
+    fprintf(stderr, "missing echo added=%.9f restored residual ratio=%.9f\n",
+        added, residual / before);
+    /* No microphone signal follows removal. A learned path must not keep
+     * subtracting a copy of the reference; later echo must still be acquired. */
+    assert(added == 0.0 && before > 0.0 && residual < before * 0.1);
+}
+
+static void
 test_echo_path_lifetime(int block, int rate, int tail)
 {
     SpeexEchoState *separate = speex_echo_state_init(block, tail);
