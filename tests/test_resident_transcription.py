@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Provider recognition through the normal owner, real DSP and a local HTTP peer."""
 
+import array
 import configparser
 from email.parser import BytesParser
 from email.policy import default
@@ -29,6 +30,8 @@ from test_resident_voice import retained_stream
 
 
 def run(driver, synthesizer, assets, mode):
+    quiet_case = mode in ("quiet", "quiet-echo", "quiet-pending")
+    quiet_pending = mode == "quiet-pending"
     split = mode.startswith("split-")
     split_stored = mode == "split-stored"
     split_missing = mode == "split-missing"
@@ -65,6 +68,23 @@ def run(driver, synthesizer, assets, mode):
     idle = 400 if mode == "long-idle" else 35 if mode == "idle" else 0
     pcm = bytearray((60 if result_activity else 45 if finished_boundary else idle + 25) * 24000 * 2)
     pcm[idle * 48000:idle * 48000 + len(question)] = question
+    if quiet_case:
+        (root / "quiet").mkdir()
+        subprocess.run([str(synthesizer), str(assets / "speech/config.json"),
+                        str(assets / "speech/alba.safetensors"), str(root / "quiet"),
+                        "fixture", "What is the status?"], check=True, timeout=120)
+        quiet = array.array("h")
+        quiet.frombytes((root / "quiet/fixture.pcm").read_bytes())
+        if sys.byteorder != "little":
+            quiet.byteswap()
+        # A fixed low-level test signal exposes history-dependent detection.
+        # This scaling belongs only to the fixture, never to the capture path.
+        quiet = array.array("h", (int(sample / 128) for sample in quiet))
+        if sys.byteorder != "little":
+            quiet.byteswap()
+        quiet = quiet.tobytes()
+        assert 0 < len(quiet) < 4 * 48000
+        pcm[312000:312000 + len(quiet)] = quiet
     if mode == "correction" or receipt_case:
         pcm[6 * 48000:6 * 48000 + len(question)] = question
     if request_correction:
@@ -145,6 +165,33 @@ def run(driver, synthesizer, assets, mode):
 
     def voice_reply(handler, request, sequence):
         decisions.append(request)
+        if quiet_case:
+            assert sequence <= 2
+            if quiet_pending and sequence == 1:
+                hold_request(handler)
+                return
+            playback = {"item_id": None, "action": "none"}
+            speech = ("Two plus two is four. The diagnostic answer contains three parts. "
+                      "First inspect the label, then read the battery type. Finally check "
+                      "the date and keep the original label intact. This is the complete ending.")
+            if sequence == 2:
+                assert "What is the status?" in json.dumps(request["input"])
+                speech = "The working agent is idle. No inspection has run."
+                for item in request["input"]:
+                    if item.get("role") != "developer":
+                        continue
+                    for part in item.get("content", []):
+                        try:
+                            value = json.loads(part.get("text", ""))
+                        except ValueError:
+                            continue
+                        if isinstance(value, dict) and value.get("kind") == "playback_state":
+                            assert value["paused"]
+                            playback = {"item_id": value["item_id"], "action": "discard"}
+            body = voice.response_body(sequence, json.dumps({
+                "input_state": "complete", "speech": speech, "playback": playback}))
+            voice.reply(handler, body.encode(), close_header=True)
+            return
         if decision_correction and sequence == 1 or mode == "result-activity" and sequence == 2:
             hold_request(handler)
             return
@@ -255,7 +302,12 @@ def run(driver, synthesizer, assets, mode):
                 if stop.is_set():
                     return
                 text = "What is two plus two?"
-                if receipt_case:
+                if quiet_case:
+                    assert len(uploads) <= 2
+                    if len(uploads) == 2:
+                        text = ("What is two plus two? What is the status?" if quiet_pending
+                                else "What is the status?")
+                elif receipt_case:
                     assert len(uploads) <= 3
                     text = ("Please inspect the clock label." if len(uploads) < 3 else
                             "" if receipt_empty else "What is two plus two?")
@@ -345,6 +397,11 @@ def run(driver, synthesizer, assets, mode):
                     "SNAJPAGENT_DOTDIR", "SNAG_RESIDENT_INPUT_MANIFEST"):
                 environment.pop(name, None)
         environment["SNAG_TEST_RESIDENT_TRANSCRIPTION_RELEASED"] = "1"
+        environment.pop("SNAG_VOICE_EVAL_ECHO", None)
+        if quiet_case:
+            environment["SNAG_VOICE_EVAL_BACKEND"] = "1"
+        if mode == "quiet-echo":
+            environment["SNAG_VOICE_EVAL_ECHO"] = "1"
         if finished_boundary:
             environment["SNAG_TEST_RESIDENT_FINISH_AFTER_INPUT"] = "1"
         if receipt_case:
@@ -438,6 +495,9 @@ def run(driver, synthesizer, assets, mode):
                         os.write(master, b"\x15/voice off\r")
                         phase = 2
                 delivered = sum(event["kind"] == "output_delivered" for event in events)
+                if quiet_case and phase == 1 and time.monotonic() - began > 20:
+                    os.write(master, b"\x15/voice off\r")
+                    phase = 2
                 wanted = 2 if result_activity or finished_boundary or receipt_current else 1
                 if phase == 1 and delivered == wanted:
                     os.write(master, b"\x15/voice off\r")
@@ -497,6 +557,21 @@ def run(driver, synthesizer, assets, mode):
     generated = outputs[0].read_bytes() if len(outputs) == 1 else b""
     rendered = (root / "rendered.pcm").read_bytes() if (root / "rendered.pcm").exists() else b""
     exact_output = retained_stream(rendered, generated, events)
+    if quiet_case and not quiet_pending:
+        discarded = [event for event in events if event["kind"] == "output_discarded"]
+        exact_output = len(outputs) == 2 and len(discarded) == 1
+        position = 0
+        if exact_output:
+            old = root / (discarded[0]["item_id"] + ".pcm")
+            cut = discarded[0]["device_delivered_frames"] * 2
+            remaining = [path for path in outputs if path != old]
+            exact_output = 0 < cut < old.stat().st_size and len(remaining) == 1
+            for part in (old.read_bytes()[:cut], remaining[0].read_bytes()):
+                offset = rendered.find(part, position)
+                exact_output = exact_output and bool(part) and offset >= position and \
+                    offset % 2 == 0 and not any(rendered[position:offset])
+                position = offset + len(part) if offset >= 0 else position
+            exact_output = exact_output and not any(rendered[position:])
     if result_activity or finished_boundary or receipt_current:
         position = 0
         exact_output = len(outputs) == 2
@@ -513,12 +588,15 @@ def run(driver, synthesizer, assets, mode):
     passed = (not failure and child.returncode == 0 and len(exits) == 1 and
               bool(exits[0]["status"]) == failed_response and exact_uploads and
               len(uploads) == (3 if receipt_case else
-                              2 if mode == "correction" or held_request or finished_boundary else 1) and
+                              2 if quiet_case or mode == "correction" or held_request or
+                              finished_boundary else 1) and
               len(requests) == (2 if mode == "work" or result_activity or receipt_case else 1) and
               len(decisions) == (0 if inactive else result_decisions if result_activity else
                                  len(decisions) if receipt_case else
-                                 2 if mode == "work" or decision_correction or finished_boundary else 1))
-    wanted_inputs = 0 if inactive else 2 if finished_boundary or receipt_current else 1
+                                 2 if quiet_case or mode == "work" or decision_correction or
+                                 finished_boundary else 1))
+    wanted_inputs = (0 if inactive else
+                     2 if finished_boundary or receipt_current or quiet_case and not quiet_pending else 1)
     passed = passed and len(final_inputs) == wanted_inputs
     passed = passed and "untrusted-private-pointer" not in json.dumps(events + decisions + records)
     if inactive:
@@ -592,6 +670,20 @@ def run(driver, synthesizer, assets, mode):
         passed = passed and "The check is complete." in json.dumps(decisions[-1])
         passed = passed and len([event for event in events
                                 if event["kind"] == "source_consumed"]) == 1
+    if quiet_case:
+        pauses = [event for event in events if event["kind"] == "output_paused"]
+        passed = passed and len(pauses) == (0 if quiet_pending else 1)
+        passed = passed and len(starts) == len(recognized) == 2
+        if len(starts) == 2:
+            passed = passed and starts[0]["through_sample"] < 6.5 * 16000
+            passed = passed and starts[1]["through_sample"] > 6.5 * 16000
+        if quiet_pending:
+            passed = passed and decision_waiting.is_set() and decision_closed.is_set()
+            passed = passed and len(outputs) == 1 and starts[-1]["first_sample"] == 0
+            passed = passed and uploads[-1].startswith(uploads[0])
+            passed = passed and final_inputs == ["What is two plus two? What is the status?"]
+        else:
+            passed = passed and final_inputs == ["What is two plus two?", "What is the status?"]
     if receipt_case:
         # Public completion may precede the correlated terminal result. Assess
         # each only once and answer only the latter, whether they coalesce or not.
@@ -682,7 +774,8 @@ def run(driver, synthesizer, assets, mode):
 if __name__ == "__main__":
     modes = ("success", "idle", "long-idle", "work", "correction", "empty", "error", "invalid", "nul",
              "mute", "off", "secret", "decision-correction", "count-correction", "result-activity",
-             "compact-activity", "finished-boundary", "receipt-empty", "receipt-current", "unavailable")
+             "compact-activity", "finished-boundary", "receipt-empty", "receipt-current", "unavailable",
+             "quiet", "quiet-echo", "quiet-pending")
     modes += tuple("split-" + mode for mode in (
         "success", "correction", "secret", "mute", "off", "error", "stored", "missing"))
     if len(sys.argv) != 5 or sys.argv[4] not in modes:

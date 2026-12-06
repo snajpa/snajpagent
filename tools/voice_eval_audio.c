@@ -18,10 +18,13 @@ static struct {
     struct snag_audio_device *device;
     pthread_t thread;
     atomic_bool stop;
-    bool started, inject_overrun, slow_capture, slow_after_output;
+    bool started, inject_overrun, slow_capture, slow_after_output, echo_enabled;
     uint32_t input_frames;
     const char *overrun_path;
     FILE *input, *output, *uplink;
+    FILE *microphone, *near;
+    int16_t echo[3][480];
+    size_t echo_index;
 } replay;
 
 static ma_result
@@ -120,6 +123,22 @@ replay_audio(void *opaque)
                 if (written < 0 || closed) break;
             }
         }
+        if (replay.echo_enabled) {
+            if (fwrite(input, sizeof(*input), 480u, replay.near) != 480u) {
+                atomic_store(&owner->fault, SNAG_AUDIO_CAPTURE_LOST);
+                break;
+            }
+            /* The fixture path is unknown to the actual DSP. Feedback follows
+             * actual rendered output, including pauses and startup silence. */
+            for (size_t i = 0u; i < 480u; ++i) {
+                int value = input[i] + replay.echo[replay.echo_index][i] / 2;
+                input[i] = (int16_t)(value < -32768 ? -32768 : value > 32767 ? 32767 : value);
+            }
+            if (fwrite(input, sizeof(*input), 480u, replay.microphone) != 480u) {
+                atomic_store(&owner->fault, SNAG_AUDIO_CAPTURE_LOST);
+                break;
+            }
+        }
         if (owner->device_ready) {
             if (ma_device_handle_backend_data_callback(&owner->device, NULL, input, 480u) !=
                     MA_SUCCESS ||
@@ -130,6 +149,10 @@ replay_audio(void *opaque)
             }
         } else {
             snag_audio_fixture_io(owner, output, input, 480u);
+        }
+        if (replay.echo_enabled) {
+            memcpy(replay.echo[replay.echo_index], output, sizeof(output));
+            replay.echo_index = (replay.echo_index + 1u) % 3u;
         }
         if (fwrite(output, sizeof(*output), 480u, replay.output) != 480u) {
             atomic_store(&owner->fault, 1u);
@@ -149,9 +172,23 @@ snag_audio_close(struct snag_audio_device *owner)
         if (replay.input) fclose(replay.input);
         if (replay.output) fclose(replay.output);
         if (replay.uplink) fclose(replay.uplink);
+        if (replay.microphone) fclose(replay.microphone);
+        if (replay.near) fclose(replay.near);
         memset(&replay, 0, sizeof(replay));
     }
     snag_voice_eval_buffers_close(owner);
+}
+
+static FILE *
+replay_trace_open(const char *output, const char *suffix)
+{
+    size_t length = strlen(output) + strlen(suffix) + 1u;
+    char *path = malloc(length);
+    if (!path) return NULL;
+    snprintf(path, length, "%s%s", output, suffix);
+    FILE *file = fopen(path, "wbx");
+    free(path);
+    return file;
 }
 
 int
@@ -166,9 +203,10 @@ snag_audio_open(bool capture, bool playback, unsigned int channels, const char *
     const char *uplink = getenv("SNAG_VOICE_EVAL_UPLINK");
     const char *enabled = getenv("SNAG_VOICE_EVAL_OWNER");
     const char *backend = getenv("SNAG_VOICE_EVAL_BACKEND");
+    const char *echo = getenv("SNAG_VOICE_EVAL_ECHO");
     if (!enabled || strcmp(enabled, "allow-live") || !input || !output || !uplink ||
         !capture || !playback || channels != 1u || replay.device ||
-        (backend && strcmp(backend, "1"))) {
+        (backend && strcmp(backend, "1")) || (echo && strcmp(echo, "1"))) {
         snag_errorf(error, size,
             "Voice evaluation requires one explicit file-backed duplex device");
         return -1;
@@ -176,6 +214,7 @@ snag_audio_open(bool capture, bool playback, unsigned int channels, const char *
     struct snag_audio_device *owner = snag_audio_fixture_duplex();
     if (!owner) return -1;
     replay.device = owner;
+    replay.echo_enabled = echo != NULL;
     const char *overrun = getenv("SNAG_VOICE_EVAL_CAPTURE_OVERRUN");
     replay.inject_overrun = overrun && !strcmp(overrun, "1");
     const char *slow = getenv("SNAG_VOICE_EVAL_SLOW_CAPTURE");
@@ -192,7 +231,12 @@ snag_audio_open(bool capture, bool playback, unsigned int channels, const char *
     replay.input = fopen(input, "rb");
     replay.output = fopen(output, "wbx");
     replay.uplink = fopen(uplink, "wbx");
+    if (replay.echo_enabled) {
+        replay.microphone = replay_trace_open(output, ".microphone");
+        replay.near = replay_trace_open(output, ".near");
+    }
     if (!replay.input || !replay.output || !replay.uplink ||
+        (replay.echo_enabled && (!replay.microphone || !replay.near)) ||
         pthread_create(&replay.thread, NULL, replay_audio, owner)) {
         snag_errorf(error, size, "Cannot open voice evaluation audio files or callback thread");
         snag_audio_close(owner);

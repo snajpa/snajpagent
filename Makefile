@@ -334,7 +334,7 @@ tests/test_miniaudio_resampling: tests/test_miniaudio_resampling.c src/miniaudio
 
 tests/snajpagent-transport: $(COMMON_SRC) src/main.c $(HEADERS) $(PDF_OBJ) $(AUDIO_DEVICE_OBJ)
 
-tests/test_provider_transport: $(COMMON_SRC) tests/test_provider_transport.c $(HEADERS) $(PDF_OBJ) $(AUDIO_DEVICE_OBJ)
+tests/test_provider_transport: $(COMMON_SRC) tests/test_provider_transport.c tests/test_echo_path.inc $(HEADERS) $(PDF_OBJ) $(AUDIO_DEVICE_OBJ)
 
 tests/test_context: CPPFLAGS += $(PDF_CFLAGS)
 
@@ -881,6 +881,8 @@ resident-voice-check: build/voice-eval-driver build/test-native-speech build/tes
 	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
 		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" no-diagnostics
 	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
+		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" cold-echo
+	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
 		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" working-window
 	python3 tests/test_resident_voice.py ./build/voice-eval-driver \
 		./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" background-completion
@@ -1115,7 +1117,7 @@ resident-transcription-check: build/voice-eval-driver build/test-native-speech t
 	@set -e; for mode in success idle long-idle work correction empty error invalid nul mute off secret \
 		decision-correction count-correction result-activity compact-activity finished-boundary \
 		receipt-empty receipt-current split-success split-correction split-secret split-mute \
-		split-off split-error split-stored split-missing; do \
+		split-off split-error split-stored split-missing quiet quiet-echo quiet-pending; do \
 		python3 tests/test_resident_transcription.py ./build/voice-eval-driver \
 			./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" $$mode; \
 	done

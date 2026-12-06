@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Opt-in resident voice test through the actual CLI and file audio device."""
 
+import array
 import configparser
 import fcntl
 import json
@@ -40,6 +41,7 @@ def retained_stream(rendered, generated, events):
 
 
 def run(driver, synthesizer, assets, mode):
+    cold_echo = mode == "cold-echo"
     read_chain = mode in ("inspect-resume", "inspect-replace")
     capture_fault = mode in ("capture-pending", "capture-muted", "capture-muted-startup")
     provider_control = capture_fault or mode in ("mute-provider", "off-provider")
@@ -69,7 +71,7 @@ def run(driver, synthesizer, assets, mode):
         question = (root / "fixture.pcm").read_bytes()
         assert 0 < len(question) < 6 * 24000 * 2
     expected = b""
-    if mode == "no-diagnostics" or capture_playback:
+    if mode == "no-diagnostics" or capture_playback or cold_echo:
         (root / "expected").mkdir()
         subprocess.run([str(synthesizer), str(assets / "speech/config.json"),
                         str(assets / "speech/alba.safetensors"), str(root / "expected"),
@@ -94,7 +96,7 @@ def run(driver, synthesizer, assets, mode):
     second_at = (20 if mode == "working-window" or context_case else 6) * 24000 * 2
     single_input = lifecycle_control or mode in (
         "work", "asr-correction", "early-result", "no-diagnostics", "local-secret",
-        "background-completion", "capture-overrun", "playback-capture")
+        "background-completion", "capture-overrun", "playback-capture", "cold-echo")
     for start in ([0] if single_input else [0, second_at]):
         pcm = correction if start else question
         input_pcm[start:start + len(pcm)] = pcm
@@ -329,7 +331,7 @@ def run(driver, synthesizer, assets, mode):
                       "First inspect the label, then read the battery type. Finally check "
                       "the date and keep the original label intact. This is the complete ending.")
             if mode in ("no-diagnostics", "local-secret", "background-completion") or \
-                    synthesis_control or capture_playback:
+                    synthesis_control or capture_playback or cold_echo:
                 speech = "Two plus two is four."
             if mode == "working-window" or context_case:
                 speech = "The diagnostic word is saffron. " + speech
@@ -337,6 +339,8 @@ def run(driver, synthesizer, assets, mode):
         else:
             speech = None
             playback = {"item_id": "resident-output-1", "action": "resume"}
+            if cold_echo and any(event["kind"] == "output_delivered" for event in trace()):
+                playback = {"item_id": None, "action": "none"}
         input_state = "complete"
         if (mode == "working-window" or context_case) and sequence > 1:
             speech = (None if mode == "working-window" and request["tool_choice"] == "none"
@@ -415,6 +419,10 @@ def run(driver, synthesizer, assets, mode):
             environment["SNAG_TEST_RESIDENT_DELAY_SYNTHESIS"] = "1"
         if mode == "no-diagnostics":
             environment.pop("SNAG_RESIDENT_OUTPUT", None)
+        environment.pop("SNAG_VOICE_EVAL_ECHO", None)
+        if cold_echo:
+            environment["SNAG_VOICE_EVAL_BACKEND"] = "1"
+            environment["SNAG_VOICE_EVAL_ECHO"] = "1"
         if mode == "capture-overrun":
             environment["SNAG_VOICE_EVAL_CAPTURE_OVERRUN"] = "1"
         if capture_control:
@@ -907,6 +915,31 @@ def run(driver, synthesizer, assets, mode):
                             not trace_path.exists() and not outputs and
                             not (root / "resident-input-16k.pcm").exists() and
                             report["journal_models"] == ["voice-fixture"])
+    if cold_echo:
+        microphone = array.array("h")
+        near = array.array("h")
+        playback = array.array("h")
+        microphone.frombytes((root / "rendered.pcm.microphone").read_bytes())
+        near.frombytes((root / "rendered.pcm.near").read_bytes())
+        playback.frombytes(rendered)
+        if sys.byteorder != "little":
+            for samples in (microphone, near, playback):
+                samples.byteswap()
+        equation = len(microphone) == len(near) == len(playback)
+        for at, (observed, user) in enumerate(zip(microphone, near)):
+            reference = playback[at - 1440] if at >= 1440 else 0
+            echo = reference // 2 if reference >= 0 else -((-reference) // 2)
+            equation = equation and observed == min(32767, max(-32768, user + echo))
+        stopped = [row["event"] for row in voice_records
+                   if row["event"].get("type") == "voice_stopped"]
+        report["feedback_equation_exact"] = equation
+        report["exact_pcm"] = retained_stream(rendered, expected, [])
+        report["expected_frames"] = len(expected) // 2
+        report["passed"] = (not failure and report["exit_code"] == 0 and equation and
+            len(requests) == 1 and len(voice_requests) == 1 and len(user_finals) == 1 and
+            not pauses and report["exact_pcm"] and len(stopped) == 1 and
+            stopped[0].get("reason") == "Voice stopped." and
+            report["journal_models"] == ["voice-fixture"])
     if capture_playback:
         captures = [event for event in events if event["kind"] == "capture"]
         intervals = [b["time_ms"] - a["time_ms"]
@@ -1065,7 +1098,7 @@ if __name__ == "__main__":
                                                        "mute-provider", "off-provider",
                                                        "mute-asr", "off-asr",
                                                        "mute-capture", "off-capture", "exit-capture",
-                                                       "playback-capture",
+                                                       "playback-capture", "cold-echo",
                                                        "inspect-resume", "inspect-replace",
                                                        "paused-background",
                                                        "mute-synthesis", "off-synthesis",
@@ -1077,7 +1110,7 @@ if __name__ == "__main__":
                          "mute|work|asr-correction|late-result|stale-source|early-result|resume-result|unclear-source|"
                          "no-diagnostics|local-secret|working-window|background-completion|mute-provider|off-provider|"
                          "mute-asr|off-asr|mute-synthesis|off-synthesis|"
-                         "mute-capture|off-capture|exit-capture|playback-capture|"
+                         "mute-capture|off-capture|exit-capture|playback-capture|cold-echo|"
                          "inspect-resume|inspect-replace|paused-background|"
                          "context-budget|context-invalid|"
                          "context-still-large|"

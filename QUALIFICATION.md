@@ -397,9 +397,41 @@ quiet tones and noise must remain byte-identical for mono and stereo render,
 including an echo-filter reset. The prior dependency patch fails this assertion
 at the first frame. The corrected estimate passes without changing the linear
 canceller's output or generic noise attenuation. Existing acoustic and backend
-checks cover the surrounding device behavior. Cold speech echo still causes
-false pauses in actual-owner feedback controls; this signal-integrity correction
-does not qualify recognition reliability, quiet interruption or physical hearing.
+checks cover the surrounding device behavior. The application now uses linear
+capture; this separate dependency-API test still protects its residual estimate.
+
+`test_echo_path.inc`, included by the acoustic transport group, checks cold
+acquisition before a warmed filter can conceal the failure. An unknown
+1,457-sample delayed reference must fall below one tenth of input error energy
+within the measured 200–400 ms interval. The old library leaves a ratio of
+0.83983; the fitted candidate passes. Separate/in-place input and reset reuse
+cover three frame/rate geometries. Existing two-tap and independent-input checks
+protect near-end speech and continued multipath adaptation.
+
+The normal-CLI `cold-echo` case feeds actual rendered output back at a fixed
+fixture delay and coefficient. It verifies the complete feedback equation,
+one recognition/voice decision, zero pauses and exact contiguous reply PCM.
+The old path produces seven voice decisions and fails this oracle. The
+`quiet`, `quiet-echo` and `quiet-pending` transcription cases use generated
+low-level speech, real capture/DSP/detection and local HTTP peers. They check
+freshness, cumulative upload bytes and explicit playback disposition. Restoring
+the postfilter misses the quiet echoed input; omitting the acoustic state reset
+misses the quieter pending-input fixture. These tests contain no private recording
+and do not establish recognition quality from their fixture transcripts.
+
+Selected retained-recording controls also pass quiet barge-in with linear
+capture. Local recognition still omits a quiet continuation from one cumulative
+8.416-second source; the existing configured recognition route returns both
+questions from identical PCM. That failure remains open. Typing, physical-room
+behavior and original native-voice recognition remain separate qualifications.
+
+Matched Mac callback observations measure roughly 68–70 microseconds per 20 ms
+frame during echo, versus 41–42 microseconds for the old failing path. Idle input
+is faster. The optimized candidate preserves all PCM bytes from the preceding
+functional candidate. Scoped native allocation/copy counters observe zero
+callback allocations and lower copy traffic; one-time device initialization uses
+about 270 KiB more requested storage and fewer allocations. These measurements
+exclude operating-system allocations and do not establish Linux inference speed.
 
 `tests/test_audio_backend capture-boundary` exercises backend conversion and
 buffering before the application callback. It checks muted-input exclusion and

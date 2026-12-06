@@ -1,0 +1,79 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Public Speex API checks: no known path is supplied to the canceller. */
+static void
+test_echo_path_cold(void)
+{
+    enum { block = 480, delay = 1457, history_size = 8192 };
+    int16_t history[history_size] = {0};
+    int16_t reference[block];
+    int16_t microphone[block];
+    int16_t output[block];
+    SpeexEchoState *echo = speex_echo_state_init(block, 6000);
+    int rate = 24000;
+    assert(echo);
+    assert(!speex_echo_ctl(echo, SPEEX_ECHO_SET_SAMPLING_RATE, &rate));
+    uint32_t random = 0x9ea87461u;
+    unsigned int at = 0u;
+    double before = 0.0;
+    double after = 0.0;
+    for (int frame = 0; frame < 60; ++frame) {
+        for (int i = 0; i < block; ++i) {
+            random = random * 1664525u + 1013904223u;
+            reference[i] = (int16_t)((int)(random >> 24u) - 128);
+            microphone[i] = at >= delay ? history[(at - delay) % history_size] : 0;
+            history[at % history_size] = reference[i];
+            ++at;
+        }
+        speex_echo_cancellation(echo, microphone, reference, output);
+        if (frame >= 10 && frame < 20) {
+            for (int i = 0; i < block; ++i) {
+                before += (double)microphone[i] * microphone[i];
+                after += (double)output[i] * output[i];
+            }
+        }
+    }
+    speex_echo_state_destroy(echo);
+    assert(before > 0.0);
+    fprintf(stderr, "cold echo residual ratio=%.9f\n", after / before);
+    /* Catch first-answer leakage, rather than only testing a warmed filter. */
+    assert(after < before * 0.1);
+}
+
+static void
+test_echo_path_lifetime(int block, int rate, int tail)
+{
+    SpeexEchoState *separate = speex_echo_state_init(block, tail);
+    SpeexEchoState *aliased = speex_echo_state_init(block, tail);
+    assert(separate && aliased);
+    assert(!speex_echo_ctl(separate, SPEEX_ECHO_SET_SAMPLING_RATE, &rate));
+    assert(!speex_echo_ctl(aliased, SPEEX_ECHO_SET_SAMPLING_RATE, &rate));
+    int16_t history[16384];
+    int16_t microphone[480];
+    int16_t inplace[480];
+    int16_t reference[480];
+    int16_t output[480];
+    assert(block > 0 && block <= 480);
+    for (int pass = 0; pass < 2; ++pass) {
+        speex_echo_state_reset(separate);
+        speex_echo_state_reset(aliased);
+        memset(history, 0, sizeof(history));
+        uint32_t random = 0x7461fbc9u;
+        unsigned int at = 0u;
+        unsigned int delay = (unsigned int)block * 3u + 17u;
+        for (int frame = 0; frame < 100; ++frame) {
+            for (int i = 0; i < block; ++i) {
+                random = random * 1664525u + 1013904223u;
+                reference[i] = (int16_t)(((int)(random >> 16u) - 32768) / 4);
+                microphone[i] = at >= delay ? history[(at - delay) % 16384u] / 2 : 0;
+                history[at % 16384u] = reference[i];
+                ++at;
+            }
+            memcpy(inplace, microphone, (size_t)block * sizeof(*inplace));
+            speex_echo_cancellation(separate, microphone, reference, output);
+            speex_echo_cancellation(aliased, inplace, reference, inplace);
+            assert(!memcmp(output, inplace, (size_t)block * sizeof(*output)));
+        }
+    }
+    speex_echo_state_destroy(separate);
+    speex_echo_state_destroy(aliased);
+}

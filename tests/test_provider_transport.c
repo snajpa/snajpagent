@@ -27,6 +27,7 @@
 #include <math.h>
 #include <opus/opus.h>
 #include <rtc/rtc.h>
+#include <speex/speex_echo.h>
 #endif
 
 #include <assert.h>
@@ -9854,6 +9855,8 @@ test_duplex_echo_activity(void)
     snag_audio_close(device);
 }
 
+#include "test_echo_path.inc"
+
 static void
 test_duplex_idle_capture(void)
 {
@@ -13178,6 +13181,10 @@ main(int argc, char **argv)
         test_duplex_echo();
         test_duplex_independent_input();
         test_duplex_echo_activity();
+        test_echo_path_cold();
+        test_echo_path_lifetime(480, 24000, 6000);
+        test_echo_path_lifetime(160, 16000, 4000);
+        test_echo_path_lifetime(80, 8000, 2000);
 #endif
         puts("test_provider_transport voice acoustic: ok");
         return 0;
@@ -13263,6 +13270,10 @@ main(int argc, char **argv)
     test_duplex_echo();
     test_duplex_independent_input();
     test_duplex_echo_activity();
+    test_echo_path_cold();
+    test_echo_path_lifetime(480, 24000, 6000);
+    test_echo_path_lifetime(160, 16000, 4000);
+    test_echo_path_lifetime(80, 8000, 2000);
 #endif
 #if defined(__linux__) && !defined(_WIN32)
     test_native_ui();
