@@ -7225,7 +7225,7 @@ def run_goal_recovery_cases(binary, root, provider, environment):
             for request in requests[3:]:
                 notes = [i for i in current_host_context(request) if i.get("role") == "user" and
                          i.get("content", "").startswith("snajpagent recovery")]
-                assert len(notes) <= 1, "recovery spammed model context"
+                assert not notes, "recovery diagnostics reached model context"
                 assert "retained-result" in json.dumps(request)
             if mode == "running":
                 assert "survived" in json.dumps(requests[-1]), "provider failure killed the live command"
@@ -8134,7 +8134,7 @@ def run_automatic_turn_retry_cases(binary, root, provider, environment):
                     continue
                 assert sum(i.get("role") == "user" and i.get("content") == original for i in request["input"]) == 1
                 assert sum(i.get("content", "").startswith("snajpagent recovery")
-                           for i in current_host_context(request)) <= 1
+                           for i in current_host_context(request)) == 0
             if mode == "running": assert "survived" in json.dumps(requests[-1])
             if mode == "exhaust":
                 # Explicit manual continuation receives a fresh budget and never repeats tools.

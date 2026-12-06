@@ -347,6 +347,92 @@ def check_smaller_model_rate_limit(binary, code="proxy_overloaded"):
     print("Smaller model: native429, same-turn recovery, retained input and resume: ok")
 
 
+def check_usage_limit_with_goal(binary, *, goal=True):
+    with tempfile.TemporaryDirectory(prefix="snag-compact-usage-") as directory:
+        root = Path(directory).resolve()
+        state, config = root / "state", root / "config.ini"
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.requests, server.count_requests = [], []
+        server.v2, server.failure, server.catalog_status = False, 0, 200
+        server.catalog_delay, server.invalid_output = False, None
+        server.failure_code = "usage_limit_reached"
+        server.omit_input_usage = True
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        text = ("[agent]\nmodel=gpt-fixture\nread_agents_md=false\nmax_turn_retries=2\n"
+                f"[provider fixture]\nbase_url=http://127.0.0.1:{server.server_port}/v1\n"
+                'api_key="fixture-secret"\nnative_compaction=true\nexact_token_count=false\n'
+                "auto_compact_input_tokens=0\n[ui]\ncolor=never\nresume_history_turns=0\n")
+        config.write_text(text)
+        config.chmod(0o600)
+        env = {**os.environ, "HOME": str(root), "PAGER": "", "NO_PROXY": "127.0.0.1",
+               "no_proxy": "127.0.0.1", "OPENAI_API_KEY": None}
+        prefix = [str(binary), "--dotdir", str(state), "--config", str(config)]
+        child = None
+        try:
+            journal = create_legacy(state, root, "fixture", "gpt-fixture")
+            sid = journal.parent.name
+            native_env = {k: v for k, v in env.items() if v is not None}
+            for index in range(5):
+                result = subprocess.run([*prefix, "--resume", sid, "-e"],
+                    input=f"archive-{index}:" + "x" * 24000, text=True, capture_output=True,
+                    cwd=root, env=native_env, timeout=15)
+                assert result.returncode == 0, result.stderr
+            failed_prompt = "preserve this prompt"
+            if goal:
+                failed_prompt = "Retain completed fixture work."
+                append_event(journal, "goal_started", {"goal_id": "a" * 32,
+                             "prompt": failed_prompt})
+            result = subprocess.run([str(binary), "convert", "--dotdir", str(state)],
+                capture_output=True, cwd=root, env=native_env, timeout=15)
+            assert result.returncode == 0, result.stderr
+            journal = journal.with_name("journal.bin")
+            config.write_text(text.replace("auto_compact_input_tokens=0",
+                                           "auto_compact_input_tokens=10000"))
+            server.requests.clear()
+            server.failure = 429
+            child = RemoteProcess(root, [*prefix, "--resume", sid], wrapped=None,
+                                  extra_env=env, winsize=(24, 180))
+            child.until("›".encode(), timeout=10)
+            if not goal:
+                os.write(child.master, failed_prompt.encode() + b"\r")
+            child.until(b"usage_limit_reached", timeout=10)
+            if goal:
+                time.sleep(1.0)
+                assert [r[0] for r in server.requests] == ["/v1/responses/compact"], (
+                    "quota reissued the compact request", len(server.requests))
+            else:
+                child.until_after(b"turn failed", "›".encode(), timeout=10)
+            os.write(child.master, b"/exit\r")
+            child.wait(0)
+            events = read_events(journal)
+            if goal:
+                assert sum(e["type"] == "compaction_interrupted" for e in events) == 1
+                assert any(e["type"] == "goal_paused" for e in events)
+                assert not any(e["type"] == "turn_recovery" for e in events)
+            failure, = [e for e in events if e["type"] == "turn_failed"]
+            assert "usage_limit_reached" in failure["data"]["message"]
+            server.requests.clear()
+            server.failure = 0
+            result = subprocess.run([*prefix, "--resume", sid, "-e"],
+                input="next ordinary input", text=True, capture_output=True, cwd=root,
+                env=native_env, timeout=20)
+            assert result.returncode == 0, result.stderr
+            assert any(row[0].endswith("/compact") for row in server.requests)
+            assert any(row[0] == "/v1/responses" for row in server.requests)
+            for _, _, _, raw in server.requests:
+                assert b"usage_limit_reached" not in raw
+                assert b"snajpagent recovery" not in raw, "failure was sent back to the model"
+            assert any(failed_prompt.encode() in row[3] for row in server.requests)
+        finally:
+            if child:
+                child.close()
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+    print(f"Usage-limit diagnostic is operator-only, goal={goal}: ok")
+
+
 def check_context_limits(binary):
     cases = (
         ({}, 784800, 706320, 0),
@@ -880,6 +966,8 @@ def check_compact_timeout(binary, always=False, automatic=False, *, retry=True, 
 
 if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve()
+    for goal in (False, True):
+        check_usage_limit_with_goal(binary, goal=goal)
     for automatic in (False, True):
         for always in (False, True):
             check_compact_timeout(binary, always, automatic)

@@ -3026,7 +3026,7 @@ test_input_time_and_recovery(struct snag_store *store, const char *cwd)
     }
     build_context(&session, 1u, snapshot, &instructions, &projection);
     input = json_object_get(projection.create_request.value, "input");
-    size_t metadata = 0, failures = 0;
+    size_t metadata = 0;
     for (size_t i = 0; i < json_array_size(input); ++i) {
         const char *text = snag_json_string(json_array_get(input, i), "content");
         if (!text) continue;
@@ -3037,13 +3037,10 @@ test_input_time_and_recovery(struct snag_store *store, const char *cwd)
             if (strstr(text, "kind=direct"))
                 assert(strstr(text, "received_at=2026-09-07T00:00:00Z"));
         }
-        if (strstr(text, "snajpagent recovery")) {
-            ++failures;
-            assert(strstr(text, "1000 failed attempts"));
-        }
+        assert(!strstr(text, "snajpagent recovery"));
+        assert(!strstr(text, "capacity unavailable"));
     }
-    assert(metadata == 2u && failures == 1u &&
-        json_array_size(input) - projection.request_controller_count < 12u);
+    assert(metadata == 2u && json_array_size(input) - projection.request_controller_count < 12u);
     assert(snag_session_checkpoint(&session, error, sizeof(error)) == 0);
     snag_session_close(&session);
     assert(snag_session_open(store, &session, session_id, error, sizeof(error)) == 0);
@@ -3055,14 +3052,6 @@ test_input_time_and_recovery(struct snag_store *store, const char *cwd)
         assert(json_equal(projection.create_request.value, replay.create_request.value));
         snag_context_projection_free(&replay);
     }
-    json_t *checkpoint = session.binary ? session.on_checkpoint(session.on_commit_opaque, &session)
-                                        : json_incref(session.checkpoint_context);
-    assert(checkpoint);
-    assert(json_integer_value(json_object_get(checkpoint, "recovery_count")) == 1000);
-    json_int_t notice = json_integer_value(json_object_get(checkpoint, "recovery_index"));
-    assert(notice >= 0 &&
-           (uint64_t)notice < json_array_size(json_object_get(checkpoint, "request_input")));
-    json_decref(checkpoint);
     assert(session.pending_steering[0].received_ms == steer_received);
     assert(session.input_received_ms == 1788739200000ULL);
     assert(session.input_first_context_ms == 1788739290000ULL);
@@ -3077,8 +3066,8 @@ test_input_time_and_recovery(struct snag_store *store, const char *cwd)
     build_context(&session, 2u, snapshot, &instructions, &replay);
     assert(session.on_commit_opaque == cache);
     input = json_object_get(replay.create_request.value, "input");
-    assert(message_matching(input, "1001 failed attempts"));
-    assert(!message_matching(input, "1000 failed attempts"));
+    assert(!message_matching(input, "failed attempts"));
+    assert(!message_matching(input, "retry after checkpoint"));
     snag_context_projection_free(&projection);
     snag_context_projection_free(&replay);
     snag_instructions_free(&instructions);
@@ -3087,7 +3076,7 @@ test_input_time_and_recovery(struct snag_store *store, const char *cwd)
 }
 
 static void
-test_unsettled_final_recovery_guidance(struct snag_store *store, const char *cwd)
+test_protocol_recovery_operator_only(struct snag_store *store, const char *cwd)
 {
     struct snag_session session;
     struct snag_context_projection projection = {0};
@@ -3097,7 +3086,7 @@ test_unsettled_final_recovery_guidance(struct snag_store *store, const char *cwd
     create_session(store, &session, cwd, "medium");
     commit_event(
         &session, "turn_started", turn_started(turn, 1u, "collect terminal work", cwd, NULL));
-    /* Provider text must not be promoted into an actionable host instruction. */
+    /* Neither a provider rejection nor a local protocol failure is model input. */
     commit_event(&session, "turn_recovery",
         json_pack("{s:s,s:s,s:s}", "class", "provider", "message", SNAG_UNSETTLED_COMMANDS_MESSAGE,
             "turn_id", turn));
@@ -3113,9 +3102,9 @@ test_unsettled_final_recovery_guidance(struct snag_store *store, const char *cwd
     build_context(&session, 2u, empty, NULL, &projection);
     assert(session.on_commit_opaque == cache);
     json_t *input = json_object_get(projection.create_request.value, "input");
-    assert(message_matching(input, "The previous response was rejected with unsettled commands"));
-    assert(message_matching(input, "Use write_stdin for each handle"));
-    assert(message_matching(input, "Finalize only after all terminal results are collected"));
+    assert(!message_matching(input, "The previous response was rejected with unsettled commands"));
+    assert(!message_matching(input, "Use write_stdin for each handle"));
+    assert(!message_matching(input, "Finalize only after all terminal results are collected"));
     snag_context_projection_free(&projection);
     json_decref(empty);
     snag_session_close(&session);
@@ -6681,7 +6670,7 @@ main(int argc, char **argv)
     test_host_fact_cache_prefix(&store, cwd);
     test_office_commands_export(&store, cwd);
     test_input_time_and_recovery(&store, cwd);
-    test_unsettled_final_recovery_guidance(&store, cwd);
+    test_protocol_recovery_operator_only(&store, cwd);
     test_rebased_active_compaction_after_trim(&store, cwd);
     test_deferred_steering_replay(&store, cwd);
     test_deferred_steering_cache_admission(&store, cwd);
