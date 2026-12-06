@@ -8,9 +8,15 @@ test_echo_path_cold(void)
     int16_t reference[block];
     int16_t microphone[block];
     int16_t output[block];
+    uint64_t began = snag_monotonic_ms();
     SpeexEchoState *echo = speex_echo_state_init(block, 6000);
+    uint64_t initialized = snag_monotonic_ms() - began;
     int rate = 24000;
     assert(echo);
+    fprintf(stderr, "cold echo initialization=%llu ms\n", (unsigned long long)initialized);
+    /* A fresh process catches runtime FFT plan benchmarking. The measured
+     * slow-CPU initialization is milliseconds; leave scheduling headroom. */
+    assert(initialized < 1000u);
     assert(!speex_echo_ctl(echo, SPEEX_ECHO_SET_SAMPLING_RATE, &rate));
     uint32_t random = 0x9ea87461u;
     unsigned int at = 0u;

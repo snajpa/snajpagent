@@ -13189,6 +13189,11 @@ main(int argc, char **argv)
         puts("test_provider_transport voice acoustic: ok");
         return 0;
     }
+    if (argc == 2 && !strcmp(argv[1], "--voice-cold-start")) {
+        test_echo_path_cold();
+        puts("test_provider_transport cold voice startup: ok");
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--voice-clock")) {
 #if SNAJPAGENT_AUDIO_DEVICE
         test_native_report_clock();

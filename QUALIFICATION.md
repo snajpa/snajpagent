@@ -407,6 +407,10 @@ within the measured 200–400 ms interval. The old library leaves a ratio of
 0.83983; the fitted candidate passes. Separate/in-place input and reset reuse
 cover three frame/rate geometries. Existing two-tap and independent-input checks
 protect near-end speech and continued multipath adaptation.
+The separate `--voice-cold-start` invocation runs before any FFT plan can be reused.
+It catches runtime plan benchmarking: on the native QA CPU, patient plans took
+about 6.0 and 5.4 seconds for the frame and estimator transforms; estimated plans
+took about 9 and 4 ms. Its one-second test bound leaves scheduling headroom.
 
 The normal-CLI `cold-echo` case feeds actual rendered output back at a fixed
 fixture delay and coefficient. It verifies the complete feedback equation,

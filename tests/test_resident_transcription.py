@@ -496,7 +496,8 @@ def run(driver, synthesizer, assets, mode):
                         phase = 2
                 delivered = sum(event["kind"] == "output_delivered" for event in events)
                 if quiet_case and phase == 1 and len(uploads) < 2 and \
-                        time.monotonic() - began > 20:
+                        any(event["kind"] == "capture" and event["position"] >= 20 * 24000
+                            for event in events):
                     os.write(master, b"\x15/voice off\r")
                     phase = 2
                 wanted = 2 if result_activity or finished_boundary or receipt_current else 1
