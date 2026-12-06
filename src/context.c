@@ -650,6 +650,19 @@ context_cache_restore(struct snag_session *session, struct snag_context_capture 
         if (snag_json_integer_u64(doc, #f, &n) < 0) goto invalid;                                  \
         cache->view.f = n;                                                                         \
     } while (0)
+    /* Validate historical cursors for format compatibility. The request itself
+     * is rebuilt from its events; an old image can contain failure notices. */
+    uint64_t recovery_count = 0u;
+    uint64_t recovery_index = 0u;
+    uint64_t unused;
+    if ((json_object_get(doc, "recovery_count") || json_object_get(doc, "recovery_index")) &&
+        (snag_json_integer_u64(doc, "recovery_count", &recovery_count) < 0 ||
+            snag_json_integer_u64(doc, "recovery_index", &recovery_index) < 0 ||
+            recovery_index > SIZE_MAX))
+        goto invalid;
+    if (snag_json_integer_u64(doc, "recovery_first_ms", &unused) < 0 ||
+        snag_json_integer_u64(doc, "event_time_ms", &unused) < 0)
+        goto invalid;
     json_t *irc_pending = json_object_get(doc, "irc_input_pending");
     if (irc_pending && !json_is_boolean(irc_pending)) goto invalid;
     cache->view.irc_input_pending = json_is_true(irc_pending);
@@ -678,8 +691,11 @@ context_cache_restore(struct snag_session *session, struct snag_context_capture 
         goto invalid;
     cache->view.active_turn = json_is_true(active_turn);
     cache->view.input_timed = json_is_true(input_timed);
-    /* Replay the retained seam once to recover derived display accounting. */
+    /* Rebuild display accounting and discard old projected failure notices. */
     cache->rebuild_view = true;
+    if (!json_is_true(rebuild_images) && recovery_count &&
+        recovery_index >= json_array_size(cache->view.request_input))
+        goto invalid;
     cache->view.control = control;
     if (snag_session_each_event_from_checkpoint(session, session->checkpoint_state,
             snag_context_capture_event, cache, error, error_size) < 0)
