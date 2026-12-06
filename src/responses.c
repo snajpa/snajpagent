@@ -169,8 +169,13 @@ snag_provider_failure_classify(const struct snag_provider_failure *failure)
         }
         result.refusal = refusal_description(failure->code, failure->type);
     } else {
+        static const char limits[] = "usage_limit_reached insufficient_quota "
+            "credit_balance_exhausted organization_spend_limit_exceeded "
+            "project_spend_limit_exceeded organization_usage_limit_exceeded";
         result.capacity = !strcmp(failure->code, "context_length_exceeded");
-        result.fallback = !result.capacity;
+        result.usage_limit = snag_string_in(failure->code, limits) ||
+                             snag_string_in(failure->type, limits);
+        result.fallback = !result.capacity && !result.usage_limit;
     }
     return result;
 }

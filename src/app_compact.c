@@ -147,9 +147,10 @@ run_responses_compaction(struct app_state *app, const json_t *create_request,
     if (rc != 0 && classification.capacity) rc = SNAG_PROVIDER_CONTEXT_OVERFLOW;
     /* A provider that answered with an error status rejected this request; only
      * a lost body (no provider facts) is worth retrying with a smaller source. */
-    if (rc != 0 && !classification.capacity &&
+    if (rc != 0 && !classification.capacity && !classification.usage_limit &&
         (failure.code[0] || failure.type[0] || failure.message[0]))
         rc = SNAG_PROVIDER_REJECTED;
+    if (rc < 0 && classification.usage_limit) rc = SNAG_PROVIDER_USAGE_LIMIT;
     if (rc != 0 && !failure.new_input && classification.policy)
         app->turn_policy_stopped = SNAG_POLICY_STOP_PROVIDER;
     if (rc != 0) goto out;
@@ -608,6 +609,12 @@ run_compaction(struct app_state *app, const char *reason, bool active_prefix,
     }
     int rc = run_compaction_attempt(
         app, reason, active_prefix, credential, &did_compact, error, error_size);
+    if (rc == SNAG_PROVIDER_USAGE_LIMIT && strcmp(reason, "manual")) {
+        app->compaction_bounded = true;
+        char pause_error[256] = {0};
+        if (snag_app_goal_pause(app, "turn_stopped", pause_error, sizeof(pause_error)) < 0)
+            return snag_errorf(error, error_size, "%s", pause_error);
+    }
     if (rc == SNAG_PROVIDER_UNSUPPORTED) rc = -1;
     if (compacted) *compacted = did_compact;
     if (rc == 0 && did_compact) {

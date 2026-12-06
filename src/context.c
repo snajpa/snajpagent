@@ -36,8 +36,6 @@ struct context_builder {
     size_t tool_result_bytes; /* Projected tool-result bytes in this request. */
     json_t *deferred_input;
     json_t *input_timing;
-    size_t recovery_index;
-    uint64_t recovery_count, recovery_first_ms, event_time_ms;
     json_t *deferred_irc;
     uint64_t deferred_irc_seq;
     size_t steering_seen;
@@ -301,10 +299,12 @@ context_cache_checkpoint(void *opaque, const struct snag_session *session)
         if (v->f > INT64_MAX || snag_json_set_new(doc, #f, json_integer((json_int_t)v->f)) < 0)    \
             goto fail;                                                                             \
     } while (0)
-    CI(recovery_count);
-    CI(recovery_index);
-    CI(recovery_first_ms);
-    CI(event_time_ms);
+    /* Older readers expect these fields. The event seam holds the actual state. */
+    if (snag_json_set_new(doc, "recovery_count", json_integer(0)) < 0 ||
+        snag_json_set_new(doc, "recovery_index", json_integer(0)) < 0 ||
+        snag_json_set_new(doc, "recovery_first_ms", json_integer(0)) < 0 ||
+        snag_json_set_new(doc, "event_time_ms", json_integer(0)) < 0)
+        goto fail;
     CI(deferred_irc_seq);
     CI(steering_seen);
     CI(tool_result_bytes);
@@ -650,23 +650,9 @@ context_cache_restore(struct snag_session *session, struct snag_context_capture 
         if (snag_json_integer_u64(doc, #f, &n) < 0) goto invalid;                                  \
         cache->view.f = n;                                                                         \
     } while (0)
-    /* Older caches can include the separately installed context prefix and
-     * omit the retry cursor. Their retained event seam rebuilds both correctly. */
-    bool old_view =
-        !json_object_get(doc, "recovery_count") && !json_object_get(doc, "recovery_index");
-    if (!old_view) {
-        uint64_t index;
-        GET_I(recovery_count);
-        if (snag_json_integer_u64(doc, "recovery_index", &index) < 0 || index > SIZE_MAX) {
-            goto invalid;
-        }
-        cache->view.recovery_index = (size_t)index;
-    }
     json_t *irc_pending = json_object_get(doc, "irc_input_pending");
     if (irc_pending && !json_is_boolean(irc_pending)) goto invalid;
     cache->view.irc_input_pending = json_is_true(irc_pending);
-    GET_I(recovery_first_ms);
-    GET_I(event_time_ms);
     GET_I(deferred_irc_seq);
     GET_I(steering_seen);
     GET_I(tool_result_bytes);
@@ -694,10 +680,6 @@ context_cache_restore(struct snag_session *session, struct snag_context_capture 
     cache->view.input_timed = json_is_true(input_timed);
     /* Replay the retained seam once to recover derived display accounting. */
     cache->rebuild_view = true;
-    if (!old_view && !json_is_true(rebuild_images) && cache->view.recovery_count &&
-        cache->view.recovery_index >= json_array_size(cache->view.request_input)) {
-        goto invalid;
-    }
     cache->view.control = control;
     if (snag_session_each_event_from_checkpoint(session, session->checkpoint_state,
             snag_context_capture_event, cache, error, error_size) < 0)
@@ -1151,36 +1133,6 @@ compact_forget_item(struct context_builder *builder, const json_t *item)
         }
 }
 
-static int
-append_host_failed(struct context_builder *builder, const char *class_name, bool unsettled)
-{
-    char text[512];
-    if (!builder->recovery_count) builder->recovery_first_ms = builder->event_time_ms;
-    if (builder->recovery_count < UINT64_MAX) ++builder->recovery_count;
-    int length = snprintf(text, sizeof(text),
-        "snajpagent recovery (host-generated): %llu failed attempts; last class=%s; elapsed=%llus. "
-        "Retain completed work and unsettled command handles. "
-        "Failure is not goal completion or a task blocker.%s",
-        (unsigned long long)builder->recovery_count, class_name,
-        (unsigned long long)((builder->event_time_ms >= builder->recovery_first_ms
-                                     ? builder->event_time_ms - builder->recovery_first_ms
-                                     : 0u) /
-                             1000u),
-        unsettled ? " The previous response was rejected with unsettled commands. "
-                    "Use write_stdin for each handle in the "
-                    "current process snapshot; if any is still running, continue work or wait. "
-                    "Finalize only after all terminal results are collected."
-                  : "");
-    if (length < 0 || (size_t)length >= sizeof(text)) return -1;
-    if (builder->recovery_count == 1u) {
-        builder->recovery_index = json_array_size(builder->request_input);
-        return append_message(builder, "user", text);
-    }
-    compact_forget_item(builder, json_array_get(builder->request_input, builder->recovery_index));
-    return json_object_set_new(json_array_get(builder->request_input, builder->recovery_index),
-        "content", json_string(text));
-}
-
 static void
 input_time(uint64_t ms, char out[32])
 {
@@ -1215,7 +1167,6 @@ append_input(struct context_builder *builder, const char *text, const char *kind
     json_t *entry = json_pack("{s:s,s:s,s:I,s:I,s:O}", "id", id, "kind", kind, "received",
         (json_int_t)received, "first", (json_int_t)first, "message", message);
     int rc = -1;
-    builder->recovery_count = 0u;
     if (message && entry && render_input_time(entry) == 0 &&
         json_array_append(builder->request_input, message) == 0 &&
         (first || json_array_append(builder->input_timing, entry) == 0))
@@ -2175,7 +2126,6 @@ prepare_history_recovery_orientation(
 
     builder->active_turn = true;
     memcpy(builder->active_turn_id, session->active_turn_id, sizeof(builder->active_turn_id));
-    builder->event_time_ms = session->last_time_ms;
     for (size_t i = 0u; i < session->pending_steering_count; ++i) {
         const struct snag_pending_steering *pending = &session->pending_steering[i];
         if (!pending->first_context_ms) continue;
@@ -2391,7 +2341,6 @@ context_event(void *opaque, const struct snag_session *state, uint64_t seq, cons
     builder->active_turn = state->active_turn;
     memcpy(builder->active_turn_id, state->active_turn_id, sizeof(builder->active_turn_id));
     uint64_t time_ms = state->last_time_ms;
-    builder->event_time_ms = time_ms;
     if (json_object_get(data, "received_at_ms") &&
         (!strcmp(type, "steering_added") || !strcmp(type, "turn_started")) &&
         snag_json_integer_u64(data, "received_at_ms", &time_ms) < 0)
@@ -2402,22 +2351,11 @@ context_event(void *opaque, const struct snag_session *state, uint64_t seq, cons
     }
     if (!strcmp(type, "input_received")) builder->irc_input_pending = false;
     if (!strcmp(type, "input_admitted")) return admit_context_input(builder, data);
-    if (!strcmp(type, "turn_recovery")) {
-        if (builder->session && seq <= builder->compact_walk_seq) return 0;
-        const char *class_name = snag_json_string(data, "class");
-        const char *message = snag_json_string(data, "message");
-        bool unsettled = class_name && !strcmp(class_name, "protocol") && message &&
-                         !strcmp(message, SNAG_UNSETTLED_COMMANDS_MESSAGE);
-        return class_name ? append_host_failed(builder, class_name, unsettled) : -1;
-    }
+    /* Failure diagnostics belong to the operator. Keep only the actual model
+     * output prefix, if there was one, as conversation history. */
     if (!strcmp(type, "response_failed")) {
-        json_t *partial = json_object_get(data, "partial_public");
-        if (builder->session && seq <= builder->compact_walk_seq) return 0;
-        if (json_array_size(partial)) builder->recovery_count = 0u;
-        return append_interrupted_prefix(builder, data, error, error_size);
+        return summarized ? 0 : append_interrupted_prefix(builder, data, error, error_size);
     }
-    if (!strcmp(type, "response_completed") || !strcmp(type, "tool_finished"))
-        builder->recovery_count = 0u;
 
     if (snag_string_in(type, "irc_event irc_event_v2")) {
         struct snag_irc_event event;
@@ -2564,11 +2502,8 @@ context_event(void *opaque, const struct snag_session *state, uint64_t seq, cons
             builder->session->context_rebase_seq > builder->session->compact_seq)
             return 0;
         const char *kind = snag_json_string(data, "input_kind");
-        if (!strcmp(kind, "goal"))
-            return !summarized && builder->recovery_count
-                       ? 0
-                       : append_host_input(builder->request_input, text);
-        if (!strcmp(kind, "timer")) return append_host_input(builder->request_input, text);
+        if (snag_string_in(kind, "goal timer"))
+            return append_host_input(builder->request_input, text);
         if (irc_covered && irc_input) return 0;
         return append_input(builder, text, kind, state->active_turn_id, time_ms, 0u,
             json_object_get(data, "content"));
@@ -2679,8 +2614,6 @@ context_event(void *opaque, const struct snag_session *state, uint64_t seq, cons
             builder, snag_json_string(data, "cause"), json_object_get(data, "result"));
     if (snag_string_in(type, "turn_completed turn_completed_silent turn_failed turn_interrupted")) {
         if (append_deferred_input(builder) < 0) return -1;
-        if (!strcmp(type, "turn_failed"))
-            return append_host_failed(builder, snag_json_string(data, "class"), false);
         if (!strcmp(type, "turn_interrupted"))
             return append_host_interrupted(
                 builder, snag_json_string(data, "origin"), snag_json_string(data, "reason"));
@@ -4065,22 +3998,7 @@ static int
 context_copy_events(
     struct context_builder *dest, const struct context_builder *source, size_t start)
 {
-    /* The view stores only a suffix; request indexes include the base prefix.
-     * Translate the retry notice just like the input-timing message bindings. */
     size_t offset = json_array_size(dest->request_input);
-    dest->recovery_index = 0u;
-    if (source->recovery_count) {
-        if (source->recovery_index < start ||
-            source->recovery_index >= json_array_size(source->request_input)) {
-            return snag_errno(EINVAL);
-        }
-        size_t index = source->recovery_index - start;
-        if (index > SIZE_MAX - offset) return snag_errno(EOVERFLOW);
-        dest->recovery_index = offset + index;
-    }
-    dest->recovery_count = source->recovery_count;
-    dest->recovery_first_ms = source->recovery_first_ms;
-    dest->event_time_ms = source->event_time_ms;
     dest->deferred_irc_seq = source->deferred_irc_seq;
     dest->steering_seen = source->steering_seen;
     dest->irc_input_pending = source->irc_input_pending;

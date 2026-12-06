@@ -1689,8 +1689,13 @@ snag_provider_responses_count(const struct snag_provider_connection *connection,
                 strcmp(ctx.provider_failure.type, "model_not_found")))
             *endpoint_unsupported = true;
     }
-    if (rc < 0 && snag_provider_failure_classify(&ctx.provider_failure).capacity)
-        rc = SNAG_PROVIDER_CONTEXT_OVERFLOW;
+    const struct snag_provider_failure_classification classification =
+        snag_provider_failure_classify(&ctx.provider_failure);
+    if (rc < 0 && classification.capacity) rc = SNAG_PROVIDER_CONTEXT_OVERFLOW;
+    if (rc < 0 && classification.usage_limit) {
+        rc = SNAG_PROVIDER_USAGE_LIMIT;
+        if (endpoint_unsupported) *endpoint_unsupported = false;
+    }
     if (rc == 0) rc = parse_count_body(&ctx, input_tokens, error, error_size);
     return provider_ctx_finish(&ctx, rc, error, error_size);
 }
@@ -1824,7 +1829,8 @@ snag_provider_responses_compact(const struct snag_provider_connection *connectio
                                       : (ctx.http_status ? ctx.http_status : ctx.last_http_status);
     if (rc < 0 && ctx.compact_timed_out) rc = SNAG_PROVIDER_COMPACT_TIMEOUT;
     if (rc < 0 && classification.capacity) rc = SNAG_PROVIDER_CONTEXT_OVERFLOW;
-    if (rc < 0 && status == 429 && !classification.policy &&
+    if (rc < 0 && classification.usage_limit) rc = SNAG_PROVIDER_USAGE_LIMIT;
+    if (rc < 0 && status == 429 && !classification.policy && !classification.usage_limit &&
         ((!strcmp(failure->code, "proxy_overloaded") &&
              (!failure->type[0] ||
                  snag_string_in(failure->type, "rate_limit_error server_error"))) ||
@@ -1834,7 +1840,7 @@ snag_provider_responses_compact(const struct snag_provider_connection *connectio
         rc = codex ? codex_compact_output(&ctx, compact_request, output, error, error_size)
                    : parse_compact_body(&ctx, output, error, error_size);
     }
-    if (rc < 0 &&
+    if (rc < 0 && !classification.usage_limit &&
         (status == 404 || status == 405 || status == 501 || status == 502 || status == 503))
         rc = SNAG_PROVIDER_UNSUPPORTED;
     return provider_ctx_finish(&ctx, rc, error, error_size);

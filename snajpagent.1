@@ -4267,6 +4267,11 @@ With automatic retry enabled, ordinary turns retry failures up to
 additional times (default five), then display the manual retry hint. A repeated identical definitive provider rejection fails at once instead of replaying.
 Recovery progress appears as compact yellow status lines. Consecutive retries
 share one line per status; terminal failures retain their error diagnostic.
+Provider errors and retry diagnostics stay in the operator rollout and session
+journal. Model requests, compaction and the model's history tool omit them.
+Your input, completed work and any model text received before the failure stay
+available. A provider account usage or spend limit stops automatic retries and
+pauses active goals. Resume the goal after provider access is restored.
 Automatic retry counts and their original limit survive restart.  A successful
 actionable response or manual retry after terminal failure starts a fresh budget.
 Invalid local model/context settings wait for correction in interactive mode;
@@ -4700,9 +4705,9 @@ waits for a complete context boundary, finishes, or is interrupted.  An idle
 request with no new context reports that it was skipped.  Whitespace after the
 command is accepted; additional arguments are rejected.
 .PP
-An active goal keeps retrying failed compaction with paced, interruptible waits,
-including after eight consecutive failures. Each retry can attempt compaction
-again. Ordinary turns retain the eight-failure bound; fresh input or
+An active goal retries transient compaction failures with paced, interruptible
+waits. Account usage or spend limits stop this retry path and pause active goals.
+Ordinary turns retain the eight-failure bound; fresh input or
 .B /compact
 starts another attempt. Successful compaction clears that failure count,
 including compaction performed after a turn.

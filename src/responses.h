@@ -27,6 +27,7 @@ struct snag_provider_failure_classification {
     bool policy;
     bool cyber_policy;
     bool capacity;
+    bool usage_limit;
     bool fallback;
     const char *refusal;
 };

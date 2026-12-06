@@ -159,7 +159,7 @@ struct turn_retry {
     uint32_t limit;
     enum snag_goal_status goal_status;
     bool pending, new_input;
-    bool compaction_bounded;
+    bool stop_retries;
     bool settings_invalid;
     char last_failure_code[64];
     char last_failure_type[64];
@@ -186,7 +186,7 @@ snag_app_retry_allowed(const void *opaque)
 static bool
 turn_retry_available(const struct app_state *app, const struct turn_retry *retry)
 {
-    return snag_app_retry_allowed(app) && !retry->compaction_bounded && !app->turn_policy_stopped &&
+    return snag_app_retry_allowed(app) && !retry->stop_retries && !app->turn_policy_stopped &&
            !app->interrupt_requested && !app->input_closed &&
            (snag_goals_status(&app->session) == SNAG_GOAL_ACTIVE ||
                (snag_goals_status(&app->session) == retry->goal_status &&
@@ -5782,6 +5782,16 @@ finish_turn_failure(struct app_state *app, struct turn_retry *retry, const char 
 }
 
 static int
+stop_usage_limited_turn(struct app_state *app, struct turn_retry *retry, char *error, size_t size)
+{
+    char pause_error[256] = {0};
+    retry->stop_retries = true;
+    if (snag_app_goal_pause(app, "turn_stopped", pause_error, sizeof(pause_error)) < 0)
+        return snag_errorf(error, size, "%s", pause_error);
+    return 0;
+}
+
+static int
 finish_user_interrupt(struct app_state *app, const char *turn_id, char *error, size_t error_size)
 {
     if (interrupt_turn(
@@ -6206,7 +6216,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                     app_warning(app, "native compaction busy; recovering from durable history") < 0)
                     goto output_fail;
                 if (compact_rc != 0 && compact_rc != SNAG_PROVIDER_COMPACT_BUSY) {
-                    if (app->compaction_bounded) retry->compaction_bounded = true;
+                    if (app->compaction_bounded) retry->stop_retries = true;
                     result = finish_turn_failure(app, retry, turn_id, NULL, "context",
                         error[0] ? error : "capacity recovery compaction failed",
                         error, sizeof(error));
@@ -6265,11 +6275,11 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                     }
                     goto rebuild_request;
                 }
-                if (app->compaction_bounded) retry->compaction_bounded = true;
+                if (app->compaction_bounded) retry->stop_retries = true;
             } else if (request_oversized) {
                 /* Even the current-turn recovery envelope cannot fit. Repeating
                  * the identical local projection cannot make progress. */
-                retry->compaction_bounded = true;
+                retry->stop_retries = true;
             }
             if (snag_goals_status(&app->session) == SNAG_GOAL_ACTIVE)
                 app->history_orientation = SNAG_HISTORY_ORIENTATION_RECOVERY;
@@ -6298,7 +6308,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                     app_warning(app, "native compaction busy; recovering from durable history") < 0)
                     goto output_fail;
                 if (compact_rc != 0 && compact_rc != SNAG_PROVIDER_COMPACT_BUSY) {
-                    if (app->compaction_bounded) retry->compaction_bounded = true;
+                    if (app->compaction_bounded) retry->stop_retries = true;
                     result = finish_turn_failure(app, retry, turn_id, NULL, "context",
                         error[0] ? error : "input-token count recovery compaction failed",
                         error, sizeof(error));
@@ -6314,6 +6324,9 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
             goto out;
         }
         if (provider_rc != 0 && provider_rc != SNAG_APP_COUNT_SKIPPED) {
+            if (provider_rc == SNAG_PROVIDER_USAGE_LIMIT &&
+                stop_usage_limited_turn(app, retry, error, sizeof(error)) < 0)
+                goto fail;
             result = finish_turn_failure(app, retry, turn_id, NULL, "provider",
                 error[0] ? error : "input-token count failed", error, sizeof(error));
             goto out;
@@ -6372,7 +6385,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
             if (compact_rc != 0) {
                 /* The consecutive-failure bound is terminal for this turn:
                  * retrying would only fail again until new input clears it. */
-                if (app->compaction_bounded) retry->compaction_bounded = true;
+                if (app->compaction_bounded) retry->stop_retries = true;
                 result = finish_turn_failure(app, retry, turn_id, NULL,
                     (over_hard || repeated_rejection) ? "context" : "provider",
                     error[0] ? error : "pre-response compaction failed", error, sizeof(error));
@@ -6571,6 +6584,9 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
         }
         if (provider_rc < 0 || app->stream_failed) {
             bool capacity_failure = provider_rc < 0 && classification.capacity;
+            if (!app->stream_failed && !provider_failure.new_input && classification.usage_limit &&
+                stop_usage_limited_turn(app, retry, error, sizeof(error)) < 0)
+                goto fail;
             bool replay_safe = capacity_failure && !app->stream_failed &&
                                !provider_failure.new_input && app->partial_count == 0u &&
                                graph.count == 0u && !app->stream_item_seen;
@@ -7152,9 +7168,9 @@ run_tracked_turn(struct app_state *app, const char *prompt, const struct snag_qu
         }
         bool goal = snag_goals_status(&app->session) == SNAG_GOAL_ACTIVE &&
             snag_app_retry_allowed(app);
-        /* An irreducible compaction has already failed the turn. Active goals
-         * must not restart that unchanged source through the outer retry loop. */
-        if (app->turn_policy_stopped || retry.compaction_bounded ||
+        /* A provider usage limit or an irreducible compaction has already
+         * stopped the turn. The outer loop must not retry the same operation. */
+        if (app->turn_policy_stopped || retry.stop_retries ||
             (retry.settings_invalid && app->execute) ||
             (!retry.settings_invalid && !goal && !retry.pending) || app->input_closed ||
             app->interrupt_requested || rc == 0 ||

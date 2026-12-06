@@ -1441,6 +1441,8 @@ history_event(void *opaque, const struct snag_session *state, uint64_t seq, cons
     if (scan->count == scan->limit) return 1;
     if (!scan->scanned++) scan->first_seq = seq;
     scan->last_seq = seq;
+    if (snag_string_in(type, "response_failed turn_failed turn_recovery compaction_interrupted"))
+        return 0;
     if (snag_string_in(type, "irc_event irc_event_v2")) {
         struct snag_irc_event event;
         if (snag_irc_event_record_read(type, data, &event) < 0) return -1;

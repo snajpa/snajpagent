@@ -39,6 +39,8 @@ typedef int (*snag_provider_progress_fn)(void *opaque, size_t output_bytes);
 /* A native summary exhausted its request deadline without a provider error.
  * Its caller may fit a smaller source; this is not evidence of token overflow. */
 #define SNAG_PROVIDER_COMPACT_TIMEOUT (-3)
+/* Account quota or spend limit: return control rather than retrying. */
+#define SNAG_PROVIDER_USAGE_LIMIT (-4)
 
 /* One synchronous caller owns this connection cache; nested requests use their
  * own transport while it is busy. Close after the owner's requests have joined. */

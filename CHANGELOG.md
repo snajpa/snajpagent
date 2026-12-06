@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Keep provider errors and retry diagnostics in the operator rollout and session
+  journal. Exclude them from model requests, compaction and model history reads.
+  A provider usage or spend limit stops automatic retries and pauses active goals.
+
 - Add locked native Nix development shells for Linux and macOS, including the
   patched media, terminal and voice dependencies. Test and propose weekly
   `nixos-26.11` development-lock updates through GitHub Actions.
