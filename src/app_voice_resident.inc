@@ -7,7 +7,13 @@
 #include <math.h>
 #include <speex/speex_resampler.h>
 
-enum resident_pending { RESIDENT_INPUT = 1u, RESIDENT_RESULT = 2u, RESIDENT_MEDIA = 4u };
+enum resident_pending {
+    RESIDENT_INPUT = 1u,
+    RESIDENT_RESULT = 2u,
+    RESIDENT_MEDIA = 4u,
+    RESIDENT_REPLY = 8u,
+    RESIDENT_RESULTS = RESIDENT_RESULT | RESIDENT_REPLY
+};
 
 /* Requested voice input window. Estimates are labelled separately from counts. */
 #define RESIDENT_CONTEXT_TOKENS 32000u
@@ -1390,7 +1396,7 @@ resident_model(struct resident_voice *r)
     if (rc || !current) {
         /* A superseded response cannot consume an unseen working result. */
         if (!rc || (rc == 1 && revision != r->revision)) {
-            r->pending |= pending & RESIDENT_RESULT;
+            r->pending |= pending & RESIDENT_RESULTS;
             rc = 0;
         }
         snag_response_graph_free(&graph);
@@ -1412,10 +1418,11 @@ resident_model(struct resident_voice *r)
            json_is_string(json_object_get(decision, "speech")))))
         rc = -1;
     if (!rc && decision) rc = resident_dispose_output(r, decision, open);
-    /* A resume/keep decision cannot also speak the newly observed work result. */
-    if (!rc && (pending & (RESIDENT_INPUT | RESIDENT_MEDIA)) &&
+    /* A resume/keep decision cannot also speak the result. Retain it for the
+     * next playback boundary, without repeatedly waking a paused decision. */
+    if (!rc && (pending & RESIDENT_RESULT) &&
         (r->output_count || r->tts_job.started) && !r->output_finished) {
-        r->pending |= pending & RESIDENT_RESULT;
+        r->pending |= RESIDENT_RESULT;
     }
     if (!rc && open) {
         if (!json_is_null(json_object_get(decision, "speech"))) rc = -1;
@@ -1586,8 +1593,10 @@ resident_mailbox(struct resident_voice *r)
                 free(encoded);
                 json_decref(fact);
                 if (!rc && terminal) {
+                    bool work_result = snag_string_in(snag_json_string(pending, "tool"),
+                        "submit_input interrupt_turn");
                     json_object_del(r->calls, call);
-                    r->pending |= RESIDENT_RESULT;
+                    r->pending |= RESIDENT_REPLY | (work_result ? RESIDENT_RESULT : 0u);
                 }
             }
         }
@@ -1850,9 +1859,10 @@ voice_owner_resident(void *opaque)
         bool input_decision = (r.pending & (RESIDENT_INPUT | RESIDENT_MEDIA)) &&
                               (!output_pending || r.paused);
         bool waiting_input = r.has_pending_user && resident_source_current(&r);
-        /* A requested read must finish before the model can dispose paused output. */
-        bool result_decision = (r.pending & RESIDENT_RESULT) && !waiting_input &&
-                               (!output_pending || (r.paused && r.user_chain));
+        /* Correlated replies can resolve the interrupted conversation. Ordinary
+         * background updates still wait for playback to finish. */
+        bool result_decision = (r.pending & RESIDENT_RESULTS) && !waiting_input &&
+                               (!output_pending || (r.paused && (r.pending & RESIDENT_REPLY)));
         if ((input_decision || result_decision) && !r.active && !r.asr_job.started &&
             !resident_unanswered(&r) && resident_model(&r))
             goto done;

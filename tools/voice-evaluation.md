@@ -3,9 +3,11 @@
 # Evaluate voice behavior
 
 Run this suite before a release or substantial voice change when live-provider
-calls are authorized. It opens four native voice calls, using the configured
-provider, synthetic speech and fresh synthetic session state. It writes audio to
-an in-memory sink and opens no microphone, speaker or existing conversation journal.
+calls are authorized. Choose `run` for four native protocol/media cases or `owner`
+for one complete CLI replay through working-owner admission. Both use configured
+providers, synthetic speech and fresh synthetic session state. Audio stays in
+memory or private files; no microphone, speaker or existing conversation journal
+is opened.
 
 ## Prepare
 
@@ -188,3 +190,47 @@ reader pin the tested consumers even if another build replaces the original test
 binaries. Rendered byte counts establish file output only; review its content
 separately. This check does not establish physical audibility or reliable
 recognition across other inputs. A provider recognition failure remains a failed case.
+
+### Quiet interruption through the resident owner
+
+Add `--case barge` to exercise a second request during an answer:
+
+```sh
+python3 tools/voice_eval.py owner --allow-live --case barge \
+    --config resident-profile.ini --state-root "$HOME/.snajpagent" \
+    --fixtures build/voice-eval-fixtures \
+    --output build/voice-owner-barge-1
+```
+
+Use the existing synthetic fixtures from `prepare`. The first asks for a detailed
+pendulum-clock explanation. After output starts, the evaluator inserts a quieter
+copy of the Copper Otter inspection request into future file input. Division by
+128 applies only to that fixture copy. The product's gain and detection settings
+remain unchanged. A 60 ms delayed, half-scale copy of actual rendered output
+provides synthetic feedback, including pauses and startup silence.
+
+Review `injection.json` and `resident_media` in the report. Success requires
+nonzero samples from the generated speech to overlap rendered speech, with
+unheard speech remaining at the pause. The captured near signal must match the
+prepared source after accounting for initial muted callbacks. Insertion-window
+overlap alone does not pass. The model must explicitly resolve the paused output
+by its ID. A resumed tail or an intentional discard must match the rendered PCM;
+cleanup at the observation deadline cannot substitute for a model decision.
+
+The quiet inspection must retain its source ID and full subject, dispatch once
+and return a correlated battery result. The working HTTP request must preserve
+both the original ASR text and the separately labelled paraphrase. A contextual
+project name in either part can identify the subject; the evaluator never
+rewrites the ASR. Exact recognition-text equality is reported separately in
+`recognition_text_matches_fixture`. Review the retained transcripts for spelling
+and interpretation differences. The first clock question may also be
+delegated; the working fixture returns a matching explanation. Read-only
+inspection tools do not count as extra working turns. Existing conversations,
+working tasks and physical devices remain outside this test.
+
+This case requires a resident conversation profile and observes up to 60 seconds
+after device startup. It stops upon observing eight completed voice decisions or
+four recognition jobs. These are local stop conditions; another request may
+already be in flight. Inspect the retained failure instead of automatically
+repeating a timed-out or unestablished-overlap run. Backend sample coordinates
+and exact media do not establish physical presentation or word-level hearing.

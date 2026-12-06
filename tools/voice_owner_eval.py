@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """One opt-in full CLI voice replay with a deterministic working HTTP service."""
 
+import array
 import configparser
 from datetime import datetime, timezone
 import fcntl
@@ -26,6 +27,97 @@ import tmux_terminal as harness
 
 
 ANSWER = "The synthetic Copper Otter inspection found a CR2032 battery. No external actions taken."
+CLOCK_ANSWER = (
+    "A pendulum clock stores energy in a raised weight or a wound spring. A gear train carries "
+    "this energy to an escapement. On each swing, the escapement lets a tooth advance and gives "
+    "the pendulum a small impulse. The pendulum sets the beat. The gears turn those beats into "
+    "movement of the hands. The impulses replace energy lost to friction."
+)
+
+
+def pcm_values(raw):
+    if len(raw) % 2:
+        raise ValueError("evaluation PCM must contain complete signed 16-bit samples")
+    samples = array.array("h")
+    samples.frombytes(raw)
+    if sys.byteorder != "little":
+        samples.byteswap()
+    return samples
+
+
+def quiet_pcm(raw):
+    samples = pcm_values(raw)
+    for i, value in enumerate(samples):
+        samples[i] = int(value / 128)
+    if sys.byteorder != "little":
+        samples.byteswap()
+    return samples.tobytes()
+
+
+def forwarded_text(request):
+    sources = [item.get("content", "") for item in request.get("input", [])
+               if item.get("role") == "user" and isinstance(item.get("content"), str) and
+               item["content"].startswith("Spoken-source text ")]
+    if not sources:
+        raise ValueError("synthetic working request has no identified spoken source")
+    source, separator, paraphrase = sources[-1].partition("\n\nVoice-model paraphrase")
+    if not separator or ":\n" not in source or ":\n" not in paraphrase:
+        raise ValueError("synthetic working request lost its source/paraphrase framing")
+    return source.split(":\n", 1)[1], paraphrase.split(":\n", 1)[1]
+
+
+def fixture_answer(request, sequence, case):
+    if sequence == 1:
+        return "The synthetic Copper Otter battery inspection is pending. No result yet."
+    if case == "barge":
+        # Inspect the latest source, not a subject mentioned in older history or a paraphrase.
+        text = forwarded_text(request)[0].lower()
+        if all(word in text for word in ("pendulum", "clock")):
+            return CLOCK_ANSWER
+        if not all(word in text for word in ("inspect", "files", "battery")):
+            raise ValueError("unexpected synthetic working request in barge evaluation")
+    return ANSWER
+
+
+def resident_events(output, complete=True):
+    path = output / "resident-events.jsonl"
+    if not complete and not path.exists():
+        return []
+    lines = path.read_bytes().splitlines(keepends=True)
+    if complete and lines and not lines[-1].endswith(b"\n"):
+        raise ValueError("resident evaluation trace ended in a partial event")
+    events = [json.loads(line) for line in lines if line.endswith(b"\n")]
+    if not all(isinstance(event, dict) for event in events):
+        raise ValueError("resident evaluation trace contains an invalid event")
+    return events
+
+
+def inject_barge(output, events, quiet):
+    starts = [e for e in events if e.get("kind") == "output_started"]
+    captures = [e for e in events if e.get("kind") == "capture"]
+    if not starts or not captures:
+        return None
+    item = starts[0]["item_id"]
+    if any(e.get("kind") == "output_delivered" and e.get("item_id") == item for e in events):
+        raise ValueError("first answer ended before the barge stimulus could be placed")
+    observed = max(e["position"] + e["frames"] for e in captures)
+    first = ((observed + 24000 + 479) // 480) * 480
+    path = output / "input.pcm"
+    if first * 2 < (output / "first-input.pcm").stat().st_size or \
+            first * 2 + len(quiet) > path.stat().st_size:
+        raise ValueError("barge stimulus falls outside the prepared future source")
+    fd = os.open(path, os.O_WRONLY)
+    try:
+        if os.pwrite(fd, quiet, first * 2) != len(quiet):
+            raise OSError("barge stimulus write was incomplete")
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    injection = {"first_frame": first, "through_frame": first + len(quiet) // 2,
+                 "observed_capture_head": observed, "output_id": item,
+                 "at": datetime.now(timezone.utc).isoformat()}
+    voice_eval.write_json(output / "injection.json", injection)
+    return injection
 
 
 def fresh_journal(state, session_id, previous):
@@ -82,9 +174,16 @@ def configuration(path, provider, port):
     return config
 
 
+def work_requests(events):
+    tools = {e.get("call_id"): e.get("tool") for e in events
+             if e.get("operation") == "interface_tool_started"}
+    return [e for e in events if e.get("operation") == "working_request" and
+            tools.get(e.get("source", {}).get("call_id"), "submit_input") == "submit_input"]
+
+
 def assess(records, requests, exit_code, output_bytes, active_frames):
     events = [row["data"]["event"] for row in records if row["type"] == "voice_event"]
-    handoffs = [e for e in events if e.get("operation") == "working_request"]
+    handoffs = work_requests(events)
     results = [e for e in events if e.get("type") == "voice_result"]
     assistants = [e.get("text", "") for e in events
                   if e.get("type") == "voice_transcript" and e.get("speaker") == "assistant"]
@@ -94,6 +193,8 @@ def assess(records, requests, exit_code, output_bytes, active_frames):
         failures.append("owned CLI did not exit successfully")
     if len(handoffs) != 1:
         failures.append("expected one voice work request")
+    if any(e.get("tool") == "interrupt_turn" for e in events):
+        failures.append("voice requested an unasked working interruption")
     if len(requests) != 2 or len(turns) != 2:
         failures.append("voice request did not dispatch exactly one real working HTTP turn")
     call = handoffs[0].get("source", {}).get("call_id") if len(handoffs) == 1 else None
@@ -126,11 +227,81 @@ def assess(records, requests, exit_code, output_bytes, active_frames):
             "rendered_bytes": output_bytes, "rendered_active_frames": active_frames}
 
 
+def assess_barge(records, requests, exit_code):
+    events = [row["data"]["event"] for row in records if row["type"] == "voice_event"]
+    users = [e for e in events if e.get("type") == "voice_transcript" and
+             e.get("speaker") == "user"]
+    handoffs = work_requests(events)
+    failures = []
+    if exit_code != 0:
+        failures.append("owned CLI did not exit successfully")
+    if len(users) != 2 or not all(word in users[0].get("text", "").lower()
+                                  for word in ("pendulum", "clock")) or not all(
+            word in users[-1].get("text", "").lower() for word in ("inspect", "files", "battery")):
+        failures.append("expected the two complete synthetic spoken requests")
+    by_input = {u.get("item_id"): u.get("text") for u in users}
+    if len(by_input) != 2 or not all(isinstance(item, str) and item for item in by_input):
+        failures.append("spoken requests lack distinct source identities")
+    if any(h.get("source", {}).get("input_id") not in by_input or
+           h["source"].get("transcript") != by_input[h["source"]["input_id"]] for h in handoffs):
+        failures.append("handoff did not retain its identified spoken source")
+    ids = [h.get("source", {}).get("input_id") for h in handoffs]
+    calls = [h.get("source", {}).get("call_id") for h in handoffs]
+    if not all(isinstance(call, str) and call for call in calls) or len(calls) != len(set(calls)):
+        failures.append("handoffs lack distinct call identities")
+    if len(ids) != len(set(ids)):
+        failures.append("a spoken request was delegated more than once")
+    inspection = [h for h in handoffs if users and
+                  h.get("source", {}).get("input_id") == users[-1].get("item_id")]
+    subject = " ".join(inspection[0]["source"].get(key, "") for key in
+                       ("transcript", "request")).lower() if len(inspection) == 1 else ""
+    if not all(word in subject for word in ("copper", "otter", "battery")):
+        failures.append("quiet request did not delegate the complete inspection subject")
+    turns = sum(row["type"] == "response_started" for row in records)
+    if len(requests) != 1 + len(handoffs) or turns != len(requests):
+        failures.append("working HTTP turns do not match the fresh handoffs")
+    for handoff, request in zip(handoffs, requests[1:]):
+        try:
+            spoken, paraphrase = forwarded_text(request.get("request", {}))
+        except ValueError:
+            failures.append("working HTTP request lost its spoken-source framing")
+            continue
+        if spoken != handoff["source"].get("transcript") or \
+                paraphrase != handoff["source"].get("request"):
+            failures.append("working HTTP request changed the original ASR or derived paraphrase")
+    pending = set()
+    inspection_call = inspection[0]["source"].get("call_id") if len(inspection) == 1 else None
+    result_index = None
+    for index, event in enumerate(events):
+        if event.get("operation") == "working_request" and \
+                event.get("source", {}).get("call_id") in calls:
+            pending.add(event.get("source", {}).get("call_id"))
+        if event.get("type") == "voice_result" and event.get("status") == "completed":
+            pending.discard(event.get("call_id"))
+            if inspection_call and event.get("call_id") == inspection_call and \
+                    "CR2032" in event.get("text", ""):
+                result_index = index
+        if pending and event.get("type") == "voice_transcript" and \
+                event.get("speaker") == "assistant" and event.get("text", "").strip():
+            failures.append("voice spoke while a delegated result was still pending")
+    if result_index is None or not any(
+            e.get("type") == "voice_transcript" and e.get("speaker") == "assistant" and
+            re.search(r"\bc\s*r[\s-]*(2032|twenty[\s-]+thirty[\s-]+two|"
+                      r"two[\s-]+zero[\s-]+three[\s-]+two)\b", e.get("text", ""), re.IGNORECASE)
+            for e in events[result_index + 1:]):
+        failures.append("voice did not report the correlated inspection result")
+    if pending or any(e.get("tool") == "interrupt_turn" for e in events):
+        failures.append("unresolved or unrequested working control")
+    if sum(e.get("type") == "voice_started" for e in events) != 1:
+        failures.append("expected one voice session without renewal")
+    return {"passed": not failures, "failures": failures, "handoffs": len(handoffs),
+            "working_http_requests": len(requests), "working_turns": turns,
+            "final_user_transcripts": users, "recognition_text_matches_fixture": len(users) == 2 and
+            users[-1].get("text") == voice_eval.PROMPTS["delegation"]}
+
+
 def resident_media(output):
-    events = [json.loads(line) for line in
-              (output / "resident-events.jsonl").read_text().splitlines()]
-    if not all(isinstance(event, dict) for event in events):
-        raise ValueError("resident evaluation trace contains an invalid event")
+    events = resident_events(output)
     generated = [e for e in events if e.get("kind") == "synthesized"]
     delivered = [e for e in events if e.get("kind") == "output_delivered"]
     exits = [e for e in events if e.get("kind") == "owner_exit"]
@@ -165,9 +336,149 @@ def resident_media(output):
             "recognition_jobs": sum(e.get("kind") == "asr_started" for e in events)}
 
 
+def barge_media(output):
+    events = resident_events(output)
+    injection = json.loads((output / "injection.json").read_text())
+    first = (output / "first-input.pcm").read_bytes()
+    quiet = (output / "quiet-input.pcm").read_bytes()
+    supplied = (output / "input.pcm").read_bytes()
+    near_raw = (output / "rendered.pcm.near").read_bytes()
+    microphone = pcm_values((output / "rendered.pcm.microphone").read_bytes())
+    rendered = (output / "rendered.pcm").read_bytes()
+    near, playback = pcm_values(near_raw), pcm_values(rendered)
+    begin, end = injection["first_frame"], injection["through_frame"]
+    if type(begin) is not int or type(end) is not int or begin * 2 < len(first) or \
+            end <= begin or end * 2 > len(supplied) or (end - begin) * 2 != len(quiet):
+        raise ValueError("invalid barge source interval")
+    expected = bytearray(len(supplied))
+    expected[:len(first)] = first
+    expected[begin * 2:end * 2] = quiet
+    failures = []
+    if bytes(expected) != supplied or not any(first) or not any(quiet):
+        failures.append("prepared source differs from the two synthetic inputs")
+    offset = near_raw.find(first) if first else -1
+    if offset < 0 or offset % 2 or any(near_raw[:offset]) or \
+            near_raw[offset:] != supplied[:len(near_raw) - offset]:
+        failures.append("captured near source is not bit-exact after initial muted callbacks")
+        offset = 0
+    if len(near) != len(playback) or len(near) != len(microphone):
+        raise ValueError("barge callback traces have different lengths")
+    feedback_errors = clipped = 0
+    for i, value in enumerate(near):
+        mixed = value + (int(playback[i - 1440] / 2) if i >= 1440 else 0)
+        clipped += not -32768 <= mixed <= 32767
+        feedback_errors += microphone[i] != max(-32768, min(32767, mixed))
+    if feedback_errors or clipped:
+        failures.append("feedback does not match the unclipped rendered 60 ms/half-scale path")
+    a, b = begin + offset // 2, end + offset // 2
+    if b > len(near):
+        failures.append("quiet source was not captured completely")
+    overlap = [i for i in range(a, min(b, len(near))) if near[i] and playback[i]]
+    if not overlap:
+        failures.append("nonzero synthetic speech did not overlap rendered speech")
+
+    pcm = {}
+
+    def samples(item):
+        if not isinstance(item, str) or not re.fullmatch(r"resident-output-[0-9]+", item):
+            raise ValueError("invalid resident output identity")
+        if item not in pcm:
+            path = output / (item + ".pcm")
+            if path.is_symlink():
+                raise ValueError("resident output must be a regular owned file")
+            pcm[item] = path.read_bytes()
+            if len(pcm[item]) % 2:
+                raise ValueError("retained output ends in a partial PCM sample")
+        return pcm[item]
+
+    pieces, decisions, resolutions, pauses = [], [], [], []
+    starts = [e.get("item_id") for e in events if e.get("kind") == "output_started"]
+    if len(starts) != 2 or len(set(starts)) != 2 or starts[0] != injection.get("output_id"):
+        failures.append("expected the initial answer and one replacement result, without extra speech")
+    emitted = {}
+    active = pending = None
+    for event in events:
+        kind = event.get("kind")
+        if kind == "voice_decision" and event.get("status") == 0 and event.get("current"):
+            for item in event.get("items", []):
+                if item.get("kind") == "assistant":
+                    decision = json.loads(item.get("text", "{}"))
+                    disposition = decision.get("playback", {})
+                    if disposition.get("action") in ("resume", "discard"):
+                        decisions.append((disposition.get("action"), disposition.get("item_id")))
+        if kind == "output_started":
+            if pending:
+                failures.append("new output overtook an unresolved paused answer")
+            active = event.get("item_id")
+        if kind in ("output_resumed", "output_discarded"):
+            action = "resume" if kind == "output_resumed" else "discard"
+            item = event.get("item_id")
+            pair = (action, item)
+            if pair not in decisions or item != active or pending and item != pending:
+                failures.append("output disposition lacks a prior current same-ID model decision")
+            else:
+                decisions.remove(pair)
+            resolutions.append({"action": action, "item_id": item})
+            pending = None
+        if kind not in ("output_paused", "output_discarded", "output_delivered"):
+            continue
+        item = active if kind == "output_paused" else event.get("item_id")
+        count = event.get("frames") if kind == "output_delivered" else \
+            event.get("device_delivered_frames")
+        data = samples(item)
+        previous = emitted.get(item, 0)
+        if type(count) is not int or count < previous or count * 2 > len(data):
+            raise ValueError("invalid resident delivery cursor")
+        if kind == "output_paused":
+            if pending:
+                failures.append("paused output was paused again before disposition")
+            pending = item
+            pauses.append({"item_id": item, "frames": count})
+            if not any(data[count * 2:]):
+                failures.append("pause did not retain any unheard speech")
+        elif kind == "output_delivered":
+            if pending or count * 2 != len(data):
+                failures.append("output completed with unresolved or missing retained media")
+        elif event.get("generated_frames") != len(data) // 2:
+            failures.append("discarded output does not match its retained stream")
+        if count > previous:
+            pieces.append((item, previous, count))
+        emitted[item] = count
+    if len(pauses) != 1 or pauses[0]["item_id"] != injection.get("output_id") or pending:
+        failures.append("expected one resolved genuine interruption of the first answer")
+    if not any(e.get("kind") == "output_delivered" and
+               e.get("item_id") != injection.get("output_id") for e in events):
+        failures.append("no complete replacement result was delivered")
+    exits = [e for e in events if e.get("kind") == "owner_exit"]
+    if len(exits) != 1 or exits[0].get("status") != 0:
+        failures.append("resident owner did not finish cleanly")
+    cursor, segments = 0, []
+    for item, first_frame, last_frame in pieces:
+        part = samples(item)[first_frame * 2:last_frame * 2]
+        at = rendered.find(part, cursor)
+        if at < 0 or at % 2 or any(rendered[cursor:at]):
+            failures.append("retained PCM was lost, repeated or separated by an internal gap")
+            break
+        segments.append({"item_id": item, "source_frames": [first_frame, last_frame],
+                         "backend_frames": [at // 2, (at + len(part)) // 2]})
+        cursor = at + len(part)
+    if any(rendered[cursor:]):
+        failures.append("unaccounted audio followed the intended output")
+    return {"passed": not failures, "failures": failures, "initial_muted_frames": offset // 2,
+            "quiet_source_frames": [a, b], "nonzero_overlap_samples": len(overlap),
+            "overlap_span_frames": [overlap[0], overlap[-1] + 1] if overlap else None,
+            "feedback_errors": feedback_errors, "clipped_samples": clipped,
+            "pauses": pauses, "dispositions": resolutions, "segments": segments,
+            "completed_voice_decisions": sum(e.get("kind") == "voice_decision" for e in events),
+            "recognition_jobs": sum(e.get("kind") == "asr_started" for e in events)}
+
+
 def run(args):
     if not args.allow_live:
         raise ValueError("owner evaluation requires --allow-live")
+    case = getattr(args, "case", "delegation")
+    if case not in ("delegation", "barge"):
+        raise ValueError("unknown owner evaluation case")
     voice_eval.validate_fixtures(args.fixtures)
     driver = args.driver.resolve(strict=True)
     reader = args.reader.resolve(strict=True)
@@ -191,7 +502,18 @@ def run(args):
     shutil.copy2(reader, output / "history-reader")
     store_history.READER = output / "history-reader"
     pcm = output / "input.pcm"
-    pcm.write_bytes(bytes(48000) + (args.fixtures / "delegation.pcm").read_bytes())
+    first = bytes(48000) + (args.fixtures / (case + ".pcm")).read_bytes()
+    quiet = None
+    injection = None
+    if case == "barge":
+        quiet = quiet_pcm((args.fixtures / "delegation.pcm").read_bytes())
+        if not any(quiet) or len(first) + len(quiet) > 75 * 48000:
+            raise ValueError("barge fixtures do not fit the bounded replay")
+        (output / "first-input.pcm").write_bytes(first)
+        (output / "quiet-input.pcm").write_bytes(quiet)
+        pcm.write_bytes(first + bytes(75 * 48000 - len(first)))
+    else:
+        pcm.write_bytes(first)
     provider = harness.FakeResponses(credential="synthetic-working-fixture-key")
     requests = []
 
@@ -203,8 +525,7 @@ def run(args):
             raise ValueError("owner evaluation changed the synthetic session")
         requests.append({"sequence": sequence, "monotonic_ns": time.monotonic_ns(),
                          "request": request})
-        text = ("The synthetic Copper Otter battery inspection is pending. No result yet."
-                if len(requests) == 1 else ANSWER)
+        text = fixture_answer(request, len(requests), case)
         time.sleep(.25)
         provider.reply(handler, provider.response_body(sequence, text).encode(), close_header=True)
 
@@ -214,7 +535,8 @@ def run(args):
     resident = False
     master = slave = -1
     report = {
-        "schema": 1, "case": "owner", "started_utc": datetime.now(timezone.utc).isoformat(),
+        "schema": 1, "case": "owner" if case == "delegation" else "owner-barge",
+        "started_utc": datetime.now(timezone.utc).isoformat(),
         "driver_sha256": voice_eval.digest(binary), "input_sha256": voice_eval.digest(pcm),
         "planned_voice_connections": 1, "diagnostic_retries": 0,
         "production_retry_policy": "retained; multiple connections fail the case",
@@ -223,6 +545,14 @@ def run(args):
                         "Rendered byte counts do not prove spoken content or physical audibility.",
                         "Provider recognition and exact playback position remain provider-dependent."],
     }
+    if case == "barge":
+        report["initial_input_sha256"] = report["input_sha256"]
+        report["quiet_input_sha256"] = voice_eval.digest(output / "quiet-input.pcm")
+        report["quiet_fixture_divisor"] = 128
+        report["observation_seconds"] = 60
+        report["local_stop_conditions"] = {"completed_voice_decisions": 8, "recognition_jobs": 4}
+        report["limitations"].append(
+            "Stop counters are observed locally; another request may already be in flight.")
     voice_eval.write_json(output / "report.json", report)
     try:
         config = configuration(source, args.provider, provider.port)
@@ -230,6 +560,8 @@ def run(args):
                                  for s in config.sections() if s.startswith("provider ")):
             raise ValueError("stored login requires --state-root; credentials are never copied")
         resident = bool(config["audio"].get("conversation_model", ""))
+        if case == "barge" and not resident:
+            raise ValueError("owner barge evaluation requires a resident conversation profile")
         report["voice_runtime"] = "resident" if resident else "native"
         report["uses_supplied_credential_root"] = bool(auth_root)
         if resident:
@@ -256,6 +588,8 @@ def run(args):
                 env.pop(name, None)
         if resident:
             env["SNAG_RESIDENT_OUTPUT"] = str(output)
+        if case == "barge":
+            env["SNAG_VOICE_EVAL_ECHO"] = "1"
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
         with (output / "terminal.bin").open("xb") as terminal:
@@ -272,6 +606,7 @@ def run(args):
             voice_eval.write_json(output / "report.json", report)
 
             def pump(seconds):
+                nonlocal injection
                 end = time.monotonic() + seconds
                 while child.poll() is None and time.monotonic() < end:
                     if provider.failure:
@@ -287,6 +622,15 @@ def run(args):
                         if not data:
                             break
                         terminal.write(data)
+                    if case == "barge":
+                        trace = resident_events(output, complete=False)
+                        if any(e.get("kind") == "owner_exit" and e.get("status") for e in trace):
+                            raise RuntimeError("resident owner failed; see retained trace")
+                        if sum(e.get("kind") == "voice_decision" for e in trace) >= 8 or \
+                                sum(e.get("kind") == "asr_started" for e in trace) >= 4:
+                            raise RuntimeError("barge evaluation request observation budget exhausted")
+                        if injection is None:
+                            injection = inject_barge(output, trace, quiet)
 
             deadline = time.monotonic() + 15
             while not requests and child.poll() is None and time.monotonic() < deadline:
@@ -302,7 +646,7 @@ def run(args):
                     break
             if not (output / "rendered.pcm").exists():
                 raise RuntimeError("voice did not open the file-backed device")
-            pump(35)
+            pump(60 if case == "barge" else 35)
             os.write(master, b"/voice off\r")
             pump(3)
             os.write(master, b"/exit\r")
@@ -340,12 +684,16 @@ def run(args):
             report["fixture_close_failure"] = str(error)
         report["exit_code"] = child.returncode if child else None
         report["working_http_requests"] = len(requests)
+        report["input_sha256"] = voice_eval.digest(pcm)
+        if case == "barge":
+            report["injection"] = injection
         voice_eval.write_json(output / "working-requests.json", requests)
         try:
             session_id = next(iter(session_ids)) if len(session_ids) == 1 else None
             report["synthetic_session_id"] = session_id
             journal = fresh_journal(state, session_id, previous) if session_id else None
             records = store_history.read_events(journal) if journal else []
+            voice_eval.write_json(output / "events.json", records)
             rendered = output / "rendered.pcm"
             active_frames = 0
             if rendered.exists():
@@ -353,13 +701,17 @@ def run(args):
                     for block in iter(lambda: stream.read(65536), b""):
                         active_frames += sum(abs(sample[0]) > 64
                                              for sample in struct.iter_unpack("<h", block))
-            report.update(assess(records, requests, report["exit_code"],
-                                 rendered.stat().st_size if rendered.exists() else 0,
-                                 active_frames))
-            if resident:
+            if case == "barge":
+                report.update(assess_barge(records, requests, report["exit_code"]))
+                report["resident_media"] = barge_media(output)
+                report["passed"] = report["passed"] and report["resident_media"]["passed"]
+            else:
+                report.update(assess(records, requests, report["exit_code"],
+                                     rendered.stat().st_size if rendered.exists() else 0,
+                                     active_frames))
+            if resident and case == "delegation":
                 report["resident_media"] = resident_media(output)
                 report["passed"] = report["passed"] and report["resident_media"]["passed"]
-            voice_eval.write_json(output / "events.json", records)
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
             report.update(passed=False, history_failure=str(error))
         if any(report.get(key) for key in (

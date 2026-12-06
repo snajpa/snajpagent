@@ -145,10 +145,14 @@ awaiting that response. Partially received decisions stay unadmitted; unseen
 working results retain their pending state even when the new recognition is empty.
 Cancellation describes the local request; provider-side execution has no receipt.
 A resume decision preserves simultaneous working news; background-only assessment
-waits for completed playback. A user-requested session or history inspection
-continues its read-only tool chain while output is paused. The model receives
-those results before deciding whether to resume the retained answer or replace
-it. Source freshness and unanswered-call checks still govern that continuation.
+waits for completed playback. A correlated terminal reply can continue the
+interrupted conversation while output is paused, whether it comes from a read,
+an accepted work request or a refused submission. Reply scheduling is separate
+from the read-chain permission to act on fresh source. Admission receipts close
+their API calls without scheduling a spoken acknowledgement. When the model
+resumes an old answer, unreported work outcomes remain pending for a later safe
+boundary; a read result used to choose that disposition needs no extra assessment.
+Source freshness and unanswered-call checks still govern the continuation.
 Empty recognition with an uncommitted draft permits a
 clarification decision with work tools disabled. Microphone mute releases an
 activity-induced playback pause after the device acknowledges capture mute.
@@ -1199,6 +1203,9 @@ The working endpoint returns fixture text and executes no tools. The private
 report distinguishes admission, actual working turns, result correlation and
 rendered media. Resident checks require the complete generated PCM exactly once,
 without an unexpected pause or discard; they make no physical-audibility claim.
+The resident `barge` case adds a quiet synthetic request during rendered speech
+and verifies its source, correlated work result and explicit retained-output
+disposition. Its sample-coordinate checks do not infer physical heard positions.
 
 The [native voice evaluation suite](../tools/voice-evaluation.md) drives the real
 protocol and RTC media with synthetic PCM. It checks background silence,

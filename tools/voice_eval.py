@@ -386,6 +386,8 @@ def main():
     owner.add_argument("--reader", type=Path, default=Path("tests/test_store"))
     owner.add_argument("--config", type=Path, required=True)
     owner.add_argument("--provider", default="-")
+    owner.add_argument("--case", choices=("delegation", "barge"), default="delegation",
+                       help="barge requires resident voice and checks quiet speech during an answer")
     owner.add_argument("--state-root", type=Path,
                        help="stored-login credentials; adds a fresh synthetic session, no copying")
     owner.add_argument("--fixtures", type=Path, required=True)

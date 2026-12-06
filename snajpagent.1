@@ -3780,9 +3780,12 @@ An input preview clears when its matching final transcript is queued. Failure to
 queue that transcript stops voice with an error instead of completing the input.
 The existing session owner admits work. Activity can pause retained playback while
 the voice model decides whether to continue it or discard it for a new answer.
-Session and history inspections requested by that input continue while playback
-is paused. Their results let the voice model choose whether to resume the retained
-answer or replace it. Background-only assessments wait for playback to finish.
+Replies to voice-requested inspections and work submissions remain eligible while
+playback is paused, including terminal refusals. They let the voice model resume
+the retained answer or replace it. Receiving a reply does not authorize another
+work request. Background-only assessments wait for playback to finish. If the
+model resumes the old answer without reporting a new work result, that result
+remains pending for the next playback boundary.
 New completed public working responses schedule an assessment without requiring
 another spoken question or a separate voice_output call. Updates during playback
 coalesce; token deltas and internal tool/process receipts do not trigger this

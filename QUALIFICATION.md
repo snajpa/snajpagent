@@ -436,6 +436,23 @@ session. Offline regressions cover literal-key rejection, cross-session rejectio
 silent admission, complete generated audio, missing tails, gaps and repeats.
 The working service remains synthetic and the physical device remains file-backed.
 
+Resident paused-reply controls cover an accepted submission, a refused target,
+resuming an old answer before reporting a work result, and a read used only to
+resume audio. Accepted/refused baselines strand the correlated terminal result;
+the corrected scheduler separates reply wakeups from background updates and
+preserves action permissions. These provider-transcription fixtures check exact
+source uploads and retained PCM. Older direct-callback/local-recognition
+inspection controls also exposed extra activity during playback; that acoustic
+behavior remains unqualified and is outside this scheduling correction.
+
+The resident owner `barge` case checks quiet generated speech during an answer,
+complete source identity, actual nonzero near/render overlap, explicit model
+disposition and exact retained-media segments. Offline mutations cover an
+overlapping insertion window without overlapping speech, stale or absent
+disposition, lost or repeated tails, altered source and incorrect feedback.
+Read-only inspection calls remain separate from work submissions in both owner
+cases. This evaluation changes no product audio thresholds or provider defaults.
+
 Matched Mac callback observations measure roughly 68–70 microseconds per 20 ms
 frame during echo, versus 41–42 microseconds for the old failing path. Idle input
 is faster. The optimized candidate preserves all PCM bytes from the preceding

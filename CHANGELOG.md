@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- Let correlated resident voice replies resolve an interrupted answer after work
+  admission or refusal, while keeping background updates and action permissions separate.
+
+- Add a quiet-interruption case to full-owner resident voice evaluation, checking
+  observed speech overlap, source identity and exact retained-audio disposition.
+
 - Extend opt-in full-owner voice evaluation to resident conversation, separate
   recognition providers and stored login, with fresh-session isolation and
   complete generated-audio checks.
