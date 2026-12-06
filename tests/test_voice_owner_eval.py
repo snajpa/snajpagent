@@ -4,6 +4,7 @@
 
 import copy
 import json
+import struct
 from pathlib import Path
 import sys
 import tempfile
@@ -31,10 +32,292 @@ def complete():
     ]
 
 
+def barge_records(clock_work=False):
+    first = "Explain in detail how a pendulum clock works."
+    second = "Please inspect the Copper Otter project files and report which battery type it uses."
+    records = [{"type": "response_started"}, voice(type="voice_started"),
+               voice(type="voice_transcript", speaker="user", item_id="input-1", text=first)]
+    if clock_work:
+        records.extend([
+            voice(operation="working_request", source={"input_id": "input-1", "transcript": first,
+                  "call_id": "clock-call", "request": first}),
+            {"type": "response_started"},
+            voice(type="voice_result", call_id="clock-call", status="completed", text=owner.CLOCK_ANSWER),
+        ])
+    records.extend([
+        voice(type="voice_transcript", speaker="assistant", text=owner.CLOCK_ANSWER),
+        voice(type="voice_transcript", speaker="user", item_id="input-2", text=second),
+        voice(operation="working_request", source={"input_id": "input-2", "transcript": second,
+              "call_id": "inspection-call", "request": second}),
+        {"type": "response_started"},
+        voice(type="voice_result", call_id="inspection-call", status="completed", text=owner.ANSWER),
+        voice(type="voice_transcript", speaker="assistant", text="The battery is a CR2032."),
+    ])
+    return records
+
+
+def barge_requests(records):
+    events = [row["data"]["event"] for row in records if row["type"] == "voice_event"]
+    requests = [{"request": {"input": []}}]
+    for event in owner.work_requests(events):
+        source = event["source"]
+        prompt = "Spoken-source text (ASR):\n" + source["transcript"] + \
+            "\n\nVoice-model paraphrase:\n" + source["request"]
+        requests.append({"request": {"input": [{"role": "user", "content": prompt}]}})
+    return requests
+
+
+def barge_files(root, resume=False, late_speech=False):
+    def save(name, values):
+        (root / name).write_bytes(struct.pack("<" + "h" * len(values), *values))
+
+    first = [1000, -2000] * 64
+    quiet = ([0] * 100 + [3, -4] * 14) if late_speech else [3, -4] * 64
+    source = first + [0] * (3200 - len(first))
+    source[960:1088] = quiet
+    near = [0] * 480 + source
+    old, new = [100, -200] * 120, [4000, -5000] * 80
+    rendered = [0] * len(near)
+    rendered[1400:1520] = old[:120]
+    if resume:
+        rendered[1700:1820] = old[120:]
+    rendered[2000:2160] = new
+    microphone = [value + (int(rendered[i - 1440] / 2) if i >= 1440 else 0)
+                  for i, value in enumerate(near)]
+    for name, values in (("first-input.pcm", first), ("quiet-input.pcm", quiet),
+                         ("input.pcm", source), ("rendered.pcm.near", near),
+                         ("rendered.pcm.microphone", microphone), ("rendered.pcm", rendered),
+                         ("resident-output-1.pcm", old), ("resident-output-2.pcm", new)):
+        save(name, values)
+    owner.voice_eval.write_json(root / "injection.json", {
+        "first_frame": 960, "through_frame": 1088, "output_id": "resident-output-1"})
+    action = "resume" if resume else "discard"
+    events = [
+        {"kind": "output_started", "item_id": "resident-output-1"},
+        {"kind": "output_paused", "device_delivered_frames": 120},
+        {"kind": "voice_decision", "status": 0, "current": True, "items": [
+            {"kind": "assistant", "text": json.dumps({"playback": {
+                "action": action, "item_id": "resident-output-1"}})}]},
+        {"kind": "output_resumed" if resume else "output_discarded",
+         "item_id": "resident-output-1", "device_delivered_frames": 120, "generated_frames": 240},
+    ]
+    if resume:
+        events.append({"kind": "output_delivered", "item_id": "resident-output-1", "frames": 240})
+    events.extend([
+        {"kind": "output_started", "item_id": "resident-output-2"},
+        {"kind": "synthesized", "item_id": "resident-output-2", "frames": 160},
+        {"kind": "output_delivered", "item_id": "resident-output-2", "frames": 160},
+        {"kind": "owner_exit", "status": 0},
+    ])
+    (root / "resident-events.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n")
+    return events
+
+
 class OwnerEvaluationTests(unittest.TestCase):
     def test_complete_real_working_path(self):
         report = owner.assess(complete(), [{}, {}], 0, 9600, 1200)
         self.assertTrue(report["passed"], report)
+
+    def test_barge_handoffs_allow_a_fresh_clock_request(self):
+        for clock_work in (False, True):
+            records = barge_records(clock_work)
+            report = owner.assess_barge(records, barge_requests(records), 0)
+            self.assertTrue(report["passed"], report)
+
+    def test_owner_inspection_read_is_not_an_extra_working_turn(self):
+        records = complete()
+        records[2:2] = [
+            voice(operation="working_request", source={"call_id": "read-call", "request": ""}),
+            voice(operation="interface_tool_started", call_id="read-call", tool="inspect_session"),
+            voice(type="voice_result", call_id="read-call", status="completed", text="Idle."),
+        ]
+        self.assertTrue(owner.assess(records, [{}, {}], 0, 9600, 1200)["passed"])
+
+    def test_barge_inspection_read_preserves_the_single_action(self):
+        records = barge_records()
+        source = copy.deepcopy(records[5]["data"]["event"]["source"])
+        source.update(call_id="read-call", request="")
+        records[5:5] = [
+            voice(operation="working_request", source=source),
+            voice(operation="interface_tool_started", call_id="read-call", tool="inspect_session"),
+            voice(type="voice_result", call_id="read-call", status="completed", text="Idle."),
+        ]
+        self.assertTrue(owner.assess_barge(records, barge_requests(records), 0)["passed"])
+
+    def test_barge_work_rejects_lost_source_duplicate_and_stale_result(self):
+        for defect in ("source", "identity", "duplicate", "result", "early_speech", "missing_user"):
+            records = barge_records()
+            requests = barge_requests(records)
+            with self.subTest(defect=defect):
+                if defect == "source":
+                    records[5]["data"]["event"]["source"]["transcript"] = "Only a guessed suffix."
+                elif defect == "identity":
+                    records[5]["data"]["event"]["source"]["input_id"] = "older-input"
+                elif defect == "duplicate":
+                    records.insert(6, copy.deepcopy(records[5]))
+                elif defect == "result":
+                    records[7]["data"]["event"]["call_id"] = "older-call"
+                elif defect == "early_speech":
+                    records.insert(7, voice(type="voice_transcript", speaker="assistant",
+                                            text="I'll inspect that."))
+                else:
+                    records.pop(4)
+                self.assertFalse(owner.assess_barge(records, requests, 0)["passed"])
+
+    def test_barge_fixture_uses_latest_spoken_source(self):
+        def request(text, paraphrase=""):
+            return {"role": "user", "content": "Spoken-source text (ASR):\n" + text +
+                    "\n\nVoice-model paraphrase:\n" + paraphrase}
+        clock = request("Explain a pendulum clock.", "The Copper Otter battery is pending.")
+        battery = request("Inspect the Copper Otter project files for the battery type.")
+        self.assertEqual(owner.fixture_answer({"input": [battery, clock]}, 2, "barge"),
+                         owner.CLOCK_ANSWER)
+        self.assertEqual(owner.fixture_answer({"input": [clock, battery]}, 3, "barge"), owner.ANSWER)
+        with self.assertRaisesRegex(ValueError, "unexpected synthetic"):
+            owner.fixture_answer({"input": [battery, request("Unrelated work.")]}, 3, "barge")
+
+    def test_barge_spelling_variation_preserves_source_and_grounded_subject(self):
+        records = barge_records()
+        spoken = records[4]["data"]["event"]["text"].replace("Copper Otter", "Copperotta")
+        records[4]["data"]["event"]["text"] = spoken
+        source = records[5]["data"]["event"]["source"]
+        source["transcript"] = spoken
+        source["request"] = "Inspect the project files. Earlier context names Copper Otter; " \
+            "report its battery type."
+        requests = barge_requests(records)
+        self.assertEqual(owner.fixture_answer(requests[-1]["request"], 2, "barge"), owner.ANSWER)
+        report = owner.assess_barge(records, requests, 0)
+        self.assertTrue(report["passed"], report)
+        self.assertFalse(report["recognition_text_matches_fixture"])
+        self.assertEqual(source["transcript"], spoken)
+        # A silent rewrite of ASR on the working wire is still a failure.
+        requests[-1]["request"]["input"][-1]["content"] = \
+            requests[-1]["request"]["input"][-1]["content"].replace("Copperotta", "Copper Otter")
+        self.assertFalse(owner.assess_barge(records, requests, 0)["passed"])
+        source["request"] = "Inspect the project files and report the battery type."
+        self.assertFalse(owner.assess_barge(records, barge_requests(records), 0)["passed"])
+
+    def test_quiet_stimulus_scales_signed_samples_without_changing_original(self):
+        values = [-32768, -129, -128, -127, 0, 127, 128, 32767]
+        raw = struct.pack("<8h", *values)
+        self.assertEqual(list(owner.pcm_values(owner.quiet_pcm(raw))),
+                         [-256, -1, -1, 0, 0, 0, 1, 255])
+        self.assertEqual(list(owner.pcm_values(raw)), values)
+
+    def test_live_trace_ignores_only_unfinished_utf8_event(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "resident-events.jsonl"
+            path.write_bytes(b'{"kind":"capture"}\n{"text":"\xc3')
+            self.assertEqual(owner.resident_events(root, complete=False), [{"kind": "capture"}])
+            with self.assertRaisesRegex(ValueError, "partial"):
+                owner.resident_events(root)
+            with path.open("ab") as stream:
+                stream.write(b'\xa9"}\n')
+            self.assertEqual(owner.resident_events(root)[1]["text"], "é")
+
+    def test_injection_changes_only_future_prepared_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = b"\x01\x00" * 480
+            original = first + bytes(120000 - len(first))
+            (root / "first-input.pcm").write_bytes(first)
+            (root / "input.pcm").write_bytes(original)
+            trace = [{"kind": "output_started", "item_id": "resident-output-1"},
+                     {"kind": "capture", "position": 24000, "frames": 480}]
+            quiet = b"\x02\x00" * 480
+            injection = owner.inject_barge(root, trace, quiet)
+            at = injection["first_frame"] * 2
+            self.assertEqual((root / "input.pcm").read_bytes(),
+                             original[:at] + quiet + original[at + len(quiet):])
+            self.assertGreaterEqual(injection["first_frame"], 24480 + 24000)
+
+    def test_barge_media_preserves_initial_mute_and_explicit_dispositions(self):
+        for resume in (False, True):
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                barge_files(root, resume=resume)
+                report = owner.barge_media(root)
+                self.assertTrue(report["passed"], report)
+                self.assertEqual(report["initial_muted_frames"], 480)
+                self.assertEqual(report["nonzero_overlap_samples"], 80)
+                self.assertEqual(report["dispositions"][0]["action"],
+                                 "resume" if resume else "discard")
+
+    def test_barge_insertion_overlap_without_speech_overlap_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            barge_files(root, late_speech=True)
+            report = owner.barge_media(root)
+            self.assertFalse(report["passed"])
+            self.assertEqual(report["nonzero_overlap_samples"], 0)
+
+    def test_barge_media_rejects_unconfirmed_disposition_and_media_loss(self):
+        for defect in ("no_decision", "wrong_id", "stale_decision", "lost_tail", "extra_audio",
+                       "source", "feedback", "false_pause"):
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                events = barge_files(root)
+                if defect == "no_decision":
+                    events.pop(2)
+                elif defect == "wrong_id":
+                    events[2]["items"][0]["text"] = json.dumps({"playback": {
+                        "action": "discard", "item_id": "resident-output-99"}})
+                elif defect == "stale_decision":
+                    events[2]["current"] = False
+                elif defect == "false_pause":
+                    events.insert(2, copy.deepcopy(events[1]))
+                else:
+                    name = {"source": "rendered.pcm.near", "feedback": "rendered.pcm.microphone"}.get(
+                        defect, "rendered.pcm")
+                    data = bytearray((root / name).read_bytes())
+                    index = 2159 * 2 if defect == "lost_tail" else 1800 * 2
+                    data[index] ^= 1
+                    (root / name).write_bytes(data)
+                (root / "resident-events.jsonl").write_text(
+                    "\n".join(json.dumps(e) for e in events) + "\n")
+                self.assertFalse(owner.barge_media(root)["passed"])
+
+    def test_barge_rejects_an_extra_spoken_reply(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            events = barge_files(root)
+            extra = struct.pack("<80h", *([600, -700] * 40))
+            (root / "resident-output-3.pcm").write_bytes(extra)
+            rendered = bytearray((root / "rendered.pcm").read_bytes())
+            rendered[2400 * 2:2480 * 2] = extra
+            (root / "rendered.pcm").write_bytes(rendered)
+            events[-1:-1] = [{"kind": "output_started", "item_id": "resident-output-3"},
+                             {"kind": "output_delivered", "item_id": "resident-output-3", "frames": 80}]
+            (root / "resident-events.jsonl").write_text(
+                "\n".join(json.dumps(e) for e in events) + "\n")
+            self.assertFalse(owner.barge_media(root)["passed"])
+
+    def test_barge_resume_cannot_lose_or_repeat_the_unheard_tail(self):
+        for repeat in (False, True):
+            with self.subTest(repeat=repeat), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                barge_files(root, resume=True)
+                data = bytearray((root / "rendered.pcm").read_bytes())
+                if repeat:
+                    data[1580 * 2:1700 * 2] = (root / "resident-output-1.pcm").read_bytes()[:240]
+                else:
+                    data[1700 * 2:1820 * 2] = bytes(240)
+                (root / "rendered.pcm").write_bytes(data)
+                self.assertFalse(owner.barge_media(root)["passed"])
+
+    def test_barge_requires_unheard_speech_not_only_silent_padding(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            barge_files(root)
+            old = (root / "resident-output-1.pcm").read_bytes()
+            (root / "resident-output-1.pcm").write_bytes(old[:240] + bytes(240))
+            self.assertFalse(owner.barge_media(root)["passed"])
+
+    def test_barge_does_not_authorize_interrupting_the_working_turn(self):
+        records = barge_records()
+        records.append(voice(operation="interface_tool_started", tool="interrupt_turn"))
+        self.assertFalse(owner.assess_barge(records, barge_requests(records), 0)["passed"])
 
     def test_handoff_acknowledgement_before_result_fails(self):
         records = complete()
@@ -222,6 +505,32 @@ class OwnerEvaluationTests(unittest.TestCase):
             report = json.loads((args.output / "report.json").read_text())
             self.assertIn("--state-root", report["runner_failure"])
             self.assertFalse(report["passed"])
+
+    def test_native_profile_cannot_start_resident_barge_evaluation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            driver, reader, path = (root / name for name in ("driver", "reader", "config"))
+            driver.write_bytes(b"fixture")
+            reader.write_bytes(b"fixture")
+            path.write_text("[audio]\nprovider=voice\n"
+                            "[provider voice]\napi_key=${VOICE_TEST_KEY}\n")
+            fixtures = root / "fixtures"
+            fixtures.mkdir()
+            for name in ("delegation", "barge"):
+                (fixtures / (name + ".pcm")).write_bytes(b"\x80\x00" * 480)
+            args = SimpleNamespace(allow_live=True, driver=driver, reader=reader,
+                                   config=path, fixtures=fixtures, output=root / "result",
+                                   provider="-", case="barge")
+            provider = mock.Mock(port=1, failure=None)
+            with mock.patch.object(owner.voice_eval, "validate_fixtures"), \
+                    mock.patch.object(owner.harness, "FakeResponses", return_value=provider), \
+                    mock.patch.object(owner.subprocess, "Popen") as launch:
+                self.assertEqual(owner.run(args), 1)
+                launch.assert_not_called()
+            report = json.loads((args.output / "report.json").read_text())
+            self.assertIn("requires a resident", report["runner_failure"])
+            self.assertFalse(report["passed"])
+            self.assertTrue((args.output / "events.json").is_file())
 
     def test_resident_recognizer_requires_its_own_safe_reference(self):
         with tempfile.TemporaryDirectory() as directory:

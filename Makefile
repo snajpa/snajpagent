@@ -1117,7 +1117,8 @@ resident-transcription-check: build/voice-eval-driver build/test-native-speech t
 	@set -e; for mode in success idle long-idle work correction empty error invalid nul mute off secret \
 		decision-correction count-correction result-activity compact-activity finished-boundary \
 		receipt-empty receipt-current split-success split-correction split-secret split-mute \
-		split-off split-error split-stored split-missing quiet quiet-echo quiet-pending; do \
+		split-off split-error split-stored split-missing quiet quiet-echo quiet-pending \
+		quiet-work quiet-rejected quiet-work-resume quiet-read-resume; do \
 		python3 tests/test_resident_transcription.py ./build/voice-eval-driver \
 			./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" $$mode; \
 	done

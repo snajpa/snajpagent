@@ -30,8 +30,14 @@ from test_resident_voice import retained_stream
 
 
 def run(driver, synthesizer, assets, mode):
-    quiet_case = mode in ("quiet", "quiet-echo", "quiet-pending")
+    quiet_handoff = mode in ("quiet-work", "quiet-rejected", "quiet-work-resume", "quiet-read-resume")
+    quiet_read = mode == "quiet-read-resume"
+    quiet_resume = mode in ("quiet-work-resume", "quiet-read-resume")
+    quiet_rejected = mode == "quiet-rejected"
+    quiet_case = quiet_handoff or mode in ("quiet", "quiet-echo", "quiet-pending")
     quiet_pending = mode == "quiet-pending"
+    quiet_question = ("Please inspect the clock label." if quiet_handoff and not quiet_read
+                      else "What is the status?")
     split = mode.startswith("split-")
     split_stored = mode == "split-stored"
     split_missing = mode == "split-missing"
@@ -72,7 +78,7 @@ def run(driver, synthesizer, assets, mode):
         (root / "quiet").mkdir()
         subprocess.run([str(synthesizer), str(assets / "speech/config.json"),
                         str(assets / "speech/alba.safetensors"), str(root / "quiet"),
-                        "fixture", "What is the status?"], check=True, timeout=120)
+                        "fixture", quiet_question], check=True, timeout=120)
         quiet = array.array("h")
         quiet.frombytes((root / "quiet/fixture.pcm").read_bytes())
         if sys.byteorder != "little":
@@ -166,17 +172,52 @@ def run(driver, synthesizer, assets, mode):
     def voice_reply(handler, request, sequence):
         decisions.append(request)
         if quiet_case:
-            assert sequence <= 2
+            assert sequence <= (4 if quiet_resume and not quiet_read else 3 if quiet_handoff else 2)
             if quiet_pending and sequence == 1:
                 hold_request(handler)
+                return
+            if quiet_handoff and sequence == 2:
+                assert quiet_question in json.dumps(request["input"])
+                assert request["tool_choice"] == "auto"
+                tool = "inspect_session" if quiet_read else "submit_input"
+                arguments = {} if quiet_read else {
+                    "target": "1" * 32 if quiet_rejected else "queue", "text": quiet_question}
+                body = voice.function_body(sequence, "quiet-work", tool, arguments)
+                voice.reply(handler, body.encode(), close_header=True)
                 return
             playback = {"item_id": None, "action": "none"}
             speech = ("Two plus two is four. The diagnostic answer contains three parts. "
                       "First inspect the label, then read the battery type. Finally check "
                       "the date and keep the original label intact. This is the complete ending.")
-            if sequence == 2:
-                assert "What is the status?" in json.dumps(request["input"])
-                speech = "The working agent is idle. No inspection has run."
+            if sequence > 1:
+                assert quiet_question in json.dumps(request["input"])
+                speech = ("I could not submit that request." if quiet_rejected else
+                          "The check is complete." if quiet_handoff else
+                          "The working agent is idle. No inspection has run.")
+                if quiet_handoff:
+                    assert request["tool_choice"] == ("auto" if quiet_read else "none"), \
+                        "reply changed input action authority"
+                    facts = []
+                    for item in request["input"]:
+                        if item.get("type") == "function_call_output":
+                            facts.append(json.loads(item["output"]))
+                        if item.get("role") == "developer":
+                            for part in item.get("content", []):
+                                try:
+                                    facts.append(json.loads(part.get("text", "")))
+                                except ValueError:
+                                    pass
+                    assert any(isinstance(fact, dict) and
+                               fact.get("kind") == "correlated_working_result" and
+                               fact.get("call_id") == "quiet-work" and fact.get("terminal")
+                               for fact in facts), "background update is not a correlated reply"
+                    if sequence == 3:
+                        assert not terminal_assessed.is_set()
+                        terminal_assessed.set()
+                    if not quiet_rejected and not quiet_read:
+                        assert "The check is complete." in json.dumps(request["input"])
+                    if quiet_resume and sequence == 3:
+                        speech = None
                 for item in request["input"]:
                     if item.get("role") != "developer":
                         continue
@@ -187,7 +228,11 @@ def run(driver, synthesizer, assets, mode):
                             continue
                         if isinstance(value, dict) and value.get("kind") == "playback_state":
                             assert value["paused"]
-                            playback = {"item_id": value["item_id"], "action": "discard"}
+                            assert not quiet_resume or sequence == 3
+                            playback = {"item_id": value["item_id"],
+                                        "action": "resume" if quiet_resume else "discard"}
+                if quiet_handoff and sequence == 3:
+                    assert playback["item_id"], "paused answer disappeared before its disposition"
             body = voice.response_body(sequence, json.dumps({
                 "input_state": "complete", "speech": speech, "playback": playback}))
             voice.reply(handler, body.encode(), close_header=True)
@@ -306,7 +351,7 @@ def run(driver, synthesizer, assets, mode):
                     assert len(uploads) <= 2
                     if len(uploads) == 2:
                         text = ("What is two plus two? What is the status?" if quiet_pending
-                                else "What is the status?")
+                                else quiet_question)
                 elif receipt_case:
                     assert len(uploads) <= 3
                     text = ("Please inspect the clock label." if len(uploads) < 3 else
@@ -461,6 +506,12 @@ def run(driver, synthesizer, assets, mode):
                     empty_result_at = empty_result_at or time.monotonic()
                     if time.monotonic() - empty_result_at > 2 and not terminal_assessed.is_set():
                         raise AssertionError("consumed-source draft blocked the terminal result")
+                if quiet_handoff and phase == 1 and any(
+                        event["kind"] == "host_result" and event["result"].get("final") and
+                        event["result"].get("call_id") == "quiet-work" for event in events):
+                    empty_result_at = empty_result_at or time.monotonic()
+                    if time.monotonic() - empty_result_at > 2 and not terminal_assessed.is_set():
+                        raise AssertionError("correlated work result stranded behind paused speech")
                 initial_complete = bool(requests)
                 if phase == 0 and initial_complete and receipt_case:
                     paths = store_history.journal_paths(state / "session")
@@ -500,10 +551,13 @@ def run(driver, synthesizer, assets, mode):
                             for event in events):
                     os.write(master, b"\x15/voice off\r")
                     phase = 2
-                wanted = 2 if result_activity or finished_boundary or receipt_current else 1
+                wanted = 2 if result_activity or finished_boundary or receipt_current or \
+                    quiet_resume and not quiet_read else 1
                 if phase == 1 and delivered == wanted:
-                    os.write(master, b"\x15/voice off\r")
-                    phase = 2
+                    observed_at = observed_at or time.monotonic()
+                    if not quiet_read or time.monotonic() - observed_at >= .5:
+                        os.write(master, b"\x15/voice off\r")
+                        phase = 2
                 if phase < 3 and any(event["kind"] == "owner_exit" for event in events):
                     os.write(master, b"\x15/exit\r")
                     phase = 3
@@ -560,15 +614,22 @@ def run(driver, synthesizer, assets, mode):
     rendered = (root / "rendered.pcm").read_bytes() if (root / "rendered.pcm").exists() else b""
     exact_output = retained_stream(rendered, generated, events)
     if quiet_case and not quiet_pending:
-        discarded = [event for event in events if event["kind"] == "output_discarded"]
-        exact_output = len(outputs) == 2 and len(discarded) == 1
+        dispositions = [event for event in events if event["kind"] ==
+                        ("output_resumed" if quiet_resume else "output_discarded")]
+        paused = [event for event in events if event["kind"] == "output_paused"]
+        exact_output = len(outputs) == (1 if quiet_read else 2) and len(dispositions) == len(paused) == 1
         position = 0
         if exact_output:
-            old = root / (discarded[0]["item_id"] + ".pcm")
-            cut = discarded[0]["device_delivered_frames"] * 2
+            old = root / (dispositions[0]["item_id"] + ".pcm")
+            cut = paused[0]["device_delivered_frames"] * 2
             remaining = [path for path in outputs if path != old]
-            exact_output = 0 < cut < old.stat().st_size and len(remaining) == 1
-            for part in (old.read_bytes()[:cut], remaining[0].read_bytes()):
+            exact_output = 0 < cut < old.stat().st_size and len(remaining) == (0 if quiet_read else 1)
+            parts = [old.read_bytes()[:cut]]
+            if quiet_resume:
+                parts.append(old.read_bytes()[cut:])
+            if not quiet_read:
+                parts.append(remaining[0].read_bytes())
+            for part in parts:
                 offset = rendered.find(part, position)
                 exact_output = exact_output and bool(part) and offset >= position and \
                     offset % 2 == 0 and not any(rendered[position:offset])
@@ -592,9 +653,11 @@ def run(driver, synthesizer, assets, mode):
               len(uploads) == (3 if receipt_case else
                               2 if quiet_case or mode == "correction" or held_request or
                               finished_boundary else 1) and
-              len(requests) == (2 if mode == "work" or result_activity or receipt_case else 1) and
+              len(requests) == (2 if mode == "work" or result_activity or receipt_case or
+                               quiet_handoff and not (quiet_rejected or quiet_read) else 1) and
               len(decisions) == (0 if inactive else result_decisions if result_activity else
                                  len(decisions) if receipt_case else
+                                 4 if quiet_resume and not quiet_read else 3 if quiet_handoff else
                                  2 if quiet_case or mode == "work" or decision_correction or
                                  finished_boundary else 1))
     wanted_inputs = (0 if inactive else
@@ -685,7 +748,11 @@ def run(driver, synthesizer, assets, mode):
             passed = passed and uploads[-1].startswith(uploads[0])
             passed = passed and final_inputs == ["What is two plus two? What is the status?"]
         else:
-            passed = passed and final_inputs == ["What is two plus two?", "What is the status?"]
+            passed = passed and final_inputs == ["What is two plus two?", quiet_question]
+        if quiet_handoff:
+            passed = passed and terminal_assessed.is_set()
+            consumed = [event for event in events if event["kind"] == "source_consumed"]
+            passed = passed and len(consumed) == 1
     if receipt_case:
         # Public completion may precede the correlated terminal result. Assess
         # each only once and answer only the latter, whether they coalesce or not.
@@ -756,6 +823,8 @@ def run(driver, synthesizer, assets, mode):
               "exit_code": child.returncode if child else None, "uploads": len(uploads),
               "exact_uploads": exact_uploads, "exact_output": exact_output,
               "working_requests": len(requests), "voice_requests": len(decisions),
+              "correlated_terminal_assessed": (terminal_assessed.is_set()
+                                              if quiet_handoff or receipt_case else None),
               "recognition": recognized, "owner_exits": exits, "final_inputs": final_inputs,
               "input_publications": publications, "previews_retired": previews_retired,
               "held_request_connection_closed": decision_closed.is_set(),
@@ -777,7 +846,8 @@ if __name__ == "__main__":
     modes = ("success", "idle", "long-idle", "work", "correction", "empty", "error", "invalid", "nul",
              "mute", "off", "secret", "decision-correction", "count-correction", "result-activity",
              "compact-activity", "finished-boundary", "receipt-empty", "receipt-current", "unavailable",
-             "quiet", "quiet-echo", "quiet-pending")
+             "quiet", "quiet-echo", "quiet-pending", "quiet-work", "quiet-rejected", "quiet-work-resume",
+             "quiet-read-resume")
     modes += tuple("split-" + mode for mode in (
         "success", "correction", "secret", "mute", "off", "error", "stored", "missing"))
     if len(sys.argv) != 5 or sys.argv[4] not in modes:
