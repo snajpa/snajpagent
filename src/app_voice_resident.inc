@@ -1647,10 +1647,12 @@ resident_fixture_completed(void *opaque)
 }
 
 static int
-resident_fixture_recognition(struct resident_voice *r, const char *text)
+resident_fixture_recognition(struct resident_voice *r, size_t source_first, size_t first,
+                            const char *text)
 {
     struct resident_asr_job *job = &r->asr_job;
-    job->first = r->committed;
+    job->source_first = source_first;
+    job->first = first;
     job->through = r->count;
     job->revision = ++r->revision;
     job->text = strdup(text);
@@ -1685,14 +1687,38 @@ snag_app_voice_fixture_resident_publication(unsigned int mode)
     char identity[64];
     for (size_t i = 0u; i < 512u; ++i) pcm[i] = (int16_t)(i + 1u);
     if (!r.history || !r.calls || resident_append(&r, pcm, 512u) ||
-        resident_fixture_recognition(&r, "Inspect the"))
+        resident_fixture_recognition(&r, 0u, 0u, "Inspect the"))
         goto done;
     snag_strcpy(identity, sizeof(identity), owner->caption_item[0]);
     if (!owner->caption[0][0] || !r.has_pending_user || r.committed ||
         resident_append(&r, pcm, 512u) ||
-        resident_fixture_recognition(&r, "Inspect the clock.") ||
+        resident_fixture_recognition(&r, 0u, mode == 3u ? 512u : 0u,
+                                     mode == 3u ? "clock." : "Inspect the clock.") ||
         strcmp(identity, owner->caption_item[0]) || json_array_size(r.history) != 1u)
         goto done;
+    if (r.committed || r.recognized_first || r.recognized_end != 1024u ||
+        strcmp(r.transcript, mode == 3u ? "Inspect the\nclock." : "Inspect the clock."))
+        goto done;
+    if (mode == 4u) {
+        /* An older admission can consume part of a newer provisional draft. */
+        json_object_set_new(r.calls, "prefix", json_pack("{s:s,s:s,s:I}", "tool",
+            "submit_input", "input_id", "previous-input", "through_sample", (json_int_t)512));
+        owner->result = json_pack("{s:s,s:s,s:b,s:b}", "call_id", "prefix", "text",
+                                  "Accepted.", "source_consumed", true, "final", true);
+        if (!owner->result || resident_mailbox(&r) || r.committed != 512u ||
+            resident_append(&r, pcm, 512u) ||
+            resident_fixture_recognition(&r, 0u, 1024u, "Stale continuation.") ||
+            !r.has_pending_user || r.recognized_first || r.recognized_end != 1024u ||
+            strcmp(r.transcript, "Inspect the clock.") || strcmp(identity, owner->caption_item[0]))
+            goto done;
+        if (resident_fixture_recognition(&r, 512u, 512u, "Current continuation.") ||
+            r.recognized_first != 512u || r.recognized_end != 1536u ||
+            strcmp(r.transcript, "Current continuation.") || resident_publish_input(&r, false) ||
+            r.has_pending_user || owner->caption[0][0] || r.committed != r.count)
+            goto done;
+        rc = 0;
+        goto done;
+    }
     memcpy(original, r.source, sizeof(original));
     if (mode == 1u) {
         /* Fill the real critical-notice queue; diagnostics are evictable. */
@@ -1732,7 +1758,16 @@ snag_app_voice_fixture_resident_publication(unsigned int mode)
                                   "Accepted.", "source_consumed", true, "final", true);
         if (!owner->result || resident_mailbox(&r) || r.committed != r.count) goto done;
     }
-    if (resident_append(&r, pcm, 512u) || resident_fixture_recognition(&r, "What next?") ||
+    if (resident_append(&r, pcm, 512u)) goto done;
+    if (mode == 3u) {
+        /* A delayed decode can start beyond already-consumed audio while its
+         * logical input still contains that old source. It must remain stale. */
+        if (resident_fixture_recognition(&r, 0u, r.committed, "Stale continuation.") ||
+            r.has_pending_user || owner->caption[0][0] || owner->notice_count != 1u ||
+            r.committed != 1024u || strcmp(r.transcript, "Inspect the\nclock."))
+            goto done;
+    }
+    if (resident_fixture_recognition(&r, r.committed, r.committed, "What next?") ||
         !strcmp(identity, owner->caption_item[0]) || !r.has_pending_user ||
         resident_publish_input(&r, false) || owner->caption[0][0] || r.committed != r.count)
         goto done;
