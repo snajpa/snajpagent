@@ -118,6 +118,7 @@ def run(driver, synthesizer, assets, mode):
     fixture_stop = threading.Event()
     provider_waiting = threading.Event()
     control_applied = threading.Event()
+    result_reported = threading.Event()
     overlap_requests = []
     count_requests, compact_requests = [], []
 
@@ -321,8 +322,30 @@ def run(driver, synthesizer, assets, mode):
                         time.sleep(0.01)
                     if fixture_stop.is_set():
                         return
+                speech = "The clock inspection is complete. It uses a CR2032 battery."
+                if mode == "asr-correction":
+                    # Public completion can arrive before its correlated reply.
+                    # The peer must not invent that reply or speak it twice.
+                    facts = []
+                    for item in request["input"]:
+                        if item.get("type") == "function_call_output":
+                            facts.append(json.loads(item["output"]))
+                        elif item.get("role") == "developer":
+                            for part in item.get("content", []):
+                                try:
+                                    facts.append(json.loads(part.get("text", "")))
+                                except ValueError:
+                                    pass
+                    terminal = any(isinstance(fact, dict) and
+                                   fact.get("kind") == "correlated_working_result" and
+                                   fact.get("call_id") == "resident-clock-request" and
+                                   fact.get("terminal") for fact in facts)
+                    if not terminal or result_reported.is_set():
+                        speech = None
+                    else:
+                        result_reported.set()
                 body = voice.response_body(sequence, json.dumps({"input_state": "complete",
-                    "speech": "The clock inspection is complete. It uses a CR2032 battery.",
+                    "speech": speech,
                     "playback": {"item_id": None, "action": "none"}}))
             voice.reply(handler, body.encode(), close_header=True)
             return
@@ -773,7 +796,8 @@ def run(driver, synthesizer, assets, mode):
                        any(event["kind"] == "voice_decision" and not event["current"]
                            for event in events)))
         report["passed"] = (not failure and report["exit_code"] == 0 and len(requests) == 2 and
-                            len(voice_requests) == (3 if mode == "late-result" else 2) and
+                            (2 <= len(voice_requests) <= 3 if mode == "asr-correction" else
+                             len(voice_requests) == (3 if mode == "late-result" else 2)) and
                             len(terminal) == 1 and len(consumed) == 1 and
                             "CR2032" in final_input and "correlated_working_result" in final_input and
                             "battery" in spoken_source and spoken_source in working_input and
@@ -787,7 +811,7 @@ def run(driver, synthesizer, assets, mode):
             obsolete = [event for event in events if event["kind"] == "recognition" and
                         not event["current"]]
             report["superseded_recognition"] = obsolete
-            report["passed"] = (report["passed"] and len(obsolete) == 1 and
+            report["passed"] = (report["passed"] and result_reported.is_set() and len(obsolete) == 1 and
                                 obsolete[0]["status"] == 1 and
                                 recognized[-1]["first_sample"] == obsolete[0]["first_sample"] == 0 and
                                 recognized[-1]["through_sample"] > obsolete[0]["through_sample"] and

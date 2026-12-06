@@ -1118,7 +1118,8 @@ resident-transcription-check: build/voice-eval-driver build/test-native-speech t
 		decision-correction count-correction result-activity compact-activity finished-boundary \
 		receipt-empty receipt-current split-success split-correction split-secret split-mute \
 		split-off split-error split-stored split-missing quiet quiet-echo quiet-pending \
-		quiet-work quiet-rejected quiet-work-resume quiet-read-resume; do \
+		quiet-work quiet-rejected quiet-work-resume quiet-read-resume \
+		local-quiet-pending local-quiet-correction local-open-continuation local-work-continuation; do \
 		python3 tests/test_resident_transcription.py ./build/voice-eval-driver \
 			./build/test-native-speech "$(RESIDENT_VOICE_ASSETS)" $$mode; \
 	done

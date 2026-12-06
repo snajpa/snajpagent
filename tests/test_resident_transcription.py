@@ -30,6 +30,14 @@ from test_resident_voice import retained_stream
 
 
 def run(driver, synthesizer, assets, mode):
+    local_quiet = mode in ("local-quiet-pending", "local-quiet-correction", "local-open-continuation",
+                          "local-work-continuation")
+    local_work = mode == "local-work-continuation"
+    local_correction = mode == "local-quiet-correction"
+    local_open = mode == "local-open-continuation"
+    requested_mode = mode
+    if local_quiet:
+        mode = "quiet-pending"
     quiet_handoff = mode in ("quiet-work", "quiet-rejected", "quiet-work-resume", "quiet-read-resume")
     quiet_read = mode == "quiet-read-resume"
     quiet_resume = mode in ("quiet-work-resume", "quiet-read-resume")
@@ -38,10 +46,14 @@ def run(driver, synthesizer, assets, mode):
     quiet_pending = mode == "quiet-pending"
     quiet_question = ("Please inspect the clock label." if quiet_handoff and not quiet_read
                       else "What is the status?")
+    if local_correction:
+        quiet_question = "Actually, what is three plus three?"
+    if local_work:
+        quiet_question = "And report the battery type."
     split = mode.startswith("split-")
     split_stored = mode == "split-stored"
     split_missing = mode == "split-missing"
-    selected_mode = mode
+    selected_mode = requested_mode
     if split:
         mode = mode[len("split-"):]
     if split_stored:
@@ -69,7 +81,8 @@ def run(driver, synthesizer, assets, mode):
     store_history.READER = root / "history-reader"
     subprocess.run([str(synthesizer), str(assets / "speech/config.json"),
                     str(assets / "speech/alba.safetensors"), str(root), "fixture",
-                    "What is two plus two?"], check=True, timeout=120)
+                    "Inspect the label." if local_work else "What is two plus two?"],
+                   check=True, timeout=120)
     question = (root / "fixture.pcm").read_bytes()
     idle = 400 if mode == "long-idle" else 35 if mode == "idle" else 0
     pcm = bytearray((60 if result_activity else 45 if finished_boundary else idle + 25) * 24000 * 2)
@@ -172,9 +185,16 @@ def run(driver, synthesizer, assets, mode):
     def voice_reply(handler, request, sequence):
         decisions.append(request)
         if quiet_case:
-            assert sequence <= (4 if quiet_resume and not quiet_read else 3 if quiet_handoff else 2)
+            assert sequence <= (4 if local_work or quiet_resume and not quiet_read else
+                                3 if quiet_handoff else 2)
             if quiet_pending and sequence == 1:
-                hold_request(handler)
+                if local_open or local_work:
+                    body = voice.response_body(sequence, json.dumps({
+                        "input_state": "open", "speech": None,
+                        "playback": {"item_id": None, "action": "none"}}))
+                    voice.reply(handler, body.encode(), close_header=True)
+                else:
+                    hold_request(handler)
                 return
             if quiet_handoff and sequence == 2:
                 assert quiet_question in json.dumps(request["input"])
@@ -189,11 +209,53 @@ def run(driver, synthesizer, assets, mode):
             speech = ("Two plus two is four. The diagnostic answer contains three parts. "
                       "First inspect the label, then read the battery type. Finally check "
                       "the date and keep the original label intact. This is the complete ending.")
+            if local_work and sequence >= 2:
+                current_input = next(item["content"] for item in reversed(request["input"])
+                                     if item.get("role") == "user")
+                source_text = json.dumps(current_input).lower()
+                assert "inspect" in source_text and "label" in source_text and "battery" in source_text
+                if sequence == 2:
+                    body = voice.function_body(sequence, "local-window-work", "submit_input",
+                                               {"target": "queue", "text":
+                                                "Inspect the label and report the battery type."})
+                else:
+                    terminal = False
+                    for item in request["input"]:
+                        parts = ([item["output"]] if item.get("type") == "function_call_output" else
+                                 [part.get("text", "") for part in item.get("content", [])]
+                                 if item.get("role") == "developer" else [])
+                        for part in parts:
+                            try:
+                                fact = json.loads(part)
+                            except ValueError:
+                                continue
+                            terminal = terminal or (isinstance(fact, dict) and
+                                fact.get("kind") == "correlated_working_result" and
+                                fact.get("call_id") == "local-window-work" and fact.get("terminal"))
+                    speech = None
+                    if terminal:
+                        assert not terminal_assessed.is_set()
+                        terminal_assessed.set()
+                        speech = "The check is complete."
+                    body = voice.response_body(sequence, json.dumps({"input_state": "complete",
+                        "speech": speech, "playback": {"item_id": None, "action": "none"}}))
+                voice.reply(handler, body.encode(), close_header=True)
+                return
             if sequence > 1:
-                assert quiet_question in json.dumps(request["input"])
+                if local_quiet:
+                    current_input = next(item["content"] for item in reversed(request["input"])
+                                         if item.get("role") == "user")
+                    current_text = json.dumps(current_input).lower()
+                    wanted = "actually" if local_correction else "status"
+                    assert wanted in current_text, \
+                        "local recognition lost the quiet continuation"
+                else:
+                    assert quiet_question in json.dumps(request["input"])
                 speech = ("I could not submit that request." if quiet_rejected else
                           "The check is complete." if quiet_handoff else
                           "The working agent is idle. No inspection has run.")
+                if local_correction:
+                    speech = "Three plus three is six."
                 if quiet_handoff:
                     assert request["tool_choice"] == ("auto" if quiet_read else "none"), \
                         "reply changed input action authority"
@@ -400,6 +462,9 @@ def run(driver, synthesizer, assets, mode):
         config["audio"] = {"provider": "voice", "conversation_model": "voice-fixture",
                            "voice_assets": str(assets), "provider_transcription": "true",
                            "transcribe_model": "fixture-transcriber"}
+        if local_quiet:
+            config["audio"]["provider_transcription"] = "false"
+            del config["audio"]["transcribe_model"]
         if split:
             config["provider transcription"] = {
                 "base_url": f"http://127.0.0.1:{transcription.port}/v1",
@@ -546,7 +611,8 @@ def run(driver, synthesizer, assets, mode):
                         os.write(master, b"\x15/voice off\r")
                         phase = 2
                 delivered = sum(event["kind"] == "output_delivered" for event in events)
-                if quiet_case and phase == 1 and len(uploads) < 2 and \
+                if quiet_case and phase == 1 and len([e for e in events if
+                        e["kind"] == "recognition" and e["current"]]) < 2 and \
                         any(event["kind"] == "capture" and event["position"] >= 20 * 24000
                             for event in events):
                     os.write(master, b"\x15/voice off\r")
@@ -609,6 +675,15 @@ def run(driver, synthesizer, assets, mode):
     for upload, start in zip(uploads, starts):
         expected = source[2 * start["first_sample"]:2 * start["through_sample"]]
         exact_uploads = exact_uploads and upload == expected
+    recognition_covered = exact_uploads
+    if local_quiet:
+        # These are actual local decodes, not fixture transcripts. Successful
+        # intervals must cover the entire pending source without a crop or gap.
+        recognition_covered = not uploads and len(starts) == 2 and starts[0]["first_sample"] == 0
+        if len(starts) == 2:
+            recognition_covered = recognition_covered and \
+                starts[1]["first_sample"] == starts[0]["through_sample"] and \
+                len(source) >= starts[1]["through_sample"] * 2
     outputs = list(root.glob("resident-output-*.pcm"))
     generated = outputs[0].read_bytes() if len(outputs) == 1 else b""
     rendered = (root / "rendered.pcm").read_bytes() if (root / "rendered.pcm").exists() else b""
@@ -649,14 +724,14 @@ def run(driver, synthesizer, assets, mode):
     failed_response = mode in ("error", "invalid", "nul")
     inactive = failed_response or mode in ("mute", "off", "empty")
     passed = (not failure and child.returncode == 0 and len(exits) == 1 and
-              bool(exits[0]["status"]) == failed_response and exact_uploads and
-              len(uploads) == (3 if receipt_case else
+              bool(exits[0]["status"]) == failed_response and recognition_covered and
+              len(uploads) == (0 if local_quiet else 3 if receipt_case else
                               2 if quiet_case or mode == "correction" or held_request or
                               finished_boundary else 1) and
-              len(requests) == (2 if mode == "work" or result_activity or receipt_case or
+              len(requests) == (2 if local_work or mode == "work" or result_activity or receipt_case or
                                quiet_handoff and not (quiet_rejected or quiet_read) else 1) and
               len(decisions) == (0 if inactive else result_decisions if result_activity else
-                                 len(decisions) if receipt_case else
+                                 len(decisions) if receipt_case or local_work else
                                  4 if quiet_resume and not quiet_read else 3 if quiet_handoff else
                                  2 if quiet_case or mode == "work" or decision_correction or
                                  finished_boundary else 1))
@@ -743,10 +818,38 @@ def run(driver, synthesizer, assets, mode):
             passed = passed and starts[0]["through_sample"] < 6.5 * 16000
             passed = passed and starts[1]["through_sample"] > 6.5 * 16000
         if quiet_pending:
-            passed = passed and decision_waiting.is_set() and decision_closed.is_set()
-            passed = passed and len(outputs) == 1 and starts[-1]["first_sample"] == 0
-            passed = passed and uploads[-1].startswith(uploads[0])
-            passed = passed and final_inputs == ["What is two plus two? What is the status?"]
+            passed = passed and (local_open or local_work or
+                                 decision_waiting.is_set() and decision_closed.is_set())
+            passed = passed and len(outputs) == 1
+            if local_quiet:
+                final = final_inputs[0].lower() if len(final_inputs) == 1 else ""
+                wanted = "battery" if local_work else "actually" if local_correction else "status"
+                initial = "inspect" in final and "label" in final if local_work else \
+                    "plus" in final and ("2" in final or "two" in final)
+                passed = passed and initial and wanted in final
+                windows = [event for event in events if event["kind"] == "recognition_window"]
+                passed = passed and len(windows) == 1
+                if local_correction:
+                    passed = passed and ("3" in final or "three" in final)
+                if len(windows) == 1:
+                    passed = passed and windows[0]["source_first_sample"] == 0 and \
+                        windows[0]["first_sample"] == starts[0]["through_sample"] and \
+                        windows[0]["through_sample"] == starts[1]["through_sample"]
+                reclaims = [event for event in events if event["kind"] == "source_reclaimed"]
+                passed = passed and bool(reclaims) and reclaims[0]["first_sample"] == \
+                    starts[1]["through_sample"]
+                if local_work:
+                    source_prompt = next((item["content"] for item in reversed(requests[-1]["input"])
+                                          if item.get("role") == "user" and
+                                          isinstance(item.get("content"), str) and
+                                          item["content"].startswith("Spoken-source text")), "")
+                    passed = passed and len(decisions) in (3, 4) and terminal_assessed.is_set() and \
+                        bool(final_inputs) and final_inputs[0] in source_prompt and len([e for e in events if
+                            e["kind"] == "source_consumed"]) == 1
+            else:
+                passed = passed and starts[-1]["first_sample"] == 0
+                passed = passed and uploads[-1].startswith(uploads[0])
+                passed = passed and final_inputs == ["What is two plus two? What is the status?"]
         else:
             passed = passed and final_inputs == ["What is two plus two?", quiet_question]
         if quiet_handoff:
@@ -810,21 +913,23 @@ def run(driver, synthesizer, assets, mode):
             passed = passed and b"audio to transcription" in terminal_text and \
                 b"context go to voice" in terminal_text
     if mode != "unavailable":
-        recognizer = "transcription" if split else "voice"
+        recognizer = "local" if local_quiet else "transcription" if split else "voice"
         started = [row["data"] for row in records if row["type"] == "voice_event" and
                    row["data"]["event"].get("type") == "voice_started"]
         passed = passed and len(started) == 1 and started[0]["provider"] == "voice" and \
             started[0]["model"] == "voice-fixture" and \
-            started[0]["event"].get("transcription_provider") == recognizer and \
-            started[0]["event"].get("requested_transcription_model") == "fixture-transcriber"
+            (local_quiet or started[0]["event"].get("transcription_provider") == recognizer and
+             started[0]["event"].get("requested_transcription_model") == "fixture-transcriber")
     report = {"mode": selected_mode, "failure": failure, "passed": passed,
               "separate_transcription_provider": split,
               "transcription_requests": len(transcription_requests),
               "exit_code": child.returncode if child else None, "uploads": len(uploads),
-              "exact_uploads": exact_uploads, "exact_output": exact_output,
+              "recognition_route": "local" if local_quiet else "provider",
+              "exact_uploads": None if local_quiet else exact_uploads,
+              "recognition_source_covered": recognition_covered, "exact_output": exact_output,
               "working_requests": len(requests), "voice_requests": len(decisions),
               "correlated_terminal_assessed": (terminal_assessed.is_set()
-                                              if quiet_handoff or receipt_case else None),
+                                              if quiet_handoff or receipt_case or local_work else None),
               "recognition": recognized, "owner_exits": exits, "final_inputs": final_inputs,
               "input_publications": publications, "previews_retired": previews_retired,
               "held_request_connection_closed": decision_closed.is_set(),
@@ -847,7 +952,8 @@ if __name__ == "__main__":
              "mute", "off", "secret", "decision-correction", "count-correction", "result-activity",
              "compact-activity", "finished-boundary", "receipt-empty", "receipt-current", "unavailable",
              "quiet", "quiet-echo", "quiet-pending", "quiet-work", "quiet-rejected", "quiet-work-resume",
-             "quiet-read-resume")
+             "quiet-read-resume", "local-quiet-pending", "local-quiet-correction",
+             "local-open-continuation", "local-work-continuation")
     modes += tuple("split-" + mode for mode in (
         "success", "correction", "secret", "mute", "off", "error", "stored", "missing"))
     if len(sys.argv) != 5 or sys.argv[4] not in modes:
