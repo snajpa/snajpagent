@@ -102,6 +102,17 @@ earlier loud speech from hiding a later quiet input. Recognition retains the
 complete uncommitted source; only semantic completion or an owner receipt consumes
 it. Model weights and thresholds stay unchanged.
 
+A successful local decode establishes an acoustic interval while its text remains
+provisional. If more speech arrives before semantic consumption, local recognition
+starts at that interval's end. It retains the earlier text verbatim and appends the
+new decode within the same pending input identity. The logical source still starts
+at the unconsumed boundary; diagnostics distinguish that source from each decoded
+window. A cancelled decode establishes no interval. Empty recognition preserves
+the previous prefix but leaves it stale for action admission. An owner receipt
+that changes the logical source invalidates the combined draft and any running
+decode based on it. Configured provider recognition continues to receive the full
+unconsumed snapshot.
+
 Duplex capture uses linear echo cancellation. Nonlinear residual suppression and
 generic noise attenuation are absent because they can hide quiet input from
 speech detection. The microphone gain and constant frame delay stay unchanged.

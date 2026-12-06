@@ -25,7 +25,7 @@ struct resident_asr_job {
     struct app_voice *owner;
     struct whisper_context *context;
     float *input;
-    size_t first, through;
+    size_t source_first, first, through;
     uint64_t revision, began;
     char *text;
     int status;
@@ -585,6 +585,12 @@ resident_recognize(struct resident_voice *r)
     size_t end = r->checkpoint, start = r->committed;
     uint64_t revision = r->checkpoint_revision;
     r->recognize = false;
+    /* A completed local decode remains provisional until semantic admission.
+     * Decode the next acoustic interval independently so earlier loud speech
+     * cannot mask a quiet continuation. Retain the complete source and prefix. */
+    if (!r->owner->config.provider_transcription && r->has_pending_user && r->transcript &&
+        r->recognized_first == r->committed && r->recognized_end < end)
+        start = r->recognized_end;
     if (r->active || revision != r->revision || end <= start) return 0;
     if (end - start > INT_MAX) {
         return snag_errorf(r->owner->error, sizeof(r->owner->error),
@@ -595,6 +601,7 @@ resident_recognize(struct resident_voice *r)
     atomic_init(&job->cancel, false);
     job->owner = r->owner;
     job->context = r->asr;
+    job->source_first = r->committed;
     job->first = start;
     job->through = end;
     job->revision = revision;
@@ -624,8 +631,35 @@ resident_asr_collect(struct resident_voice *r)
     job->input = NULL;
     char *text = job->text;
     job->text = NULL;
-    /* Both recognition routes cross the same boundary before diagnostics,
-     * history or admission. The owner alone reads its current secret set. */
+    bool prefix = job->first > job->source_first;
+    bool prefix_current = !prefix || (r->has_pending_user && r->transcript &&
+        r->recognized_first == job->source_first && r->recognized_end == job->first);
+    bool current = job->source_first == r->committed && prefix_current &&
+                   !r->active && job->revision == r->revision &&
+                   !r->owner->applied_mute && !atomic_load(&r->owner->muted) &&
+                   !atomic_load(&r->owner->mute_pending);
+    if (current && !job->status && prefix && text && *text) {
+        if (resident_trace(r, json_pack("{s:s,s:I,s:I,s:I}", "kind", "recognition_window",
+                "source_first_sample", (json_int_t)job->source_first,
+                "first_sample", (json_int_t)job->first,
+                "through_sample", (json_int_t)job->through))) {
+            snag_secret_bytes_free(text);
+            return -1;
+        }
+        struct snag_buf joined = {.max = SNAG_MAX_PUBLIC_ITEM};
+        if (snag_buf_append(&joined, r->transcript, strlen(r->transcript)) ||
+            snag_buf_append(&joined, "\n", 1u) || snag_buf_append(&joined, text, strlen(text)) ||
+            snag_buf_terminate(&joined)) {
+            snag_secret_clear(joined.data, joined.len);
+            snag_buf_free(&joined);
+            snag_secret_bytes_free(text);
+            return -1;
+        }
+        snag_secret_bytes_free(text);
+        text = (char *)joined.data;
+    }
+    /* Both recognition routes cross the same boundary before publishing text.
+     * Recheck a retained prefix against the owner's current secret set too. */
     if (text) {
         json_t *value = json_pack("{s:s}", "text", text);
         json_t *safe = value ? voice_redact_bounded(r->owner, value, SNAG_MAX_PUBLIC_ITEM,
@@ -636,11 +670,8 @@ resident_asr_collect(struct resident_voice *r)
         json_decref(safe);
         if (!text) return -1;
     }
-    bool current = job->first == r->committed && !r->active && job->revision == r->revision &&
-                   !r->owner->applied_mute && !atomic_load(&r->owner->muted) &&
-                   !atomic_load(&r->owner->mute_pending);
 #ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
-    bool fixture_empty = (job->first && getenv("SNAG_TEST_RESIDENT_EMPTY_AFTER_COMMIT")) ||
+    bool fixture_empty = (job->source_first && getenv("SNAG_TEST_RESIDENT_EMPTY_AFTER_COMMIT")) ||
                          (r->has_pending_user && job->through > r->recognized_end &&
                           getenv("SNAG_TEST_RESIDENT_EMPTY_AFTER_RECOGNITION"));
     if (current && !job->status && !r->fixture_empty && fixture_empty) {
@@ -657,7 +688,7 @@ resident_asr_collect(struct resident_voice *r)
 #endif /* SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS */
     int rc = resident_trace(
         r, json_pack("{s:s,s:I,s:I,s:I,s:I,s:i,s:b,s:s}", "kind", "recognition", "first_sample",
-                     (json_int_t)job->first, "through_sample", (json_int_t)job->through, "revision",
+                     (json_int_t)job->source_first, "through_sample", (json_int_t)job->through, "revision",
                      (json_int_t)job->revision, "elapsed_ms",
                      (json_int_t)(snag_monotonic_ms() - job->began), "status", job->status,
                      "current", current, "text", text ? text : ""));
@@ -696,7 +727,7 @@ resident_asr_collect(struct resident_voice *r)
     }
     free(r->transcript);
     r->transcript = text;
-    r->recognized_first = job->first;
+    r->recognized_first = job->source_first;
     r->recognized_end = job->through;
     r->recognized_revision = job->revision;
     if (!rc) r->pending |= RESIDENT_INPUT;
@@ -1568,7 +1599,7 @@ resident_mailbox(struct resident_voice *r)
                     rc = resident_commit(r, through, "owner_receipt");
                     if (r->checkpoint > through && r->checkpoint_revision == r->revision)
                         r->recognize = true;
-                    if (r->asr_job.started && r->asr_job.first < through)
+                    if (r->asr_job.started && r->asr_job.source_first < through)
                         atomic_store(&r->asr_job.cancel, true);
                     if (resident_trace(r, json_pack("{s:s,s:s,s:I}", "kind", "source_consumed",
                                                     "call_id", call, "through_sample",

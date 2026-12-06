@@ -3810,6 +3810,10 @@ Once resident readiness is queued, shutdown retains one final stop record and
 its reason, including when exit precedes normal completion handling.
 Recognition cancellation is checked between computation operators; an active
 operator finishes before the worker exits.
+After a successful local decode, later speech is decoded from the preceding
+acoustic checkpoint. Earlier provisional words and the continuation share one
+pending input; a later correction can revise the request before admission.
+Configured provider recognition receives the complete unconsumed snapshot.
 Recognized audio remains in memory until conversation completion, a correlated
 admission receipt or capture mute permits reclamation. Uncommitted corrections
 remain available. Continuing speech cancels an obsolete recognition job while

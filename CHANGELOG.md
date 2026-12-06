@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Preserve quiet local-recognition continuations as source-identified acoustic
+  windows, retaining provisional words and complete audio until semantic admission.
+
 - Let the echo filter validate an absent path, retiring learned playback estimates
   that would otherwise introduce speech-like input after microphone speech ends.
 

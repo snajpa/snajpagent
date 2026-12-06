@@ -430,10 +430,17 @@ misses the quieter pending-input fixture. These tests contain no private recordi
 and do not establish recognition quality from their fixture transcripts.
 
 Selected retained-recording controls also pass quiet barge-in with linear
-capture. Local recognition still omits a quiet continuation from one cumulative
+capture. The former cumulative local decode omits a quiet continuation from an
 8.416-second source; the existing configured recognition route returns both
-questions from identical PCM. That failure remains open. Typing, physical-room
-behavior and original native-voice recognition remain separate qualifications.
+questions from identical PCM. Source-identified local windows recover that
+continuation after the first successful decode. The complete source remains
+unconsumed until semantic completion or the correlated owner receipt.
+Permanent CLI controls cover a held stale answer, a quiet correction, an open
+input and a continued work request with original source and paraphrase on the
+working HTTP request. Cancellation before the first decode retains the cumulative
+source. Empty corrections, mute/off and delayed provider receipts have separate
+controls. Long-idle first-window recognition, typing, physical-room behavior and
+original native-voice recognition remain separate qualifications.
 
 The opt-in full-owner evaluator accepts resident profiles with a separately
 configured recognizer. Stored-login checks require an explicit credential-state
