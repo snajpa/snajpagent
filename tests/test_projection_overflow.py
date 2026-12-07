@@ -518,8 +518,117 @@ def check_capacity_recovery(binary, native, mode, switch=False, reject_all=False
         provider.close()
 
 
+def check_minimal_recovery_usage(binary, mode):
+    provider = FakeResponses()
+    ordinary, compacts, counts = [], [], []
+    active = False
+    budget, prior_usage = 54000, 90000
+    seed_prompt = 'archived recovery fixture'
+    current_prompt = 'current recovery fixture'
+
+    def reply_error(handler, status, code, error_type):
+        provider.reply(handler, json.dumps({'error': {'code': code, 'type': error_type,
+            'message': code}}).encode(), 'application/json', status)
+
+    def compact(handler, request):
+        compacts.append(request)
+        reply_error(handler, 429, 'proxy_overloaded', 'rate_limit_error')
+
+    def count(handler, request):
+        counts.append(request)
+        items = request['input']
+        ordinary_request = any(i.get('role') == 'system' for i in items)
+        has_result = any(i.get('type') == 'function_call_output' for i in items)
+        recovery = seed_prompt not in json.dumps(items)
+        oversized = active and ordinary_request and (has_result or recovery)
+        provider.reply(handler, json.dumps({'object': 'response.input_tokens',
+            'input_tokens': budget + 1 if oversized else 42}).encode(), 'application/json')
+
+    def respond(handler, request, sequence):
+        if not active:
+            body = provider.response_body(sequence, 'archived answer')
+        else:
+            ordinary.append(request)
+            if len(ordinary) == 1:
+                body = provider.functions_body(sequence, [('recovery-tool', 'exec_command',
+                    {'command': 'printf recovery-tool-output', 'yield_ms': 1000})],
+                    input_tokens=prior_usage)
+            elif mode == 'rejected':
+                reply_error(handler, 400, 'context_length_exceeded', 'invalid_request_error')
+                return
+            else:
+                body = provider.response_body(sequence, 'recovery finished')
+        provider.reply(handler, body.encode())
+
+    provider.runtime_handler = respond
+    provider.runtime_compact_handler = compact
+    provider.runtime_count_handler = count
+    try:
+        with tempfile.TemporaryDirectory(prefix='snag-minimal-usage-') as directory:
+            root = Path(directory).resolve()
+            state, config = root / 'state', root / 'config.ini'
+            write_irc_config(config, provider.port, 'host-model')
+            text = config.read_text().replace('[agent]\n', '[agent]\nmax_turn_retries=0\n')
+            text = text.replace('native_compaction = false', 'native_compaction = true')
+            if mode == 'exact':
+                text = text.replace('exact_token_count = false', 'exact_token_count = true')
+            config.write_text(text)
+            env = {**os.environ, 'HOME': str(root), 'SNAJPAGENT_IRC_UI_KEY': 'irc-ui-secret'}
+            prefix = [str(binary), '--config', str(config), '--dotdir', str(state)]
+
+            def run(prompt, *args):
+                return subprocess.run([*prefix, *args, '-e', '--', prompt], cwd=root, env=env,
+                                      capture_output=True, timeout=30)
+
+            result = run(seed_prompt)
+            assert result.returncode == 0, result.stderr
+            journal, = state.glob('sessions/*/journal.bin')
+            before = read_events(journal)[-1]['seq']
+            active = True
+            result = run(current_prompt, '--resume', journal.parent.name,
+                         '-m', 'fake/host-model/medium:60000')
+            events = [e for e in read_events(journal) if e['seq'] > before]
+            usage = [e['data']['usage']['input_tokens'] for e in events
+                     if e['type'] == 'response_completed']
+            assert usage and usage[0] == prior_usage, (usage, result.stderr)
+            assert len(compacts) == 1, (len(compacts), result.stderr)
+            assert sum(e['type'] == 'tool_finished' for e in events) == 1
+            assert seed_prompt in json.dumps(ordinary[0]['input'])
+            if mode == 'exact':
+                assert result.returncode == 4, result.stderr
+                assert b'minimal recovery request input count 54001 (exact) exceeds hard budget 54000' in (
+                    result.stderr + result.stdout)
+                assert len(ordinary) == 1, len(ordinary)
+                assert any(current_prompt in json.dumps(r['input']) and
+                           seed_prompt not in json.dumps(r['input']) for r in counts)
+                assert not any(e['type'] == 'context_rebased' for e in events)
+            else:
+                assert not counts, counts
+                assert len(ordinary) == 2, (len(ordinary), result.stderr)
+                recovered = json.dumps(ordinary[-1]['input'])
+                assert current_prompt in recovered and seed_prompt not in recovered
+                assert sum(e['type'] == 'context_rebased' for e in events) == 1
+                started = [e['data'] for e in events if e['type'] == 'response_started']
+                assert started[-1]['hard_input_tokens'] == budget, started[-1]
+                assert started[-1]['count_method'] == 'unknown'
+                assert started[-1]['input_tokens_bound'] == 0
+                if mode == 'rejected':
+                    assert result.returncode == 4, result.stderr
+                    assert any(e['type'] == 'turn_failed' and e['data']['class'] == 'context'
+                               for e in events)
+                else:
+                    assert result.returncode == 0, result.stderr
+                    assert any(e['type'] == 'turn_completed' for e in events)
+            assert provider.failure is None, provider.failure
+            print('minimal recovery usage', mode, 'PASS', flush=True)
+    finally:
+        provider.close()
+
+
 if __name__ == '__main__':
     binary = Path(sys.argv[1]).resolve()
+    for mode in ('unknown', 'exact', 'rejected'):
+        check_minimal_recovery_usage(binary, mode)
     for native in (False, True):
         check(binary, native)
     check(binary, True, 26)
