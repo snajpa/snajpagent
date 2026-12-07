@@ -227,7 +227,7 @@ snag_audio_open(bool capture, bool playback, unsigned int channels, const char *
     snag_audio_fixture_period(owner, 480u);
     if (backend && replay_backend_open(owner)) {
         snag_errorf(error, size, "Cannot initialize the file-backed evaluation backend");
-        snag_audio_close(owner);
+        snag_audio_close_recorded(owner, NULL);
         return -1;
     }
     replay.input = fopen(input, "rb");
@@ -241,7 +241,7 @@ snag_audio_open(bool capture, bool playback, unsigned int channels, const char *
         (replay.echo_enabled && (!replay.microphone || !replay.near)) ||
         pthread_create(&replay.thread, NULL, replay_audio, owner)) {
         snag_errorf(error, size, "Cannot open voice evaluation audio files or callback thread");
-        snag_audio_close(owner);
+        snag_audio_close_recorded(owner, NULL);
         return -1;
     }
     replay.started = true;
