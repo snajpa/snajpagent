@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Do not use prior response usage to reject a smaller history recovery request.
+  Exact counts and provider capacity errors still enforce the context limit.
+
 - Preserve the primary model's checkpoint across automatic fallback calls.
   An incompatible fallback uses retained history after the checkpoint instead
   of restoring the archive or replacing the primary checkpoint.

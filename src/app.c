@@ -6353,9 +6353,10 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
             bool repeated_rejection = rejected_request_hash[0] &&
                 strcmp(rejected_request_hash, projection.create_request.sha256) == 0;
             uint64_t measured = projection.input_tokens_bound;
+            /* Recovery drops the history that the previous response measured.
+             * Only an exact count of this projection can prove it too large. */
             bool measured_known = !strcmp(count_method, "exact") ||
-                                  (!(fallback_call && fallback_history_only) &&
-                                      snag_app_measured_input(app, &measured));
+                (!pure_history_recovery && snag_app_measured_input(app, &measured));
             bool over_hard = measured_known && app->turn_capacity.hard_input_known &&
                              measured > app->turn_capacity.hard_input_tokens;
             int compact_rc;

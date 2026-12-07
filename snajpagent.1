@@ -5487,8 +5487,10 @@ remains valid even after the turn's start leaves the retained event overlap.
 For a current IRC update, the request also retains the referenced room
 messages from the durable journal; unrelated historical room traffic stays
 available through history tools rather than being replayed.
-A rejection of the minimal recovery request fails that attempt rather than
-starting another compaction loop. Known hard-budget overflow and provider
+Only an exact count of the minimal recovery request can reject it locally for
+exceeding the token budget. Usage from before recovery describes a different
+request. A rejection by the provider fails that attempt rather than starting
+another compaction loop. Known hard-budget overflow and provider
 capacity rejection first compact tractable prefixes in stages. Each checkpoint
 advances durable coverage; the rebuilt request retains its summary and is checked
 again. Recovery can continue across an unchanged retained overlap without
