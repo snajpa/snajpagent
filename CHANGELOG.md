@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Preserve the primary model's checkpoint across automatic fallback calls.
+  An incompatible fallback uses retained history after the checkpoint instead
+  of restoring the archive or replacing the primary checkpoint.
+
 - Discard all unfinished native voice turns on microphone mute, so older
   partial turns cannot block background context or later submit coding work.
   Already admitted work remains independent of mute.

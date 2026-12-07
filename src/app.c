@@ -5956,6 +5956,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
     bool retry_skills = app->retry_skill_binding ||
         (!continuing && app->session.last_turn_failed && !strcmp(prompt, "/retry"));
     enum { FALLBACK_NONE, FALLBACK_PREPARE, FALLBACK_READY } fallback = FALLBACK_NONE;
+    bool fallback_history_only = false;
     unsigned int next_cycle = continuing ? app->session.active_cycle + 1u : 1u;
     struct snag_credential credential;
     struct snag_response_graph graph;
@@ -6195,6 +6196,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
          * durable pending steers have been admitted to this request, keeping
          * the edge set would spuriously interrupt or add an empty cycle. */
         if (!app->session.steering_deferred) app->steering_requested = false;
+        bool fallback_call = app->session.turn_fallback_active;
         bool minimal_rebased_request = app->session.context_rebase_seq > app->session.compact_seq &&
                                        !app->session.context_rebase_has_new_results &&
                                        strcmp(app->session.context_rebase_turn_id, turn_id) == 0;
@@ -6204,7 +6206,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                 app->turn_provider->name, app->turn_model, app->turn_effort, provider_source_hash,
                 app->session.compact_id)) {
             apply_capacity_ceiling(app, app->turn_provider, app->turn_model, &app->turn_capacity);
-            if (!minimal_rebased_request) {
+            if (!minimal_rebased_request && !fallback_call) {
                 bool compacted = false;
                 int compact_rc = snag_app_compact_for_capacity(app, "provider_rejection",
                     &credential, &compacted, error, sizeof(error));
@@ -6224,8 +6226,12 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                 }
                 if (compacted) goto rebuild_request;
             }
-            app->history_orientation = SNAG_HISTORY_ORIENTATION_RECOVERY;
-            app->history_recovery_rebase = !minimal_rebased_request;
+            if (fallback_call) {
+                fallback_history_only = true;
+            } else {
+                app->history_orientation = SNAG_HISTORY_ORIENTATION_RECOVERY;
+                app->history_recovery_rebase = !minimal_rebased_request;
+            }
         }
         steering = snag_app_steering_snapshot(&app->session);
         error[0] = '\0';
@@ -6235,12 +6241,13 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                 error[0] ? error : "response context projection failed", error, sizeof(error));
             goto out;
         }
-        bool pure_history_recovery =
-            minimal_rebased_request ||
+        bool pure_history_recovery = minimal_rebased_request ||
+            (fallback_call && fallback_history_only) ||
             (app->history_orientation == SNAG_HISTORY_ORIENTATION_RECOVERY &&
                 app->history_recovery_rebase);
-        int build_rc = snag_app_request_build(app, steering, cycle, &credential, &projection,
-            &count_method, &request_body, error, sizeof(error));
+        int build_rc = snag_app_request_build(app, steering, cycle,
+            fallback_call && fallback_history_only, &credential, &projection, &count_method,
+            &request_body, error, sizeof(error));
         if (app->input_closed) {
             result = 0;
             goto out;
@@ -6250,6 +6257,10 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
             bool image_boundary = errno == EFBIG &&
                 strstr(error, "Image request exceeds 12 MiB") != NULL;
             if (app->interrupt_requested) goto user_interrupted;
+            if (fallback_call && (image_boundary || request_oversized) && !pure_history_recovery) {
+                fallback_history_only = true;
+                goto rebuild_request;
+            }
             if (image_boundary && !pure_history_recovery) {
                 app->history_orientation = SNAG_HISTORY_ORIENTATION_RECOVERY;
                 app->history_recovery_rebase = true;
@@ -6296,6 +6307,10 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
             goto steered_before_response;
         if (provider_rc == 2 && app->interrupt_requested) goto user_interrupted;
         if (provider_rc == SNAG_PROVIDER_CONTEXT_OVERFLOW) {
+            if (fallback_call && !pure_history_recovery) {
+                fallback_history_only = true;
+                goto rebuild_request;
+            }
             if (!pure_history_recovery) {
                 bool compacted = false;
                 int compact_rc = snag_app_compact_for_capacity(app, "hard_budget",
@@ -6339,11 +6354,16 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                 strcmp(rejected_request_hash, projection.create_request.sha256) == 0;
             uint64_t measured = projection.input_tokens_bound;
             bool measured_known = !strcmp(count_method, "exact") ||
-                                  snag_app_measured_input(app, &measured);
+                                  (!(fallback_call && fallback_history_only) &&
+                                      snag_app_measured_input(app, &measured));
             bool over_hard = measured_known && app->turn_capacity.hard_input_known &&
                              measured > app->turn_capacity.hard_input_tokens;
             int compact_rc;
 
+            if (fallback_call && over_hard && !pure_history_recovery) {
+                fallback_history_only = true;
+                goto rebuild_request;
+            }
             if (over_hard && pure_history_recovery) {
                 char failure[256];
                 (void)snprintf(failure, sizeof(failure),
@@ -6361,10 +6381,12 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
             /* Retained overlap can leave the request unchanged despite an
              * advancing checkpoint. Keep fitting without resending it; the
              * compact builder requires strictly advancing source coverage. */
-            if (!pure_history_recovery && repeated_rejection)
+            /* A per-call fallback must never replace the primary checkpoint. */
+            if (!fallback_call && !pure_history_recovery && repeated_rejection)
                 compact_rc = snag_app_compact_for_capacity(app, "provider_rejection",
                     &credential, &compacted, error, sizeof(error));
-            else if (!pure_history_recovery && (over_hard || !compacted_before_response))
+            else if (!fallback_call && !pure_history_recovery &&
+                     (over_hard || !compacted_before_response))
                 compact_rc = snag_app_compact_before_response(app, &credential,
                     projection.input_tokens_bound, count_method, &compacted, error, sizeof(error));
             if (compact_rc == 1 &&
@@ -6415,7 +6437,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
             strcmp(request_tier ? request_tier : "",
                 app->session.service_tier ? app->session.service_tier : ""))
             goto rebuild_request;
-        if (app->history_recovery_rebase &&
+        if (app->history_recovery_rebase && !fallback_call &&
             commit_event(app, "context_rebased",
                 json_pack("{s:s,s:s}", "reason",
                     app->session.active_goal ? "goal_recovery" : "turn_recovery", "turn_id",
@@ -6435,6 +6457,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
         /* Preparation can loop before sending; consume the override only here.
          * Subsequent calls, including recovery in a new run_turn, use primary. */
         fallback = FALLBACK_NONE;
+        fallback_history_only = false;
         compacted_before_response = false;
         app->history_orientation = SNAG_HISTORY_ORIENTATION_NONE;
         app->history_recovery_rebase = false;
@@ -6628,6 +6651,10 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                 if (capacity_ceiling_matches(app, app->turn_provider, app->turn_model))
                     snag_app_record_model_accounting(
                         app, SNAG_COUNT_UNKNOWN, app->session.capacity_ceiling_input_tokens);
+                if (fallback_call) {
+                    fallback = FALLBACK_READY;
+                    fallback_history_only = true;
+                }
                 continue;
             }
             partial = snag_app_partial_public_json(app);
@@ -6924,7 +6951,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                 report_message = "final answer could not be written to stdout";
                 goto output_fail;
             }
-            if (snag_app_compact_after_turn(app, error, sizeof(error)) < 0)
+            if (!fallback_call && snag_app_compact_after_turn(app, error, sizeof(error)) < 0)
                 (void)app_warning(app, error);
             result = 0;
             goto out;

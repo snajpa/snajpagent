@@ -396,7 +396,8 @@ uint64_t snag_app_context_estimate(const struct app_state *,
     const struct snag_provider_config *, const char *model, const char *effort,
     const struct snag_context_projection *);
 int snag_app_request_build(struct app_state *app, const json_t *steering, unsigned int cycle,
-    const struct snag_credential *credential, struct snag_context_projection *projection,
+    bool fallback_history_only, const struct snag_credential *credential,
+    struct snag_context_projection *projection,
     const char **count_method, struct snag_buf *request_body, char *error, size_t error_size);
 json_t *snag_app_response_started_data(const struct app_state *app, const char *turn_id,
     const char *response_id, unsigned int cycle, const struct snag_context_projection *projection,

@@ -4354,7 +4354,13 @@ snag_context_build(struct snag_session *session, const char *model, const char *
                     ? install_compact_output(&builder, session->compact_output, error, error_size)
                     : install_portable_text(&builder, session->compact_output, error, error_size);
             if (install_rc < 0) goto out;
-            if (install_rc == 1) {
+            if (install_rc == 1 && session->turn_fallback_active) {
+                if (append_host_input(builder.request_input,
+                        "This call uses the retained history after the primary model's "
+                        "checkpoint. Earlier work is available through read_session_history. "
+                        "Inspect recorded results before repeating any action.") < 0)
+                    goto out;
+            } else if (install_rc == 1) {
                 builder.compact_seq = 0u;
                 builder.compact_walk_seq = 0u;
                 if (append_host_input(builder.request_input,

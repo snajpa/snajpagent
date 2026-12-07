@@ -3429,6 +3429,11 @@ Without an eligible configured fallback, policy-stop handling retains the
 diagnostic and pauses active goals.
 The next API call uses the primary model and context window, including tool-result
 continuations in the same turn and calls after resume.
+Automatic fallback preserves the primary checkpoint. If the fallback cannot read
+its encrypted summary, it receives the current input and history after the
+checkpoint. If that still exceeds the fallback window, the call uses the current
+input and durable-history tools. Earlier conversation and results remain in the
+journal. Only the fallback call uses the reduced view.
 Completed tool results and retained conversation continue with the retry;
 unexecuted calls from the failed response are discarded. The prompt and
 .B /status

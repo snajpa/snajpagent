@@ -1023,7 +1023,8 @@ reply_context(const struct app_state *app, struct snag_buf *text)
 
 int
 snag_app_request_build(struct app_state *app, const json_t *steering, unsigned int cycle,
-    const struct snag_credential *credential, struct snag_context_projection *projection,
+    bool fallback_history_only, const struct snag_credential *credential,
+    struct snag_context_projection *projection,
     const char **count_method, struct snag_buf *request_body, char *error, size_t error_size)
 {
     if (snag_app_recover_cwd(app, error, error_size) < 0 ||
@@ -1031,8 +1032,9 @@ snag_app_request_build(struct app_state *app, const json_t *steering, unsigned i
     int rc;
     struct snag_context_control control = {.cancelled = snag_app_context_cancelled,
         .opaque = app,
-        .history_orientation = app->history_orientation,
-        .goal_recovery_rebase = app->history_recovery_rebase};
+        .history_orientation = fallback_history_only ? SNAG_HISTORY_ORIENTATION_RECOVERY
+                                                     : app->history_orientation,
+        .goal_recovery_rebase = fallback_history_only || app->history_recovery_rebase};
 
     if (snag_app_skills_refresh(app, error, error_size) < 0) return -1;
     if (snag_mcp_prepare(app->mcp, &app->session,
