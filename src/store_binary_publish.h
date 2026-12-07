@@ -69,6 +69,9 @@ struct snag_binary_publication *snag_binary_publication_new(int journal, int dir
     struct snag_binary_io_snapshot *snapshot);
 int snag_binary_publication_step(struct snag_binary_publication *,
     const struct snag_binary_io_ops *);
+/* Replace the unavailable cache after owner-thread repair. Access preparation
+ * still proves each row against this snapshot's frozen frontier. */
+void snag_binary_publication_index_repaired(struct snag_binary_publication *, int);
 void snag_binary_publication_result(const struct snag_binary_publication *,
     struct snag_binary_publication_result *);
 /* Called only after successful publication in the owner's completion path. Move

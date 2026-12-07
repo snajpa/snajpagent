@@ -315,6 +315,12 @@ snag_binary_publication_step(struct snag_binary_publication *publication,
 }
 
 void
+snag_binary_publication_index_repaired(struct snag_binary_publication *publication, int fd)
+{
+    if (publication->phase == CP_PREPARE) publication->index_fd = fd;
+}
+
+void
 snag_binary_publication_result(const struct snag_binary_publication *publication,
     struct snag_binary_publication_result *out)
 {

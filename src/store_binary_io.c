@@ -2,6 +2,7 @@
 #include "store_binary_io.h"
 #include "fs.h"
 #include "store_binary_wire.h"
+#include "store_binary_checkpoint.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -42,6 +43,7 @@ struct snag_binary_io {
     bool awaiting_receipt;
     struct snag_binary_publication_result published;
     enum io_phase checkpoint_phase;
+    bool checkpoint_begin;
     struct snag_binary_publication *checkpoint;
     int index_fd;
     struct snag_binary_identity identity;
@@ -228,6 +230,91 @@ commit_request(struct snag_binary_io *io, struct io_request *request)
     return io->ops.sync_file(io->ops.opaque, io->fd);
 }
 
+static bool
+same_anchor(const struct snag_binary_anchor *left, const struct snag_binary_anchor *right)
+{
+    return left->end == right->end && left->next_seq == right->next_seq &&
+        left->turns == right->turns && left->previous == right->previous &&
+        !memcmp(left->digest, right->digest, sizeof(left->digest));
+}
+
+/* A failed cache append may leave a partial suffix. Its last acknowledged
+ * forest remains authoritative; repair only after proving that prefix and
+ * authenticate every missing batch against the current durable journal. */
+static int
+repair_index(struct snag_binary_io *io, const struct snag_binary_anchor *through)
+{
+    struct snag_binary_index_tree next = io->index_tree, loaded;
+    struct snag_buf bytes = {.max = SNAG_BINARY_INDEX_TREE_BATCH_MAX};
+    struct snag_buf scratch = {.max = SNAG_BINARY_BATCH_MAX};
+    unsigned char root[32];
+    snag_file_info info;
+    int64_t end, position = snag_seek(io->index_fd, 0, SEEK_CUR);
+    int rc = -1;
+    if (position < 0) return -1;
+    if (next.count >= through->next_seq ||
+        snag_binary_index_end(next.count, &end) < 0 ||
+        snag_fstat(io->index_fd, &info) < 0) goto done;
+    if (!S_ISREG(info.st_mode) || info.st_size < end) {
+        errno = ESTALE;
+        goto done;
+    }
+    if (snag_binary_index_tree_root(&next, root) < 0) goto done;
+    int found = snag_binary_index_tree_load(io->index_fd, &io->identity,
+        next.count, root, &loaded);
+    if (found) {
+        if (found > 0) errno = ESTALE;
+        goto done;
+    }
+    struct snag_binary_anchor cursor = *through;
+    if (next.count + 1u < through->next_seq) {
+        struct snag_binary_batch batch;
+        if (snag_binary_checkpoint_batch_find(io->fd, through, NULL, next.count + 1u,
+                &scratch, &batch, &cursor) < 0) goto done;
+        if (cursor.next_seq != next.count + 1u) {
+            errno = ESTALE;
+            goto done;
+        }
+    }
+    if (snag_truncate(io->index_fd, end) < 0 ||
+        snag_seek(io->index_fd, end, SEEK_SET) < 0) goto done;
+    while (cursor.end < through->end) {
+        struct snag_binary_batch batch;
+        struct snag_binary_anchor after;
+        int read = snag_binary_batch_read(io->fd, through->end, &cursor,
+            &scratch, &batch, &after);
+        if (read) {
+            if (read > 0) errno = EIO;
+            goto done;
+        }
+        snag_buf_reset(&bytes);
+        if (snag_binary_index_tree_append_batch(&bytes, &next, &io->identity,
+                &cursor, &after, batch.data, batch.size) < 0 ||
+            io->ops.write_full(io->ops.opaque, io->index_fd, bytes.data, bytes.len) < 0)
+            goto done;
+        cursor = after;
+    }
+    if (!same_anchor(&cursor, through) ||
+        snag_binary_index_end(next.count, &end) < 0 ||
+        snag_fstat(io->index_fd, &info) < 0) goto done;
+    if (info.st_size != end) {
+        errno = ESTALE;
+        goto done;
+    }
+    rc = 0;
+done: {
+    int code = errno;
+    if (snag_seek(io->index_fd, position, SEEK_SET) < 0 && !rc) {
+        code = errno;
+        rc = -1;
+    }
+    snag_buf_free(&bytes);
+    snag_buf_free(&scratch);
+    if (!rc) io->index_tree = next;
+    return rc ? snag_errno(code ? code : EIO) : 0;
+}
+}
+
 static int
 append_index(struct snag_binary_io *io, const struct io_request *request)
 {
@@ -288,9 +375,15 @@ run_owner(void *opaque)
         if (io->stopping) break;
         if (io->phase != IO_QUEUED) {
             io->checkpoint_phase = IO_RUNNING;
+            bool repair = io->checkpoint_begin && io->result.index_error && io->index_fd >= 0;
+            io->checkpoint_begin = false;
+            struct snag_binary_anchor through = io->result.durable;
             pthread_mutex_unlock(&io->mutex);
+            bool repaired = repair && !repair_index(io, &through);
+            if (repaired) snag_binary_publication_index_repaired(io->checkpoint, io->index_fd);
             int rc = snag_binary_publication_step(io->checkpoint, &io->ops);
             pthread_mutex_lock(&io->mutex);
+            if (repaired) io->result.index_error = 0;
             io->checkpoint_phase = rc > 0 ? IO_QUEUED : IO_DONE;
             if (rc <= 0) snag_wakeup_send(io->wake[1]);
             continue;
@@ -522,14 +615,6 @@ snag_binary_io_checkpoint_setup(struct snag_binary_io *io, int directory,
     return 0;
 }
 
-static bool
-same_anchor(const struct snag_binary_anchor *left, const struct snag_binary_anchor *right)
-{
-    return left->end == right->end && left->next_seq == right->next_seq &&
-        left->turns == right->turns && left->previous == right->previous &&
-        !memcmp(left->digest, right->digest, sizeof(left->digest));
-}
-
 int
 snag_binary_io_checkpoint_submit(struct snag_binary_io *io,
     struct snag_binary_io_snapshot *snapshot)
@@ -553,6 +638,7 @@ snag_binary_io_checkpoint_submit(struct snag_binary_io *io,
         return -1;
     }
     io->checkpoint = publication;
+    io->checkpoint_begin = true;
     io->checkpoint_phase = IO_QUEUED;
     pthread_cond_signal(&io->changed);
     pthread_mutex_unlock(&io->mutex);
@@ -640,6 +726,7 @@ snag_binary_io_checkpoint_retry(struct snag_binary_io *io)
         pthread_mutex_unlock(&io->mutex);
         return snag_errno(EBUSY);
     }
+    io->checkpoint_begin = true;
     io->checkpoint_phase = IO_QUEUED;
     pthread_cond_signal(&io->changed);
     pthread_mutex_unlock(&io->mutex);

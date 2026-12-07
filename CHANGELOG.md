@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Recover live checkpoint publication after a failed history-index write.
+  Verify and rebuild the missing index suffix during retry, preserving the
+  frozen checkpoint and canonical journal acknowledgements.
+
 - Add an opt-in resident-owner idle case for a first status question after a
   retained 35-second prefix, checking source identity and complete reply audio.
 

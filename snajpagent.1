@@ -865,6 +865,10 @@ and sequence numbers. The next checkpoint retains the recovered sources.
 Resume rebuilds a missing, empty or stale history index from the verified journal.
 It checks the index length and authenticated frontier before attaching its writer.
 The canonical journal remains unchanged during index recovery.
+A running owner also repairs a failed index append during checkpoint publication.
+It verifies the retained prefix and rebuilds the missing suffix from the journal.
+After space becomes available, checkpoint retry can continue without restarting
+the session.
 Catch-up enters context once and stays out of later pending input batches.
 Recovery verifies the required journal records; ordinary request preparation
 uses the retained sources.

@@ -32,7 +32,7 @@ struct snag_binary_io_result {
     int error;
     bool retryable;
     bool checkpoint_receipt;
-    /* Sticky derived-cache failure; canonical acknowledgement remains successful. */
+    /* Derived-cache failure until checkpoint repair; canonical ACK remains successful. */
     int index_error;
 };
 
@@ -53,8 +53,10 @@ struct snag_binary_io *snag_binary_io_start(int fd,
  * owner verifies the header, exact extent and forest root before each append;
  * this grants no authority to cache claims. Descriptor custody continues until
  * owner close; neither setup nor close closes it. Index bytes follow journal
- * durability without an independent sync. Failure disables further cache writes
- * and appears in index_error, preserving canonical ACK/retry/effect semantics. */
+ * durability without an independent sync. Failure disables ordinary cache appends
+ * until a checkpoint attempt repairs the verified prefix and missing journal
+ * suffix. index_error preserves the failure
+ * until repair succeeds; canonical ACK/retry/effect semantics are unchanged. */
 int snag_binary_io_index_setup(struct snag_binary_io *, int fd,
     const struct snag_binary_identity *, const struct snag_binary_index_tree *);
 

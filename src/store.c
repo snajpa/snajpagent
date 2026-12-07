@@ -6254,7 +6254,8 @@ checkpoint_binary_session(struct snag_session *session, char *error, size_t erro
         }
         if (binary_take_checkpoint(binary) < 0) {
             binary->checkpoint_failed = !binary->checkpoint_pending;
-            return snag_fail(error, error_size, errno, "native checkpoint not published");
+            return snag_fail(error, error_size, errno,
+                "native checkpoint not published: %s", strerror(errno));
         }
         binary->checkpoint_failed = false;
         binary->checkpoint_published = true;
