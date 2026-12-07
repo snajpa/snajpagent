@@ -28,6 +28,8 @@ def complete():
               source={"call_id": "call-one", "request": "Inspect the Copper Otter battery"}),
         {"type": "response_started"},
         voice(type="voice_result", call_id="call-one", status="completed", text=owner.ANSWER),
+        voice(type="voice_transcript", speaker="user", item_id="user-one",
+              text=owner.voice_eval.PROMPTS["delegation"]),
         voice(type="voice_transcript", speaker="assistant", text="The battery is a CR2032."),
     ]
 
@@ -245,6 +247,15 @@ class OwnerEvaluationTests(unittest.TestCase):
     def test_complete_real_working_path(self):
         report = owner.assess(complete(), [{}, {}], 0, 9600, 1200)
         self.assertTrue(report["passed"], report)
+
+    def test_correct_words_in_a_paraphrase_cannot_fix_the_recognized_subject(self):
+        records = complete()
+        records[2]["data"]["event"]["source"]["request"] = (
+            "Inspect the Caperator battery; do not assume that is Copper Otter.")
+        records[5]["data"]["event"]["text"] = (
+            "Inspect the Caperator project and report its battery type.")
+        report = owner.assess(records, [{}, {}], 0, 9600, 1200)
+        self.assertFalse(report["passed"], report)
 
     def test_barge_handoffs_allow_a_fresh_clock_request(self):
         for clock_work in (False, True):
@@ -498,11 +509,11 @@ class OwnerEvaluationTests(unittest.TestCase):
 
     def test_old_answer_cannot_satisfy_new_result(self):
         records = complete()
-        records[4], records[5] = records[5], records[4]
+        records[4], records[-1] = records[-1], records[4]
         self.assertFalse(owner.assess(records, [{}, {}], 0, 9600, 1200)["passed"])
 
     def test_no_result_playback_or_finished_child(self):
-        for index in (1, 2, 4, 5):
+        for index in (1, 2, 4, 5, 6):
             with self.subTest(missing=index):
                 records = complete()
                 records.pop(index)

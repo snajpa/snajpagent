@@ -920,6 +920,15 @@ def run(driver, synthesizer, assets, mode):
             started[0]["model"] == "voice-fixture" and \
             (local_quiet or started[0]["event"].get("transcription_provider") == recognizer and
              started[0]["event"].get("requested_transcription_model") == "fixture-transcriber")
+    work_call_outputs = []
+    if mode == "work" and len(decisions) >= 2:
+        work_call_outputs = [json.loads(item["output"])
+                             for item in decisions[-1].get("input", [])
+                             if item.get("type") == "function_call_output" and
+                             item.get("call_id") == "transcribed-work"]
+        passed = passed and len(work_call_outputs) == 1 and \
+            work_call_outputs[0].get("kind") == "correlated_working_result" and \
+            work_call_outputs[0].get("terminal") is True
     report = {"mode": selected_mode, "failure": failure, "passed": passed,
               "separate_transcription_provider": split,
               "transcription_requests": len(transcription_requests),
@@ -938,6 +947,8 @@ def run(driver, synthesizer, assets, mode):
               "completed_output_pending_states": playback_states,
               "upload_formats": formats, "encoded_sizes": encoded_sizes,
               "physical_audio": False, "external_provider_calls": 0}
+    if mode == "work":
+        report["work_call_outputs"] = work_call_outputs
     (root / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     (root / "voice-requests.json").write_text(json.dumps(decisions, indent=2) + "\n")
     (root / "working-requests.json").write_text(json.dumps(requests, indent=2) + "\n")

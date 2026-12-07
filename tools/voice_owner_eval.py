@@ -215,8 +215,13 @@ def assess(records, requests, exit_code, output_bytes, active_frames):
                for e in events[result_index + 1:]):
         failures.append("voice did not report the returned battery fact")
     request = handoffs[0].get("source", {}).get("request", "").lower() if handoffs else ""
-    if not all(word in request for word in ("copper", "otter", "battery")):
+    if not re.search(r"\bcopper\s+otter\b", request) or "battery" not in request:
         failures.append("delegation did not preserve the synthetic requested subject")
+    recognized = [e.get("text", "").lower() for e in events
+                  if e.get("type") == "voice_transcript" and e.get("speaker") == "user"]
+    if len(recognized) != 1 or not re.search(r"\bcopper\s+otter\b", recognized[0]) or \
+            "battery" not in recognized[0]:
+        failures.append("recognition did not preserve the synthetic requested subject")
     if not output_bytes or not active_frames:
         failures.append("no active rendered media")
     starts = [e for e in events if e.get("type") == "voice_started"]
