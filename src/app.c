@@ -6225,7 +6225,10 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                         error, sizeof(error));
                     goto out;
                 }
-                if (compacted) goto rebuild_request;
+                if (compacted) {
+                    compacted_before_response = true;
+                    goto rebuild_request;
+                }
             }
             if (fallback_call) {
                 fallback_history_only = true;
@@ -6281,7 +6284,9 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                     app_warning(app, "native compaction busy; recovering from durable history") < 0)
                     goto output_fail;
                 if (compact_rc == 0 || compact_rc == SNAG_PROVIDER_COMPACT_BUSY) {
-                    if (!compacted) {
+                    if (compacted) {
+                        compacted_before_response = true;
+                    } else {
                         app->history_orientation = SNAG_HISTORY_ORIENTATION_RECOVERY;
                         app->history_recovery_rebase = true;
                     }
@@ -6330,7 +6335,10 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                         error, sizeof(error));
                     goto out;
                 }
-                if (compacted) goto rebuild_request;
+                if (compacted) {
+                    compacted_before_response = true;
+                    goto rebuild_request;
+                }
                 app->history_orientation = SNAG_HISTORY_ORIENTATION_RECOVERY;
                 app->history_recovery_rebase = true;
                 goto rebuild_request;

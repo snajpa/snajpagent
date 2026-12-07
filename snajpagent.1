@@ -5499,7 +5499,9 @@ request. A rejection by the provider fails that attempt rather than starting
 another compaction loop. Known hard-budget overflow and provider
 capacity rejection first compact tractable prefixes in stages. Each checkpoint
 advances durable coverage; the rebuilt request retains its summary and is checked
-again. Recovery can continue across an unchanged retained overlap without
+again. A successful fitting step also satisfies the proactive compaction trigger
+for that pending request. Exact overflow or another provider rejection can still
+require more fitting. Recovery can continue across an unchanged retained overlap without
 resubmitting the rejected request. Without exact counting, automatic compaction sizes its source from the
 selected model's budget and text calibration.
 History-oriented recovery is used when no further prefix can be summarized or

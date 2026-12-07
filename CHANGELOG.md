@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Try rebuilt requests after capacity-driven compaction instead of immediately
+  starting another speculative summary. Exact counts and provider rejections
+  still allow further fitting when needed.
+
 - Keep resident voice listening if the provider rejects a host-only background
   update as missing input. The rejected update is not retried.
 
