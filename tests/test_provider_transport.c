@@ -2456,7 +2456,7 @@ test_create_retries(void)
         {created, "", 200, 1, 1, false, NULL, "local transport"},
         {created, "data: {", 200, 1, 0, false, "mid-event", ""},
         {created, "data: {", 200, 1, 0, true, "provider transport failed", ""},
-        {created, "data: {bad}\n\n", 200, 1, 0, false, "provider diagnostic omitted", ""},
+        {created, "data: {bad}\n\n", 200, 1, 0, false, "invalid Responses JSON record", ""},
         {partial, transient, 200, 1, 0, false, "[server_error]", "once"},
         {partial, "", 200, 1, 0, true, "provider transport failed", "once"},
         {created,

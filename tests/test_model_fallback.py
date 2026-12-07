@@ -62,6 +62,44 @@ class ModelFallbackTests(unittest.TestCase):
         self.assertEqual(self.owner.config.read_bytes(), config)
         self.assertEqual(len(self.provider.requests), requests)
 
+    def malformed_primary_fallback(self, http_status, reason):
+        marker = 'raw-primary-payload-not-for-display'
+        self.command('/fallback fake/two-model/high')
+        self.command('/retry auto off', 'Automatic retry: OFF')
+
+        def respond(handler, request, sequence):
+            if sequence == 1:
+                if http_status == 200:
+                    body = f'data: {{{marker}}}\n\n'.encode()
+                    self.provider.reply(handler, body, close_header=True)
+                else:
+                    self.provider.reply(handler, f'{{{marker}}}'.encode(), 'text/plain',
+                                        status=http_status, close_header=True)
+                return
+            self.provider.reply(handler, self.provider.response_body(
+                sequence, 'fallback finished').encode(), close_header=True)
+
+        child = self.owner.initial
+        self.provider.runtime_handler = respond
+        child.output.clear()
+        os.write(child.master, b'continue the active task\r')
+        self.completed()
+        events = self.owner.events()
+        failed, = [e['data'] for e in events if e['type'] == 'response_failed']
+        self.assertIn(reason, failed['message'])
+        self.assertNotIn(marker, failed['message'])
+        completed, = [e['data'] for e in events if e['type'] == 'response_completed']
+        self.assertIn('fallback finished', [item.get('text') for item in completed['items']])
+        child.until(b'Primary request failed:', 5)
+        self.assertNotIn(marker.encode(), bytes(child.output))
+        self.assertEqual(self.models(), ['host-model', 'two-model'])
+
+    def test_fallback_keeps_malformed_stream_reason(self):
+        self.malformed_primary_fallback(200, 'invalid Responses JSON record')
+
+    def test_fallback_keeps_http_status_when_body_is_unreadable(self):
+        self.malformed_primary_fallback(502, 'provider HTTP 502 with an invalid JSON error body')
+
     def test_fast_confirmation_is_only_the_state(self):
         for command, state in [('/fast', 'OFF'), ('/fast on', 'ON'),
                                ('/fast status', 'ON'), ('/fast off', 'OFF')]:
