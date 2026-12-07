@@ -3975,10 +3975,13 @@ snag_app_voice_service(struct app_state *app)
         } else if (!strcmp(type, "voice_response") &&
             snag_string_in(snag_json_string(event, "operation"), "local_notice") &&
             snag_string_in(snag_json_string(json_object_get(event, "notice"), "type"),
-                "voice_finalization_unconfirmed")) {
+                "voice_finalization_unconfirmed voice_background_input_rejected")) {
+            const char *notice = snag_json_string(json_object_get(event, "notice"), "type");
+            const char *text = !strcmp(notice, "voice_background_input_rejected")
+                ? "The voice provider rejected a background update. Voice is still listening."
+                : "Voice devices stopped; remote session finalization was not confirmed.";
             if (voice_record(app, v, json_incref(event)) < 0 ||
-                snag_ui_text(&app->ui, SNAG_UI_NOTICE,
-                    "Voice devices stopped; remote session finalization was not confirmed.") < 0) {
+                snag_ui_text(&app->ui, SNAG_UI_NOTICE, text) < 0) {
                 json_decref(event);
                 goto failed;
             }

@@ -1415,6 +1415,23 @@ resident_model(struct resident_voice *r)
         rc = snag_provider_responses_create(&connection, request, resident_emit, r, NULL, NULL,
                                             NULL, NULL, &graph, &failure, &v->secrets, v->error,
                                             sizeof(v->error), &retries);
+    bool background_rejected = ready && rc < 0 && pending == RESIDENT_RESULT && !media_review &&
+                               !r->has_pending_user && !r->user_chain && !graph.count &&
+                               !allow_tools && failure.http_status == 400 &&
+                               !strcmp(failure.type, "invalid_request_error") &&
+                               !strcmp(failure.code, "missing_required_parameter");
+    if (background_rejected) {
+        /* A rejected observation is not a failed user turn. Preserve the
+         * working preview for the next legitimate decision; don't retry it. */
+        const json_t *input = json_object_get(request, "input");
+        for (size_t i = 0u; i < json_array_size(input); ++i) {
+            if (!snag_string_in(snag_json_string(json_array_get(input, i), "role"),
+                    "developer system")) {
+                background_rejected = false;
+                break;
+            }
+        }
+    }
     json_decref(request);
     if (!rc && ready) {
         if (graph.usage.input_known)
@@ -1432,6 +1449,13 @@ resident_model(struct resident_voice *r)
                                 "current", current, "elapsed_ms",
                                 (json_int_t)(snag_monotonic_ms() - begin), "retries", (int)retries,
                                 "items", snag_response_graph_json(&graph)));
+    if (background_rejected) {
+        snag_response_graph_free(&graph);
+        v->error[0] = 0;
+        return resident_notice(r, json_pack("{s:s,s:s,s:{s:s,s:s}}", "type", "voice_response",
+            "operation", "local_notice", "notice", "type", "voice_background_input_rejected",
+            "code", failure.code));
+    }
     if (rc || !current) {
         /* A superseded response cannot consume an unseen working result. */
         if (!rc || (rc == 1 && revision != r->revision)) {
