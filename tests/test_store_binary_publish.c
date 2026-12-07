@@ -937,7 +937,7 @@ selected_sources(bool missing, bool indexed, bool corrupt, bool stale)
     fixture_init(&fixture);
     assert(!corrupt || indexed);
     assert(!stale || (indexed && !corrupt));
-    bool accepted = !corrupt && (!missing || (indexed && !stale));
+    bool accepted = !corrupt && (!missing || indexed);
     struct probe probe = {.gate = accepted ? GATE_FILE_SYNC : GATE_NONE};
     struct snag_binary_io *io = start_owner(&fixture, &probe);
     struct snag_binary_io_snapshot capture = snapshot(&fixture, &fixture.before, 21u);
@@ -962,6 +962,9 @@ selected_sources(bool missing, bool indexed, bool corrupt, bool stale)
         &root, &wire, &batch, &after));
     assert(!snag_binary_index_tree_append_batch(NULL, &selection->frontier, &fixture.identity,
         &root, &after, wire.data, wire.len));
+    struct snag_buf canonical = {.max = SNAG_BINARY_INDEX_BATCH_MAX};
+    assert(!snag_binary_index_append_batch(&canonical, &fixture.identity,
+        &root, &after, batch.data, batch.size));
     int index = -1;
     if (indexed) {
         index = snag_create_private_at(fixture.directory, "index.bin", true);
@@ -1017,13 +1020,19 @@ selected_sources(bool missing, bool indexed, bool corrupt, bool stale)
         assert(!snag_binary_checkpoint_index_decode(selection->available.data,
             selection->available.len, &fixture.identity, &selection->available_boundary,
             selection->available_root, &available));
+        /* Independent canonical rows cover the source omitted from the retained
+         * checkpoint; the failed cache cannot serve as the expected-value oracle. */
+        struct snag_binary_checkpoint_index complete = {.identity = fixture.identity,
+            .boundary = fixture.before, .tree = selection->frontier,
+            .entries = canonical.data,
+            .entry_count = canonical.len / SNAG_BINARY_INDEX_ENTRY_SIZE};
         struct snag_binary_io_snapshot oracle = capture;
         oracle.selection = NULL;
         oracle.access_version = 1u;
         oracle.access = (struct snag_buf){.max = SIZE_MAX};
-        assert(!snag_binary_checkpoint_access_plan_read(fixture.journal, missing ? index : -1,
-            &selection->plan,
-            &available, &selection->frontier, NULL, NULL, &oracle.access));
+        assert(!snag_binary_checkpoint_access_plan_read(fixture.journal,
+            missing && !stale ? index : -1, &selection->plan,
+            stale ? &complete : &available, &selection->frontier, NULL, NULL, &oracle.access));
         expected = image(&oracle, 9u);
         expected_access = oracle.access;
     }
@@ -1034,10 +1043,21 @@ selected_sources(bool missing, bool indexed, bool corrupt, bool stale)
     --selection->plan.boundary.next_seq;
     unsigned char captured_root[32];
     assert(!snag_binary_index_tree_root(&selection->frontier, captured_root));
+    if (stale && missing) probe.failures = 1u;
     assert(!snag_binary_io_checkpoint_submit(io, &capture) && !capture.selection);
     struct snag_binary_publication_result result;
     struct snag_buf access = {.max = SIZE_MAX};
     assert(!snag_buf_append(&access, "keep", 4u));
+    if (stale && missing) {
+        /* Keep the cache unwritable for the first publication attempt, then
+         * recover without reopening the owner or changing the frozen snapshot. */
+        assert(snag_wakeup_wait(snag_binary_io_wake(io), 10000) == 1);
+        assert(snag_binary_io_checkpoint_take_access(io, &result, &access) < 0 && result.error);
+        assert(!result.published && !probe.creates);
+        assert(access.len == 4u && !memcmp(access.data, "keep", 4u));
+        probe.failures = 0u;
+        assert(!snag_binary_io_checkpoint_retry(io));
+    }
     if (accepted) {
         wait_flag(&probe.entered);
         assert(snag_binary_io_checkpoint_take_access(io, &result, &access) == 1);
@@ -1077,6 +1097,7 @@ selected_sources(bool missing, bool indexed, bool corrupt, bool stale)
     snag_buf_free(&access);
     snag_buf_free(&expected_access);
     snag_buf_free(&expected);
+    snag_buf_free(&canonical);
     fixture_free(&fixture);
 }
 
