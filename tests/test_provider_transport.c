@@ -9162,6 +9162,66 @@ test_native_voice_idless_source(void)
 }
 
 static void
+test_native_mute_discards_open_inputs(void)
+{
+    struct voice_fixture f = {.sent = json_array(), .notices = json_array()};
+    struct snag_voice_io io = {voice_send, voice_notice, voice_play, voice_interrupt};
+    struct snag_voice *v = voice_fixture_new(&io, &f, "fixture", "asr", "voice");
+    char error[256];
+    assert(v);
+    json_decref(snag_voice_native_session(v));
+    assert(!snag_voice_begin(v, error, sizeof(error)));
+    /* Keep an already-admitted call with a pending final transcript. Its
+     * result must still arrive, independently of the newer partial inputs. */
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s,s:[{s:s,s:s}]}}", "type",
+        "delegation.created", "item", "id", "accepted-call", "target", "client",
+        "user_bidi_turn_id", "accepted-turn", "content", "type", "input_text", "text",
+        "Check the earlier work")));
+    assert(voice_notice_count(&f, "voice_handoff") == 1u);
+    const char *turns[] = {"old-open", "new-open"};
+    for (size_t i = 0u; i < sizeof(turns) / sizeof(*turns); ++i) {
+        assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.created",
+            "turn", "id", turns[i], "role", "user", "transcript", "Unfinished speech")));
+    }
+    assert(!snag_voice_background_ready(v, 0u, 1000u));
+    assert(!snag_voice_mute(v, true, error, sizeof(error)));
+    assert(!snag_voice_mute(v, false, error, sizeof(error)));
+    assert(!snag_voice_result(v, "accepted-call", "The earlier work finished.",
+        error, sizeof(error)));
+    assert(!strcmp(snag_json_string(voice_last(f.sent), "delegation_item_id"), "accepted-call"));
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "accepted-turn", "role", "user", "transcript", "Check the earlier work")));
+    /* Only the two discarded incomplete inputs remain. They cannot keep
+     * owner context blocked or subsequently authorize work. */
+    assert(snag_voice_background_ready(v, 0u, 1000u));
+    assert(voice_notice_count(&f, "voice_asr_failed") == 2u);
+    size_t captions = voice_notice_count(&f, "voice_caption");
+    for (size_t i = 0u; i < sizeof(turns) / sizeof(*turns); ++i) {
+        assert(!voice_deliver(v, json_pack("{s:s,s:s,s:s}", "type", "turn.delta",
+            "turn_id", turns[i], "delta", " stale words")));
+        assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done",
+            "turn", "id", turns[i], "role", "user", "transcript", "Discarded speech")));
+        assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s,s:[{s:s,s:s}]}}", "type",
+            "delegation.created", "item", "id", turns[i], "target", "client",
+            "user_bidi_turn_id", turns[i], "content", "type", "input_text", "text",
+            "Do not forward this input")));
+        assert(!strcmp(snag_json_string(voice_last(f.sent), "delegation_item_id"), turns[i]));
+    }
+    assert(voice_notice_count(&f, "voice_caption") == captions);
+    assert(voice_notice_count(&f, "voice_transcript") == 1u);
+    assert(voice_notice_count(&f, "voice_handoff") == 1u);
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s}}", "type", "turn.done", "turn",
+        "id", "fresh-turn", "role", "user", "transcript", "Check this after unmute")));
+    assert(!voice_deliver(v, json_pack("{s:s,s:{s:s,s:s,s:s,s:[{s:s,s:s}]}}", "type",
+        "delegation.created", "item", "id", "fresh-call", "target", "client",
+        "user_bidi_turn_id", "fresh-turn", "content", "type", "input_text", "text",
+        "Check this after unmute")));
+    assert(voice_notice_count(&f, "voice_handoff") == 2u);
+    assert(!strcmp(snag_json_string(voice_last(f.notices), "input_id"), "fresh-turn"));
+    voice_end(v, &f);
+}
+
+static void
 test_native_voice_partial_source(void)
 {
     for (unsigned int mode = 0u; mode < 4u; ++mode) {
@@ -13227,6 +13287,7 @@ main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--voice-partial-source")) {
         test_native_voice_idless_source();
         test_native_voice_partial_source();
+        test_native_mute_discards_open_inputs();
         puts("test_provider_transport partial native source: ok");
         return 0;
     }
@@ -13346,6 +13407,7 @@ main(int argc, char **argv)
     test_native_voice_history_routing();
     test_native_voice_idless_source();
     test_native_voice_partial_source();
+    test_native_mute_discards_open_inputs();
     test_voice_diagnostic_priority();
     test_voice_context_recovery();
     test_voice_read_tools();
