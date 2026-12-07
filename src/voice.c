@@ -633,8 +633,18 @@ snag_voice_mute(struct snag_voice *s, bool mute, char *error, size_t size)
     if (!s || s->failed || s->closed) return -1;
     if (s->muted == mute) return 0;
     s->muted = mute;
-    if (mute && s->speaking[0]) {
-        if (discard_input(s, s->speaking, error, size) < 0) return -1;
+    if (mute) {
+        if (s->native) {
+            /* Native turn identities can overlap until final ASR or admission.
+             * Preserve settled input and calls that already reached the owner. */
+            for (size_t i = 0u; i < VOICE_INPUTS; ++i) {
+                struct voice_input *in = &s->inputs[i];
+                if (in->id[0] && !in->finished && discard_input(s, in->id, error, size) < 0)
+                    return -1;
+            }
+        } else if (s->speaking[0] && discard_input(s, s->speaking, error, size) < 0) {
+            return -1;
+        }
         s->speaking[0] = 0;
     }
     if (mute && !s->native &&

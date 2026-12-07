@@ -495,7 +495,10 @@ packetizer. Echo-reference selection stays inside the device; the protocol owns
 no capture classifier, resampler or onset buffer. The device's constant 20 ms
 delay preserves sample count across raw/filtered transitions. Its sample clock
 continues through mute, and explicit mute clears retained microphone and encoder
-state. Physical noise and echo qualification remains open.
+state. The protocol discards every known native input turn still awaiting
+completion or work admission. Late events for discarded turns cannot authorize
+work; admitted calls and reply playback remain independent. Physical noise and
+echo qualification remains open.
 
 The connection owner loads or refreshes credentials while the session owner keeps
 servicing input and coding work. It publishes the completed credential and waits

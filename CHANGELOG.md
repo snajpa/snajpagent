@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Discard all unfinished native voice turns on microphone mute, so older
+  partial turns cannot block background context or later submit coding work.
+  Already admitted work remains independent of mute.
+
 - Recover live checkpoint publication after a failed history-index write.
   Verify and rebuild the missing index suffix during retry, preserving the
   frozen checkpoint and canonical journal acknowledgements.

@@ -4105,7 +4105,10 @@ Native voice also clears encoder lookahead at mute and preserves the muted
 interval in subsequent audio timestamps. Sender reports follow the capture
 callback clock even when sending queued audio is delayed. Callback timing does
 not measure physical microphone acquisition or speaker presentation.
-Audio already transmitted cannot be recalled. Speaker output and coding work
+Audio already transmitted cannot be recalled. Native mute discards all known
+unfinished input turns that have not reached the working owner, including
+older turns still awaiting completion. Late transcripts and handoffs for
+those turns cannot submit new work. Speaker output and admitted coding work
 are independent of microphone mute.
 The prompt shows starting or muting until the device owner applies the change.
 Duplex startup gates forwarding until old capture is discarded; a mute during
