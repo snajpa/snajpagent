@@ -51,11 +51,13 @@ static unsigned int projection_calls;
 
 static int
 cancelled_request_build(struct app_state *app, const json_t *steering, unsigned int cycle,
-    const struct snag_credential *credential, struct snag_context_projection *projection,
+    bool fallback_history_only, const struct snag_credential *credential,
+    struct snag_context_projection *projection,
     const char **count_method, struct snag_buf *request_body, char *error, size_t error_size)
 {
     (void)steering;
     (void)cycle;
+    (void)fallback_history_only;
     (void)credential;
     (void)projection;
     (void)count_method;

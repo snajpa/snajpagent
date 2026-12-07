@@ -238,6 +238,90 @@ class ModelFallbackTests(unittest.TestCase):
     def test_fallback_tool_continuation_uses_primary_in_same_turn(self):
         self.fallback_call()
 
+    def compacted_fallback_call(self, reject_tail=False):
+        provider = self.provider
+        fixture = self.owner.root / 'fallback-result.txt'
+        fixture.write_text('fallback-result-marker')
+        archive = 'archive-marker-seed'
+        summaries = []
+        attempts = 0
+
+        def compact(handler, request):
+            summaries.append(request['model'])
+            provider.reply(handler, json.dumps({'object': 'response.compaction', 'output': [
+                {'type': 'compaction', 'encrypted_content': 'capsule-' + request['model']},
+            ]}).encode(), 'application/json')
+
+        def count(handler, request):
+            tokens = (110000 if len(provider.requests) >= 2 and
+                      archive in json.dumps(request['input']) else 300)
+            provider.reply(handler, json.dumps({'object': 'response.input_tokens',
+                                                'input_tokens': tokens}).encode(),
+                           'application/json')
+
+        def respond(handler, request, sequence):
+            nonlocal attempts
+            compacted = [item.get('encrypted_content') for item in request['input']
+                         if item.get('type') == 'compaction']
+            if sequence == 1:
+                body = provider.response_body(sequence, archive)
+            elif sequence == 2:
+                assert compacted == ['capsule-host-model'], compacted
+                body = provider.event('response.failed', {'response': {
+                    'error': {'code': 'server_error', 'message': 'fixture upstream failure'}}})
+            elif request['model'] == 'two-model':
+                attempts += 1
+                if reject_tail and attempts == 1:
+                    body = provider.event('response.failed', {'response': {
+                        'error': {'code': 'context_length_exceeded',
+                                  'message': 'fixture capacity rejection'}}})
+                else:
+                    body = provider.function_body(sequence, 'fallback_checkpoint_read',
+                                                  'read_file', {'path': str(fixture)})
+            else:
+                body = provider.response_body(sequence, 'primary-finished')
+            provider.reply(handler, body.encode(), close_header=True)
+
+        provider.runtime_compact_handler = compact
+        provider.runtime_count_handler = count
+        provider.runtime_handler = respond
+        child = self.owner.initial
+        config = self.owner.config
+        config.write_text(config.read_text().replace('native_compaction = false',
+                                                     'native_compaction = true'))
+        self.command('/configure', 'configuration reloaded')
+        self.command('/retry auto off', 'Automatic retry: OFF')
+        os.write(child.master, b'seed archive\r')
+        self.completed()
+        self.command('/compact', 'Compacted')
+        config.write_text(config.read_text().replace('exact_token_count = false',
+                                                     'exact_token_count = true'))
+        self.command('/configure', 'configuration reloaded')
+        self.command('/fallback fake/two-model/high:100000')
+        os.write(child.master, b'continue the original task\r')
+        self.completed(2)
+        self.assertEqual(summaries, ['host-model'], 'fallback replaced the primary checkpoint')
+        self.assertEqual(self.models(), ['host-model', 'host-model', 'two-model'] +
+                         (['two-model'] if reject_tail else []) + ['host-model'])
+        for request in provider.requests[2:-1]:
+            encoded = json.dumps(request['body']['input'])
+            self.assertNotIn('capsule-host-model', encoded)
+            self.assertNotIn('archive-marker-', encoded)
+            self.assertIn('continue the original task', encoded)
+        final = json.dumps(provider.requests[-1]['body']['input'])
+        self.assertIn('capsule-host-model', final)
+        self.assertIn('fallback-result-marker', final)
+        self.assertNotIn('archive-marker-', final)
+        events = self.owner.events()
+        self.assertEqual(sum(e['type'] == 'tool_started' for e in events), 1)
+        self.assertFalse(any(e['type'] == 'context_rebased' for e in events))
+
+    def test_fallback_keeps_the_primary_checkpoint(self):
+        self.compacted_fallback_call()
+
+    def test_fallback_capacity_recovery_keeps_the_primary_checkpoint(self):
+        self.compacted_fallback_call(reject_tail=True)
+
     def test_same_identity_fallback_restores_primary_context_in_same_turn(self):
         self.fallback_call('host-model')
 
@@ -405,13 +489,13 @@ class ModelFallbackTests(unittest.TestCase):
 
         def respond(handler, request, sequence):
             if request['model'] == 'host-model':
-                return self.deny(handler, sequence, code='insufficient_quota')
+                return self.deny(handler, sequence, code='server_error')
             self.provider.reply(handler,
                                 self.provider.response_body(sequence, 'fallback-finished').encode(),
                                 close_header=True)
 
         self.provider.runtime_handler = respond
-        os.write(self.owner.initial.master, b'quota fallback fixture\r')
+        os.write(self.owner.initial.master, b'upstream failure fallback fixture\r')
         self.completed()
         self.assertEqual(self.models(), ['host-model', 'two-model'])
         self.assertEqual(len([event for event in self.owner.events()
