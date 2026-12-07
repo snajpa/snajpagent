@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Keep resident voice listening if the provider rejects a host-only background
+  update as missing input. The rejected update is not retried.
+
 - Show the primary failure during automatic model fallback. Preserve usable
   diagnostics for malformed provider responses without exposing raw payloads.
 

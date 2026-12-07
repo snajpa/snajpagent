@@ -1948,8 +1948,10 @@ out:
     if (failure) {
         if (ctx.stream.failed)
             *failure = ctx.stream.provider_failure;
-        else
+        else {
             *failure = ctx.provider_failure;
+            if (ctx.http_status >= 300) failure->http_status = ctx.http_status;
+        }
         failure->output_correction = ctx.stream.output_correction;
         const struct snag_provider_failure_classification classification =
             snag_provider_failure_classify(failure);
