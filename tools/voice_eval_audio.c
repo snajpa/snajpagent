@@ -2,11 +2,13 @@
 /* Link the real callback, DSP and rings, replacing only device lifecycle. */
 #define snag_audio_open snag_voice_eval_hardware_open
 #define snag_audio_close snag_voice_eval_buffers_close
+#define snag_audio_close_recorded snag_voice_eval_buffers_close_recorded
 #define snag_audio_devices snag_voice_eval_hardware_devices
 #define snag_audio_capture snag_voice_eval_capture
 #include "../src/audio_device.c"
 #undef snag_audio_open
 #undef snag_audio_close
+#undef snag_audio_close_recorded
 #undef snag_audio_devices
 #undef snag_audio_capture
 
@@ -164,7 +166,7 @@ replay_audio(void *opaque)
 }
 
 void
-snag_audio_close(struct snag_audio_device *owner)
+snag_audio_close_recorded(struct snag_audio_device *owner, struct snag_audio_recording *summary)
 {
     if (owner && owner == replay.device) {
         atomic_store(&replay.stop, true);
@@ -176,7 +178,7 @@ snag_audio_close(struct snag_audio_device *owner)
         if (replay.near) fclose(replay.near);
         memset(&replay, 0, sizeof(replay));
     }
-    snag_voice_eval_buffers_close(owner);
+    snag_voice_eval_buffers_close_recorded(owner, summary);
 }
 
 static FILE *
@@ -265,9 +267,9 @@ snag_audio_capture(struct snag_audio_device *owner, int16_t *samples,
 }
 #else
 void
-snag_audio_close(struct snag_audio_device *owner)
+snag_audio_close_recorded(struct snag_audio_device *owner, struct snag_audio_recording *summary)
 {
-    snag_voice_eval_buffers_close(owner);
+    snag_voice_eval_buffers_close_recorded(owner, summary);
 }
 
 int
@@ -291,6 +293,12 @@ snag_audio_capture(struct snag_audio_device *owner, int16_t *samples,
     return snag_voice_eval_capture(owner, samples, capacity, position);
 }
 #endif /* SNAJPAGENT_AUDIO_DEVICE */
+
+void
+snag_audio_close(struct snag_audio_device *owner)
+{
+    snag_audio_close_recorded(owner, NULL);
+}
 
 int
 snag_audio_devices(struct snag_buf *out, char *error, size_t size)
