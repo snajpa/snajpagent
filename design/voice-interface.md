@@ -160,7 +160,11 @@ waits for completed playback. A correlated terminal reply can continue the
 interrupted conversation while output is paused, whether it comes from a read,
 an accepted work request or a refused submission. Reply scheduling is separate
 from the read-chain permission to act on fresh source. Admission receipts close
-their API calls without scheduling a spoken acknowledgement. When the model
+their API calls without scheduling a spoken acknowledgement. If the correlated
+outcome arrives before a trailing receipt has entered any provider request,
+the outcome closes that call instead. A published receipt stays in chronological
+order. The queued work's regular response remains in the context preview, while
+its correlated outcome schedules the reply. When the model
 resumes an old answer, unreported work outcomes remain pending for a later safe
 boundary; a read result used to choose that disposition needs no extra assessment.
 Source freshness and unanswered-call checks still govern the continuation.

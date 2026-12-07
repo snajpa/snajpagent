@@ -1295,6 +1295,14 @@ resident_model(struct resident_voice *r)
         "Generated text and device-delivered frame counts do not identify exact words heard.";
     struct app_voice *v = r->owner;
     ++r->model_calls;
+    /* From the start of request assembly, previously staged receipts may
+     * be observed by counting, compaction, or the voice model. */
+    const char *call_id;
+    json_t *call;
+    json_object_foreach(r->calls, call_id, call) {
+        (void)call_id;
+        json_object_del(call, "unpublished_receipt");
+    }
     unsigned int pending = r->pending;
     r->pending = 0u;
     bool media_review = r->media_review;
@@ -1574,8 +1582,9 @@ resident_mailbox(struct resident_voice *r)
             rc = native_updates_append(r->working_updates, entry);
             /* The publisher retains full public responses, not token deltas.
              * Assess them at the same safe boundary as other new results. */
-            if (!rc && snag_string_in(snag_json_string(entry, "event_type"),
-                           "response_completed response_failed response_interrupted"))
+            if (!rc && !json_is_true(json_object_get(entry, "terminal_via_handoff")) &&
+                snag_string_in(snag_json_string(entry, "event_type"),
+                    "response_completed response_failed response_interrupted"))
                 r->pending |= RESIDENT_RESULT;
         }
     }
@@ -1612,13 +1621,24 @@ resident_mailbox(struct resident_voice *r)
                     "tool", snag_json_string(pending, "tool"), "originating_input_id",
                     snag_json_string(pending, "input_id"), "terminal", terminal, "output", text);
                 char *encoded = fact ? json_dumps(fact, JSON_COMPACT) : NULL;
+                size_t count = json_array_size(r->history);
+                json_t *last = count ? json_array_get(r->history, count - 1u) : NULL;
+                /* Coalesce only our unpublished tail. If anything was
+                 * published or intervened, keep the original chronology. */
+                const char *last_call = snag_json_string(last, "call_id");
+                bool replace = terminal && closed && last_call && !strcmp(last_call, call) &&
+                    snag_string_in(snag_json_string(last, "type"), "function_call_output") &&
+                    json_is_true(json_object_get(pending, "unpublished_receipt"));
                 if (rc || !encoded)
                     rc = -1;
-                else if (!closed) {
-                    rc = json_array_append_new(
-                        r->history, json_pack("{s:s,s:s,s:s}", "type", "function_call_output",
-                                              "call_id", call, "output", encoded));
+                else if (!closed || replace) {
+                    json_t *output = json_pack("{s:s,s:s,s:s}", "type", "function_call_output",
+                                               "call_id", call, "output", encoded);
+                    rc = replace ? json_array_set_new(r->history, count - 1u, output)
+                                 : json_array_append_new(r->history, output);
                     if (!rc) rc = json_object_set_new(pending, "api_closed", json_true());
+                    if (!rc && !terminal)
+                        rc = json_object_set_new(pending, "unpublished_receipt", json_true());
                 } else
                     rc = resident_history(r, "developer", encoded);
                 free(encoded);

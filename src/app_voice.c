@@ -3426,12 +3426,29 @@ native_observation(struct app_state *app, uint64_t seq, const char *type, const 
     if (!rc) rc = snag_buf_terminate(&text);
     json_t *record = !rc ? json_pack("{s:s,s:I,s:s,s:s}", "kind", "working_model_observation",
         "seq", (json_int_t)seq, "event_type", type, "text", (char *)text.data) : NULL;
-    json_t *safe = record ? voice_redact_bounded(app->voice, record, SNAG_MAX_EVENT_LINE,
+    struct app_voice *v = app->voice;
+    const char *turn = response ? snag_json_string(data, "turn_id") : NULL;
+    if (record && turn && *turn && v->config.conversation_model[0]) {
+        for (size_t i = 0u; i < SNAG_VOICE_HANDOFFS; ++i) {
+            const struct voice_handoff *h = &v->handoffs[i];
+            const char *connection = snag_json_string(h->source, "connection_id");
+            if (h->queue[0] && h->admitted && connection && !strcmp(connection, v->connection) &&
+                !strcmp(h->turn, turn)) {
+                /* The same working turn has a correlated outcome. Keep this
+                 * observation as context without scheduling a second reply. */
+                if (json_object_set_new(record, "terminal_via_handoff", json_true())) {
+                    json_decref(record);
+                    record = NULL;
+                }
+                break;
+            }
+        }
+    }
+    json_t *safe = record ? voice_redact_bounded(v, record, SNAG_MAX_EVENT_LINE,
         error, size) : NULL;
     json_decref(record);
     snag_secret_clear(text.data, text.len);
     snag_buf_free(&text);
-    struct app_voice *v = app->voice;
     if (!v->observation_record)
         v->observation_record = json_pack("{s:o,s:b}", "entries", json_array(), "truncated", false);
     rc = safe && v->observation_record ? native_updates_append(v->observation_record, safe) : -1;

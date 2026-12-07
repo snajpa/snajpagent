@@ -3831,7 +3831,9 @@ can still grow the retained source; the context-token budget below does not boun
 audio memory.
 Delayed acceptance can supersede a draft that still contains consumed audio.
 That draft remains provisional and does not prevent the voice model from assessing
-completed working results.
+completed working results. A queued task's correlated outcome schedules its spoken
+reply. When the outcome follows a receipt the model has not yet been sent, it can
+complete the original call directly. Receipts already sent stay in the conversation.
 New microphone activity or mute cancels a resident decision based on superseded
 input. This also applies during token counting or compaction. Unseen working
 results remain pending, and recognition can proceed without waiting for the old

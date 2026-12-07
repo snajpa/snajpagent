@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Deliver resident voice results directly when an admission receipt has not
+  gone to the provider. The same queued turn's ordinary output stays available
+  as context without starting a competing reply.
+
 - Keep native voice work-admission notices out of the conversation stream.
   Completed results still reach the voice service under the original call ID.
 
