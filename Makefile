@@ -163,6 +163,7 @@ HEADERS += src/vm.h
 HEADERS += src/vm_transcript.h src/vm_document.h src/vm_terminal.h
 HEADERS += src/irc_address.h src/commands.h
 HEADERS += src/skills.h src/work_context.h
+HEADERS += src/audio_record.inc
 FIXTURE_BIN = tests/$(NAME)-fixture
 TEST_BIN = tests/snajpagent-transport tests/test_base tests/test_config tests/test_irc tests/test_instructions tests/test_skills tests/test_credential tests/test_sse tests/test_json tests/test_store_record tests/test_metrics $(VM_TEST_BIN) tests/test_rules tests/test_wire tests/test_responses tests/test_provider_retry tests/test_provider_transport tests/test_context tests/test_model_cache tests/test_render tests/test_turn tests/test_tools tests/test_store tests/test_write tests/test_upload_wire tests/test_clipboard tests/test_clipboard_transfer $(FIXTURE_BIN)
 TEST_BIN += tests/test_json_abi

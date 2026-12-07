@@ -1281,7 +1281,18 @@ sets the same level and saves it for session resume.  See
 Record detailed voice diagnostics in the session journal for this process.
 Includes one-second media samples, queue depths, packet and playback counters,
 callback timing, signal-energy totals, provider turn boundaries and context-send sizes.
-Raw audio, transcript text and credentials are excluded from these diagnostic records.
+Transcript text and credentials are excluded from these diagnostic records.
+Voice also saves private mono microphone and playback tracks in the session directory.
+The microphone track contains input before echo cancellation and excludes muted frames.
+The playback track contains the samples handed to the audio backend, including silence;
+it does not measure what was heard.
+The journal names the files and reports incomplete recordings.
+The tracks are 24 kHz signed 16-bit little-endian PCM.
+An accompanying tab-separated index gives the callback frame position,
+monotonic timestamp and track file offset of each block; gaps are not filled.
+These are application callback timestamps, not physical hardware timestamps.
+The recordings are not added to model context or uploaded as diagnostics.
+Treat the session directory as sensitive; both tracks together can use about 346 MB per hour.
 Diagnostics are best-effort: a busy voice mailbox drops them before conversation events.
 This flag is independent of display verbosity and is never saved as a resume option.
 Use

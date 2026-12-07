@@ -25,6 +25,12 @@ int snag_audio_devices(struct snag_buf *, char *, size_t);
 int snag_audio_open(bool capture, bool playback, unsigned int channels,
                      const char *, const char *, struct snag_audio_device **, char *, size_t);
 void snag_audio_close(struct snag_audio_device *);
+struct snag_audio_recording {
+    uint64_t frames[2], dropped[2]; /* 0 is raw microphone, 1 is backend playback. */
+    bool failed;
+};
+int snag_audio_record(struct snag_audio_device *, int session_dir, const char *id);
+void snag_audio_close_recorded(struct snag_audio_device *, struct snag_audio_recording *);
 /* Optional first-sample position on the 24 kHz application-callback clock,
  * modulo 2^32. It includes muted callbacks, not physical timestamps. Capture
  * faults end forwarding; an empty read leaves the supplied position alone. */

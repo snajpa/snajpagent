@@ -1,11 +1,17 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "audio_device.h"
 #include "pcm.h"
+#include "secret_source.h"
 #include <stdlib.h>
 #include <string.h>
 
 #if SNAJPAGENT_AUDIO_DEVICE
 #include <speex/speex_echo.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <unistd.h>
+#include "audio_record.inc"
 
 /* Budget 20 ms frames and a 250 ms filter tail for device delay and reflections. */
 #define SNAG_ECHO_FRAMES 480u
@@ -31,6 +37,7 @@ struct snag_audio_device {
     uint32_t clock_frames;
     atomic_uint_fast64_t capture_base, echo_until;
     atomic_bool debug;
+    _Atomic(struct audio_recording *) recording;
     atomic_uint_fast64_t callbacks, callback_ms, capture_frames;
     atomic_uint_fast64_t raw_energy, filtered_energy, reference_energy;
     uint64_t capture_clock;
@@ -150,6 +157,9 @@ callback(ma_device *device, void *output, const void *input, ma_uint32 frames)
 {
     struct snag_audio_device *owner = device->pUserData;
     bool debug = atomic_load_explicit(&owner->debug, memory_order_relaxed);
+    struct audio_recording *recording =
+        atomic_load_explicit(&owner->recording, memory_order_acquire);
+    uint64_t record_ms = recording ? snag_monotonic_ms() : 0u;
     if (owner->capture &&
         !atomic_flag_test_and_set_explicit(&owner->clock_gate, memory_order_acquire)) {
         /* Use the block's first coordinate, as in the capture ring. This
@@ -179,6 +189,7 @@ callback(ma_device *device, void *output, const void *input, ma_uint32 frames)
             }
             atomic_flag_clear_explicit(&owner->playback_gate, memory_order_release);
         }
+        if (recording) record_push(recording, 1u, output, frames, owner->capture_clock, record_ms);
         /* Muted capture does not enter the DSP. Retain its playback tail for
          * unmute; active capture measures each complete DSP reference frame. */
         if (owner->capture && (gate & 1u))
@@ -223,6 +234,8 @@ callback(ma_device *device, void *output, const void *input, ma_uint32 frames)
             atomic_store_explicit(&owner->capture_base, position, memory_order_relaxed);
             owner->capturing = true;
         }
+        if (recording && atomic_load_explicit(&owner->mute, memory_order_acquire) == gate)
+            record_push(recording, 0u, input, frames, position, record_ms);
         if (!input || capture_pcm(owner, input, output, frames) < 0) {
             atomic_store_explicit(&owner->fault, SNAG_AUDIO_BUFFER_FAULT, memory_order_release);
         }
@@ -293,11 +306,25 @@ snag_audio_devices(struct snag_buf *out, char *error, size_t size)
     return rc;
 }
 
+int
+snag_audio_record(struct snag_audio_device *owner, int session_dir, const char *id)
+{
+    if (!owner || !owner->capture || !owner->playback || owner->channels != 1u ||
+        atomic_load_explicit(&owner->recording, memory_order_relaxed)) return snag_errno(EINVAL);
+    struct audio_recording *recording = NULL;
+    if (record_open(&recording, session_dir, id) < 0) return -1;
+    atomic_store_explicit(&owner->recording, recording, memory_order_release);
+    return 0;
+}
+
 void
-snag_audio_close(struct snag_audio_device *owner)
+snag_audio_close_recorded(struct snag_audio_device *owner, struct snag_audio_recording *summary)
 {
     if (!owner) return;
     if (owner->device_ready) ma_device_uninit(&owner->device);
+    struct audio_recording *recording =
+        atomic_load_explicit(&owner->recording, memory_order_relaxed);
+    if (recording) record_close(recording, summary);
     if (owner->context_ready) ma_context_uninit(&owner->context);
     if (owner->echo) speex_echo_state_destroy(owner->echo);
     memset(owner->echo_capture, 0, sizeof(owner->echo_capture));
@@ -306,6 +333,12 @@ snag_audio_close(struct snag_audio_device *owner)
     free(owner->input_samples);
     free(owner->output_samples);
     free(owner);
+}
+
+void
+snag_audio_close(struct snag_audio_device *owner)
+{
+    snag_audio_close_recorded(owner, NULL);
 }
 
 static struct snag_audio_device *
@@ -325,6 +358,7 @@ audio_buffers(bool capture, bool playback, unsigned int channels)
     atomic_init(&owner->capture_base, 0u);
     atomic_init(&owner->echo_until, 0u);
     atomic_init(&owner->debug, false);
+    atomic_init(&owner->recording, NULL);
     atomic_init(&owner->callbacks, 0u);
     atomic_init(&owner->callback_ms, 0u);
     atomic_init(&owner->capture_frames, 0u);
@@ -677,6 +711,22 @@ snag_audio_capture_clock(struct snag_audio_device *owner, uint32_t *position, ui
     (void)at_ms;
     return false;
 }
+int
+snag_audio_record(struct snag_audio_device *owner, int session_dir, const char *id)
+{
+    (void)owner;
+    (void)session_dir;
+    (void)id;
+    return snag_errno(ENOSYS);
+}
+
+void
+snag_audio_close_recorded(struct snag_audio_device *owner, struct snag_audio_recording *summary)
+{
+    (void)summary;
+    snag_audio_close(owner);
+}
+
 void
 snag_audio_debug(struct snag_audio_device *owner, bool enabled)
 {

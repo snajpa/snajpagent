@@ -1954,7 +1954,7 @@ voice_owner_resident(void *opaque)
             if (snag_audio_open(true, true, 1u, v->config.capture_device, v->config.playback_device,
                                 &v->device, v->error, sizeof(v->error)))
                 goto done;
-            snag_audio_debug(v->device, v->debug);
+            voice_device_debug(v);
             v->device_started = v->applied_mute = true;
             atomic_store(&v->output_ready, true);
         }
@@ -1981,8 +1981,7 @@ voice_owner_resident(void *opaque)
     }
     rc = 0;
 done:
-    snag_audio_close(v->device);
-    v->device = NULL;
+    voice_device_close(v);
     if (r.asr_job.started) {
         atomic_store(&r.asr_job.cancel, true);
         pthread_join(r.asr_job.thread, NULL);

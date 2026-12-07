@@ -135,7 +135,8 @@ struct app_voice {
     uint64_t reconnect_at;
     unsigned int reconnects;
     uint32_t retry_after_ms; /* Published with done; positive bounded provider hint. */
-    int root_fd;
+    int root_fd, recording_dir;
+    bool recording;
     bool thread_started, announced, applied_mute, device_started, stopped_recorded, expiry_warned;
     struct snag_provider_config provider;
     struct snag_audio_config config;
@@ -1511,14 +1512,65 @@ connection_expired(struct app_voice *v, uint64_t now)
     return true;
 }
 
+static int
+voice_recording_notice(struct app_voice *v, json_t *detail)
+{
+    json_t *event = detail ? json_pack("{s:s,s:s,s:o}", "type", "voice_response", "operation",
+                                 "local_notice", "notice", detail) : NULL;
+    int rc = event ? owner_notice(v, event) : -1;
+    json_decref(event);
+    return rc;
+}
+
+static void
+voice_device_debug(struct app_voice *v)
+{
+    snag_audio_debug(v->device, v->debug);
+    if (!v->debug || v->recording_dir < 0) return;
+    if (snag_audio_record(v->device, v->recording_dir, v->connection) < 0) {
+        if (voice_recording_notice(v, json_pack("{s:s}", "type", "voice_recording_failed")))
+            v->finalization_record_failed = true;
+        return;
+    }
+    v->recording = true;
+    char mic[80], playback[80], index[80];
+    snprintf(mic, sizeof(mic), "voice-audio-%s-mic.s16le", v->connection);
+    snprintf(playback, sizeof(playback), "voice-audio-%s-playback.s16le", v->connection);
+    snprintf(index, sizeof(index), "voice-audio-%s-index.tsv", v->connection);
+    struct timespec wall = {0};
+    (void)clock_gettime(CLOCK_REALTIME, &wall);
+    if (voice_recording_notice(v, json_pack("{s:s,s:s,s:s,s:s,s:i,s:i,s:I,s:I}", "type",
+            "voice_recording_started", "microphone", mic, "playback", playback, "index", index,
+            "sample_rate", 24000, "channels_per_file", 1, "monotonic_ms",
+            (json_int_t)snag_monotonic_ms(), "utc_ms",
+            (json_int_t)wall.tv_sec * 1000 + (json_int_t)wall.tv_nsec / 1000000)))
+        v->finalization_record_failed = true;
+}
+
+static void
+voice_device_close(struct app_voice *v)
+{
+    struct snag_audio_recording summary = {0};
+    snag_audio_close_recorded(v->device, &summary);
+    v->device = NULL;
+    if (!v->recording) return;
+    v->recording = false;
+    if (voice_recording_notice(v, json_pack("{s:s,s:I,s:I,s:I,s:I,s:b}", "type",
+            "voice_recording_finished", "microphone_frames", (json_int_t)summary.frames[0],
+            "playback_frames", (json_int_t)summary.frames[1], "dropped_microphone_frames",
+            (json_int_t)summary.dropped[0], "dropped_playback_frames",
+            (json_int_t)summary.dropped[1],
+            "incomplete", summary.failed || summary.dropped[0] || summary.dropped[1])))
+        v->finalization_record_failed = true;
+}
+
 static void
 connection_finished(struct app_voice *v)
 {
     owner_diagnostic(v, "connection_finished", NULL);
     atomic_store(&v->output_ready, false);
     if (voice_attachment_lost(v)) strcpy(v->error, lost_terminal);
-    snag_audio_close(v->device);
-    v->device = NULL;
+    voice_device_close(v);
     if (v->rtc) snag_voice_rtc_finish(v->rtc);
     /* Input and output have stopped. Allow the same three-second native close
      * handshake budget used by live evaluation before releasing the transport. */
@@ -2136,7 +2188,7 @@ voice_owner(void *opaque)
                 break;
             /* Duplex opens gated: even mute/stop during backend startup cannot
              * accumulate stale capture. Unmute is acknowledged next iteration. */
-            snag_audio_debug(v->device, v->debug);
+            voice_device_debug(v);
             v->device_started = true;
             v->applied_mute = true;
             if (snag_voice_mute(v->protocol, true, v->error, sizeof(v->error)) < 0) break;
@@ -3975,6 +4027,24 @@ snag_app_voice_service(struct app_state *app)
         } else if (!strcmp(type, "voice_response") &&
             snag_string_in(snag_json_string(event, "operation"), "local_notice") &&
             snag_string_in(snag_json_string(json_object_get(event, "notice"), "type"),
+                "voice_recording_started voice_recording_finished voice_recording_failed")) {
+            const char *notice = snag_json_string(json_object_get(event, "notice"), "type");
+            bool incomplete = json_is_true(json_object_get(json_object_get(event, "notice"),
+                "incomplete"));
+            const char *text = !strcmp(notice, "voice_recording_started")
+                ? "Debug voice audio is being recorded locally in this session."
+                : !strcmp(notice, "voice_recording_failed")
+                    ? "Debug voice audio could not be recorded."
+                    : incomplete ? "Debug voice audio is incomplete; see the session journal."
+                                 : NULL;
+            if (voice_record(app, v, json_incref(event)) < 0 ||
+                (text && snag_ui_text(&app->ui, SNAG_UI_NOTICE, text) < 0)) {
+                json_decref(event);
+                goto failed;
+            }
+        } else if (!strcmp(type, "voice_response") &&
+            snag_string_in(snag_json_string(event, "operation"), "local_notice") &&
+            snag_string_in(snag_json_string(json_object_get(event, "notice"), "type"),
                 "voice_finalization_unconfirmed voice_background_input_rejected")) {
             const char *notice = snag_json_string(json_object_get(event, "notice"), "type");
             const char *text = !strcmp(notice, "voice_background_input_rejected")
@@ -4273,6 +4343,8 @@ voice_start(struct app_state *app, bool muted, uint64_t attachment)
     v->provider.model_count = 0;
     v->config = *cfg;
     v->root_config = app->config;
+    /* The session directory remains open until the connection owner is joined. */
+    v->recording_dir = app->session.dir_fd;
     atomic_init(&v->resident_revision, 0u);
     /* Physical connections renew; routing still belongs to this session. */
     memcpy(v->session_id, app->session.id, sizeof(v->session_id));

@@ -8,6 +8,9 @@
   starting another speculative summary. Exact counts and provider rejections
   still allow further fitting when needed.
 
+- In debug mode, retain raw microphone and rendered playback audio locally in
+  the session directory, with timestamps and recording status in the journal.
+
 - Keep resident voice listening if the provider rejects a host-only background
   update as missing input. The rejected update is not retried.
 
