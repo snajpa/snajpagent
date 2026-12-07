@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Keep native voice work-admission notices out of the conversation stream.
+  Completed results still reach the voice service under the original call ID.
+
 - Do not use prior response usage to reject a smaller history recovery request.
   Exact counts and provider capacity errors still enforce the context limit.
 

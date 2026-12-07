@@ -879,11 +879,11 @@ final transcript is retained without submitting the same work again. Public
 Realtime still requires final correlated ASR. There is no independent file reader,
 researcher or tool-selecting model behind the voice frontend. Correlated results
 use the original call identity; accepted work remains durable when voice closes.
-Native `delegation.ack_filler` is false. Queue and steering admission use
-`session.context.append` on the developer channel while the delegation remains
-pending. Public Realtime retains these progress messages without scheduling a
-response. Completed results use the original call identity; native delivery uses
-`delegation.context.append` on the speakable channel. A live commentary-channel
+Native `delegation.ack_filler` is false. Queue and steering admission remain
+in the session journal, without a session-wide context update while the native
+delegation is pending. Public Realtime retains correlated admission receipts
+without scheduling a response. Completed results use the original call identity;
+native delivery uses `delegation.context.append` on the speakable channel. A live commentary-channel
 receipt produced an acknowledgement, so commentary is not a silent completion path.
 
 Steering correlation follows the canonical steering ID into the model request

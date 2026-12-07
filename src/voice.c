@@ -663,6 +663,9 @@ voice_feedback(struct snag_voice *s, const char *call, const char *result, bool 
         return fail(s, error, size, "Realtime coding result has no matching pending call");
     }
     if (s->native) {
+        /* Admission is recorded locally. A session-wide context append can
+         * affect an active turn and carries no native delegation identity. */
+        if (pending && !final) return 0;
         bool speakable = final || !call;
         const char *channel = speakable ? "speakable" : "developer";
         json_t *event = final && call
