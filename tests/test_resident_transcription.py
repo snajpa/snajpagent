@@ -36,6 +36,9 @@ def run(driver, synthesizer, assets, mode):
     local_correction = mode == "local-quiet-correction"
     local_open = mode == "local-open-continuation"
     requested_mode = mode
+    recording = mode.startswith("debug-recording-")
+    if recording:
+        mode = mode.removeprefix("debug-recording-")
     if local_quiet:
         mode = "quiet-pending"
     quiet_handoff = mode in ("quiet-work", "quiet-rejected", "quiet-work-resume", "quiet-read-resume")
@@ -542,7 +545,8 @@ def run(driver, synthesizer, assets, mode):
             environment["SNAG_TEST_RESIDENT_HOLD_SOURCE_RECEIPT"] = "1"
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
-        child = subprocess.Popen([str(driver), "--config", str(root / "config.ini"),
+        child = subprocess.Popen([str(driver), *(["--debug"] if recording else []),
+                                  "--config", str(root / "config.ini"),
                                   "--dotdir", str(state / "session"), "--provider", "working",
                                   "--no-listen", "--no-client", "Retain a synthetic idle task."],
                                  cwd=root, env=environment, stdin=slave, stdout=slave, stderr=slave)
@@ -949,6 +953,51 @@ def run(driver, synthesizer, assets, mode):
         notices = [event for event in voice_events if event.get("operation") == "local_notice" and
                    event.get("notice", {}).get("type") == "voice_background_input_rejected"]
         passed = passed and len(notices) == 1 and notices[0]["notice"]["code"] == "missing_required_parameter"
+    recording_ok = None
+    if requested_mode == "success" or recording:
+        sidecars = list(journals[0].parent.glob("voice-audio-*")) if journals else []
+        notices = [row["data"]["event"]["notice"] for row in records
+                   if row["type"] == "voice_event" and
+                   row["data"]["event"].get("operation") == "local_notice" and
+                   row["data"]["event"].get("notice", {}).get("type", "").startswith("voice_recording_")]
+        if not recording:
+            recording_ok = not sidecars and not notices
+        else:
+            try:
+                folder = journals[0].parent
+                assert len(notices) == 2 and len(sidecars) == 3
+                opened, finished = notices
+                assert opened["type"] == "voice_recording_started"
+                assert finished["type"] == "voice_recording_finished" and not finished["incomplete"]
+                assert opened["sample_rate"] == 24000 and opened["channels_per_file"] == 1
+                assert 0 < opened["monotonic_ms"] < opened["utc_ms"]
+                assert all(not x.is_symlink() and x.stat().st_mode & 0o777 == 0o600 for x in sidecars)
+                sizes = [finished["microphone_frames"], finished["playback_frames"]]
+                mic = (folder / opened["microphone"]).read_bytes()
+                play = (folder / opened["playback"]).read_bytes()
+                assert sizes == [len(mic)//2, len(play)//2] and all(sizes)
+                assert question in mic, "raw microphone differs from the original synthetic speech"
+                assert play in (root / "rendered.pcm").read_bytes()
+                assert not any(play) if mode == "mute" else any(play)
+                end = [0, 0]
+                offsets = [0, 0]
+                lines = (folder / opened["index"]).read_text().splitlines()
+                assert lines[0] == "track\tcallback_frame\tframes\tmonotonic_ms\tfile_frame"
+                for line in lines[1:]:
+                    track, first, frames, stamp, offset = map(int, line.split("\t"))
+                    assert offset == offsets[track] and first >= end[track]
+                    assert 0 < frames <= 480 and stamp >= opened["monotonic_ms"] - 20
+                    end[track] = first + frames
+                    offsets[track] += frames
+                assert offsets == sizes
+                if mode == "mute":
+                    assert end[0] < end[1], "muted time was not excluded from the raw mic file"
+                assert not any(x.name in json.dumps(decisions + requests) for x in sidecars)
+                recording_ok = True
+            except (AssertionError, KeyError, IndexError, OSError, ValueError) as error:
+                failure = f"debug recording: {type(error).__name__} {error}"
+                recording_ok = False
+        passed = passed and recording_ok
     work_call_outputs = []
     if mode == "work" and len(decisions) >= 2:
         work_call_outputs = [json.loads(item["output"])
@@ -959,6 +1008,7 @@ def run(driver, synthesizer, assets, mode):
             work_call_outputs[0].get("kind") == "correlated_working_result" and \
             work_call_outputs[0].get("terminal") is True
     report = {"mode": selected_mode, "failure": failure, "passed": passed,
+              "debug_recording_verified": recording_ok,
               "separate_transcription_provider": split,
               "transcription_requests": len(transcription_requests),
               "exit_code": child.returncode if child else None, "uploads": len(uploads),
@@ -994,6 +1044,7 @@ if __name__ == "__main__":
              "quiet", "quiet-echo", "quiet-pending", "quiet-work", "quiet-rejected", "quiet-work-resume",
              "quiet-read-resume", "local-quiet-pending", "local-quiet-correction",
              "local-open-continuation", "local-work-continuation")
+    modes += ("debug-recording-success", "debug-recording-mute")
     modes += tuple("split-" + mode for mode in (
         "success", "correction", "secret", "mute", "off", "error", "stored", "missing"))
     if len(sys.argv) != 5 or sys.argv[4] not in modes:
