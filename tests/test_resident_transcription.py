@@ -65,6 +65,7 @@ def run(driver, synthesizer, assets, mode):
     receipt_empty = mode == "receipt-empty"
     receipt_current = mode == "receipt-current"
     receipt_case = receipt_empty or receipt_current
+    background_rejection = mode == "background-rejection"
     finished_boundary = mode == "finished-boundary"
     decision_correction = mode == "decision-correction"
     count_correction = mode == "count-correction"
@@ -84,7 +85,7 @@ def run(driver, synthesizer, assets, mode):
                     "Inspect the label." if local_work else "What is two plus two?"],
                    check=True, timeout=120)
     question = (root / "fixture.pcm").read_bytes()
-    idle = 400 if mode == "long-idle" else 35 if mode == "idle" else 0
+    idle = 400 if mode == "long-idle" else 35 if mode == "idle" else 5 if background_rejection else 0
     pcm = bytearray((60 if result_activity else 45 if finished_boundary else idle + 25) * 24000 * 2)
     pcm[idle * 48000:idle * 48000 + len(question)] = question
     if quiet_case:
@@ -141,6 +142,11 @@ def run(driver, synthesizer, assets, mode):
                 pass
             if stop.is_set():
                 return
+        if background_rejection and sequence == 1:
+            while not stop.is_set() and not any(event["kind"] == "capture" for event in trace()):
+                time.sleep(.01)
+            if stop.is_set():
+                return
         if result_activity and sequence == 1:
             while not stop.is_set() and not any(event["kind"] == "output_delivered"
                                                 for event in trace()):
@@ -184,6 +190,24 @@ def run(driver, synthesizer, assets, mode):
 
     def voice_reply(handler, request, sequence):
         decisions.append(request)
+        if background_rejection and sequence == 1:
+            assert request["tool_choice"] == "none"
+            assert all(item.get("role") == "developer" for item in request["input"])
+            body = json.dumps({"error": {"type": "invalid_request_error",
+                                         "code": "missing_required_parameter",
+                                         "message": "Input required."}}).encode()
+            handler.send_response(400)
+            handler.send_header("Content-Type", "application/json")
+            handler.send_header("Content-Length", str(len(body)))
+            handler.send_header("Connection", "close")
+            handler.end_headers()
+            handler.wfile.write(body)
+            handler.close_connection = True
+            return
+        if background_rejection:
+            assert sequence == 2 and request["tool_choice"] == "auto"
+            assert any(item.get("role") == "user" for item in request["input"])
+            assert "Synthetic work is idle." in json.dumps(request["input"])
         if quiet_case:
             assert sequence <= (4 if local_work or quiet_resume and not quiet_read else
                                 3 if quiet_handoff else 2)
@@ -733,7 +757,7 @@ def run(driver, synthesizer, assets, mode):
               len(decisions) == (0 if inactive else result_decisions if result_activity else
                                  len(decisions) if receipt_case or local_work else
                                  4 if quiet_resume and not quiet_read else 3 if quiet_handoff else
-                                 2 if quiet_case or mode == "work" or decision_correction or
+                                 2 if background_rejection or quiet_case or mode == "work" or decision_correction or
                                  finished_boundary else 1))
     wanted_inputs = (0 if inactive else
                      2 if finished_boundary or receipt_current or quiet_case and not quiet_pending else 1)
@@ -920,6 +944,11 @@ def run(driver, synthesizer, assets, mode):
             started[0]["model"] == "voice-fixture" and \
             (local_quiet or started[0]["event"].get("transcription_provider") == recognizer and
              started[0]["event"].get("requested_transcription_model") == "fixture-transcriber")
+    if background_rejection:
+        voice_events = [record["data"]["event"] for record in records if record["type"] == "voice_event"]
+        notices = [event for event in voice_events if event.get("operation") == "local_notice" and
+                   event.get("notice", {}).get("type") == "voice_background_input_rejected"]
+        passed = passed and len(notices) == 1 and notices[0]["notice"]["code"] == "missing_required_parameter"
     work_call_outputs = []
     if mode == "work" and len(decisions) >= 2:
         work_call_outputs = [json.loads(item["output"])
@@ -961,7 +990,7 @@ def run(driver, synthesizer, assets, mode):
 if __name__ == "__main__":
     modes = ("success", "idle", "long-idle", "work", "correction", "empty", "error", "invalid", "nul",
              "mute", "off", "secret", "decision-correction", "count-correction", "result-activity",
-             "compact-activity", "finished-boundary", "receipt-empty", "receipt-current", "unavailable",
+             "compact-activity", "finished-boundary", "background-rejection", "receipt-empty", "receipt-current", "unavailable",
              "quiet", "quiet-echo", "quiet-pending", "quiet-work", "quiet-rejected", "quiet-work-resume",
              "quiet-read-resume", "local-quiet-pending", "local-quiet-correction",
              "local-open-continuation", "local-work-continuation")
