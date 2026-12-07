@@ -483,6 +483,19 @@ def check_capacity_recovery(binary, native, mode, switch=False, reject_all=False
                 assert len(completed) >= 2, (
                     'must fit in multiple stages', len(completed), result.stderr)
             starts = [e for e in events if e['type'] == 'compaction_started']
+            if mode == 'estimated_rejection':
+                # A confirmed rejection gets another fitting step if needed,
+                # but a successful checkpoint already pays the proactive cost
+                # for this pending response. Do not follow it with a soft pass.
+                fitted = False
+                for event in events:
+                    if event['type'] == 'compaction_started':
+                        assert event['data']['reason'] != 'proactive' or not fitted, (
+                            'speculative compaction after fitting', event['seq'])
+                    elif event['type'] == 'compaction_completed':
+                        fitted = True
+                    elif event['type'] == 'response_started':
+                        fitted = False
             cuts = [e['data']['source_seq'] for e in starts]
             assert all(a < b for a, b in zip(cuts, cuts[1:])), cuts
             assert len(ordinary) < tool_turns + 20, ('repeated capacity loop', len(ordinary))
