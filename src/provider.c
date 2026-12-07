@@ -863,7 +863,6 @@ append_retry_suffix(
 static int
 classify_non2xx(struct provider_ctx *ctx, char *error, size_t error_size)
 {
-    char json_error[128] = {0};
     int rc;
 
     if (ctx->body_failed) {
@@ -878,7 +877,7 @@ classify_non2xx(struct provider_ctx *ctx, char *error, size_t error_size)
     json_decref(failure);
     struct snag_buf redacted = {.max = SNAG_WIRE_BODY_MAX};
     rc = snag_wire_json_redact(ctx->error_body.data, ctx->error_body.len, &ctx->secrets.wire,
-        &redacted, json_error, sizeof(json_error));
+        &redacted, NULL, 0u);
     if (rc == 0 && snag_ui_enabled(ctx->render, SNAG_PRESENT_PROTOCOL))
         (void)snag_ui_send(ctx->render, (struct snag_ui_command){.kind = SNAG_UI_PROTOCOL,
                                             .label = "response.error.body",
@@ -892,8 +891,8 @@ classify_non2xx(struct provider_ctx *ctx, char *error, size_t error_size)
             (void)snprintf(error, error_size,
                 "provider HTTP %ld (error body diagnostic omitted)", ctx->http_status);
         else
-            (void)snprintf(error, error_size, "provider HTTP %ld with non-JSON error body (%s)",
-                ctx->http_status, json_error[0] ? json_error : "unreadable");
+            (void)snprintf(error, error_size, "provider HTTP %ld with an invalid JSON error body",
+                ctx->http_status);
     } else {
         (void)snprintf(error, error_size, "provider HTTP %ld", ctx->http_status);
     }

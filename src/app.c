@@ -5275,7 +5275,8 @@ start_turn_fallback(struct app_state *app, struct turn_retry *retry, const char 
                 "context_tokens", (json_int_t)selected.context.tokens), error, error_size) < 0)
         return -1;
     if (app_textf(app, SNAG_UI_HOST, "Fallback for this API call: %s/%s/%s (automatic)",
-            selected.provider->name, selected.model, selected.effort) < 0) return -1;
+            selected.provider->name, selected.model, selected.effort) < 0 ||
+        app_textf(app, SNAG_UI_HOST, "Primary request failed: %s", message) < 0) return -1;
     return 1;
 }
 

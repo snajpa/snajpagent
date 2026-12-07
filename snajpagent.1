@@ -3443,8 +3443,9 @@ in place until that call ends. Cancellation ends the override.
 .sp
 The fallback uses its selected context window, or its own configured/catalog
 default when the suffix is omitted. The primary context choice is preserved.
-Automatic fallback operates independently of /retry auto. Transport errors,
-other policy codes, and ordinary refusal text retain their existing behavior.
+The rollout and session journal retain the primary failure reason. If a response
+body is malformed, the diagnostic describes the failure without printing raw
+provider text. Automatic fallback operates independently of /retry auto.
 A fallback error follows normal recovery or policy-stop handling, without
 recursively falling back. A separate primary API call can fall back again in the
 same turn. Each selected provider uses its

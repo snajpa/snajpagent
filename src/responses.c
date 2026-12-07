@@ -1279,7 +1279,6 @@ snag_responses_sse_record(void *opaque, const struct snag_sse_record *record)
     struct snag_responses_stream *stream = opaque;
     json_t *root;
     const char *type;
-    char json_error[192] = {0};
     char fallback[64u];
     int rc;
 
@@ -1295,10 +1294,11 @@ snag_responses_sse_record(void *opaque, const struct snag_sse_record *record)
         memcmp(record->event, "response.subscription_usage", record->event_len) == 0)
         return 0;
     root = snag_json_load_strict(
-        record->data, record->data_len, SNAG_MAX_SSE_EVENT, json_error, sizeof(json_error));
+        record->data, record->data_len, SNAG_MAX_SSE_EVENT, NULL, 0u);
     if (!root) {
+        /* The decoder's syntax error can quote provider-controlled bytes. */
         record_diagnostic(stream, record, NULL, "invalid");
-        return stream_fail(stream, EPROTO, "invalid Responses JSON: %s", json_error);
+        return stream_fail(stream, EPROTO, "invalid Responses JSON record");
     }
     type = snag_json_string(root, "type");
     /* This gateway heartbeat carries no response or action data. */

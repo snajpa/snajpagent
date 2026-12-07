@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Show the primary failure during automatic model fallback. Preserve usable
+  diagnostics for malformed provider responses without exposing raw payloads.
+
 - Deliver resident voice results directly when an admission receipt has not
   gone to the provider. The same queued turn's ordinary output stays available
   as context without starting a competing reply.
