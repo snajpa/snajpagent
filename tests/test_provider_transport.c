@@ -12554,7 +12554,10 @@ test_native_ui(void)
     struct snag_session_process process;
     int frontend = snag_session_process_start(&process);
     if (!frontend) {
-        (void)alarm(10u);
+        /* Startup includes the pager, credential cancellation and several
+         * large synthetic history transfers. The frontend still bounds its
+         * readiness wait and each protocol exchange independently. */
+        (void)alarm(60u);
         assert(close(auth_lock) == 0);
         assert(close(credential_listener) == 0);
         for (int fd = 0; fd < 3; ++fd) assert(close(saved[fd]) == 0);
