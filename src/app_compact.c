@@ -615,7 +615,10 @@ run_compaction(struct app_state *app, const char *reason, bool active_prefix,
         if (snag_app_goal_pause(app, "turn_stopped", pause_error, sizeof(pause_error)) < 0)
             return snag_errorf(error, error_size, "%s", pause_error);
     }
-    if (rc == SNAG_PROVIDER_UNSUPPORTED) rc = -1;
+    /* Request fitting can recover without a new checkpoint. Manual and idle
+     * callers retain their ordinary error contract. */
+    if (rc == SNAG_PROVIDER_UNSUPPORTED && (!active_prefix || !strcmp(reason, "manual")))
+        rc = -1;
     if (compacted) *compacted = did_compact;
     if (rc == 0 && did_compact) {
         app->compaction_failures = 0u;

@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Continue ordinary responses when proactive native compaction is unavailable.
+  A request that cannot fit can recover from durable history instead.
+
 - Preserve the file extension when a native download lands under a unique name
   because the destination already exists.
 

@@ -4710,6 +4710,8 @@ compaction; each new attempt announces itself. Before an ordinary model request,
 the soft threshold can trigger one successful checkpoint. The host then rebuilds
 with the uncovered tail and checks the request. Confirmed hard-budget overflow,
 provider capacity rejections and request-body limits can require several stages.
+If the native compaction endpoint is unavailable, the turn continues with its
+current context and skips further proactive compaction for that binding.
 A long turn can compact completed response/tool groups before its next call.  A recovery rebase clears the
 previous usage measurement while a fresh display estimate remains available.
 Native compaction is used when enabled. Direct ChatGPT/Codex sends a compaction
@@ -5517,7 +5519,7 @@ require more fitting. Recovery can continue across an unchanged retained overlap
 resubmitting the rejected request. Without exact counting, automatic compaction sizes its source from the
 selected model's budget and text calibration.
 History-oriented recovery is used when no further prefix can be summarized or
-native compaction is busy. Later compactions recognize the covered active turn even after
+native compaction is busy or unavailable. Later compactions recognize the covered active turn even after
 its start leaves the retained checkpoint overlap. Irreducible current input fails clearly; the
 durable history is retained. Normal same-model compaction remains available,
 and a provider/model/account switch retains a portable plaintext summary where
