@@ -1519,22 +1519,35 @@ class RemoteStartupTests(unittest.TestCase):
             home.mkdir()
             server.mkdir()
             destination.mkdir()
-            source = server / "empty.txt"
-            source.write_bytes(b"")
-            (destination / source.name).write_bytes(b"preserve")
             config = home / "client.ini"
             config.write_text(f"[terminal]\ndownload_dir = {destination}\n")
             child = RemoteProcess(home, ["--config", str(config), str(PRODUCT),
                                         "--dotdir", str(root / "remote-session")])
             try:
                 child.until("›".encode(), 8)
-                os.write(child.master, f"/send {source}\r".encode())
-                child.until(b"Download completed:", 12)
-                self.assertEqual((destination / source.name).read_bytes(), b"preserve")
-                landed = [p for p in destination.iterdir() if p.name != source.name]
-                self.assertEqual(len(landed), 1)
-                self.assertEqual(landed[0].read_bytes(), b"")
-                child.until(str(landed[0]).encode(), 5)
+                for stem, extension in (("empty", ".txt"), ("annual.report", ".PDF"),
+                                        ("README", ""), (".env", ""), ("界" * 83, ".json")):
+                    with self.subTest(name=stem + extension):
+                        source = server / (stem + extension)
+                        source.write_bytes(b"")
+                        existing = destination / source.name
+                        existing.write_bytes(b"preserve")
+                        before = set(destination.iterdir())
+                        child.output.clear()
+                        os.write(child.master, f"/send {source}\r".encode())
+                        child.until(b"Download completed:", 12)
+                        self.assertEqual(existing.read_bytes(), b"preserve")
+                        landed, = set(destination.iterdir()) - before
+                        self.assertEqual(landed.read_bytes(), b"")
+                        self.assertTrue(landed.name.endswith(extension), landed.name)
+                        basename = landed.name.removesuffix(extension)
+                        prefix, separator, random_id = basename.rpartition("-")
+                        self.assertEqual(separator, "-", landed.name)
+                        self.assertRegex(random_id, r"^[0-9a-f]{32}$")
+                        limit = min(255, os.pathconf(destination, "PC_NAME_MAX"))
+                        available = limit - len(extension.encode()) - 1 - len(random_id)
+                        self.assertEqual(prefix, stem.encode()[:available].decode(errors="ignore"))
+                        child.until(str(landed).encode(), 5)
                 os.write(child.master, b"/exit\r")
                 child.wait(0)
                 self.assertFalse((home / "Downloads").exists())
