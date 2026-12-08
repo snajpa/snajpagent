@@ -985,18 +985,22 @@ client_publish(int dir, struct snag_upload_file *file, const char *path,
             return snag_fsync(dir);
         }
         if (errno != EEXIST || attempt) return -1;
-        /* A collision gets the operation's unique suffix, never an overwrite.
-         * The filesystem's actual component bound keeps the UTF-8 prefix safe. */
+        /* Keep the extension intact. Only the UTF-8 stem may be shortened. */
+        const char *end = file->name + strlen(file->name);
+        const char *extension = strrchr(file->name, '.');
+        if (!extension || extension == file->name || extension[1] == '\0') extension = end;
         long maximum = fpathconf(dir, _PC_NAME_MAX);
         size_t bound = maximum > 0 && (uintmax_t)maximum < sizeof(saved) ?
                        (size_t)maximum : sizeof(saved) - 1u;
-        size_t suffix = strlen(file->leaf) + 1u;
+        size_t suffix = 1u + strlen(file->leaf) + (size_t)(end - extension);
         if (bound <= suffix) return snag_errno(ENAMETOOLONG);
-        size_t prefix = strlen(file->name);
+        size_t prefix = (size_t)(extension - file->name);
         if (prefix > bound - suffix) prefix = bound - suffix;
         while (prefix && !snag_utf8_valid((const unsigned char *)file->name, prefix, true))
             --prefix;
-        length = snprintf(saved, sizeof(saved), "%.*s.%s", (int)prefix, file->name, file->leaf);
+        if (!prefix) return snag_errno(ENAMETOOLONG);
+        length = snprintf(saved, sizeof(saved), "%.*s-%s%s", (int)prefix, file->name,
+                          file->leaf, extension);
         if (length < 0 || (size_t)length >= sizeof(saved)) return snag_errno(ENAMETOOLONG);
     }
     return snag_errno(EEXIST);

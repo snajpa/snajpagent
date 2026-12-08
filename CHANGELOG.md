@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Preserve the file extension when a native download lands under a unique name
+  because the destination already exists.
+
 - Try rebuilt requests after capacity-driven compaction instead of immediately
   starting another speculative summary. Exact counts and provider rejections
   still allow further fitting when needed.

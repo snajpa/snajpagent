@@ -1971,8 +1971,9 @@ has no clipboard-read operation.
 .PP
 The download directory accepts an absolute path or one beginning with ~/. The client creates
 the final directory if its parent exists, resolves it before receiving, and
-preserves existing files through collision-safe names. Actual landed paths
-appear in download receipts in the remote conversation, with the prompt and
+preserves existing files by inserting a unique ID before the final extension
+(for example, report-ID.pdf) or appending it to an extensionless name. Long names
+may have their stem shortened to fit. Actual landed paths appear in download receipts in the remote conversation, with the prompt and
 editable draft restored afterward. Receipt paths also enter the saved tool
 result for model-triggered sends.
 Transfers keep the conversation visible. The native wrapper displays a single
