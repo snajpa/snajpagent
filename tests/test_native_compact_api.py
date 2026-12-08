@@ -227,14 +227,22 @@ def check(binary):
                     config.write_text(text.replace("native_compaction=true", "native_compaction=true\nauto_compact_input_tokens=1"))
                     server.requests.clear()
                     server.failure = status
-                    result = run("--resume", sid, "-e", prompt="Continue with the same context.", ok=False)
-                    diagnostic = "compact lane overloaded" if status == 429 else "fixture-native-failure"
+                    unavailable = status == 404
+                    result = run("--resume", sid, "-e", prompt="Continue with the same context.",
+                                 ok=unavailable)
+                    diagnostic = {404: "native compaction unavailable", 429: "compact lane overloaded",
+                                  500: "fixture-native-failure"}[status]
                     assert diagnostic in result.stderr, result.stderr
-                    assert server.requests and all(r[0] == "/v1/responses/compact" for r in server.requests)
-                    assert len({r[3] for r in server.requests}) == 1, "failure changed the source before retry"
+                    requests = server.requests[:-1] if unavailable else server.requests
+                    assert requests and all(r[0] == "/v1/responses/compact" for r in requests)
+                    assert len({r[3] for r in requests}) == 1, "failure changed the source before retry"
+                    if unavailable:
+                        assert server.requests[-1][0] == "/v1/responses"
+                        assert b"Preserve this complete turn" in server.requests[-1][3]
                     after = read_events(journal)
+                    assert after[:len(before)] == before
                     assert [e for e in after if e["type"] == "compaction_completed"] == before_done
-                    assert any(e["type"] == "compaction_interrupted" for e in after)
+                    assert any(e["type"] == "compaction_interrupted" for e in after[len(before):])
                 for bad_output in (
                     [{"type": "message", "role": "assistant", "content": "plain-text"}],
                     [{"type": "compaction", "encrypted_content": "valid"}, {"type": "message"}],
@@ -964,8 +972,69 @@ def check_compact_timeout(binary, always=False, automatic=False, *, retry=True, 
           "bounded smaller attempts: ok", flush=True)
 
 
+def check_compact_unavailable(binary, *, reject=False):
+    with tempfile.TemporaryDirectory(prefix="snag-compact-unavailable-") as directory:
+        root = Path(directory).resolve()
+        state, config = root / "state", root / "config.ini"
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.requests, server.count_requests = [], []
+        server.v2, server.catalog_status, server.catalog_delay = True, 200, False
+        server.failure, server.invalid_output = 0, None
+        server.input_usage = 50000
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        text = ("[agent]\nmodel=gpt-fixture\nread_agents_md=false\nmax_turn_retries=0\n"
+                "retry_auto=false\n"
+                f"[provider fixture]\nbase_url=http://127.0.0.1:{server.server_port}/v1\n"
+                'api_key="fixture-secret"\nnative_compaction=true\nexact_token_count=false\n'
+                "auto_compact_input_tokens=0\n[ui]\ncolor=never\n")
+        config.write_text(text)
+        config.chmod(0o600)
+        env = {**os.environ, "HOME": str(root), "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+        prefix = [str(binary), "--dotdir", str(state), "--config", str(config), "-e"]
+
+        def run(prompt, *extra):
+            return subprocess.run([*prefix, *extra], input=prompt, text=True, capture_output=True,
+                                  cwd=root, env=env, timeout=15)
+
+        try:
+            assert run("history kept intact").returncode == 0
+            journal, = journal_paths(state)
+            original = read_events(journal)
+            server.requests.clear()
+            server.failure = 503
+            server.reject_creates = int(reject)
+            if not reject:
+                config.write_text(text.replace("auto_compact_input_tokens=0",
+                                               "auto_compact_input_tokens=30000"))
+            result = run("continue without replay", "--resume", journal.parent.name)
+            assert result.returncode == 0, (result.returncode, result.stderr)
+            events = read_events(journal)
+            assert events[:len(original)] == original
+            tail = events[len(original):]
+            assert [e["data"]["reason"] for e in tail if e["type"] == "compaction_interrupted"] == [
+                "endpoint_unavailable"]
+            assert any(e["type"] == "turn_completed" for e in tail)
+            assert not any(e["type"] in ("turn_recovery", "turn_failed", "compaction_completed")
+                           for e in tail)
+            assert any(e["type"] == "context_rebased" for e in tail) == reject
+            paths = [path for path, _, _, _ in server.requests]
+            assert paths == (["/v1/responses"] if reject else []) + [
+                "/v1/responses/compact", "/v1/responses"], paths
+            wire = server.requests[-1][3]
+            assert b"continue without replay" in wire
+            assert (b"history kept intact" in wire) != reject
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+    print(f"Unavailable native compaction, provider rejection={reject}: ok", flush=True)
+
+
 if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve()
+    for reject in (False, True):
+        check_compact_unavailable(binary, reject=reject)
     for goal in (False, True):
         check_usage_limit_with_goal(binary, goal=goal)
     for automatic in (False, True):
