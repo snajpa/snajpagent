@@ -1,17 +1,29 @@
 --- a/miniaudio.h
 +++ b/miniaudio.h
-@@ -35221,6 +35221,14 @@
+@@ -35218,10 +35218,13 @@
+     ma_stream_layout layout;
+     ma_uint32 iBuffer;
+     OSStatus status;
++    ma_bool32 startingDuplex;
  
      MA_ASSERT(pDevice != NULL);
  
-+    /* CoreAudio starts capture before playback. During duplex start no
-+       consumer is guaranteed to drain the ring, and input is not yet
-+       admitted. The first callback after start anchors the capture clock. */
-+    if (pDevice->type == ma_device_type_duplex &&
-+        ma_device_get_state(pDevice) == ma_device_state_starting) {
-+        return noErr;
-+    }
-+
-     if (frameCount > 0) {
+-    if (frameCount > 0) {
++    startingDuplex = pDevice->type == ma_device_type_duplex &&
++        ma_device_get_state(pDevice) == ma_device_state_starting;
++    if (!startingDuplex && frameCount > 0) {
          if (pTimeStamp != NULL && (pTimeStamp->mFlags & kAudioTimeStampSampleTimeValid)) {
              if (pDevice->coreaudio.captureSampleTimeValid &&
+                 pTimeStamp->mSampleTime != pDevice->coreaudio.captureSampleTimeEnd) {
+@@ -35285,6 +35288,11 @@
+             ma_device_notification_init(pDevice, ma_device_notification_type_capture_error));
+         return status;
+     }
++
++    /* Keep rendering the AUHAL input, but do not feed a duplex queue that
++       playback may not yet be draining. Startup PCM is not admitted. The
++       first live callback anchors the capture clock. */
++    if (startingDuplex) return noErr;
+ 
+     if (layout == ma_stream_layout_interleaved) {
+         for (iBuffer = 0; iBuffer < pRenderedBufferList->mNumberBuffers; ++iBuffer) {

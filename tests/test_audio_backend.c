@@ -499,7 +499,7 @@ coreaudio_clock(bool fixed, unsigned int mode, bool queued)
             assert(ma_on_input__coreaudio(device, &flags, &time, 1u, 480u, NULL) == noErr);
             time.mSampleTime += 480.0;
         }
-        assert(!test.render_calls && !snag_audio_fault(owner));
+        assert(test.render_calls == 8u && !snag_audio_fault(owner));
         assert(ma_pcm_rb_available_write(&device->duplexRB.rb) == writable);
         assert(!device->coreaudio.captureSampleTimeValid);
         assert(!snag_audio_capture(owner, input, 480u, &position) && position == UINT32_MAX);
@@ -522,6 +522,7 @@ coreaudio_clock(bool fixed, unsigned int mode, bool queued)
         assert(ma_device_start__coreaudio(device) == MA_SUCCESS);
         time.mSampleTime = -1000.25;
     }
+    unsigned int startup_renders = mode == 5u ? 8u : 0u;
     bool loss = mode == 1u || mode == 2u;
     assert(ma_on_input__coreaudio(device, &flags, &time, 1u, 960u, NULL) == noErr);
     pull(owner, output);
@@ -539,7 +540,7 @@ coreaudio_clock(bool fixed, unsigned int mode, bool queued)
         assert(test.render_calls == 2u && snag_audio_fault(owner) == SNAG_AUDIO_CAPTURE_LOST);
         assert(!snag_audio_capture(owner, input, 480u, &position) && position == UINT32_MAX);
     } else {
-        assert(!snag_audio_fault(owner) && test.render_calls == 2u);
+        assert(!snag_audio_fault(owner) && test.render_calls == startup_renders + 2u);
         pull(owner, output);
         for (unsigned int i = 0u; i < (queued ? 3u : 2u); ++i)
             assert(snag_audio_capture(owner, input, 480u, &position) == 480u);
