@@ -11,5 +11,6 @@ pkgs.applyPatches {
     ./miniaudio-capture-clock.patch
     ./miniaudio-capture-boundary.patch
     ./miniaudio-alsa-capture-error.patch
+    ./miniaudio-coreaudio-duplex-start.patch
   ];
 }

@@ -499,6 +499,23 @@ coreaudio_clock(bool fixed, unsigned int mode, bool queued)
     AudioUnitRenderActionFlags flags = 0;
     int16_t output[480], input[480];
     uint32_t position = UINT32_MAX;
+    if (mode == 5u) {
+        /* Capture can run for several periods before CoreAudio finishes
+         * starting playback. No reader drains the duplex ring in this phase. */
+        ma_uint32 writable = ma_pcm_rb_available_write(&device->duplexRB.rb);
+        ma_device__set_state(device, ma_device_state_starting);
+        for (unsigned int i = 0u; i < 8u; ++i) {
+            assert(ma_on_input__coreaudio(device, &flags, &time, 1u, 480u, NULL) == noErr);
+            time.mSampleTime += 480.0;
+        }
+        assert(!test.render_calls && !snag_audio_fault(owner));
+        assert(ma_pcm_rb_available_write(&device->duplexRB.rb) == writable);
+        assert(!device->coreaudio.captureSampleTimeValid);
+        assert(!snag_audio_capture(owner, input, 480u, &position) && position == UINT32_MAX);
+        ma_device__set_state(device, ma_device_state_started);
+        /* A new source clock starts with the first live input callback. */
+        time.mSampleTime = -480.25;
+    }
     assert(ma_on_input__coreaudio(device, &flags, &time, 1u, 480u, NULL) == noErr);
     pull(owner, output);
     if (!queued) assert(snag_audio_capture(owner, input, 480u, &position) == 480u);
@@ -1266,7 +1283,7 @@ main(int argc, char **argv)
     if (argc == 1 || !strcmp(argv[1], "coreaudio-clock")) {
 #ifdef MA_HAS_COREAUDIO
         for (unsigned int fixed = 0u; fixed < 2u; ++fixed)
-            for (unsigned int mode = 0u; mode < 5u; ++mode)
+            for (unsigned int mode = 0u; mode < 6u; ++mode)
                 for (unsigned int queued = 0u; queued < 2u; ++queued)
                     coreaudio_clock(fixed != 0u, mode, queued != 0u);
         puts("test_audio_backend: CoreAudio capture clock: ok");

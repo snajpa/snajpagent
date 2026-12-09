@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Keep CoreAudio duplex startup input out of the capture buffer until the audio
+  device has started. Loss after startup still stops voice.
+
 - Continue ordinary responses when proactive native compaction is unavailable.
   A request that cannot fit can recover from durable history instead.
 
