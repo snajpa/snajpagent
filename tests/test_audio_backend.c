@@ -171,39 +171,30 @@ capture_clock_snapshot(void)
 static void
 residual_echo_reference(void)
 {
+    const uint32_t frames = 480u;
     for (unsigned int channels = 1u; channels <= 2u; ++channels) {
         struct snag_audio_device *owner = audio_buffers(true, true, channels);
-        SpeexPreprocessState *control = speex_preprocess_state_init(SNAG_ECHO_FRAMES, 24000);
-        int noise = 0;
-        assert(owner && control);
-        assert(!speex_preprocess_ctl(control, SPEEX_PREPROCESS_SET_NOISE_SUPPRESS, &noise));
-        int16_t near[480], far[960] = {0}, attached[480], detached[480];
+        assert(owner);
+        int16_t near[480] = {0}, previous[480] = {0}, captured[480], output[960];
+        snag_audio_fixture_io(owner, output, near, frames);
+        assert(!snag_audio_mute(owner, false));
         uint32_t random = 0x9ea8c125u;
-        uint64_t energy = 0u;
-        /* With no render history, the residual stage must not attenuate the
-         * microphone's DC-filter response as echo. Use normal device settings
-         * and compare the same linear output with an unattached postprocessor. */
         for (size_t block = 0u; block < 200u; ++block) {
             if (block == 100u) speex_echo_state_reset(owner->echo);
-            for (size_t i = 0u; i < 480u; ++i) {
+            for (size_t i = 0u; i < frames; ++i) {
                 random = random * 1103515245u + 12345u;
-                double time = (double)(block * 480u + i) / 24000.0;
+                double time = (double)(block * frames + i) / 24000.0;
                 near[i] = (int16_t)(75.0 * sin(2.0 * 3.141592653589793 * 217.0 * time) +
                     50.0 * sin(2.0 * 3.141592653589793 * 479.0 * time)) +
                     (int16_t)(((int32_t)(random >> 16u) - 32768) / 1024);
             }
-            speex_echo_cancellation(owner->echo, near, far, attached);
-            memcpy(detached, attached, sizeof(attached));
-            (void)speex_preprocess_run(owner->preprocess, attached);
-            (void)speex_preprocess_run(control, detached);
-            assert(!memcmp(attached, detached, sizeof(attached)));
-            for (size_t i = 0u; i < 480u; ++i) {
-                int64_t sample = attached[i];
-                energy += (uint64_t)(sample * sample);
-            }
+            /* No playback reference: the real duplex callback returns the
+             * previous near-end frame, not noise-attenuated or filtered PCM. */
+            snag_audio_fixture_io(owner, output, near, frames);
+            assert(snag_audio_capture(owner, captured, frames, NULL) == frames);
+            assert(!memcmp(captured, previous, sizeof(previous)));
+            memcpy(previous, near, sizeof(previous));
         }
-        assert(energy > 0u);
-        speex_preprocess_state_destroy(control);
         snag_audio_close(owner);
     }
 }

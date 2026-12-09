@@ -391,14 +391,9 @@ checks received packet timestamps against callback sample positions across a
 mute interval and discarded partial input, with no packets forwarded while
 muted. Capture tests also cover partial reads and sample-counter wrap.
 
-`tests/test_audio_backend echo-residual` compares identical linear output through
-attached and detached residual postprocessors with zero render history. Synthetic
-quiet tones and noise must remain byte-identical for mono and stereo render,
-including an echo-filter reset. The prior dependency patch fails this assertion
-at the first frame. The corrected estimate passes without changing the linear
-canceller's output or generic noise attenuation. Existing acoustic and backend
-checks cover the surrounding device behavior. The application now uses linear
-capture; this separate dependency-API test still protects its residual estimate.
+`tests/test_audio_backend echo-residual` passes quiet microphone samples through
+the duplex callback with no rendered reference and checks that every sample
+is preserved at the normal one-frame delay, including across an echo-state reset.
 
 `test_echo_path.inc`, included by the acoustic transport group, checks cold
 acquisition before a warmed filter can conceal the failure. An unknown
