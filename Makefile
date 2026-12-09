@@ -321,11 +321,11 @@ tests/test_responses: $(PLATFORM_SRC) src/json.c src/sse.c src/responses.c src/m
 
 tests/test_provider_retry: src/provider_retry.c tests/test_provider_retry.c src/provider_retry.h
 
-tests/test_audio_backend: tests/test_audio_backend.c src/audio_device.c src/miniaudio.c src/pcm.c \
-		src/base.c src/base64.c src/platform.c $(HEADERS)
+tests/test_audio_backend: tests/test_audio_backend.c src/audio_device.c src/audio_record.inc \
+		src/miniaudio.c src/pcm.c src/base.c src/base64.c src/platform.c src/secret_source.c $(HEADERS)
 	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CFLAGS) $(LDFLAGS) \
 		-DSNAJPAGENT_TEST_TRANSPORT_ENDPOINTS -Isrc -o $@ tests/test_audio_backend.c \
-		src/pcm.c src/base.c src/base64.c src/platform.c $(LDLIBS)
+		src/pcm.c src/base.c src/base64.c src/platform.c src/secret_source.c $(LDLIBS)
 
 tests/test_miniaudio_resampling: tests/test_miniaudio_resampling.c src/miniaudio.c \
 		src/base.c src/base64.c src/platform.c $(HEADERS)
