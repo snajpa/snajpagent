@@ -175,6 +175,7 @@ residual_echo_reference(void)
     for (unsigned int channels = 1u; channels <= 2u; ++channels) {
         struct snag_audio_device *owner = audio_buffers(true, true, channels);
         assert(owner);
+        owner->device.pUserData = owner;
         int16_t near[480] = {0}, previous[480] = {0}, captured[480], output[960];
         snag_audio_fixture_io(owner, output, near, frames);
         assert(!snag_audio_mute(owner, false));
