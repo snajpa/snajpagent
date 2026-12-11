@@ -5782,9 +5782,21 @@ finish_turn_failure(struct app_state *app, struct turn_retry *retry, const char 
     return rc < 0 ? 3 : 4;
 }
 
-static int
-stop_usage_limited_turn(struct app_state *app, struct turn_retry *retry, char *error, size_t size)
+bool
+snag_app_wait_for_usage_limit(struct app_state *app)
 {
+    if (snag_goals_status(&app->session) != SNAG_GOAL_ACTIVE || !snag_app_retry_allowed(app))
+        return false;
+    /* Quota exhaustion can last until someone refills credit. Don't poll it
+     * at the short transport-retry cadence; retain any longer provider hint. */
+    if (app->recovery_delay_ms < 5000u) app->recovery_delay_ms = 5000u;
+    return true;
+}
+
+static int
+handle_usage_limit(struct app_state *app, struct turn_retry *retry, char *error, size_t size)
+{
+    if (snag_app_wait_for_usage_limit(app)) return 0;
     char pause_error[256] = {0};
     retry->stop_retries = true;
     if (snag_app_goal_pause(app, "turn_stopped", pause_error, sizeof(pause_error)) < 0)
@@ -6366,7 +6378,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
         }
         if (provider_rc != 0 && provider_rc != SNAG_APP_COUNT_SKIPPED) {
             if (provider_rc == SNAG_PROVIDER_USAGE_LIMIT &&
-                stop_usage_limited_turn(app, retry, error, sizeof(error)) < 0)
+                handle_usage_limit(app, retry, error, sizeof(error)) < 0)
                 goto fail;
             result = finish_turn_failure(app, retry, turn_id, NULL, "provider",
                 error[0] ? error : "input-token count failed", error, sizeof(error));
@@ -6643,7 +6655,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
         if (provider_rc < 0 || app->stream_failed) {
             bool capacity_failure = provider_rc < 0 && classification.capacity;
             if (!app->stream_failed && !provider_failure.new_input && classification.usage_limit &&
-                stop_usage_limited_turn(app, retry, error, sizeof(error)) < 0)
+                handle_usage_limit(app, retry, error, sizeof(error)) < 0)
                 goto fail;
             bool replay_safe = capacity_failure && !app->stream_failed &&
                                !provider_failure.new_input && app->partial_count == 0u &&
@@ -7231,8 +7243,8 @@ run_tracked_turn(struct app_state *app, const char *prompt, const struct snag_qu
         }
         bool goal = snag_goals_status(&app->session) == SNAG_GOAL_ACTIVE &&
             snag_app_retry_allowed(app);
-        /* A provider usage limit or an irreducible compaction has already
-         * stopped the turn. The outer loop must not retry the same operation. */
+        /* Don't retry a terminal failure. A credit-limited active goal stays
+         * on this turn and follows the ordinary cancellable recovery wait. */
         if (app->turn_policy_stopped || retry.stop_retries ||
             (retry.settings_invalid && app->execute) ||
             (!retry.settings_invalid && !goal && !retry.pending) || app->input_closed ||

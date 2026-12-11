@@ -7,6 +7,10 @@
 - Keep CoreAudio duplex startup input out of the capture buffer until the audio
   device has started. Loss after startup still stops voice.
 
+- Keep active goals retrying after provider credit or usage limits when auto-retry
+  is enabled. Refill credit to continue the same turn; retry diagnostics stay
+  out of the model conversation.
+
 - Continue ordinary responses when proactive native compaction is unavailable.
   A request that cannot fit can recover from durable history instead.
 

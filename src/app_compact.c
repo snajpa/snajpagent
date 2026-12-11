@@ -609,7 +609,8 @@ run_compaction(struct app_state *app, const char *reason, bool active_prefix,
     }
     int rc = run_compaction_attempt(
         app, reason, active_prefix, credential, &did_compact, error, error_size);
-    if (rc == SNAG_PROVIDER_USAGE_LIMIT && strcmp(reason, "manual")) {
+    if (rc == SNAG_PROVIDER_USAGE_LIMIT && strcmp(reason, "manual") &&
+        !snag_app_wait_for_usage_limit(app)) {
         app->compaction_bounded = true;
         char pause_error[256] = {0};
         if (snag_app_goal_pause(app, "turn_stopped", pause_error, sizeof(pause_error)) < 0)
