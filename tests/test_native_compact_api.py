@@ -408,26 +408,35 @@ def check_usage_limit_with_goal(binary, *, goal=True):
             if goal:
                 time.sleep(1.0)
                 assert [r[0] for r in server.requests] == ["/v1/responses/compact"], (
-                    "quota reissued the compact request", len(server.requests))
+                    "quota reissued the compact request without backing off", len(server.requests))
+                server.failure = 0
+                child.until_after(b"Compacted", b"once", timeout=30)
             else:
                 child.until_after(b"turn failed", "›".encode(), timeout=10)
             os.write(child.master, b"/exit\r")
             child.wait(0)
             events = read_events(journal)
             if goal:
-                assert sum(e["type"] == "compaction_interrupted" for e in events) == 1
-                assert any(e["type"] == "goal_paused" for e in events)
-                assert not any(e["type"] == "turn_recovery" for e in events)
-            failure, = [e for e in events if e["type"] == "turn_failed"]
-            assert "usage_limit_reached" in failure["data"]["message"]
-            server.requests.clear()
-            server.failure = 0
-            result = subprocess.run([*prefix, "--resume", sid, "-e"],
-                input="next ordinary input", text=True, capture_output=True, cwd=root,
-                env=native_env, timeout=20)
-            assert result.returncode == 0, result.stderr
-            assert any(row[0].endswith("/compact") for row in server.requests)
-            assert any(row[0] == "/v1/responses" for row in server.requests)
+                interrupted, = [e for e in events if e["type"] == "compaction_interrupted"]
+                recovered = next(e for e in events if e["seq"] > interrupted["seq"] and
+                                 e["type"] == "turn_completed")
+                pending = [e for e in events if interrupted["seq"] <= e["seq"] <= recovered["seq"]]
+                assert any(e["type"] == "turn_recovery" for e in pending)
+                assert not any(e["type"] in ("goal_paused", "goal_blocked", "turn_failed")
+                               for e in pending)
+                assert [r[0] for r in server.requests][:3] == [
+                    "/v1/responses/compact", "/v1/responses/compact", "/v1/responses"]
+            else:
+                failure, = [e for e in events if e["type"] == "turn_failed"]
+                assert "usage_limit_reached" in failure["data"]["message"]
+                server.requests.clear()
+                server.failure = 0
+                result = subprocess.run([*prefix, "--resume", sid, "-e"],
+                    input="next ordinary input", text=True, capture_output=True, cwd=root,
+                    env=native_env, timeout=20)
+                assert result.returncode == 0, result.stderr
+                assert any(row[0].endswith("/compact") for row in server.requests)
+                assert any(row[0] == "/v1/responses" for row in server.requests)
             for _, _, _, raw in server.requests:
                 assert b"usage_limit_reached" not in raw
                 assert b"snajpagent recovery" not in raw, "failure was sent back to the model"

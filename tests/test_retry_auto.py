@@ -3,6 +3,7 @@
 
 import json
 import re
+import time
 import unittest
 
 from test_irc_queries import QueryFixture
@@ -103,6 +104,121 @@ class RetryFixture(QueryFixture):
 
 
 class RetryAutoTests(RetryFixture):
+    def test_quota_refill_retries_active_goal_without_projecting_failures(self):
+        attempts = []
+        sent = []
+        message = 'quota-fixture-diagnostic-only'
+        self.before = self.events()[-1]['seq']
+
+        def respond(handler, request, sequence):
+            attempts.append(request)
+            sent.append(time.monotonic())
+            if len(attempts) == 1:
+                body = self.provider.function_body(sequence, 'once', 'exec_command', {
+                    'command': 'printf x >> retry-once', 'workdir': str(self.root),
+                    'stdin': None, 'pty': False, 'timeout_ms': None,
+                    'yield_ms': 1000, 'max_output_tokens': 1000})
+            elif len(attempts) <= 3:
+                error = json.dumps({'error': {'code': 'insufficient_quota',
+                                              'message': message}}).encode()
+                handler.send_response(429)
+                handler.send_header('Content-Type', 'application/json')
+                handler.send_header('Content-Length', str(len(error)))
+                handler.send_header('Connection', 'close')
+                handler.end_headers()
+                handler.wfile.write(error)
+                handler.close_connection = True
+                return
+            else:
+                self.held.set()
+                assert self.release.wait(15), 'fixture did not release healthy response'
+                body = self.provider.response_body(sequence, 'quota refill completed')
+            self.provider.reply(handler, body.encode(), close_header=True)
+
+        self.provider.runtime_handler = respond
+        self.term.write(b'/goal continue the quota refill fixture\r')
+
+        def recovered_or_stopped():
+            events = [e for e in self.events() if e['seq'] > self.before]
+            self.assertFalse(any(e['type'] in ('goal_paused', 'goal_blocked', 'turn_failed')
+                                 for e in events), events[-3:])
+            return self.held.is_set()
+
+        self.wait(recovered_or_stopped, timeout=32)
+        self.assertEqual(len(attempts), 4)
+        self.assertGreaterEqual(sent[2] - sent[1], 4.9)
+        self.assertGreaterEqual(sent[3] - sent[2], 9.9)
+        for request in attempts[1:]:
+            self.assertNotIn(message, json.dumps(request))
+            self.assertNotIn('insufficient_quota', json.dumps(request))
+        self.assertEqual([attempts[1]['input']] * 3, [a['input'] for a in attempts[1:]])
+        self.assertEqual((self.root / 'retry-once').read_text(), 'x')
+        # Pause only after the healthy request has arrived. Otherwise /goal
+        # would intentionally start another goal turn when this one finishes.
+        try:
+            self.command('/goal pause', 'Goal paused')
+        finally:
+            self.release.set()
+        events = self.finished('turn_completed')
+        self.assertEqual(sum(e['type'] == 'turn_started' for e in events), 1)
+        self.assertEqual(sum(e['type'] == 'response_failed' and message in e['data']['message']
+                             for e in events), 2)
+
+    def test_quota_in_token_count_recovers_before_first_response(self):
+        counted = []
+        fetched = []
+        message = 'quota-count-diagnostic-only'
+
+        def count(handler, request):
+            counted.append(request)
+            if len(counted) == 1:
+                body = json.dumps({'error': {'type': 'credit_balance_exhausted',
+                                              'message': message}}).encode()
+                handler.send_response(429)
+            else:
+                body = b'{"object":"response.input_tokens","input_tokens":32}'
+                handler.send_response(200)
+            handler.send_header('Content-Type', 'application/json')
+            handler.send_header('Content-Length', str(len(body)))
+            handler.send_header('Connection', 'close')
+            handler.end_headers()
+            handler.wfile.write(body)
+            handler.close_connection = True
+
+        def respond(handler, request, sequence):
+            fetched.append(request)
+            self.held.set()
+            assert self.release.wait(15), 'fixture did not release healthy response'
+            self.provider.reply(handler, self.provider.response_body(
+                sequence, 'quota refill completed').encode(), close_header=True)
+
+        self.provider.runtime_count_handler = count
+        self.config.write_text(self.config.read_text().replace('exact_token_count = false',
+                                                              'exact_token_count = true'))
+        self.command('/configure', 'configuration reloaded')
+        self.before = self.events()[-1]['seq']
+        self.provider.runtime_handler = respond
+        self.term.write(b'/goal recover the quota count fixture\r')
+
+        def recovered_or_stopped():
+            events = [e for e in self.events() if e['seq'] > self.before]
+            self.assertFalse(any(e['type'] in ('goal_paused', 'goal_blocked', 'turn_failed')
+                                 for e in events), events[-3:])
+            return self.held.is_set()
+
+        self.wait(recovered_or_stopped, timeout=16)
+        self.assertEqual(len(counted), 2)
+        self.assertEqual(len(fetched), 1)
+        self.assertEqual(counted[0]['input'], counted[1]['input'])
+        self.assertNotIn(message, json.dumps(fetched[0]))
+        try:
+            self.command('/goal pause', 'Goal paused')
+        finally:
+            self.release.set()
+        events = self.finished('turn_completed')
+        self.assertEqual(sum(e['type'] == 'turn_started' for e in events), 1)
+        self.assertEqual(sum(e['type'] == 'response_started' for e in events), 1)
+
     def test_setting_feedback_echo_invalid_and_status(self):
         self.command('/retry auto', 'Automatic retry: ON (configuration)')
         self.command('/retry auto off', 'Automatic retry: OFF (session override)')
