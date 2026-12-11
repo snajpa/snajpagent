@@ -8013,9 +8013,12 @@ This also works after resuming a session whose previous provider has invalid cre
 Explicit pause, cancellation and exit remain available during backoff.
 An exited process resumes work when its saved session is reopened.
 .PP
-Consecutive recovery failures appear as one bounded host-generated summary in
-model context.  Detailed errors remain in the session log, and repeated terminal
-notices are rate-limited.  A provider refusal does not authorize bypassing its
+Provider credit and usage limits do not pause an active goal when automatic
+retry is enabled. Its next attempt waits at least five seconds, increases the
+wait on repeated failures, and respects a longer provider retry delay.
+Refilling credit lets the same turn continue without a manual resume.
+Quota failure messages and retry diagnostics stay in the session log, not in
+model context. Repeated terminal notices are rate-limited.  A provider refusal does not authorize bypassing its
 policy or changing the request's purpose.
 .PP
 Transient transport, HTTP rate-limit/server, and structured Responses stream
