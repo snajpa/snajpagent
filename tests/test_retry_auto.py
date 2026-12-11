@@ -106,12 +106,19 @@ class RetryFixture(QueryFixture):
 class RetryAutoTests(RetryFixture):
     def test_quota_refill_retries_active_goal_without_projecting_failures(self):
         attempts = []
+        session_ids = []
         sent = []
         message = 'quota-fixture-diagnostic-only'
+        # No ordinary-turn retry budget: the goal must still probe the same
+        # gateway until an account returns a successful response.
+        self.config.write_text(self.config.read_text().replace(
+            '[agent]\n', '[agent]\nmax_turn_retries = 0\n'))
+        self.command('/configure', 'configuration reloaded')
         self.before = self.events()[-1]['seq']
 
         def respond(handler, request, sequence):
             attempts.append(request)
+            session_ids.append(handler.headers.get('session_id'))
             sent.append(time.monotonic())
             if len(attempts) == 1:
                 body = self.provider.function_body(sequence, 'once', 'exec_command', {
@@ -119,8 +126,8 @@ class RetryAutoTests(RetryFixture):
                     'stdin': None, 'pty': False, 'timeout_ms': None,
                     'yield_ms': 1000, 'max_output_tokens': 1000})
             elif len(attempts) <= 3:
-                error = json.dumps({'error': {'code': 'insufficient_quota',
-                                              'message': message}}).encode()
+                error = json.dumps({'error': {'type': 'usage_limit_reached',
+                                              'message': message, 'resets_in_seconds': 86400}}).encode()
                 handler.send_response(429)
                 handler.send_header('Content-Type', 'application/json')
                 handler.send_header('Content-Length', str(len(error)))
@@ -132,7 +139,8 @@ class RetryAutoTests(RetryFixture):
             else:
                 self.held.set()
                 assert self.release.wait(15), 'fixture did not release healthy response'
-                body = self.provider.response_body(sequence, 'quota refill completed')
+                # The gateway, not the client, makes capacity available on this request.
+                body = self.provider.response_body(sequence, 'available account completed')
             self.provider.reply(handler, body.encode(), close_header=True)
 
         self.provider.runtime_handler = respond
@@ -146,11 +154,14 @@ class RetryAutoTests(RetryFixture):
 
         self.wait(recovered_or_stopped, timeout=32)
         self.assertEqual(len(attempts), 4)
+        self.assertRegex(session_ids[0], r'^[0-9a-f]{32}$')
+        self.assertEqual(session_ids, [session_ids[0]] * 4)
         self.assertGreaterEqual(sent[2] - sent[1], 4.9)
         self.assertGreaterEqual(sent[3] - sent[2], 9.9)
         for request in attempts[1:]:
             self.assertNotIn(message, json.dumps(request))
-            self.assertNotIn('insufficient_quota', json.dumps(request))
+            self.assertNotIn('usage_limit_reached', json.dumps(request))
+            self.assertNotIn('resets_in_seconds', json.dumps(request))
         self.assertEqual([attempts[1]['input']] * 3, [a['input'] for a in attempts[1:]])
         self.assertEqual((self.root / 'retry-once').read_text(), 'x')
         # Pause only after the healthy request has arrived. Otherwise /goal
