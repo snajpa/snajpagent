@@ -1,0 +1,56 @@
+name: Windows native candidate QA
+on:
+  push:
+    branches: [qa/windows-native-create-20261216]
+    paths: ['.github/workflows/windows-native-candidate-qa.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: c963a33d7c9725e9998f1903929017146e60ac6c
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877
+      - name: Build exact Windows candidate with portable recipe
+        run: |
+          make prod-nixpkgs
+          nix-build nix/portable.nix -A windows-x86_64 \
+            --argstr buildVersion 0.99.9-c963a33d \
+            --argstr buildRevision c963a33d7c9725e9998f1903929017146e60ac6c \
+            --arg debug true --argstr updateBase 'https://agent.snajpa.net' \
+            --max-jobs 2 --cores 3 --out-link windows-package
+          mkdir delivery
+          cp windows-package/bin/snajpagent.exe snajpagent.1 delivery/
+          (cd delivery && sha256sum snajpagent.exe snajpagent.1 > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: snajpagent-0.99.9-c963a33d-windows-x86_64
+          path: delivery/
+          if-no-files-found: error
+          retention-days: 30
+  verify:
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: c963a33d7c9725e9998f1903929017146e60ac6c
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: snajpagent-0.99.9-c963a33d-windows-x86_64
+          path: delivery
+      - name: Exercise atomic session creation and exclusive resume on native Windows
+        shell: pwsh
+        run: |
+          foreach ($item in (Get-Content delivery/SHA256SUMS)) {
+            $parts = $item -split '  '
+            if ((Get-FileHash (Join-Path delivery $parts[1]) -Algorithm SHA256).Hash -ne $parts[0]) { exit 1 }
+          }
+          if ((& .\delivery\snajpagent.exe -V) -ne 'snajpagent 0.99.9-c963a33d') { exit 1 }
+          python tests/test_native_session_creation.py delivery/snajpagent.exe
