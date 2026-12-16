@@ -30,7 +30,10 @@ jobs:
             --arg debug true --argstr updateBase 'https://agent.snajpa.net' \
             --max-jobs 2 --cores 3 --out-link native-package
           mkdir delivery
-          cp native-package/bin/snajpagent snajpagent.1 delivery/
+          cp native-package/bin/snajpagent snajpagent.1 COPYING delivery/
+          if [ -d native-package/share/snajpagent ]; then
+            cp -LR native-package/share/snajpagent delivery/notices
+          fi
           if [ "$TARGET" = linux-x86_64 ]; then
             [ "$(delivery/snajpagent -V)" = 'snajpagent 0.99.9-f8be7abf' ]
             python3 tests/test_native_session_creation.py delivery/snajpagent
