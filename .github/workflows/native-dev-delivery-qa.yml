@@ -1,0 +1,47 @@
+name: Native development package delivery
+on:
+  push:
+    branches: [qa/windows-native-create-20261216]
+    paths: ['.github/workflows/native-dev-delivery-qa.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux-x86_64, macos-arm64, macos-x86_64, macos-universal]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: f8be7abffee2d8f2ca129fd4108626b88d179bd6
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877
+      - name: Build the tested development revision
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          make BUILD_VERSION=0.99.9-f8be7abf prod-nixpkgs
+          nix-build nix/portable.nix -A "$TARGET" \
+            --argstr buildVersion 0.99.9-f8be7abf \
+            --argstr buildRevision f8be7abffee2d8f2ca129fd4108626b88d179bd6 \
+            --arg debug true --argstr updateBase 'https://agent.snajpa.net' \
+            --max-jobs 2 --cores 3 --out-link native-package
+          mkdir delivery
+          cp native-package/bin/snajpagent snajpagent.1 delivery/
+          if [ "$TARGET" = linux-x86_64 ]; then
+            [ "$(delivery/snajpagent -V)" = 'snajpagent 0.99.9-f8be7abf' ]
+            python3 tests/test_native_session_creation.py delivery/snajpagent
+          elif [ -d native-package/bin/snajpagent.dSYM ]; then
+            cp -LR native-package/bin/snajpagent.dSYM delivery/
+          fi
+          (cd delivery && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          tar -czf "snajpagent-0.99.9-f8be7abf-$TARGET.tar.gz" -C delivery .
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: snajpagent-0.99.9-f8be7abf-${{ matrix.target }}
+          path: snajpagent-0.99.9-f8be7abf-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+          retention-days: 30
