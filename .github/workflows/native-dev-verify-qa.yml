@@ -44,8 +44,8 @@ jobs:
             tar -xzf "$dir/$name.tar.gz" -C "$dir"
             (cd "$dir" && shasum -a 256 -c SHA256SUMS)
             cmp "$dir/snajpagent.1" snajpagent.1
-            lipo -verify_arch "$ARCH" "$dir/snajpagent"
-            if [ "$target" = macos-universal ]; then lipo -verify_arch arm64 x86_64 "$dir/snajpagent"; fi
+            lipo "$dir/snajpagent" -verify_arch "$ARCH"
+            if [ "$target" = macos-universal ]; then lipo "$dir/snajpagent" -verify_arch arm64 x86_64; fi
             diff -u <(dwarfdump --uuid "$dir/snajpagent" | awk '{print $2,$3}' | sort) \
                     <(dwarfdump --uuid "$dir/snajpagent.dSYM" | awk '{print $2,$3}' | sort)
             if ! codesign --verify --strict "$dir/snajpagent"; then
