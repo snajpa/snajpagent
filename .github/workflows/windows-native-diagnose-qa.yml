@@ -1,0 +1,29 @@
+name: Windows native session diagnostics
+on:
+  push:
+    branches: [qa/windows-native-create-20261216]
+    paths: ['.github/workflows/windows-native-diagnose-qa.yml', 'tests/_windows_qa_diagnostic.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch already compiled candidate and verify inputs
+        shell: pwsh
+        run: |
+          gh run download 49844904884 --repo snajpa/snajpagent --name snajpagent-0.99.9-6611a76d-windows-x86_64 --dir delivery
+          foreach ($item in (Get-Content delivery/SHA256SUMS)) {
+            $parts = $item -split '  '
+            if ((Get-FileHash (Join-Path delivery $parts[1]) -Algorithm SHA256).Hash -ne $parts[0]) { exit 1 }
+          }
+          & .\delivery\snajpagent.exe -V
+      - name: Diagnose bounded wait before first provider request
+        run: python -u tests/_windows_qa_diagnostic.py delivery/snajpagent.exe
