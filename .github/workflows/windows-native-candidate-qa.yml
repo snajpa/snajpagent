@@ -17,7 +17,7 @@ jobs:
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877
       - name: Build exact Windows candidate with portable recipe
         run: |
-          make prod-nixpkgs
+          make BUILD_VERSION=0.99.9-c963a33d prod-nixpkgs
           nix-build nix/portable.nix -A windows-x86_64 \
             --argstr buildVersion 0.99.9-c963a33d \
             --argstr buildRevision c963a33d7c9725e9998f1903929017146e60ac6c \
