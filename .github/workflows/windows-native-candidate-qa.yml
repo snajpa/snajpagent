@@ -13,14 +13,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 6611a76d20deaca8d7fc3b0a7fa57f7279975169
+          ref: f8be7abffee2d8f2ca129fd4108626b88d179bd6
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877
       - name: Build exact Windows candidate with portable recipe
         run: |
-          make BUILD_VERSION=0.99.9-6611a76d prod-nixpkgs
+          make BUILD_VERSION=0.99.9-f8be7abf prod-nixpkgs
           nix-build nix/portable.nix -A windows-x86_64 \
-            --argstr buildVersion 0.99.9-6611a76d \
-            --argstr buildRevision 6611a76d20deaca8d7fc3b0a7fa57f7279975169 \
+            --argstr buildVersion 0.99.9-f8be7abf \
+            --argstr buildRevision f8be7abffee2d8f2ca129fd4108626b88d179bd6 \
             --arg debug true --argstr updateBase 'https://agent.snajpa.net' \
             --max-jobs 2 --cores 3 --out-link windows-package
           mkdir delivery
@@ -28,7 +28,7 @@ jobs:
           (cd delivery && sha256sum snajpagent.exe snajpagent.1 > SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: snajpagent-0.99.9-6611a76d-windows-x86_64
+          name: snajpagent-0.99.9-f8be7abf-windows-x86_64
           path: delivery/
           if-no-files-found: error
           retention-days: 30
@@ -40,10 +40,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 6611a76d20deaca8d7fc3b0a7fa57f7279975169
+          ref: f8be7abffee2d8f2ca129fd4108626b88d179bd6
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: snajpagent-0.99.9-6611a76d-windows-x86_64
+          name: snajpagent-0.99.9-f8be7abf-windows-x86_64
           path: delivery
       - name: Exercise atomic session creation and exclusive resume on native Windows
         shell: pwsh
@@ -52,5 +52,5 @@ jobs:
             $parts = $item -split '  '
             if ((Get-FileHash (Join-Path delivery $parts[1]) -Algorithm SHA256).Hash -ne $parts[0]) { exit 1 }
           }
-          if ((& .\delivery\snajpagent.exe -V) -ne 'snajpagent 0.99.9-6611a76d') { exit 1 }
+          if ((& .\delivery\snajpagent.exe -V) -ne 'snajpagent 0.99.9-f8be7abf') { exit 1 }
           python tests/test_native_session_creation.py delivery/snajpagent.exe
