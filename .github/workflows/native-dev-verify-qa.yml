@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             target: macos-arm64
             arch: arm64
           - runner: macos-15-intel
@@ -27,7 +27,7 @@ jobs:
           ref: f8be7abffee2d8f2ca129fd4108626b88d179bd6
       - name: Verify the native and universal copies
         env:
-          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_TOKEN: ${{ github.token }}
           TARGET: ${{ matrix.target }}
           ARCH: ${{ matrix.arch }}
         run: |
@@ -38,7 +38,7 @@ jobs:
             dir="$RUNNER_TEMP/$target"
             mkdir "$dir"
             for i in {1..20}; do
-              if gh run download 49861471475 --name "$name" --dir "$dir"; then break; fi
+              if GH_TOKEN="$ARTIFACT_TOKEN" gh run download 49865278062 --name "$name" --dir "$dir"; then break; fi
               sleep 15
             done
             tar -xzf "$dir/$name.tar.gz" -C "$dir"
@@ -53,5 +53,5 @@ jobs:
               codesign --verify --strict "$dir/snajpagent"
             fi
             [ "$("$dir/snajpagent" -V)" = 'snajpagent 0.99.9-f8be7abf' ]
-            python3 tests/test_native_session_creation.py "$dir/snajpagent"
+            env -u ARTIFACT_TOKEN python3 tests/test_native_session_creation.py "$dir/snajpagent"
           done
