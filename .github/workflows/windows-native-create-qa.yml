@@ -1,0 +1,28 @@
+name: Windows native session QA
+on:
+  push:
+    branches: [qa/windows-native-create-20261216]
+permissions:
+  contents: read
+jobs:
+  released-baseline:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Reproduce the reported finalize failure before provider access
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          curl.exe -fsSL --max-time 120 'https://github.com/snajpa/snajpagent/releases/download/0.99.9/snajpagent-0.99.9-windows-x86_64.exe' -o baseline.exe
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ((Get-FileHash baseline.exe -Algorithm SHA256).Hash -ne '414c6cc352bf9938b4d02aec0daf2a9d3bd68a10fcd66c717c25dd2ef79d1c0f') { exit 1 }
+          & .\baseline.exe -V
+          $env:PYTHONIOENCODING = 'utf-8'
+          cmd.exe /d /c 'python tests\test_native_session_creation.py baseline.exe > baseline.txt 2>&1'
+          $failure = $LASTEXITCODE
+          Get-Content baseline.txt
+          if ($failure -ne 1 -or -not (Select-String -Quiet -SimpleMatch 'native session creation failed: Permission denied; provisional native session:' baseline.txt)) { exit 1 }
+          exit 0
