@@ -1,0 +1,57 @@
+name: Verify macOS development packages on native runners
+on:
+  push:
+    branches: [qa/minimal-build-20261217]
+    paths: ['.github/workflows/native-dev-verify-qa.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            target: macos-arm64
+            arch: arm64
+          - runner: macos-15-intel
+            target: macos-x86_64
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 5ed006bd7369cb520f4b8dd10ac5cfa12a4861e1
+      - name: Verify the native and universal copies
+        env:
+          ARTIFACT_TOKEN: ${{ github.token }}
+          TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          [ "$(uname -m)" = "$ARCH" ]
+          for target in "$TARGET" macos-universal; do
+            name="snajpagent-0.99.9-5ed006bd-$target"
+            dir="$RUNNER_TEMP/$target"
+            mkdir "$dir"
+            for i in {1..44}; do
+              if GH_TOKEN="$ARTIFACT_TOKEN" gh run download 50085244031 --name "$name" --dir "$dir"; then break; fi
+              sleep 15
+            done
+            tar -xzf "$dir/$name.tar.gz" -C "$dir"
+            (cd "$dir" && shasum -a 256 -c SHA256SUMS)
+            cmp "$dir/snajpagent.1" snajpagent.1
+            lipo "$dir/snajpagent" -verify_arch "$ARCH"
+            if [ "$target" = macos-universal ]; then lipo "$dir/snajpagent" -verify_arch arm64 x86_64; fi
+            diff -u <(dwarfdump --uuid "$dir/snajpagent" | awk '{print $2,$3}' | sort) \
+                    <(dwarfdump --uuid "$dir/snajpagent.dSYM" | awk '{print $2,$3}' | sort)
+            if ! codesign --verify --strict "$dir/snajpagent"; then
+              codesign --force --sign - "$dir/snajpagent"
+              codesign --verify --strict "$dir/snajpagent"
+            fi
+            [ "$("$dir/snajpagent" -V)" = 'snajpagent 0.99.9-5ed006bd' ]
+            env -u ARTIFACT_TOKEN python3 tests/test_native_session_creation.py "$dir/snajpagent"
+          done
