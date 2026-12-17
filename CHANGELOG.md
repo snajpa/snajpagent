@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Recover from durable history when a model, endpoint or account switch would
+  rewind an encrypted checkpoint during automatic compaction. Large archives
+  no longer trigger repeated compaction of older history.
+
 - Fix native session creation on Windows. The session journal is published
   under its final ID before the first provider turn. Skills discovery checks
   state-directory permissions and stops at the drive root outside Git projects.
