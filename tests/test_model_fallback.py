@@ -146,12 +146,15 @@ class ModelFallbackTests(unittest.TestCase):
         return [request['model'] for request in self.provider.requests]
 
     def completed(self, count=1):
+        terminal = self.owner.initial
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
+            # Keep the owner draining while it renders retries and the next prompt.
+            if select.select([terminal.master], [], [], .02)[0]:
+                terminal.output.extend(os.read(terminal.master, 65536))
             events = [event for event in self.owner.events() if event['type'] == 'turn_completed']
             if len(events) >= count:
                 return events[-1]
-            time.sleep(.02)
         self.fail(('missing completion', self.owner.events()[-5:], self.models()))
 
     def test_switch_preserves_tools_updates_prompt_and_returns_to_primary(self):
