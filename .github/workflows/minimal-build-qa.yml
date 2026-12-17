@@ -1,0 +1,30 @@
+name: Minimal source build QA
+on:
+  push:
+    branches: [qa/minimal-build-20261217]
+    paths: ['.github/workflows/minimal-build-qa.yml']
+permissions:
+  contents: read
+jobs:
+  minimal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      WITH_RESIDENT_VOICE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 5ed006bd7369cb520f4b8dd10ac5cfa12a4861e1
+      - name: Install only core development dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libcurl4-openssl-dev libjansson-dev libyaml-dev zlib1g-dev libzstd-dev
+      - name: Build and verify the minimal profile
+        run: |
+          ./configure --minimal
+          make -j4 all leancheck BUILD_VERSION=0.99.9-5ed006bd
+          ./snajpagent -V
+          ldd ./snajpagent
+          ! ldd ./snajpagent | grep -E 'lib(vterm|avcodec|avformat|poppler|datachannel|whisper)'
+          python3 tests/test_native_session_creation.py ./snajpagent
