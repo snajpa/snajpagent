@@ -3396,13 +3396,38 @@ def test_goal_user_terminal_commands_and_unlock():
 
 
 def test_goal_refusal_failure_block_and_restart_state():
-    child = Child([], PROMPT.rstrip())
-    child.send_wait(b"/goal refusing goal\r", b"I cannot continue this goal.")
-    paused = child.wait(b"Goal paused after model refusal")
-    child.exit_cleanly(paused)
-    log = events(child.session_id())
-    assert one(log, "goal_paused")["data"]["reason"] == "refusal"
-    assert not [item for item in log if item["type"] == "turn_recovery"]
+    with Child([], ready=DEFAULT_IDLE_PROMPT) as child:
+        answered = child.send_wait(b"/goal refusing goal\r", b"I cannot continue this goal.")
+        held = child.wait(b"Goal held after a provider policy stop", start=answered)
+        child.exit_cleanly(held)
+    session_id = child.session_id()
+    log = events(session_id)
+    goal_id = one(log, "goal_started")["data"]["goal_id"]
+    turn = one(log, "turn_started")["data"]
+    assert turn["goal_id"] == goal_id
+    hold = one(log, "goal_blocked")
+    assert hold["data"] == {
+        "goal_id": goal_id,
+        "actor": "host",
+        "reason": "The response refused this goal turn; the refused action is closed.",
+        "wait_for": "external: provider policy stop",
+    }
+    failed = one(log, "turn_failed")
+    assert failed["data"]["turn_id"] == turn["turn_id"]
+    assert hold["seq"] < failed["seq"]
+
+    with Child(["--resume", session_id], ready=DEFAULT_IDLE_PROMPT) as resumed:
+        status = resumed.send_wait_idle(b"/goal\r", f"goal {goal_id}: blocked".encode(),
+                                        start=len(resumed.buf))
+        resumed.send_wait_idle(f"/goal resume {goal_id}\r".encode(),
+                               b"This goal remains held after a provider policy stop.",
+                               start=status)
+        resumed.exit_now()
+    log = events(session_id)
+    one(log, "turn_started")
+    one(log, "goal_blocked")
+    assert not [item for item in log if item["type"] in (
+        "goal_paused", "goal_resumed", "turn_recovery", "turn_fallback_started")]
 
     child = Child([], PROMPT.rstrip())
     child.send_wait(b"/goal failing goal\r", GOAL_SET)
