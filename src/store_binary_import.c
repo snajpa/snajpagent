@@ -560,6 +560,7 @@ out:
     return rc;
 }
 
+#ifdef SNAJPAGENT_TEST_STORE_FIXTURES
 int
 snag_store_import_binary_journal(struct snag_session *source, int destination,
     struct snag_session *restored, struct snag_binary_import_result *result,
@@ -651,6 +652,7 @@ out:
     }
     return rc;
 }
+#endif /* SNAJPAGENT_TEST_STORE_FIXTURES */
 
 int
 snag_store_stage_binary_session(struct snag_session *source, struct snag_session *target,

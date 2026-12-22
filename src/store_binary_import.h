@@ -16,6 +16,7 @@ struct snag_binary_import_result {
     unsigned char semantic_digest[32];
 };
 
+#ifdef SNAJPAGENT_TEST_STORE_FIXTURES
 /* Stage a native journal from a stopped, exclusively locked JSONL source.
  * The caller owns an empty, readable/writable, private regular destination and
  * excludes all other access to it. Descriptors remain caller-owned. The source,
@@ -42,6 +43,7 @@ struct snag_binary_import_result {
 int snag_store_import_binary_journal(struct snag_session *source, int destination,
     struct snag_session *restored, struct snag_binary_import_result *result,
     char *error, size_t error_size);
+#endif /* SNAJPAGENT_TEST_STORE_FIXTURES */
 
 /* Stream a stopped locked legacy source into a separate empty native owner and
  * empty derived-index file. Source bytes, descriptor position and state remain

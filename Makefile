@@ -373,6 +373,7 @@ tests/snajpagent-transport: $(TRANSPORT_OBJ) tests/.transport-obj/src/main.o $(P
 tests/test_provider_transport: $(TRANSPORT_OBJ) tests/.transport-obj/tests/test_provider_transport.o $(PDF_OBJ) $(AUDIO_DEVICE_OBJ)
 
 tests/test_context: CPPFLAGS += $(PDF_CFLAGS)
+tests/test_context tests/test_store: STORE_FIXTURE_CPPFLAGS = -DSNAJPAGENT_TEST_STORE_FIXTURES=1
 
 tests/test_context tests/test_model_cache tests/test_store: $(BINARY_RUNTIME_SRC) src/work_context.c
 tests/test_model_cache tests/test_store: src/skills.c src/context.c src/store_binary_context.c
@@ -487,7 +488,7 @@ tests/test_metrics:
 	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CFLAGS) $(LDFLAGS) -Isrc -o $@ $(filter %.c,$^) $(LDLIBS)
 
 tests/test_irc tests/test_credential tests/test_instructions tests/test_skills tests/test_store_record $(filter-out tests/test_session_draft tests/test_vm_terminal_wire tests/test_vm_classic_state,$(VM_TEST_BIN)) tests/test_rules tests/test_wire tests/test_context tests/test_model_cache tests/test_render tests/test_turn tests/test_write:
-	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CFLAGS) $(LDFLAGS) -Isrc \
+	$(CC) $(CPPFLAGS) $(STORE_FIXTURE_CPPFLAGS) $(JANSSON_CFLAGS) $(CFLAGS) $(LDFLAGS) -Isrc \
 		-o $@ $(filter %.c %.o,$^) $(LDLIBS)
 
 tests/test_provider_transport tests/snajpagent-transport:
@@ -526,7 +527,8 @@ tests/test_tools:
 		-o $@ $(filter %.c %.o,$^) $(LDLIBS)
 
 tests/test_store:
-	$(CC) $(CPPFLAGS) -DSNAJPAGENT_TEST_FIXTURE=1 $(JANSSON_CFLAGS) $(CFLAGS) $(LDFLAGS) -Isrc \
+	$(CC) $(CPPFLAGS) $(STORE_FIXTURE_CPPFLAGS) -DSNAJPAGENT_TEST_FIXTURE=1 \
+		$(JANSSON_CFLAGS) $(CFLAGS) $(LDFLAGS) -Isrc \
 		-o $@ $(filter-out src/store_binary_wire.c,$(filter %.c %.o,$^)) $(LDLIBS)
 
 .PHONY: tests

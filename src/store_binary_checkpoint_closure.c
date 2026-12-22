@@ -605,6 +605,7 @@ done:
     return rc;
 }
 
+#ifdef SNAJPAGENT_TEST_STORE_FIXTURES
 int
 snag_binary_checkpoint_access_capture(int fd, const struct snag_binary_anchor *through,
     const struct snag_binary_checkpoint_index *available,
@@ -624,3 +625,4 @@ snag_binary_checkpoint_access_capture(int fd, const struct snag_binary_anchor *t
     errno = saved;
     return rc;
 }
+#endif /* SNAJPAGENT_TEST_STORE_FIXTURES */

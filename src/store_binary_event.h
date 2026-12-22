@@ -710,7 +710,9 @@ struct snag_binary_archive_fields {
     struct snag_binary_result_value values[SNAG_BINARY_ARCHIVE_FIELDS_MAX];
     struct snag_binary_result_value extensions;
 };
+#ifdef SNAJPAGENT_TEST_STORE_FIXTURES
 const char *snag_binary_archive_field_name(uint16_t kind, size_t index);
+#endif
 int snag_binary_archive_fields_encode(struct snag_buf *out, const char *type,
     const json_t *data, uint16_t *kind);
 int snag_binary_archive_fields_decode(uint16_t kind, const void *data, size_t size,

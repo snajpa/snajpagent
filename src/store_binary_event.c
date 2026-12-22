@@ -3924,12 +3924,14 @@ archive_named_field(const struct archive_schema *schema, struct snag_binary_text
     return false;
 }
 
+#ifdef SNAJPAGENT_TEST_STORE_FIXTURES
 const char *
 snag_binary_archive_field_name(uint16_t kind, size_t index)
 {
     const struct archive_schema *schema = archive_schema_find(kind);
     return schema && index < schema->count ? schema->names[index] : NULL;
 }
+#endif
 
 int
 snag_binary_archive_fields_decode(uint16_t kind, const void *data, size_t size,
