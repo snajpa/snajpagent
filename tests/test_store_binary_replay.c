@@ -2190,6 +2190,43 @@ response_data(void)
 }
 
 static void
+test_policy_hold_checkpoint(struct snag_store *store, const char *cwd)
+{
+    struct snag_session session;
+    snag_session_init(&session);
+    char error[512] = {0};
+    assert(!snag_session_create(store, &session, cwd, "default", "fixture", "default",
+        error, sizeof(error)));
+    commit_data(&session, "goal_started", json_pack("{s:s,s:s}",
+        "goal_id", OTHER_ID, "prompt", "Fixture goal"));
+    json_t *paths = json_array();
+    assert(paths);
+    json_t *turn = goal_turn_data(cwd, GOAL_ID, 1, paths, true);
+    assert(!json_object_set_new(turn, "goal_id", json_string(OTHER_ID)));
+    commit_data(&session, "turn_started", turn);
+    json_decref(paths);
+    commit_data(&session, "response_started", response_data());
+    commit_data(&session, "response_failed", json_pack("{s:s,s:s,s:i,s:s,s:i,s:s,s:[],s:b}",
+        "turn_id", GOAL_ID, "response_id", OTHER_ID, "cycle", 1, "class", "provider",
+        "retry_count", 0, "message", "fixture policy stop", "partial_public", "policy_stopped", 1));
+    commit_data(&session, "goal_blocked", json_pack("{s:s,s:s,s:s,s:s}",
+        "goal_id", OTHER_ID, "actor", "host", "reason", "fixture policy stop",
+        "wait_for", SNAG_GOAL_POLICY_WAIT));
+    commit_data(&session, "turn_failed", json_pack("{s:s,s:s,s:s}",
+        "turn_id", GOAL_ID, "class", "provider", "message", "fixture policy stop"));
+    assert(!snag_session_checkpoint(&session, error, sizeof(error)));
+    char id[SNAG_ID_HEX_LEN + 1u];
+    memcpy(id, session.id, sizeof(id));
+    uint64_t next_seq = session.next_seq;
+    snag_session_close(&session);
+    assert(!snag_session_open(store, &session, id, error, sizeof(error)));
+    assert(session.next_seq == next_seq && session.goal_status == SNAG_GOAL_BLOCKED);
+    assert(!strcmp(session.goal_blocker, "fixture policy stop"));
+    assert(!strcmp(snag_goal_wait_for(&session), SNAG_GOAL_POLICY_WAIT));
+    snag_session_close(&session);
+}
+
+static void
 test_host_literal_candidates(void)
 {
     json_t *data = response_data();
@@ -5757,6 +5794,7 @@ test_store_binary_replay(struct snag_store *store, const char *cwd)
     test_goal_references(store, cwd, 0u, false);
     for (unsigned int variant = 0u; variant < 7u; ++variant)
         test_goal_references(store, cwd, variant, true);
+    test_policy_hold_checkpoint(store, cwd);
     for (unsigned int variant = 0u; variant < 4u; ++variant)
         test_steering_references(store, cwd, variant);
     test_voice_original(store, cwd);
