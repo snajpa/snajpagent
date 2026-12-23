@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Restore native sessions with goals held by a provider policy stop, preserving
+  their blocker and wait channel.
+
 - Run the existing `make check` suite with `make tests` as well.
 
 - Keep pending calls on their current provider during overload or credit
