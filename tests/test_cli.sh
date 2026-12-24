@@ -1067,7 +1067,8 @@ for compact_case in default auto larger fixed below off fallback; do
         2>"$root/budget-seed.err"
     budget_id=$(find "$budget_state/sessions" -mindepth 1 -maxdepth 1 -type d -exec basename {} \;)
     # The fixture counter reports 90,000 tokens, exactly 90% of the small
-    # budget. Exercise both pre-response and post-turn/recount boundaries.
+    # budget. Compact before the reply, but not again at the same count
+    # without any material growth after the new summary.
     {
         printf '[provider openai]\nexact_token_count = true\n'
         case "$compact_case" in
@@ -1104,14 +1105,13 @@ assert len(response) == 1
 assert response[0]["data"]["input_tokens_bound"] == 90000
 compacts = [e for e in events if e["type"] == "compaction_started"]
 completed = [e for e in events if e["type"] == "compaction_completed"]
-expected = 2 if sys.argv[2] in ("default", "auto", "fixed") else 0
+expected = 1 if sys.argv[2] in ("default", "auto", "fixed") else 0
 assert len(compacts) == len(completed) == expected, (sys.argv[2], compacts)
 assert not any(e["type"] == "turn_failed" for e in events)
 if expected:
     assert all(e["data"]["reason"] == "proactive" for e in compacts)
     assert all(e["data"]["input_tokens_bound"] == 90000 for e in compacts)
     assert turn["seq"] < compacts[0]["seq"] < completed[0]["seq"] < response[0]["seq"]
-    assert response[0]["seq"] < compacts[1]["seq"] < completed[1]["seq"]
 PY
 done
 
