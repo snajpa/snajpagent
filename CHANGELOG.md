@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Leave room for new work between proactive compactions instead of summarizing
+  again when a fresh summary and a large tool catalog leave input near the
+  threshold. Hard-capacity recovery is unchanged.
+
 - Restore native sessions with goals held by a provider policy stop, preserving
   their blocker and wait channel.
 

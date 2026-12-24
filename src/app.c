@@ -6247,7 +6247,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
             else if (!fallback_call && !pure_history_recovery &&
                      (over_hard || (!compacted_before_response && !skip_proactive_compaction)))
                 compact_rc = snag_app_compact_before_response(app, &credential,
-                    projection.input_tokens_bound, count_method, &compacted, error, sizeof(error));
+                    &projection, count_method, &compacted, error, sizeof(error));
             if (compact_rc == 1 &&
                 (app->steering_requested || app->control_requested ||
                     app->model_switch_requested)) {
@@ -6589,6 +6589,8 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
          * not for the whole (possibly very long) active turn. A completed
          * provider response is genuine progress; its new tool/assistant group
          * may need another checkpoint later instead of a summary-less rebase. */
+        if (!fallback_call && !pure_history_recovery)
+            snag_app_compact_observe_request(app, &projection);
         {
             struct snag_usage_totals *totals = &app->program_usage;
             const struct snag_response_usage *u = &graph.usage;
@@ -6777,7 +6779,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                 goto output_fail;
             }
             if (!scoped_goal && !fallback_call && !skip_proactive_compaction &&
-                snag_app_compact_after_turn(app, error, sizeof(error)) < 0)
+                snag_app_compact_after_turn(app, &projection, error, sizeof(error)) < 0)
                 (void)app_warning(app, error);
             result = 0;
             goto out;

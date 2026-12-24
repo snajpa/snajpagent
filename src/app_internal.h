@@ -188,6 +188,8 @@ struct app_state {
      * completed compaction, new operator input or a manual /compact. */
     unsigned int compaction_failures;
     bool compaction_bounded;
+    bool compact_headroom_active;
+    size_t compact_headroom_bytes;
     uint64_t recovery_notice_ms;
     char recovery_error[256];
     bool queue_edit_was_armed;
@@ -415,10 +417,13 @@ json_t *snag_app_response_interrupted_data(const char *turn_id, const char *resp
 json_t *snag_app_turn_failed_data(const char *turn_id, const char *class_name, const char *message);
 int snag_app_compact_requested(struct app_state *app, char *error, size_t error_size);
 int snag_app_compact_image_boundary(struct app_state *app, char *error, size_t error_size);
-int snag_app_compact_after_turn(struct app_state *app, char *error, size_t error_size);
+void snag_app_compact_observe_request(struct app_state *app,
+    const struct snag_context_projection *projection);
+int snag_app_compact_after_turn(struct app_state *app,
+    const struct snag_context_projection *projection, char *error, size_t error_size);
 int snag_app_compact_before_response(struct app_state *app,
-    const struct snag_credential *credential, uint64_t input_tokens_bound, const char *count_method,
-    bool *compacted, char *error, size_t error_size);
+    const struct snag_credential *credential, const struct snag_context_projection *projection,
+    const char *count_method, bool *compacted, char *error, size_t error_size);
 int snag_app_compact_for_capacity(struct app_state *app, const char *reason,
     const struct snag_credential *credential, bool *compacted, char *error, size_t error_size);
 void snag_app_response_cycle_release(struct app_state *app, struct snag_response_graph *graph,

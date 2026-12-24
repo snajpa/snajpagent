@@ -619,6 +619,8 @@ run_compaction(struct app_state *app, const char *reason, bool active_prefix,
     if (rc == 0 && did_compact) {
         app->compaction_failures = 0u;
         app->compaction_bounded = false;
+        app->compact_headroom_active = true;
+        app->compact_headroom_bytes = 0u;
     } else if (rc < 0 && app->compaction_failures < 8u) {
         ++app->compaction_failures;
     }
@@ -686,8 +688,48 @@ snag_app_compact_image_boundary(struct app_state *app, char *error, size_t error
     return rc;
 }
 
+static bool
+compact_headroom_matches(const struct app_state *app,
+    const struct snag_context_projection *projection)
+{
+    return app->compact_headroom_active && app->session.compact_scope[0] &&
+           app->session.compact_seq >= app->session.context_rebase_seq &&
+           strcmp(app->session.compact_scope, projection->continuation_scope) == 0;
+}
+
+void
+snag_app_compact_observe_request(struct app_state *app,
+    const struct snag_context_projection *projection)
+{
+    if (!app->compact_headroom_bytes && compact_headroom_matches(app, projection))
+        app->compact_headroom_bytes = projection->request_input_bytes;
+}
+
+static bool
+compact_has_growth(const struct app_state *app, uint64_t threshold,
+    const struct snag_context_projection *projection)
+{
+    if (!compact_headroom_matches(app, projection)) return true;
+    /* A large fixed request (tools and a summary) can still approach the soft
+     * threshold. Wait for a meaningful amount of new history before spending
+     * another summary call on it. Exact overflow and rejection bypass this. */
+    uint64_t growth = threshold / 10u;
+    if (app->turn_capacity.hard_input_known && app->turn_capacity.hard_input_tokens > threshold) {
+        uint64_t reserve = app->turn_capacity.hard_input_tokens - threshold;
+        if (growth > reserve) growth = reserve;
+    }
+    if (!growth) return true;
+    if (!app->compact_headroom_bytes ||
+        projection->request_input_bytes <= app->compact_headroom_bytes)
+        return false;
+    struct snag_execution_config execution = snag_app_execution_config(app);
+    return snag_token_estimate(projection->request_input_bytes - app->compact_headroom_bytes,
+               execution.token_calibration) >= growth;
+}
+
 int
-snag_app_compact_after_turn(struct app_state *app, char *error, size_t error_size)
+snag_app_compact_after_turn(struct app_state *app,
+    const struct snag_context_projection *projection, char *error, size_t error_size)
 {
     uint64_t input_tokens;
     uint64_t threshold;
@@ -697,13 +739,17 @@ snag_app_compact_after_turn(struct app_state *app, char *error, size_t error_siz
     threshold = snag_model_compact_threshold(app->turn_provider, &app->turn_capacity);
     if (!snag_app_measured_input(app, &input_tokens) || !threshold || input_tokens < threshold)
         return 0;
+    if ((!app->turn_capacity.hard_input_known ||
+            input_tokens <= app->turn_capacity.hard_input_tokens) &&
+        !compact_has_growth(app, threshold, projection))
+        return 0;
     return run_compaction(app, "proactive", false, NULL, NULL, error, error_size);
 }
 
 int
 snag_app_compact_before_response(struct app_state *app, const struct snag_credential *credential,
-    uint64_t input_tokens_bound, const char *count_method, bool *compacted, char *error,
-    size_t error_size)
+    const struct snag_context_projection *projection, const char *count_method, bool *compacted,
+    char *error, size_t error_size)
 {
     if (compacted) *compacted = false;
     if (!app || !app->config || !app->turn_provider || !compacted ||
@@ -711,6 +757,7 @@ snag_app_compact_before_response(struct app_state *app, const struct snag_creden
         return snag_fail(error, error_size, EINVAL, "invalid pre-response compaction state");
     {
         uint64_t threshold = snag_model_compact_threshold(app->turn_provider, &app->turn_capacity);
+        uint64_t input_tokens_bound = projection->input_tokens_bound;
         uint64_t measured = input_tokens_bound;
         /* A conservative upper bound is not a measurement. In particular,
          * media fallback includes one token per text byte; exceeding a token
@@ -729,7 +776,8 @@ snag_app_compact_before_response(struct app_state *app, const struct snag_creden
         uint64_t current = !strcmp(count_method, "exact")
                                ? input_tokens_bound : app->request_context_estimate;
         bool over_proactive = threshold &&
-                              (current >= threshold || (measured_known && measured >= threshold));
+            (current >= threshold || (measured_known && measured >= threshold)) &&
+            compact_has_growth(app, threshold, projection);
         int rc;
 
         if (!over_hard && !over_proactive) return 0;

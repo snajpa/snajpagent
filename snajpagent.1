@@ -5552,6 +5552,12 @@ usage. Compatibility includes the measured request's provider, model, effort,
 compaction and credential continuation binding. After an account or API-key
 change, earlier usage remains historical until the current binding is measured.
 Exact preflight counts the current request directly.
+After a successful compaction, another proactive pass on the same continuation
+waits for new conversation input estimated at one tenth of the proactive
+threshold, or the remaining margin to a known higher hard limit if smaller.
+Tool definitions included in every request do not count as new input.
+Measured hard-limit overflow, provider rejection and explicit compaction
+do not wait for this growth.
 Compaction covers complete older event prefixes; each completed summary
 records its covered boundary and later compactions start at that boundary, not
 at the beginning of the journal. Previously presented image payloads are omitted
