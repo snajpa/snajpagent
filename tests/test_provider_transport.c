@@ -2883,10 +2883,11 @@ test_media_count_fallback(void)
      * and post-turn guards must accept it instead of failing the turn. */
     {
         bool compacted = true;
+        struct snag_context_projection projection = {.input_tokens_bound = tokens};
         assert(snag_app_compact_before_response(
-                   &app, &credential, tokens, method, &compacted, error, sizeof(error)) == 0);
+                   &app, &credential, &projection, method, &compacted, error, sizeof(error)) == 0);
         assert(!compacted);
-        assert(snag_app_compact_after_turn(&app, error, sizeof(error)) == 0);
+        assert(snag_app_compact_after_turn(&app, &projection, error, sizeof(error)) == 0);
     }
     /* An exceeding upper bound does not prove actual overflow. Reproduce the
      * large-text plus one-image route without an exact token counter. */
@@ -2908,12 +2909,13 @@ test_media_count_fallback(void)
             tokens > app.turn_capacity.hard_input_tokens && !strcmp(method, "media_upper_bound"));
         bool compacted = false;
         char guard_error[256] = {0};
+        struct snag_context_projection projection = {.input_tokens_bound = tokens};
         int guard_rc = snag_app_compact_before_response(
-            &app, &credential, tokens, method, &compacted, guard_error, sizeof(guard_error));
+            &app, &credential, &projection, method, &compacted, guard_error, sizeof(guard_error));
         assert(guard_rc == 0);
         assert(!compacted);
         /* A real exact count above the same hard capacity remains guarded. */
-        assert(snag_app_compact_before_response(&app, &credential, tokens, "exact", &compacted,
+        assert(snag_app_compact_before_response(&app, &credential, &projection, "exact", &compacted,
                    guard_error, sizeof(guard_error)) != 0);
         assert(!compacted);
         assert(json_array_remove(parts, json_array_size(parts) - 1u) == 0);

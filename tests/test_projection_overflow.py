@@ -576,6 +576,78 @@ def check_capacity_recovery(binary, native, mode, switch=False, reject_all=False
         provider.close()
 
 
+def check_compaction_headroom(binary, hard_overflow):
+    provider = FakeResponses()
+    compacts, calls = [], []
+
+    def compact(handler, request):
+        compacts.append(len(calls))
+        provider.reply(handler, json.dumps({'object': 'response.compaction', 'output': [
+            {'type': 'compaction', 'encrypted_content': 'headroom-checkpoint'}]}).encode(),
+            'application/json')
+
+    def respond(handler, request, sequence):
+        if not calls:
+            body = provider.response_body(sequence, 'seed answer')
+            calls.append(request)
+        elif len(calls) < 4:
+            calls.append(request)
+            tokens = 55000 if hard_overflow and len(calls) == 4 else 42000
+            path = large if not hard_overflow and len(calls) == 4 else small
+            body = provider.functions_body(sequence, [(f'headroom-{sequence}', 'read_file',
+                {'path': str(path)})], input_tokens=tokens)
+        else:
+            calls.append(request)
+            body = provider.response_body(sequence, 'headroom recovered')
+        provider.reply(handler, body.encode())
+
+    provider.runtime_compact_handler = compact
+    provider.runtime_handler = respond
+    try:
+        with tempfile.TemporaryDirectory(prefix='snag-headroom-') as directory:
+            root = Path(directory).resolve()
+            state, config = root / 'state', root / 'config.ini'
+            small, large = root / 'small.txt', root / 'large.txt'
+            small.write_text('small result')
+            large.write_text('new history for compaction\n' * 1800)
+            write_irc_config(config, provider.port, 'host-model')
+            config.write_text(config.read_text().replace('native_compaction = false',
+                                                        'native_compaction = true'))
+            env = {**os.environ, 'HOME': str(root), 'SNAJPAGENT_IRC_UI_KEY': 'irc-ui-secret'}
+            prefix = [str(binary), '--config', str(config), '--dotdir', str(state)]
+            journal = create_legacy(state, root, 'fake', 'host-model')
+            sid = journal.parent.name
+
+            def invoke(args):
+                return subprocess.run([*prefix, *args], cwd=root, env=env,
+                                      capture_output=True, timeout=30)
+
+            result = invoke(['--resume', sid, '-e', '--', 'seed question'])
+            assert result.returncode == 0, result.stderr
+            expand_history(journal, 24, answer_bytes=10000)
+            result = subprocess.run([str(binary), 'convert', '--dotdir', str(state)],
+                                    cwd=root, env=env, capture_output=True, timeout=30)
+            assert result.returncode == 0, result.stderr
+            journal = journal.with_name('journal.bin')
+            before = read_events(journal)[-1]['seq']
+            config.write_text(config.read_text().replace('auto_compact_input_tokens = 0',
+                                                        'auto_compact_input_tokens = 40000'))
+            result = invoke(['--resume', sid, '-m', 'fake/host-model/medium:60000', '-e',
+                             '--', 'exercise proactive compaction headroom'])
+            events = [e for e in read_events(journal) if e['seq'] > before]
+            reasons = [e['data']['reason'] for e in events if e['type'] == 'compaction_started']
+            assert result.returncode == 0, result.stderr
+            assert compacts == [2, 4], (compacts, reasons)
+            assert reasons == ['proactive', 'hard_budget' if hard_overflow else 'proactive'], reasons
+            assert len(calls) == 5
+            assert all(call['tools'] == calls[1]['tools'] for call in calls[1:])
+            assert sum(e['type'] == 'tool_finished' for e in events) == 3
+            assert provider.failure is None, provider.failure
+            print('compaction headroom', 'hard overflow' if hard_overflow else 'growth', 'PASS')
+    finally:
+        provider.close()
+
+
 def check_minimal_recovery_usage(binary, mode):
     provider = FakeResponses()
     ordinary, compacts, counts = [], [], []
@@ -685,6 +757,8 @@ def check_minimal_recovery_usage(binary, mode):
 
 if __name__ == '__main__':
     binary = Path(sys.argv[1]).resolve()
+    for hard_overflow in (False, True):
+        check_compaction_headroom(binary, hard_overflow)
     for mode in ('unknown', 'exact', 'rejected'):
         check_minimal_recovery_usage(binary, mode)
     for native in (False, True):
