@@ -213,6 +213,7 @@ in {
         'DEBUG=${if debug then "1" else "0"}'
         ${pkgs.lib.optionalString (updateBase != "") "'UPDATE_BASE_URL=${updateBase}' 'UPDATE_TARGET=${updateTarget}'"}
         'TARGET_OS=Linux'
+        'WITH_VM=1' 'WITH_AV=1' 'WITH_PDF=1'
         'WITH_AUDIO_DEVICE=1'
         ${pkgs.lib.optionalString residentVoice ''
         'WITH_RESIDENT_VOICE=1'
@@ -231,7 +232,9 @@ in {
         # still imported below because the release tooling splits the pdf span
         # on it.
         'WITH_OFFICE=0' 'WITH_OFFICE_COMMANDS=1'
+        # The pinned Poppler 25.10 uses unique_ptr for makeSubStream only.
         'HAVE_POPPLER_NEW_API=0'
+        'HAVE_POPPLER_SUBSTREAM_UNIQUE_PTR=1'
         "CC=$CC" "CXX=$CXX" "STRIP=$STRIP" "OBJCOPY=$OBJCOPY"
         "GIT_HEAD=${revision}" "BUILD_VERSION=${version}"
         'CPPFLAGS=-D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700 -D_FILE_OFFSET_BITS=64 -Ibuild -DSNAJPAGENT_CA_BUNDLE=\"ca_bundle.inc\"${pkgs.lib.optionalString clockFallback " -DSNAJPAGENT_LEGACY_LINUX_CLOCK"}'
