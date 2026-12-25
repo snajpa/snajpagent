@@ -45,7 +45,7 @@ struct snag_context_control {
      * goal may still need orientation, but must retain ordinary history. */
     bool goal_recovery_rebase;
     const char *irc_replies;
-    const json_t *mcp_tools; /* Borrowed, immutable active-turn catalog. */
+    const json_t *mcp_tools; /* Borrowed active-request MCP catalog. */
     bool omit_service_tier; /* The bound model does not offer the requested tier. */
     /* Permit an idle display projection and keep checkpoint writes disabled.
      * The derived request cache may advance; no turn or request is admitted. */

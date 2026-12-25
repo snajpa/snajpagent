@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Keep remote MCP tool definitions out of the first request. The model requests
+  details for one named server at a time; each new turn starts with server names
+  only.
+
 - Leave room for new work between proactive compactions instead of summarizing
   again when a fresh summary and a large tool catalog leave input near the
   threshold. Hard-capacity recovery is unchanged.

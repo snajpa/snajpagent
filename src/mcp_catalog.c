@@ -328,21 +328,46 @@ done:
     return rc;
 }
 
+static int
+append_details_tool(struct snag_mcp *client, json_t *tools)
+{
+    json_t *names = json_array();
+    if (!names) return -1;
+    for (size_t i = 0u; i < client->count; ++i) {
+        struct snag_mcp_server *server = &client->servers[i];
+        if (server->enabled && json_array_append_new(names, json_string(server->name)) < 0) {
+            json_decref(names);
+            return -1;
+        }
+    }
+    if (!json_array_size(names)) {
+        json_decref(names);
+        return 0;
+    }
+    json_t *tool = json_pack("{s:s,s:s,s:s,s:b,s:{s:s,s:{s:{s:s,s:o}},s:[s],s:b}}",
+        "type", "function", "name", SNAG_MCP_DETAILS_TOOL, "description",
+        "Request the permitted tool definitions for one configured MCP server by name. "
+        "Call only when you need that server. Definitions appear on the next request in this turn.",
+        "strict", 1, "parameters", "type", "object", "properties", "server", "type", "string",
+        "enum", names, "required", "server", "additionalProperties", 0);
+    return tool ? json_array_append_new(tools, tool) : -1;
+}
+
 int
 snag_mcp_project(struct snag_mcp *client, bool read_only)
 {
     json_t *tools = json_array();
     json_t *routes = json_object();
     int rc = -1;
-    if (!tools || !routes) goto done;
+    if (!tools || !routes || append_details_tool(client, tools) < 0) goto done;
     for (size_t s = 0u; s < client->count; ++s) {
         struct snag_mcp_server *server = &client->servers[s];
-        if (!server->enabled) continue;
+        if (!server->enabled || !server->selected) continue;
         for (size_t i = 0u; i < json_array_size(server->catalog); ++i) {
             json_t *tool = json_array_get(server->catalog, i);
             const char *name = snag_mcp_string(tool, "name");
             bool reader = listed(server->config, "read_only_tools", name);
-            if (read_only && !reader) continue;
+            if ((read_only && !reader) || listed(server->config, "deny_tools", name)) continue;
             json_t *identity = json_pack("[s,s,s]", server->name,
                 snag_mcp_string(server->config, "url"), name);
             char digest[SNAG_SHA256_HEX_LEN + 1u];

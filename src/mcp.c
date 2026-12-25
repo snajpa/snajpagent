@@ -133,10 +133,16 @@ int
 snag_mcp_prepare(struct snag_mcp *client, const struct snag_session *session,
     snag_mcp_pump_fn pump, void *opaque)
 {
+    if (!client) return 0;
     int session_fd = session->dir_fd;
     const char *turn_id = session->active_turn_id;
     bool read_only = session->active_read_only;
-    if (!client || !strcmp(client->turn_id, turn_id)) return 0;
+    if (!strcmp(client->turn_id, turn_id)) {
+        if (!client->project_pending) return 0;
+        if (snag_mcp_project(client, read_only) < 0) return -1;
+        client->project_pending = false;
+        return 0;
+    }
     if (client->replacement) {
         struct snag_mcp *next = client->replacement;
         client->replacement = NULL;
@@ -146,36 +152,36 @@ snag_mcp_prepare(struct snag_mcp *client, const struct snag_session *session,
         snag_mcp_close(next);
     }
     client->session = session;
-    int restored = client->count && !*client->turn_id
-        ? snag_mcp_snapshot(client, session_fd, turn_id, false) : 0;
-    if (restored < 0) {
+    client->project_pending = false;
+    bool can_restore = client->count && !*client->turn_id;
+    for (size_t i = 0u; i < client->count; ++i) client->servers[i].selected = false;
+    if (can_restore && snag_mcp_snapshot(client, session_fd, turn_id, false) < 0) {
         for (size_t i = 0u; i < client->count; ++i) {
-            json_decref(client->servers[i].catalog);
-            client->servers[i].catalog = NULL;
-            snag_errorf(client->servers[i].error, sizeof(client->servers[i].error),
-                "invalid MCP turn snapshot; MCP tools withheld");
+            struct snag_mcp_server *server = &client->servers[i];
+            server->selected = false;
+            server->dirty = true;
+            json_decref(server->catalog);
+            server->catalog = NULL;
+            if (server->enabled)
+                (void)snag_strcpy(server->error, sizeof(server->error),
+                    "Invalid turn catalog snapshot; request server details again");
         }
-        if (snag_mcp_project(client, read_only) < 0) return -1;
-        (void)snag_strcpy(client->turn_id, sizeof(client->turn_id), turn_id);
-        return 0;
     }
+    /* Restoration never discovers new contracts. Refresh credentials only for
+     * the servers explicitly requested before this turn was interrupted. */
     client->busy = true;
     for (size_t i = 0u; i < client->count; ++i) {
         struct snag_mcp_server *server = &client->servers[i];
-        if (!server->enabled) continue;
-        if (snag_mcp_auth_refresh(client, server, pump, opaque) < 0 ||
-            (!restored && (server->dirty || snag_monotonic_ms() >= server->expires_ms) &&
-                snag_mcp_catalog(server, pump, opaque) < 0)) {
-            /* A failed refresh cannot expose a stale remote contract. */
-            json_decref(server->catalog);
-            server->catalog = NULL;
+        if (!server->selected) continue;
+        if (snag_mcp_auth_refresh(client, server, pump, opaque) < 0) {
+            server->selected = false;
+            server->dirty = true;
+            continue;
         }
-        if (server->catalog) snag_mcp_watch_start(server);
+        snag_mcp_watch_start(server);
     }
     client->busy = false;
-    if (snag_mcp_project(client, read_only) < 0 ||
-        (client->count && !restored && snag_mcp_snapshot(client, session_fd, turn_id, true) < 0))
-        return -1;
+    if (snag_mcp_project(client, read_only) < 0) return -1;
     (void)snag_strcpy(client->turn_id, sizeof(client->turn_id), turn_id);
     return 0;
 }
@@ -358,6 +364,63 @@ call_remote(struct snag_mcp *client, const struct snag_response_item *call,
     return *result ? 0 : -1;
 }
 
+static struct snag_mcp_server *
+server_named(struct snag_mcp *client, const char *name)
+{
+    for (size_t i = 0u; i < client->count; ++i)
+        if (!strcmp(client->servers[i].name, name)) return &client->servers[i];
+    return NULL;
+}
+
+static int
+request_details(struct snag_mcp *client, const json_t *arguments,
+    snag_mcp_pump_fn pump, void *opaque, json_t **result)
+{
+    const json_t *value = json_object_get(arguments, "server");
+    const char *name = json_string_value(value);
+    const char *reason = NULL;
+    struct snag_mcp_server *server = NULL;
+    if (!client || !client->session || !*client->turn_id ||
+        strcmp(client->turn_id, client->session->active_turn_id))
+        reason = "mcp_tool_not_in_turn_catalog";
+    else if (!snag_json_exact_keys(arguments, "server") || !name ||
+        strlen(name) != json_string_length(value))
+        reason = "invalid_arguments";
+    else if (!(server = server_named(client, name)) || !server->enabled)
+        reason = "mcp_tool_not_in_turn_catalog";
+    if (reason) {
+        *result = snag_tool_result_not_run(reason);
+        return *result ? 0 : -1;
+    }
+    if (!server->selected) {
+        client->busy = true;
+        int rc = snag_mcp_auth_refresh(client, server, pump, opaque);
+        if (!rc && (!server->catalog || server->dirty ||
+                snag_monotonic_ms() >= server->expires_ms))
+            rc = snag_mcp_catalog(server, pump, opaque);
+        client->busy = false;
+        if (rc) {
+            *result = snag_tool_result("not_run", "mcp_transport", server->error, -1, 0u);
+            return *result ? 0 : -1;
+        }
+        server->selected = true;
+        if (snag_mcp_snapshot(client, client->session->dir_fd, client->turn_id, true) < 0) {
+            server->selected = false;
+            *result = snag_tool_result("not_run", "mcp_transport",
+                "Could not save requested MCP catalog", -1, 0u);
+            return *result ? 0 : -1;
+        }
+        /* Do not admit a sibling call in the same response using a tool that
+         * was not advertised in its request. Publish at the next request. */
+        client->project_pending = true;
+        snag_mcp_watch_start(server);
+    }
+    *result = snag_tool_result_terminal(true,
+        "MCP details loaded for the named server. Its permitted tools are available "
+        "starting with the next request in this turn.");
+    return *result ? 0 : -1;
+}
+
 int
 snag_mcp_call(struct snag_mcp *client, const struct snag_response_item *call,
     snag_mcp_pump_fn pump, void *opaque, json_t **result)
@@ -368,17 +431,11 @@ snag_mcp_call(struct snag_mcp *client, const struct snag_response_item *call,
         *result = snag_tool_result_not_run("invalid_arguments");
         return *result ? 0 : -1;
     }
-    int rc = call_remote(client, &decoded, pump, opaque, result);
+    int rc = !strcmp(call->name, SNAG_MCP_DETAILS_TOOL)
+        ? request_details(client, decoded.arguments, pump, opaque, result)
+        : call_remote(client, &decoded, pump, opaque, result);
     json_decref(decoded.arguments);
     return rc;
-}
-
-static struct snag_mcp_server *
-server_named(struct snag_mcp *client, const char *name)
-{
-    for (size_t i = 0u; i < client->count; ++i)
-        if (!strcmp(client->servers[i].name, name)) return &client->servers[i];
-    return NULL;
 }
 
 int
@@ -414,7 +471,7 @@ snag_mcp_command(struct snag_mcp *client, const char *command, struct snag_buf *
     if (!strcmp(verb, "reload")) {
         s->dirty = true;
         return snag_buf_printf(report,
-            "%s: catalog reload scheduled for the next turn.\n", s->name);
+            "%s: catalog reload scheduled for the next turn that requests details.\n", s->name);
     }
     if (!strcmp(verb, "login")) {
         return snag_buf_printf(report,
@@ -500,7 +557,10 @@ snag_mcp_requirement(const struct snag_mcp *client, const json_t *requirement)
         generation = server->generation;
         break;
     }
+    const char *action = snag_string_in(state, "configured available")
+        ? "Use mcp_details to request this server's tools for the current turn"
+        : "Use normal MCP status/configuration/authentication";
     return json_pack("{s:O,s:s,s:s,s:I,s:s}", "requirement", requirement,
         "state", state, "binding", binding, "generation", (json_int_t)generation,
-        "action", "Use normal MCP status/configuration/authentication");
+        "action", action);
 }

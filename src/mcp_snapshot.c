@@ -30,7 +30,8 @@ snag_mcp_snapshot(struct snag_mcp *client, int dir, const char *turn, bool write
             st.st_nlink != 1u || snag_buf_read(&bytes, fd) < 0) goto done;
         value = snag_json_load_strict(bytes.data, bytes.len, bytes.max, NULL, 0u);
         if (!value) goto done;
-        if (strcmp(snag_mcp_string(value, "turn_id"), turn)) {
+        if (strcmp(snag_mcp_string(value, "turn_id"), turn) ||
+            json_integer_value(json_object_get(value, "selection_version")) != 1) {
             rc = 0;
             goto done;
         }
@@ -39,10 +40,7 @@ snag_mcp_snapshot(struct snag_mcp *client, int dir, const char *turn, bool write
         for (size_t i = 0u; i < client->count; ++i) {
             struct snag_mcp_server *server = &client->servers[i];
             json_t *saved = json_object_get(servers, server->binding);
-            if (!saved) {
-                server->error[0] = '\0';
-                continue;
-            }
+            if (!saved || !server->enabled) continue;
             json_t *catalog = json_object_get(saved, "catalog");
             if (!json_is_array(catalog) || snag_mcp_contains_secret(server, saved) ||
                 !json_is_integer(json_object_get(saved, "generation")) ||
@@ -66,15 +64,16 @@ snag_mcp_snapshot(struct snag_mcp *client, int dir, const char *turn, bool write
             const char *version = snag_mcp_string(saved, "version");
             if (!snag_string_in(version, SNAG_MCP_VERSIONS)) goto done;
             (void)snag_strcpy(server->version, sizeof(server->version), version);
+            server->selected = true;
         }
         rc = 1;
         goto done;
     }
-    value = json_pack("{s:s,s:{}}", "turn_id", turn, "servers");
+    value = json_pack("{s:s,s:i,s:{}}", "turn_id", turn, "selection_version", 1, "servers");
     if (!value) goto done;
     for (size_t i = 0u; i < client->count; ++i) {
         struct snag_mcp_server *server = &client->servers[i];
-        if (!server->catalog) continue;
+        if (!server->selected || !server->catalog) continue;
         json_t *saved = json_pack("{s:O,s:O,s:I,s:b,s:s}", "catalog", server->catalog,
             "filtered", server->filtered ? server->filtered : json_null(),
             "generation", (json_int_t)server->generation, "legacy", server->legacy,

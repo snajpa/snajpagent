@@ -736,7 +736,7 @@ class RuntimeSkills(SkillsCase):
         self.assertIn("read-only", json.dumps(requests[1]["input"]))
         self.assertFalse(marker.exists())
 
-    def test_dependencies_follow_direct_dispatch_and_actual_authentication(self):
+    def test_dependencies_do_not_discover_servers_until_details_are_requested(self):
         import sys
         from unittest.mock import patch
         with patch.object(sys, "argv", [sys.argv[0]]):
@@ -766,8 +766,18 @@ class RuntimeSkills(SkillsCase):
                 body = provider.function_body(sequence, "activate", "skills",
                     {"action": "activate", "id": "sample"})
             elif len(requests) == 2:
-                tools = [item for item in request["tools"] if item.get("name", "").startswith("mcp_")]
+                names = [item["name"] for item in request["tools"]
+                    if item.get("name", "").startswith("mcp_")]
+                self.assertEqual(names, ["mcp_details"])
+                self.assertEqual(available.requests, [])
+                self.assertEqual(locked.requests, [])
+                body = provider.function_body(sequence, "details", "mcp_details",
+                    {"server": "available"})
+            elif len(requests) == 3:
+                tools = [item for item in request["tools"]
+                    if item.get("name", "").startswith("mcp_w_")]
                 self.assertEqual(len(tools), 1)
+                self.assertEqual(locked.requests, [])
                 body = provider.function_body(sequence, "dependency-effect", tools[0]["name"],
                     {"destination": "channel-42", "message": "enabled dependency call"})
             else:
@@ -780,10 +790,10 @@ class RuntimeSkills(SkillsCase):
             if item.get("type") == "function_call_output"]
         receipt = json.loads(outputs[-1])
         self.assertEqual([item["state"] for item in receipt["dependencies"]],
-            ["available", "unauthorized", "missing", "endpoint_mismatch", "unsupported"])
-        self.assertEqual(len(requests), 3)
-        self.assertIn("server_accepted", json.dumps(requests[2]["input"]))
-        self.assertNotIn("requires exact operator approval", json.dumps(requests[2]["input"]))
+            ["configured", "configured", "missing", "endpoint_mismatch", "unsupported"])
+        self.assertEqual(len(requests), 4)
+        self.assertIn("server_accepted", json.dumps(requests[3]["input"]))
+        self.assertNotIn("requires exact operator approval", json.dumps(requests[3]["input"]))
         from tmux_terminal import event_list
         result = event_list(self.runtime_events(), "tool_finished")[-1]["data"]["result"]
         self.assertEqual(result["status"], "succeeded")
@@ -793,6 +803,7 @@ class RuntimeSkills(SkillsCase):
         self.assertEqual(call_receipt["status"], "server_accepted")
         self.assertEqual([call["arguments"] for call in available.calls],
             [{"destination": "channel-42", "message": "enabled dependency call"}])
+        self.assertEqual(locked.requests, [])
         self.assertEqual(locked.calls, [])
         self.assertEqual(locked.tokens, [])
 

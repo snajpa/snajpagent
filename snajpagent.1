@@ -3509,11 +3509,13 @@ OAuth grant, scopes, expiry, catalog generation and last contact. A label is
 local configuration; an undisclosed authenticated identity remains unknown.
 .TP
 .BR /mcp " tools SERVER"
-List remote tool names and descriptions, plus locally filtered tools and their
-reasons. The active turn's tool schema remains fixed.
+List cached remote tool names and descriptions, plus locally filtered tools and
+their reasons. Use the standalone command
+.B snajpagent mcp tools SERVER
+to discover a catalog without exposing it to the model.
 .TP
 .BR /mcp " reload SERVER"
-Schedule catalog discovery at the next turn boundary.
+Schedule a catalog refresh for the next turn that requests this server's details.
 .TP
 .BR /mcp " login SERVER"
 Print a shell command for the current configuration and application directory.
@@ -5041,8 +5043,12 @@ outputSchema and other declaration metadata accompany it as untrusted data.
 The client checks schema structure for the default JSON Schema 2020-12 dialect
 and explicitly declared draft-07. It preserves local references and never fetches
 external schema references; unsupported declarations appear in the filtered list.
-Enabled servers expose their supported tools for direct execution in ordinary
-turns. deny_tools withholds the named tools. Only tools named in read_only_tools
+At the start of a turn, the model sees the configured names of enabled servers
+in one local function, mcp_details, but no remote tool definitions. An explicit
+call with one server name loads only that server's catalog. Its permitted tools
+are exposed starting with the next provider request in that turn. A new turn
+requires a new request for details, even when the catalog is cached.
+deny_tools withholds the named tools. Only tools named in read_only_tools
 are exposed in /ro turns; remote readOnlyHint annotations are descriptive.
 The legacy allow_tools setting is accepted for configuration compatibility and
 has no effect. Local command tools run with the account's filesystem and process
@@ -5061,12 +5067,14 @@ Optional server requests for elicitation,
 sampling or roots are not advertised. An input_required result is retained as
 incomplete and requires explicit operator action.
 .SS Catalog lifetime and recovery
-Catalogs refresh between turns when their TTL expires, a list-change notification
-arrives, /mcp reload is used, or configuration changes. Modern subscriptions and
-legacy notification streams are owned by the session and close on exit/reload.
-A lost notification stream schedules catalog refresh at the next turn.
-An active turn and its resume use the same private mcp-turn.json snapshot.
-A malformed snapshot withholds MCP tools for that turn and is reported in status.
+A catalog refreshes on the next explicit request that needs it after TTL expiry,
+a list-change notification, /mcp reload, a configuration change or a lost
+notification stream. Modern subscriptions and legacy notification streams are
+owned by the session and close on exit/reload. The catalog selected in a turn
+is fixed for the rest of that turn and saved in its private mcp-turn.json snapshot.
+On resume, only those explicitly selected catalogs are restored, subject to
+current configuration and authorization. Older eager snapshots are not restored.
+A malformed snapshot is reported in status and requires a fresh details request.
 .PP
 Resume sessions that invoked MCP with an MCP-capable binary. Existing sessions
 that have never used MCP keep their storage contracts. No MCP server is configured

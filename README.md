@@ -312,8 +312,9 @@ If the server requires initialization but gives no version hint, set
 `protocol_version` to a supported 2025 revision, such as `2025-06-18`.
 `/configure` adopts the login in an existing session; `/mcp tools NAME` shows
 exact declarations and `/mcp status NAME` shows identity, scopes and diagnostics.
-Enabled servers expose supported tools for direct execution. Use `deny_tools`
-to withhold tools and `read_only_tools` to select the tools available in `/ro`.
+The model sees enabled server names and requests one server's tool definitions
+when it needs them. Use `deny_tools` to withhold tools and `read_only_tools` to
+select the tools available in `/ro`.
 See the manual's **Native MCP** section for setup, execution and recovery, or
 [the configuration example](examples/mcp.ini).
 

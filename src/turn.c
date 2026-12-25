@@ -72,7 +72,7 @@ snag_response_arguments(const struct snag_response_item *call)
 bool
 snag_read_only_tool(const char *name)
 {
-    if (mcp_name(name, 'r')) return true;
+    if (mcp_name(name, 'r') || (name && !strcmp(name, SNAG_MCP_DETAILS_TOOL))) return true;
     return snag_string_in(name,
         "get_cwd list_files read_file grep view_image view_video read_document "
         "listen_audio transcribe_audio read_tool_output read_session_history "

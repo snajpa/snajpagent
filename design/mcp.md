@@ -1,10 +1,18 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
 # Native MCP tools
 
-A session owns a native HTTP client. Its catalog joins the existing Responses
-function catalog and its calls use the existing durable tool-start/tool-result
-lifecycle. The MCP owner contains transport, discovery, credentials and admission;
-provider code and the session reducer remain independent of remote schemas.
+A session owns a native HTTP client. At the start of a turn, the Responses
+function catalog lists enabled server names in the local `mcp_details` function.
+Each call selects one named server. Its permitted tools join the next provider
+request in that turn, not the response that requested them. MCP calls use the
+durable tool-start/tool-result lifecycle. The MCP owner contains transport,
+discovery, credentials and admission; provider code and the session reducer remain
+independent of remote schemas.
+
+Skill dependency receipts report known configuration and observed server state.
+A matching server whose catalog and authorization have not been checked can
+appear as `configured`. Skill activation does not probe dependencies; request
+the relevant server by name with `mcp_details` to discover its tools.
 
 Streamable HTTP supports the stateless 2026-07-28 protocol and initialized 2025
 servers. HTTP uses the existing libcurl trust configuration and SSE parser. Each
@@ -18,18 +26,19 @@ By default discovery tries the stateless protocol first. A configured 2025
 applies after the handshake. A successful `notifications/initialized` completes
 that handshake even if the server does not issue a session ID.
 
-Catalogs are immutable during a turn. Discovery refreshes between turns, on expiry
-or after a list-change notification; explicit reload stages a replacement. Exact
+Once selected, a server's catalog is immutable for the rest of the turn. When
+requested again in a later turn, it is refreshed if missing, expired or marked
+dirty by a list-change notification; explicit reload stages a replacement. Exact
 input schemas become function parameters. Full server declarations, including
 annotations and output schemas, remain available through inspection and model
 metadata. Names derive from configured server identity and exact remote tool
 identity, never the server's self-reported name. A single event-loop-owned
 libcurl subscription per active server receives catalog changes. It mutates only
-the dirty flag; the next turn refreshes the immutable contract. Lost streams
-schedule refresh instead of creating a retry loop. Shutdown closes all owned
-streams before bounded legacy-session deletion.
+the dirty flag; the next request for details in a later turn refreshes the
+contract. Lost streams schedule refresh instead of creating a retry loop.
+Shutdown closes all owned streams before bounded legacy-session deletion.
 
-Enabled servers expose supported, non-denied tools for direct dispatch. Local
+Selected servers expose supported, non-denied tools for direct dispatch. Local
 read_only_tools selects the tools available in read-only turns; a remote
 readOnlyHint is descriptive only. The legacy allow_tools key still parses and has
 no admission effect. No network failure retries tools/call automatically.
@@ -45,6 +54,7 @@ browser launch. Refresh is serialized with other clients sharing that credential
 Runtime tokens join the ordinary tool/provider redaction set, including older
 admitted values across explicit config reload. Credentials remain in memory and
 private OAuth storage; the frozen catalog and native journal contain no tokens.
+The turn snapshot retains only explicitly selected catalogs for resumption.
 OAuth codes and tokens never enter a session command, prompt or event journal.
 
 `public_client = true` selects a registered public client even when shared issuer

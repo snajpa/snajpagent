@@ -416,6 +416,130 @@ class MCPTests(unittest.TestCase):
         self.assertIn(b'invalid input schema or x-mcp-header', result.stdout)
         self.assertIn(b'send.message', result.stdout)
 
+    @staticmethod
+    def remote_tools(request):
+        return [t for t in request['tools'] if t.get('name', '').startswith(('mcp_r_', 'mcp_w_'))]
+
+    @staticmethod
+    def remote_results(events):
+        remote_ids = {item['call_id'] for e in events if e['type'] == 'response_completed'
+                      for item in e['data']['items'] if item['kind'] == 'tool_call'
+                      and item['name'].startswith(('mcp_r_', 'mcp_w_'))}
+        return [e['data']['result'] for e in events if e['type'] == 'tool_finished'
+                and e['data']['call_id'] in remote_ids]
+
+    def details_response(self, sequence, server='fixture'):
+        return self.provider.function_body(sequence, f'details-{sequence}',
+                                           'mcp_details', {'server': server})
+
+    def offer_details(self, respond):
+        def discover(handler, request, sequence):
+            if self.remote_tools(request):
+                respond(handler, request, sequence)
+                return
+            self.assertIn('mcp_details', [t.get('name') for t in request['tools']])
+            self.provider.reply(handler, self.details_response(sequence).encode(), close_header=True)
+        return discover
+
+    def add_other_servers(self):
+        other = MCPServer()
+        self.addCleanup(other.close)
+        with self.config.open('a') as config:
+            config.write(f'[mcp other]\nurl = {other.url}/mcp\n'
+                         f'[mcp disabled]\nurl = {other.url}/mcp\nenabled = false\n')
+        return other
+
+    def test_cold_provider_request_does_not_load_mcp_catalogs(self):
+        other = self.add_other_servers()
+        for server, label in ((self.server, 'fixture'), (other, 'other')):
+            server.tools = [dict(TOOL, name=f'{label}-{i}', description=label * 400)
+                            for i in range(24)]
+        seen = []
+
+        def respond(handler, request, sequence):
+            seen.append((request, int(handler.headers['Content-Length'])))
+            self.provider.reply(handler, self.provider.response_body(
+                sequence, 'ordinary reply').encode(), close_header=True)
+
+        self.provider.runtime_handler = respond
+        result = subprocess.run(self.args('-e', '--', 'ordinary prompt'), cwd=self.root,
+                                env=self.env, capture_output=True, timeout=15)
+        self.assertIsNone(self.provider.failure)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertEqual(len(seen), 1)
+        request, wire_bytes = seen[0]
+        counts = (len(self.remote_tools(request)), len(self.server.requests), len(other.requests))
+        if os.environ.get('SNAG_MCP_PRINT_WIRE'):
+            print(f'Cold provider request: {wire_bytes} bytes; '
+                  f'{counts[0]} remote tools; {counts[1:]} MCP requests')
+        self.assertEqual(counts, (0, 0, 0), f'cold provider request: {wire_bytes} bytes')
+        details = [tool for tool in request['tools'] if tool.get('name') == 'mcp_details']
+        self.assertEqual(len(details), 1)
+        self.assertCountEqual(details[0]['parameters']['properties']['server']['enum'],
+                              ['fixture', 'other'])
+        self.assertFalse(list(self.state.glob('sessions/*/mcp-turn.json')))
+        self.assertLess(wire_bytes, 56000)
+
+    def test_explicit_details_are_scoped_to_one_server_and_turn(self):
+        other = self.add_other_servers()
+        seen = []
+        requested = {'destination': 'channel-42', 'message': 'selected server only'}
+        identity = ['fixture', self.server.url + '/mcp', TOOL['name']]
+        remote_name = 'mcp_w_' + hashlib.sha256(
+            json.dumps(identity, separators=(',', ':')).encode()).hexdigest()[:56]
+
+        def respond(handler, request, sequence):
+            seen.append(request)
+            remote = self.remote_tools(request)
+            step = len(seen)
+            if step == 1:
+                self.assertEqual(remote, [])
+                body = self.provider.functions_body(sequence, [
+                    ('disabled', 'mcp_details', {'server': 'disabled'}),
+                    ('unknown', 'mcp_details', {'server': 'missing'}),
+                    ('multiple', 'mcp_details', {'server': ['fixture', 'other']})])
+            elif step == 2:
+                self.assertEqual(remote, [])
+                self.assertEqual(self.server.requests, [])
+                self.assertEqual(other.requests, [])
+                body = self.provider.functions_body(sequence, [
+                    ('details-fixture', 'mcp_details', {'server': 'fixture'}),
+                    ('early', remote_name, requested)])
+            elif step == 3:
+                self.assertEqual([tool['name'] for tool in remote], [remote_name])
+                self.assertEqual(remote[0]['parameters'], SCHEMA)
+                self.assertEqual(self.server.calls, [])
+                body = self.provider.function_body(sequence, 'selected', remote_name, requested)
+            elif step == 5:
+                self.assertEqual(remote, [])
+                body = self.provider.function_body(sequence, 'stale', remote_name, requested)
+            else:
+                body = self.provider.response_body(sequence, 'turn complete')
+            self.provider.reply(handler, body.encode(), close_header=True)
+
+        self.provider.runtime_handler = respond
+        term = self.interactive()
+        term.write(b'explicit catalog request\r')
+        self.wait_result(term, 1, tools=False)
+        term.write(b'ordinary next turn\r')
+        self.wait_result(term, 2, tools=False)
+        term.write(b'/exit\r')
+        term.wait_exit()
+        self.assertIsNone(self.provider.failure)
+        self.assertEqual(len(seen), 6)
+        self.assertEqual([req['method'] for req, _ in self.server.requests
+                          if req['method'].startswith('tools/')], ['tools/list', 'tools/call'])
+        self.assertEqual(other.requests, [])
+        self.assertEqual([c['arguments'] for c in self.server.calls], [requested])
+        for request, call, reason in [(seen[1], 'disabled', 'mcp_tool_not_in_turn_catalog'),
+                                      (seen[1], 'unknown', 'mcp_tool_not_in_turn_catalog'),
+                                      (seen[1], 'multiple', 'invalid_arguments'),
+                                      (seen[2], 'early', 'mcp_tool_not_in_turn_catalog'),
+                                      (seen[5], 'stale', 'mcp_tool_not_in_turn_catalog')]:
+            outputs = {item['call_id']: item['output'] for item in request['input']
+                       if item.get('type') == 'function_call_output'}
+            self.assertIn(f'Tool was not run: {reason}.', outputs[call], call)
+
     def model_call(self, permitted=True, disconnect=False, sse=False, read_only=False,
                    arguments=None, expected_schema=SCHEMA, policy=''):
         self.policy = policy
@@ -432,7 +556,7 @@ class MCPTests(unittest.TestCase):
         def respond(handler, request, sequence):
             requests.append(request)
             if len(requests) == 1:
-                tools = [t for t in request['tools'] if t.get('name', '').startswith('mcp_')]
+                tools = self.remote_tools(request)
                 self.assertEqual(len(tools), 1)
                 self.assertEqual(tools[0]['parameters'], expected_schema)
                 self.assertIn('outputSchema', tools[0]['description'])
@@ -441,14 +565,14 @@ class MCPTests(unittest.TestCase):
                 body = self.provider.response_body(sequence, 'MCP finished')
             self.provider.reply(handler, body.encode(), close_header=True)
 
-        self.provider.runtime_handler = respond
+        self.provider.runtime_handler = self.offer_details(respond)
         result = subprocess.run(self.args('-e', '--', 'exercise MCP'), cwd=self.root, env=self.env,
                                 capture_output=True, timeout=15)
         self.assertIsNone(self.provider.failure)
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assertEqual(len(requests), 2)
         _, events = read_events(self.state)
-        results = [e['data']['result'] for e in events if e['type'] == 'tool_finished']
+        results = self.remote_results(events)
         self.assertEqual(len(results), 1)
         return results[0], requests
 
@@ -467,7 +591,7 @@ class MCPTests(unittest.TestCase):
         result, requests = self.model_call(permitted=False)
         self.assertEqual(result['status'], 'succeeded')
         self.assertEqual(len(self.server.calls), 1)
-        tool = next(t for t in requests[0]['tools'] if t.get('name', '').startswith('mcp_'))
+        tool = self.remote_tools(requests[0])[0]
         self.assertIn('Local policy: allowed.', tool['description'])
         self.assertNotIn('approval', tool['description'])
         self.assertNotIn('/mcp pending', result['model_text'])
@@ -722,7 +846,7 @@ class MCPTests(unittest.TestCase):
             if not journal_paths(self.state):
                 continue
             _, events = read_events(self.state)
-            results = [e['data']['result'] for e in events if e['type'] == 'tool_finished']
+            results = self.remote_results(events)
             finished = [e for e in events if e['type'] == 'turn_completed']
             if len(finished) >= count and (not tools or len(results) >= count):
                 return results[-1] if tools else finished[-1]
@@ -736,13 +860,13 @@ class MCPTests(unittest.TestCase):
             nonlocal count
             count += 1
             if count % 2:
-                tool = next(t for t in request['tools'] if t.get('name', '').startswith('mcp_'))
+                tool = self.remote_tools(request)[0]
                 body = self.provider.function_body(sequence, f'direct-{count}', tool['name'], arguments)
             else:
                 body = self.provider.response_body(sequence, 'direct cycle finished')
             self.provider.reply(handler, body.encode(), close_header=True)
 
-        self.provider.runtime_handler = respond
+        self.provider.runtime_handler = self.offer_details(respond)
         term = self.interactive()
         term.write(b'first payload\r')
         self.assertEqual(self.wait_result(term, 1)['status'], 'succeeded')
@@ -785,9 +909,10 @@ class MCPTests(unittest.TestCase):
 
                 def respond(handler, request, sequence):
                     seen.append(request)
-                    self.assertFalse(any(t.get('name', '').startswith('mcp_')
+                    self.assertFalse(any(t.get('name', '').startswith(('mcp_r_', 'mcp_w_'))
                                          for t in request['tools']))
-                    body = self.provider.response_body(sequence, 'filtered tools')
+                    body = (self.details_response(sequence) if len(seen) == 1 else
+                            self.provider.response_body(sequence, 'filtered tools'))
                     self.provider.reply(handler, body.encode(), close_header=True)
 
                 self.provider.runtime_handler = respond
@@ -795,10 +920,16 @@ class MCPTests(unittest.TestCase):
                                         env=self.env, capture_output=True, timeout=12)
                 self.assertEqual(result.returncode, 0, result.stderr.decode())
                 self.assertIsNone(self.provider.failure)
-                self.assertEqual(len(seen), 1)
+                self.assertEqual(len(seen), 2)
                 self.assertEqual(self.server.calls, [])
 
     def test_resume_preserves_original_tool_schema(self):
+        self.resume_tool_schema(legacy=False)
+
+    def test_resume_does_not_load_legacy_eager_catalog(self):
+        self.resume_tool_schema(legacy=True)
+
+    def resume_tool_schema(self, legacy):
         held = threading.Event()
         release = threading.Event()
         first = []
@@ -811,7 +942,7 @@ class MCPTests(unittest.TestCase):
 
         self.policy = 'allow_tools = ["send.message"]\n'
         self.write_config()
-        self.provider.runtime_handler = hold
+        self.provider.runtime_handler = self.offer_details(hold)
         p = subprocess.Popen(self.args('-e', '--', 'unfinished MCP request'), cwd=self.root,
                              env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.addCleanup(self.close_login, p)
@@ -831,14 +962,19 @@ class MCPTests(unittest.TestCase):
 
         self.provider.runtime_handler = finish
         snapshot = next(self.state.glob('sessions/*/mcp-turn.json'))
+        if legacy:
+            old = json.loads(snapshot.read_text())
+            del old['selection_version']
+            snapshot.write_text(json.dumps(old))
         session = snapshot.parent.name
         result = subprocess.run(self.args('-e', '--resume', session), cwd=self.root,
                                 env=self.env, input=b'', capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assertEqual(len(seen), 1)
-        original = [t for t in first[0]['tools'] if t.get('name', '').startswith('mcp_')]
-        restored = [t for t in seen[0]['tools'] if t.get('name', '').startswith('mcp_')]
-        self.assertEqual(restored, original)
+        original = self.remote_tools(first[0])
+        restored = self.remote_tools(seen[0])
+        self.assertTrue(original)
+        self.assertEqual(restored, [] if legacy else original)
         self.assertEqual(sum(r[0]['method'] == 'tools/list' for r in self.server.requests), 1)
 
     def test_pagination_includes_every_tool(self):
@@ -933,7 +1069,7 @@ class MCPTests(unittest.TestCase):
             body = self.provider.response_body(sequence, 'configured turn complete')
             self.provider.reply(handler, body.encode(), close_header=True)
 
-        self.provider.runtime_handler = respond
+        self.provider.runtime_handler = self.offer_details(respond)
         term = self.interactive()
         term.write(b'first turn\r')
         self.assertTrue(entered.wait(5))
@@ -944,16 +1080,16 @@ class MCPTests(unittest.TestCase):
         release.set()
         term.until(b'configuration reloaded:')
         self.wait_result(term, 1, tools=False)
-        original = [t for t in requests[0]['tools'] if t.get('name', '').startswith('mcp_')]
+        original = self.remote_tools(requests[0])
         self.assertEqual(len(original), 1)
         for request in requests:
-            self.assertEqual([t for t in request['tools'] if t.get('name', '').startswith('mcp_')],
+            self.assertEqual(self.remote_tools(request),
                              original)
         self.assertEqual(replacement.requests, [])
         previous = len(requests)
         term.write(b'next turn\r')
         self.wait_result(term, 2, tools=False)
-        current = [t for t in requests[previous]['tools'] if t.get('name', '').startswith('mcp_')]
+        current = self.remote_tools(requests[previous])
         self.assertEqual(len(current), 1)
         self.assertNotEqual(current[0]['name'], original[0]['name'])
         self.assertIn('replacement.reader', current[0]['description'])
@@ -1075,7 +1211,7 @@ class MCPTests(unittest.TestCase):
             self.provider.reply(handler, self.provider.response_body(
                 sequence, 'catalog turn complete').encode(), close_header=True)
 
-        self.provider.runtime_handler = respond
+        self.provider.runtime_handler = self.offer_details(respond)
         term = self.interactive()
         term.write(b'first catalog\r')
         self.wait_result(term, 1, tools=False)
@@ -1093,8 +1229,8 @@ class MCPTests(unittest.TestCase):
         term.write(b'next catalog\r')
         self.wait_result(term, 2, tools=False)
         self.assertEqual(len(seen), 2)
-        first = [t for t in seen[0]['tools'] if t.get('name', '').startswith('mcp_')]
-        second = [t for t in seen[1]['tools'] if t.get('name', '').startswith('mcp_')]
+        first = self.remote_tools(seen[0])
+        second = self.remote_tools(seen[1])
         self.assertIn('send.message', first[0]['description'])
         self.assertIn('replacement', second[0]['description'])
         self.assertNotEqual(first[0]['name'], second[0]['name'])
@@ -1148,7 +1284,7 @@ class MCPTests(unittest.TestCase):
             cwd=self.root, env=self.env, capture_output=True, timeout=12)
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assertEqual(len(seen), 1)
-        self.assertFalse(any(t.get('name', '').startswith('mcp_') for t in seen[0]['tools']))
+        self.assertFalse(any(t.get('name', '').startswith(('mcp_r_', 'mcp_w_')) for t in seen[0]['tools']))
 
     def test_fractional_schema_arguments_and_result_survive_native_history(self):
         schema = dict(SCHEMA, properties=dict(SCHEMA['properties'], amount={
@@ -1159,14 +1295,16 @@ class MCPTests(unittest.TestCase):
             'message': 'fraction', 'amount': 1.75}, expected_schema=schema)
         self.assertEqual(result['status'], 'succeeded')
         self.assertEqual(self.server.calls[0]['arguments']['amount'], 1.75)
-        calls = [item for item in requests[-1]['input'] if item.get('type') == 'function_call']
+        calls = [item for item in requests[-1]['input'] if item.get('type') == 'function_call'
+                 and item['name'].startswith(('mcp_r_', 'mcp_w_'))]
         self.assertEqual(json.loads(calls[0]['arguments'])['amount'], 1.75)
         self.assertEqual(json.loads(result['model_text'])['result']['structuredContent']['measurement'], 1.25)
         session = next(self.state.glob('sessions/*/mcp-turn.json')).parent.name
         resumed = subprocess.run(self.args('-e', '--resume', session, '--', 'continue'),
             cwd=self.root, env=self.env, capture_output=True, timeout=12)
         self.assertEqual(resumed.returncode, 0, resumed.stderr.decode())
-        calls = [item for item in requests[-1]['input'] if item.get('type') == 'function_call']
+        calls = [item for item in requests[-1]['input'] if item.get('type') == 'function_call'
+                 and item['name'].startswith(('mcp_r_', 'mcp_w_'))]
         self.assertEqual(json.loads(calls[0]['arguments'])['amount'], 1.75)
         self.assertEqual(len(self.server.calls), 1)
 
@@ -1231,20 +1369,20 @@ class MCPTests(unittest.TestCase):
 
         def respond(handler, request, sequence):
             seen.append(request)
-            tool = next(t for t in request['tools'] if t.get('name', '').startswith('mcp_'))
+            tool = self.remote_tools(request)[0]
             body = (self.provider.function_body(sequence, f'repeat-{len(seen)}', tool['name'],
                 {'destination': 'channel-42', 'message': 'exact'}) if len(seen) < 3 else
                 self.provider.response_body(sequence, 'explicit repeat finished'))
             self.provider.reply(handler, body.encode(), close_header=True)
 
-        self.provider.runtime_handler = respond
+        self.provider.runtime_handler = self.offer_details(respond)
         result = subprocess.run(self.args('-e', '--', 'repeat uncertain call'), cwd=self.root,
             env=self.env, capture_output=True, timeout=12)
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assertEqual(len(seen), 3)
         self.assertEqual(len(self.server.calls), 2)
         _, events = read_events(self.state)
-        results = [e['data']['result'] for e in events if e['type'] == 'tool_finished']
+        results = self.remote_results(events)
         self.assertEqual([r['status'] for r in results], ['outcome_unknown', 'outcome_unknown'])
         self.assertTrue(all(r['reason'] == 'mcp_outcome_unknown' for r in results))
 
@@ -1255,7 +1393,7 @@ class MCPTests(unittest.TestCase):
 
         def respond(handler, request, sequence):
             seen.append(request)
-            tool = next(t for t in request['tools'] if t.get('name', '').startswith('mcp_'))
+            tool = self.remote_tools(request)[0]
             self.assertTrue(tool['name'].startswith('mcp_r_'))
             body = (self.provider.function_body(sequence, 'forged-writer',
                 tool['name'].replace('mcp_r_', 'mcp_w_'),
@@ -1263,14 +1401,14 @@ class MCPTests(unittest.TestCase):
                 self.provider.response_body(sequence, 'writer refused'))
             self.provider.reply(handler, body.encode(), close_header=True)
 
-        self.provider.runtime_handler = respond
+        self.provider.runtime_handler = self.offer_details(respond)
         result = subprocess.run(self.args('-e', '--', '/ro inspect tools'), cwd=self.root,
             env=self.env, capture_output=True, timeout=12)
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assertIsNone(self.provider.failure)
         self.assertEqual(self.server.calls, [])
         _, events = read_events(self.state)
-        results = [e['data']['result'] for e in events if e['type'] == 'tool_finished']
+        results = self.remote_results(events)
         self.assertEqual(results[0]['reason'], 'read_only')
 
     def test_cancel_during_dispatched_mutation_retains_unknown_outcome(self):
@@ -1279,12 +1417,12 @@ class MCPTests(unittest.TestCase):
         self.server.hold_call = True
 
         def respond(handler, request, sequence):
-            tool = next(t for t in request['tools'] if t.get('name', '').startswith('mcp_'))
+            tool = self.remote_tools(request)[0]
             body = self.provider.function_body(sequence, 'cancel-mcp', tool['name'],
                 {'destination': 'channel-42', 'message': 'cancelled wait'})
             self.provider.reply(handler, body.encode(), close_header=True)
 
-        self.provider.runtime_handler = respond
+        self.provider.runtime_handler = self.offer_details(respond)
         process = subprocess.Popen(self.args('-e', '--', 'cancel while waiting'), cwd=self.root,
             env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.addCleanup(self.close_login, process)
@@ -1294,7 +1432,7 @@ class MCPTests(unittest.TestCase):
         self.server.release_call.set()
         self.assertNotEqual(process.returncode, 0, output + errors)
         _, events = read_events(self.state)
-        results = [e['data']['result'] for e in events if e['type'] == 'tool_finished']
+        results = self.remote_results(events)
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]['status'], 'outcome_unknown')
         self.assertEqual(len(self.server.calls), 1)

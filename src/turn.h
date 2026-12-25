@@ -8,6 +8,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define SNAG_MCP_DETAILS_TOOL "mcp_details"
+
 /* Parse only local prompt syntax; never apply this to model or IRC messages. */
 const char *snag_prompt_parse(const char *text, bool *read_only);
 bool snag_prompt_command(const char *text);

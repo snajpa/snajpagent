@@ -10,8 +10,8 @@ struct snag_session;
 struct snag_mcp;
 typedef int (*snag_mcp_pump_fn)(void *, uint32_t);
 
-/* Each session owns a client. Configuration and catalog changes take effect
- * between turns; the borrowed schema array stays valid through that turn. */
+/* Each session owns a client. Configuration takes effect between turns;
+ * selected contracts are pinned and projection changes between requests. */
 struct snag_mcp *snag_mcp_open(int root_fd, struct snag_config *config);
 void snag_mcp_configure(struct snag_mcp *, struct snag_mcp *);
 void snag_mcp_close(struct snag_mcp *client);

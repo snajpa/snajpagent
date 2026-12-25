@@ -21,7 +21,7 @@ struct snag_mcp_server {
     char error[256];
     uint64_t request_id, generation, contact_ms, expires_ms, token_deadline_ms;
     uint64_t operation_deadline_ms;
-    bool legacy, dirty, enabled, auth_failed, force_refresh;
+    bool legacy, dirty, enabled, auth_failed, force_refresh, selected;
 };
 struct snag_mcp {
     int root_fd;
@@ -31,7 +31,7 @@ struct snag_mcp {
     size_t count;
     char turn_id[SNAG_ID_HEX_LEN + 1u];
     json_t *tools, *routes, *secrets;
-    bool busy;
+    bool busy, project_pending;
 };
 struct snag_mcp_http {
     struct snag_buf body;
