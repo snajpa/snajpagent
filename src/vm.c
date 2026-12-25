@@ -2069,7 +2069,7 @@ attach(struct vm *vm, const char *selector)
         if (!native->terminal && native->phase != NATIVE_READY) {
             native->phase = NATIVE_RECONCILE;
             vm->composer = vm->insert = true;
-            notice(vm, "Reconciling saved drafts before opening the frontend");
+            notice(vm, "");
             changed(vm);
             return;
         }
@@ -2146,7 +2146,7 @@ launch_owner(struct vm *vm, const char *id, const char *name)
     snag_view_channel_init(&job->channel, -1);
     if (snag_session_host_supported())
         job->fd = snag_session_launch(vm->program, &vm->terminal, vm->store.root_path,
-            id, name, NULL, &job->child);
+            id, name, NULL, NULL, NULL, &job->child);
     else job->direct = snag_app_direct_start(vm->program, vm->store.root_path,
         id, name, &job->channel);
     if (job->fd < 0 && !job->direct) {
@@ -2805,6 +2805,7 @@ command_single(struct vm *vm, const char *text, bool remote)
         if (index == vm->count) command_error(vm, "Use :focus WINDOW_ID");
         else {
             cancel_search(vm);
+            if (vm->focus != index) notice(vm, "");
             vm->focus = index;
             vm->composer = vm->insert = false;
             changed(vm);
@@ -3014,9 +3015,13 @@ command(struct vm *vm, const char *text, bool remote)
         vm->command_failed = false;
         command_single(vm, part, remote);
         if (vm->command_failed || vm->quit || vm->quit_all || vm->detach_exit ||
-            vm->quit_window || vm->classic_pending || vm->switch_workspace || stopped ||
-            !strcmp(part, "session d") || !strcmp(part, "session detach") ||
-            !strcmp(part, "detach")) break;
+            vm->quit_window || vm->classic_pending || vm->switch_workspace || stopped) break;
+        if (!strcmp(part, "session d") || !strcmp(part, "session detach") ||
+            !strcmp(part, "detach")) {
+            if (remote && i + 1u < commands.count)
+                command_error(vm, "Detach ends the chain; later commands were skipped");
+            break;
+        }
     }
     snag_buf_free(&commands.parts);
 }
@@ -5937,6 +5942,25 @@ input_mode(const struct vm *vm, const struct vm_window *window)
         window->visual.kind ? "VISUAL" : "NORMAL";
 }
 
+/* A command can change the layout before the next paint. Project the same
+ * rectangles without redrawing or disturbing the editor's resize state. */
+static int
+workspace_rectangle(void *opaque, const struct snag_vm_rectangle *r)
+{
+    json_t *rows = opaque;
+    for (size_t i = 0u; i < json_array_size(rows); ++i) {
+        json_t *row = json_array_get(rows, i);
+        if ((uint64_t)json_integer_value(json_object_get(row, "id")) != r->window) continue;
+        if (json_object_set_new(row, "visible", json_boolean(r->visible)) < 0 ||
+            json_object_set_new(row, "row", json_integer(r->row)) < 0 ||
+            json_object_set_new(row, "column", json_integer(r->column)) < 0 ||
+            json_object_set_new(row, "rows", json_integer(r->rows)) < 0 ||
+            json_object_set_new(row, "columns", json_integer(r->columns)) < 0) return -1;
+        return 0;
+    }
+    return -1;
+}
+
 static json_t *
 workspace_request(struct vm *vm, const json_t *request)
 {
@@ -5979,16 +6003,24 @@ workspace_request(struct vm *vm, const json_t *request)
     for (size_t i = 0u; i < vm->count; ++i) {
         struct vm_window *window = &vm->windows[i];
         struct snag_vm_connection *c = connection_for(vm, window->session_id, false);
-        json_t *row = json_pack("{s:I,s:s,s:s,s:b,s:b,s:b,s:b,s:b,s:i}",
+        json_t *row = json_pack("{s:I,s:s,s:s,s:b,s:b,s:b,s:b,s:b,s:i,s:s?,s:s?}",
             "id", (json_int_t)window->id, "view", view_names[window->kind],
             "session", window->session_id, "controlled", c && c->bound,
             "syncing", c && c->bound && draft_sync_pending(c), "starting", window->launch != 0u,
             "native", window->native,
-            "follow", window->follow, "verbosity", (int)window->verbosity);
+            "follow", window->follow, "verbosity", (int)window->verbosity,
+            "name", c ? snag_json_string(c->state, "name") : NULL,
+            "attachment", c && !c->bound ? c->message : NULL);
         if (!row || json_array_append_new(rows, row) < 0) {
             json_decref(rows);
             return NULL;
         }
+    }
+    unsigned int height = vm->grid.rows > 1u ? (unsigned int)vm->grid.rows - 1u : 1u;
+    if (snag_vm_layout_place(vm->layout, vm->windows[vm->focus].id, height,
+            (unsigned int)vm->grid.columns, workspace_rectangle, rows) < 0) {
+        json_decref(rows);
+        return NULL;
     }
     return json_pack("{s:s,s:s,s:s,s:I,s:s,s:o,s:o,s:b}", "type", "workspace",
         "id", id, "status", text ? "dispatched" : "inspected",
@@ -6304,13 +6336,17 @@ draw(struct vm *vm)
         const struct vm_window *window = &vm->windows[vm->focus];
         const char *mode = input_mode(vm, window);
         bool retained = false;
-        for (const struct vm_native *native = vm->native; native; native = native->next)
-            if (native->recover_input && !strcmp(native->session, window->session_id))
-                retained = true;
-        bool labeled = !retained && !strncmp(vm->message, mode, strlen(mode));
+        const char *message = vm->message;
+        for (const struct vm_native *native = vm->native; native; native = native->next) {
+            if (strcmp(native->session, window->session_id)) continue;
+            if (native->recover_input) retained = true;
+            if (!*message && native->window == window->id && native->phase == NATIVE_RECONCILE)
+                message = "Reconciling saved drafts before opening the frontend";
+        }
+        bool labeled = !retained && !strncmp(message, mode, strlen(mode));
         (void)snprintf(line, sizeof(line), "%s%s%s%s", labeled ? "" : mode,
             retained ? recover : "",
-            labeled || !vm->message[0] || retained ? "" : "  ", vm->message);
+            labeled || !*message || retained ? "" : "  ", message);
         if (snag_vm_grid_text(&vm->grid, rows - 1u, 0u, columns,
             line, strlen(line), 0u) < 0) return -1;
     }

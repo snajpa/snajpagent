@@ -169,6 +169,7 @@ struct snag_term {
     /* The workspace lends its fully composed prompt for one input step. */
     const char *input_label;
     char label[SNAG_TERM_LABEL_BYTES];
+    bool default_prompt;
     char destination_label[SNAG_TERM_LABEL_BYTES + 192u];
     struct snag_prompt_clock prompt_clock;
     struct snag_term_animation animation;

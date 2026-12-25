@@ -240,6 +240,7 @@ struct snag_config {
     char source_path[SNAG_CONFIG_PATH_MAX + 1u];
 };
 
+extern const char snag_default_prompt[];
 void snag_config_init(struct snag_config *config);
 /* Read only [terminal] settings, without provider/agent initialization. */
 /* Monitor preferences are loaded separately: top never needs provider credentials. */

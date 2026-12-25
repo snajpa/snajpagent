@@ -357,6 +357,18 @@ irc_background_steering(const struct app_state *app)
             (limit && !strcmp(limit->steering, "all")));
 }
 
+/* Keep catch-up, roster changes and private or sent notices available to
+ * the next request without starting a turn. Apply the same rule on replay. */
+static bool
+irc_context_only(const struct snag_irc_event *event)
+{
+    if (event->historical) return true;
+    if (event->kind == SNAG_IRC_MESSAGE) return false;
+    if (event->kind != SNAG_IRC_NOTICE) return true;
+    return event->routed && (event->route.kind == SNAG_IRC_QUERY ||
+        event->route.direction == SNAG_IRC_OUTGOING);
+}
+
 int
 snag_app_irc_event(void *opaque, const struct snag_irc_event *event)
 {
@@ -440,10 +452,7 @@ snag_app_irc_event(void *opaque, const struct snag_irc_event *event)
             app->irc_turn_conversations, event, app->session.irc_conversations, own_agent) < 0)
         return -1;
     if (private && !accepted.input) return 0;
-    /* Query replay and NOTICE receipts add context at the next natural
-     * request, without creating an input intent or reply obligation. */
-    if ((private || sent_input) && (event->historical || event->kind != SNAG_IRC_MESSAGE) &&
-        !app->session.irc_sleep_until_ms) {
+    if (accepted.input && irc_context_only(&accepted) && !app->session.irc_sleep_until_ms) {
         return snag_app_commit_event(app, "irc_admitted",
             json_pack("{s:[I]}", "sequences", (json_int_t)accepted_seq), error, sizeof(error));
     }
@@ -473,12 +482,7 @@ snag_app_irc_event(void *opaque, const struct snag_irc_event *event)
         (accepted.urgent || background_ready)) {
         ++app->input_generation;
     }
-    if (accepted.input && event->historical && !app->session.irc_sleep_until_ms) {
-        /* Catch-up enters context at the join-history response boundary.
-         * Queueing it as well leaves a reference without a pending ordinal. */
-        return snag_app_commit_event(app, "irc_admitted",
-            json_pack("{s:[I]}", "sequences", (json_int_t)accepted_seq), error, sizeof(error));
-    }
+    if (!chat && !accepted.input) return 0;
     urgent = accepted.urgent;
     reply_offset = app->irc_urgent.len;
     if (append_irc_projection(urgent ? &app->irc_urgent : &app->irc_background, &accepted) < 0)
@@ -805,11 +809,7 @@ snag_app_irc_restore(struct app_state *app, char *error, size_t error_size)
             rc = -1;
             break;
         }
-        bool quiet = event.routed &&
-                     (event.route.kind == SNAG_IRC_QUERY ||
-                         (event.route.kind == SNAG_IRC_CHANNEL &&
-                             event.route.direction == SNAG_IRC_OUTGOING)) &&
-                     (event.historical || event.kind != SNAG_IRC_MESSAGE);
+        bool quiet = irc_context_only(&event);
         if (quiet && !app->session.irc_sleep_until_ms) {
             rc = snag_app_commit_event(app, "irc_admitted",
                 json_pack("{s:[O]}", "sequences", json_object_get(entry, "seq")), error,

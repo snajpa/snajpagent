@@ -92,15 +92,15 @@ snag_config_provider_init(struct snag_provider_config *provider, const char *nam
     memcpy(provider->base_url, "https://api.openai.com", 23u);
 }
 
+const char snag_default_prompt[] =
+    "{activity_spinner}{goal_spinner} {hour:02}:{minute:02}:{second:02} "
+    "{chat:{operator}@{host} :}"
+    "{rollout-idle:{provider}/{model}/{effort} {context:3}% {queued:({queue}) }›}"
+    "{rollout-active:{provider}/{model}/{effort} {context:3}% {queued:({queue}) }»}";
+
 void
 snag_config_init(struct snag_config *config)
 {
-    static const char prompt[] =
-        "{activity_spinner}{goal_spinner} {hour:02}:{minute:02}:{second:02} "
-        "{chat:{operator}@{host} :}"
-        "{rollout-idle:{provider}/{model}/{effort} {context:3}% {queued:({queue}) }›}"
-        "{rollout-active:{provider}/{model}/{effort} {context:3}% {queued:({queue}) }»}";
-
     memset(config, 0, sizeof(*config));
     (void)snag_strcpy(
         config->terminal_download_dir, sizeof(config->terminal_download_dir), "~/Downloads");
@@ -138,7 +138,7 @@ snag_config_init(struct snag_config *config)
     config->resume_history_turns = 1u;
     config->typing_pause_ms = 500u;
     memcpy(config->pager, "on", 3u);
-    memcpy(config->prompt, prompt, sizeof(prompt));
+    memcpy(config->prompt, snag_default_prompt, sizeof(snag_default_prompt));
     memcpy(config->prompt_spinner_goal, " ⚑", sizeof(" ⚑"));
     memcpy(config->prompt_spinner_provider, " ◴◷◶◵", sizeof(" ◴◷◶◵"));
     memcpy(config->prompt_spinner_tool, " ⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏", sizeof(" ⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"));

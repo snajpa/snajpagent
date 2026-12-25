@@ -134,8 +134,10 @@ On POSIX builds with Vim support, you can also ask the model: “Start a reviewe
 in this directory, ask it to check the diff, and show it in a vertical split.”
 `sessions` starts or resumes local agents, sends or queues work, and checks
 receipts and public replies. `vim_workspace` inspects and changes an open
-layout through Ex commands. Level 1 shows actions and outcomes. Level 2 adds
-argument and result previews. Other sessions can incur provider charges.
+layout through Ex commands. Ask for running sessions by name, or start new
+peers on a local IRC server with distinct nicks and have them wait for work.
+Level 1 shows actions and outcomes. Level 2 adds argument and result previews.
+Other sessions can incur provider charges.
 
 List sessions or reopen the latest one:
 

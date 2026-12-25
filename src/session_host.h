@@ -75,7 +75,8 @@ void snag_session_process_close(struct snag_session_process *);
  * Closing it never cancels startup. Reap only the short-lived bootstrap. */
 struct snag_term_host;
 int snag_session_launch(const char *program, const struct snag_term_host *terminal,
-    const char *dotdir, const char *id, const char *name, const char *cwd, uint64_t *child);
+    const char *dotdir, const char *id, const char *name, const char *cwd,
+    const char *endpoint, const char *nick, uint64_t *child);
 void snag_session_launch_reap(uint64_t *child);
 /* Redraw an external foreground job on this owner's private controlling PTY. */
 int snag_session_process_redraw(const struct snag_session_process *);

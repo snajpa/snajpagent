@@ -50,12 +50,23 @@ catalog(struct app_state *app, bool workspace, uint64_t offset, uint64_t limit,
 
 static json_t *
 launch(struct app_state *app, const char *id, const char *name, const char *cwd,
-    char *error, size_t size)
+    const char *nick, char *error, size_t size)
 {
+    const char *endpoint = NULL;
+    if (nick) {
+        const struct snag_irc_config *irc = &app->config->irc;
+        if (!app->irc || !irc->listen_explicit ||
+            (strncmp(irc->listen, "127.0.0.1:", 10u) && strncmp(irc->listen, "[::1]:", 6u))) {
+            (void)snag_errorf(error, size,
+                "Host IRC on 127.0.0.1:PORT or [::1]:PORT in this session before using irc_nick");
+            return NULL;
+        }
+        endpoint = irc->listen;
+    }
     char *program = snag_program_path(app->program);
     uint64_t child = 0u;
     int fd = snag_session_launch(program, NULL, app->store.root_path, id, name,
-        id ? NULL : cwd ? cwd : app->session.cwd, &child);
+        id ? NULL : cwd ? cwd : app->session.cwd, endpoint, nick, &child);
     free(program);
     if (fd < 0) return NULL;
     /* The bootstrap exits immediately after forking. Never wait for the owner. */
@@ -163,10 +174,10 @@ environment(struct app_state *app, const struct snag_response_item *call,
 {
     bool workspace = !strcmp(call->name, "vim_workspace");
     const json_t *args = call->arguments;
-    const char *action, *id, *text, *name, *cwd, *receipt;
+    const char *action, *id, *text, *name, *cwd, *receipt, *nick;
     uint64_t offset, limit, before;
     if (!snag_json_arg_keys(args, "action", workspace ? "id command offset limit" :
-            "id name workdir text request offset limit before_seq", error, size) ||
+            "id name workdir irc_nick text request offset limit before_seq", error, size) ||
         !snag_json_arg_text(args, "action", 1u, 7u, false, &action, error, size) ||
         !snag_json_arg_text(args, "id", SNAG_ID_HEX_LEN, SNAG_ID_HEX_LEN, true,
             &id, error, size) ||
@@ -174,6 +185,8 @@ environment(struct app_state *app, const struct snag_response_item *call,
             &receipt, error, size) ||
         !snag_json_arg_text(args, "name", 1u, SNAG_PATH_MAX_BYTES, true, &name, error, size) ||
         !snag_json_arg_text(args, "workdir", 1u, SNAG_PATH_MAX_BYTES, true, &cwd, error, size) ||
+        !snag_json_arg_text(args, "irc_nick", 1u, SNAG_CONFIG_IRC_NICK_MAX, true,
+            &nick, error, size) ||
         !snag_json_arg_text(args, workspace ? "command" : "text", 1u, SNAG_MAX_DIRECT_PROMPT,
             true, &text, error, size) ||
         !snag_json_arg_uint(args, "before_seq", 0u, 1u, INT64_MAX, &before, error, size) ||
@@ -193,15 +206,16 @@ environment(struct app_state *app, const struct snag_response_item *call,
         (text != NULL) != snag_string_in(action, "send queue command") ||
         (text && (snag_text_blank(text) || (!workspace && snag_prompt_command(text)))) ||
         (name && (!start || !snag_session_name_valid(name))) ||
+        (nick && !start) ||
         (cwd && (!start || !snag_path_root_len(cwd)))) {
         (void)snag_errorf(error, size, workspace ?
             "Use list or specify a full workspace ID for inspect or command." :
-            "Check action and full IDs; only start takes name or absolute workdir. Send and "
-            "queue need plain text, receipt needs request. Output limit is 1..50.");
+            "Check action and full IDs; only start takes name, irc_nick or absolute workdir. "
+            "Send and queue need plain text, receipt needs request. Output limit is 1..50.");
         return NULL;
     }
     if (list) return catalog(app, workspace, offset, limit, error, size);
-    if (start) return launch(app, NULL, name, cwd, error, size);
+    if (start) return launch(app, NULL, name, cwd, nick, error, size);
     struct snag_view_channel channel;
     snag_view_channel_init(&channel, -1);
     json_t *reply = NULL;
@@ -241,7 +255,7 @@ environment(struct app_state *app, const struct snag_response_item *call,
             if (!strcmp(action, "resume")) {
                 if (snag_session_is_live(&app->store, &target))
                     (void)snag_errorf(error, size, "Owner already running; use status");
-                else reply = launch(app, id, NULL, NULL, error, size);
+                else reply = launch(app, id, NULL, NULL, NULL, error, size);
             } else {
                 channel.fd = snag_session_view_connect(target.dir_fd, target.dir_path);
                 if (channel.fd >= 0)

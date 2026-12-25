@@ -8,6 +8,10 @@
   Sessions sharing a state directory take turns using the microphone, even
   when the voice conversation is muted.
 
+- Start local peers with individual IRC nicks and let them wait while others
+  join. Show the joined nick in the default rollout prompt. Report pane
+  positions and attachment problems when arranging running sessions in Vim.
+
 - Keep Vim panes connected when an agent hosts or joins IRC so the next split
   works. If an editor disconnects, recover queued keystrokes as unsent text
   before reconnecting.

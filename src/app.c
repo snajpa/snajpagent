@@ -8731,7 +8731,8 @@ int
 snag_app_owner_main(int argc, char **argv)
 {
     int report_fd = 3;
-    if ((argc != 5 && argc != 6) || snag_fd_cloexec(4) < 0 || snag_fd_cloexec(report_fd) < 0 ||
+    if ((argc != 5 && argc != 6 && argc != 8) || snag_fd_cloexec(4) < 0 ||
+        snag_fd_cloexec(report_fd) < 0 ||
         snag_session_peer_verify(report_fd) < 0) {
         char error[256];
         (void)snprintf(
@@ -8748,7 +8749,13 @@ snag_app_owner_main(int argc, char **argv)
         cli.resume_id = argv[4];
     } else if (!strcmp(argv[3], "--new") && (argc == 5 || snag_path_root_len(argv[5])) &&
         (!*argv[4] || snag_session_name_valid(argv[4]))) {
-        if (argc == 6) cli.initial_cwd = argv[5];
+        if (argc >= 6) cli.initial_cwd = argv[5];
+        if (argc == 8) {
+            cli.irc_no_listen = true;
+            cli.irc_clients[cli.irc_client_count++] = argv[6];
+            cli.irc_model_nick = argv[7];
+            cli.view = SNAG_CLI_VIEW_ROLLOUT;
+        }
         cli.session_name = *argv[4] ? argv[4] : NULL;
     } else {
         owner_report(&report_fd, NULL, "Invalid owner launch arguments");

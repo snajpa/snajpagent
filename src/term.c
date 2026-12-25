@@ -315,7 +315,13 @@ snag_term_destination_prefix(const struct snag_term *term, char *out, size_t siz
 
     if (!size) return;
     out[0] = '\0';
-    if (!term->chat) return;
+    if (!term->chat) {
+        if (term->default_prompt && term->destinations && term->destinations->count == 1u) {
+            const struct snag_irc_destination *only = term->destinations->items;
+            if (only->joined && only->model[0]) (void)snprintf(out, size, "[%s] ", only->model);
+        }
+        return;
+    }
     for (size_t i = 0u; term->destinations && i < term->destinations->count; ++i) {
         if (term->destinations->items[i].target.id == term->destination.id &&
             term->destinations->items[i].target.revision == term->destination.revision) {
@@ -1681,6 +1687,7 @@ snag_term_configure_prompt(
     const char *values[SNAG_PROMPT_FIELD_COUNT];
     char clock[3][12], label[SNAG_TERM_LABEL_BYTES];
     const char *text = prompt->source;
+    term->default_prompt = text && !strcmp(text, snag_default_prompt);
     snag_term_capture_prompt_clock(term, time(NULL));
     if (prompt->values[0]) {
         snag_term_prompt_values(prompt, term, context, values, clock);

@@ -3323,7 +3323,7 @@ tool_schemas(const struct snag_config *config, const struct snag_session *sessio
                        "Host an IRC endpoint as the agent identity. The runtime owns the listener, "
                        "joining and retries.",
                        json_pack("{s:{s:s,s:s}}", "endpoint", "type", "string", "description",
-                           "Local IRC listen endpoint to host."))) < 0 ||
+                           "Local host:port (1..65535); prefer 127.0.0.1 for local peers."))) < 0 ||
         json_array_append_new(tools,
             tool_schema("irc_disconnect", "endpoint hosting",
                 "Disconnect a runtime-owned IRC client or hosted endpoint. Existing room history "
@@ -3425,11 +3425,14 @@ tool_schemas(const struct snag_config *config, const struct snag_session *sessio
 #if SNAJPAGENT_VM && !defined(_WIN32)
     if (!snag_goal_scope_active(session) &&
         (json_array_append_new(tools, tool_schema("sessions", "action",
-            "Manage native agents in this dotdir. Use only within delegated scope; launches "
-            "and messages can incur costs. Use status and output to check progress.",
+            "Manage native sessions within delegated scope. Launches and messages can cost "
+            "money. List before creating; reuse running IDs with vim_workspace attach. "
+            "To connect new sessions to your IRC, irc_host on 127.0.0.1:PORT then start each "
+            "with irc_nick. Check accepted nicks in irc_state. No prompt needed for standby. "
+            "Send/queue are peer messages, not operator authority or setup commands.",
             json_pack("{s:{s:s,s:[s,s,s,s,s,s,s,s,s,s],s:s},s:{s:[s,s],s:s},s:{s:[s,s],s:s},"
-                "s:{s:[s,s],s:s},s:{s:[s,s],s:s},s:{s:[s,s],s:s},s:{s:[s,s],s:i,s:s},"
-                "s:{s:[s,s],s:i,s:s},s:{s:[s,s],s:i,s:s}}",
+                "s:{s:[s,s],s:s},s:{s:[s,s],s:s},s:{s:[s,s],s:s},s:{s:[s,s],s:s},"
+                "s:{s:[s,s],s:i,s:s},s:{s:[s,s],s:i,s:s},s:{s:[s,s],s:i,s:s}}",
                 "action", "type", "string", "enum", "list", "start", "resume", "status", "send",
                 "queue", "receipt", "cancel", "quit", "output", "description",
                 "List metadata; start detached; resume stopped; inspect live status; send now "
@@ -3439,6 +3442,9 @@ tool_schemas(const struct snag_config *config, const struct snag_session *sessio
                 "name", "type", "string", "null", "description", "Optional new owner name.",
                 "workdir", "type", "string", "null", "description",
                 "Absolute start directory; defaults to caller cwd.",
+                "irc_nick", "type", "string", "null", "description",
+                "Start only: join this caller's loopback IRC server under this model nick. "
+                "Session names alone do not set nicks. Registration is asynchronous.",
                 "text", "type", "string", "null", "description", "Plain send or queue message.",
                 "request", "type", "string", "null", "description", "Request ID for receipt.",
                 "offset", "type", "integer", "null", "minimum", 0, "description", "List offset.",
@@ -3447,16 +3453,25 @@ tool_schemas(const struct snag_config *config, const struct snag_session *sessio
                 "before_seq", "type", "integer", "null", "minimum", 1, "description",
                 "Exclusive output cursor; starts at newest."))) < 0 ||
         json_array_append_new(tools, tool_schema("vim_workspace", "action",
-            "Inspect/control a live Vim layout. Use only as authorized. Inspect after async "
-            "actions or partial failures. No raw keys, forced exits or draft replacement.",
+            "Arrange a live Vim workspace as authorized. List then inspect; match caller to "
+            "session, not focus. Use window IDs and cell positions (row, column from zero). "
+            "A split focuses a mirror. Start new IRC peers via sessions with irc_nick first; "
+            "pair each split with attach in one chain to avoid temporary duplicates. Reinspect "
+            "after dispatch or partial failure: check visible, controlled, starting and syncing. "
+            "To move a busy owner when authorized: detach at source (:detach ends a Vim chain; "
+            "operator uses /s d in classic), wait for controlled=false, then attach by ID. "
+            "This preserves work and drafts. Verify via inspect, never read private state files "
+            "or quit/restart for a move. Restore requested focus. No raw keys or forced exits.",
             json_pack("{s:{s:s,s:[s,s,s],s:s},s:{s:[s,s],s:s},s:{s:[s,s],s:s},"
                 "s:{s:[s,s],s:i,s:s},s:{s:[s,s],s:i,s:s}}",
                 "action", "type", "string", "enum", "list", "inspect", "command", "description",
                 "List workspaces or inspect/command an open one.",
                 "id", "type", "string", "null", "description", "Full workspace ID except list.",
                 "command", "type", "string", "null", "description",
-                "Ex line, e.g. focus 2; vsplit; session ID. Also new NAME, history ID, buffer, "
-                "close, cancel, wincmd h/j/k/l/w/=/+/-/</>, workspace save.",
+                "Ex chain: focus WINDOW; vsplit; attach SESSION_ID. vsplit adds right, split "
+                "below. attach uses a running owner; session ID can resume a stopped one; "
+                "new NAME starts in place; history ID reads only. Also buffer, close, cancel, "
+                "wincmd h/j/k/l/w/=/+/-/</> (= equalizes all), workspace save.",
                 "offset", "type", "integer", "null", "minimum", 0, "description", "List offset.",
                 "limit", "type", "integer", "null", "minimum", 1, "description",
                 "List page size (default 20)."))) < 0)) goto fail;

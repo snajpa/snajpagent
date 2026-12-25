@@ -26,6 +26,14 @@ to unsent text before `:attach` replaces the editor. `sessions` can send work
 without taking over the editor and can interrupt or stop detached owners by
 acquiring the ordinary controller lease.
 
+For a new peer, `sessions start` can pass `irc_nick` through the owner launch
+along with the caller's loopback listener. The new owner starts as a client in
+rollout. An accepted launch identifies the owner; `irc_state` verifies room
+membership. Peer messages keep their ordinary provenance. Existing owners
+move through detach and attach, retaining their controllers' draft checkpoints,
+work and IRC connections. Inspect reports the actual pane rectangles using
+the paint layout, including hidden windows, and reports attachment refusals.
+
 ## Attached terminal panes
 
 The ordinary terminal editor and retained-history composer share one delta undo

@@ -149,10 +149,12 @@ fail:
 
 int
 snag_session_launch(const char *program, const struct snag_term_host *terminal,
-    const char *dotdir, const char *id, const char *name, const char *cwd, uint64_t *child)
+    const char *dotdir, const char *id, const char *name, const char *cwd,
+    const char *endpoint, const char *nick, uint64_t *child)
 {
     int pair[2], master = -1, slave = -1;
     if (!program || program[0] != '/') return snag_errno(EINVAL);
+    if (!!endpoint != !!nick || (endpoint && (id || !cwd))) return snag_errno(EINVAL);
     if (snag_session_stream_pair(pair) < 0) return -1;
     /* A temporary PTY retains the original cooked modes and current geometry
      * through exec, even if the workspace's real terminal disappears meanwhile.
@@ -177,7 +179,7 @@ snag_session_launch(const char *program, const struct snag_term_host *terminal,
     }
     char *const arguments[] = {(char *)program, "--internal-session-owner",
         (char *)dotdir, id ? "--resume" : "--new", (char *)(id ? id : name ? name : ""),
-        (char *)cwd, NULL};
+        (char *)cwd, (char *)endpoint, (char *)nick, NULL};
     struct snag_session_packet failure = {0};
     const char message[] = "Cannot start session owner";
     (void)snag_session_packet_set(&failure, SNAG_SESSION_ERROR, message, sizeof(message) - 1u);
@@ -702,7 +704,8 @@ snag_session_process_redraw(const struct snag_session_process *process)
 
 int
 snag_session_launch(const char *program, const struct snag_term_host *terminal,
-    const char *dotdir, const char *id, const char *name, const char *cwd, uint64_t *child)
+    const char *dotdir, const char *id, const char *name, const char *cwd,
+    const char *endpoint, const char *nick, uint64_t *child)
 {
     (void)program;
     (void)terminal;
@@ -710,6 +713,8 @@ snag_session_launch(const char *program, const struct snag_term_host *terminal,
     (void)id;
     (void)name;
     (void)cwd;
+    (void)endpoint;
+    (void)nick;
     (void)child;
     return snag_errno(ENOTSUP);
 }
