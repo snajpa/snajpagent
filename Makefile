@@ -624,6 +624,7 @@ ifeq ($(WITH_VM),1)
 	python3 tests/test_session_view.py ./$(BIN)
 	python3 tests/test_session_queries.py ./$(BIN)
 	python3 tests/test_session_commands.py ./$(BIN)
+	python3 tests/test_session_tools.py ./$(BIN)
 else
 	python3 tests/test_session_view.py ./$(BIN) --without-vm
 endif

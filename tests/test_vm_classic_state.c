@@ -94,10 +94,10 @@ poll_fixture(struct pollfd *fds, nfds_t count, int timeout)
 static void
 input_wait_reuses_poll_storage_after_growth_and_failure(void)
 {
-    struct vm vm = {0};
+    struct vm vm = {.listener.fd = -1, .peer.fd = -1};
     struct vm_launch job = {.fd = 123};
     polling_fixture = true;
-    expected_poll_count = 5u;
+    expected_poll_count = 6u;
     poll_allocations = 0u;
     fail_poll_allocation = true;
     assert(input_ready(&vm, 0) < 0 && errno == ENOMEM);
@@ -114,11 +114,11 @@ input_wait_reuses_poll_storage_after_growth_and_failure(void)
     fail_poll_allocation = false;
     assert(input_ready(&vm, 0) == 0 && poll_allocations == 3u);
     vm.launches = &job;
-    expected_poll_count = 6u;
+    expected_poll_count = 7u;
     for (size_t i = 0u; i < 32u; ++i) assert(input_ready(&vm, 0) == 0);
     assert(poll_allocations == 4u);
     vm.launches = NULL;
-    expected_poll_count = 5u;
+    expected_poll_count = 6u;
     poll_error = EINTR;
     assert(input_ready(&vm, 0) == 0);
     poll_error = EIO;

@@ -1613,6 +1613,12 @@ item_by_field(json_t *items, const char *key, const char *value)
     return NULL;
 }
 
+#if SNAJPAGENT_VM && !defined(_WIN32)
+#define BASE_TOOL_COUNT 42u
+#else
+#define BASE_TOOL_COUNT 40u
+#endif
+
 static json_t *
 assert_optional_tool_contract(json_t *tool)
 {
@@ -1620,7 +1626,7 @@ assert_optional_tool_contract(json_t *tool)
         const char *name, *required;
     } order[] = {{"exec_command", "command"}, {"write_stdin", "handle"},
         {"read_tool_output", "handle stream"}, {"running_commands", "action"},
-        {"set_command_shell", "path"},
+        {"sessions", "action"}, {"vim_workspace", "action"}, {"set_command_shell", "path"},
         {"apply_patch", "patch"}, {"create_goal", "objective"}, {"update_goal", "action"},
         {"irc_send", "text"}, {"irc_state", ""}, {"irc_topic", "topic"}, {"irc_nick", "nick"},
         {"get_cwd", ""}, {"cd", "path"}, {"work_context", "action"},
@@ -1919,7 +1925,11 @@ test_read_only_and_queue_controllers(struct snag_store *store, const char *temp)
                 "irc_state", "irc_topic", "irc_nick", "irc_connect", "irc_host", "irc_disconnect",
                 "irc_sleep", "irc_compact", "create_goal", "update_goal", "timer",
                 "defer_steering"};
-            assert(json_array_size(ts) == (config.allow_model_change ? 41u : 40u));
+            assert(json_array_size(ts) == BASE_TOOL_COUNT + config.allow_model_change);
+#if SNAJPAGENT_VM && !defined(_WIN32)
+            assert(item_by_field(ts, "name", "sessions"));
+            assert(item_by_field(ts, "name", "vim_workspace"));
+#endif
             assert(
                 (item_by_field(ts, "name", "select_model") != NULL) == config.allow_model_change);
             for (size_t k = 0u; k < sizeof(unconditional) / sizeof(unconditional[0]); ++k)
@@ -7113,7 +7123,7 @@ main(int argc, char **argv)
     assert_string(projection.count_request.value, "model", SNAJPAGENT_MODEL);
     {
         json_t *tools = json_object_get(projection.create_request.value, "tools");
-        assert(json_array_size(tools) == 40u);
+        assert(json_array_size(tools) == BASE_TOOL_COUNT);
         assert(item_by_field(tools, "name", "select_model") == NULL);
         assert_context_tool_schemas(tools, NULL, 60000u, 86400000u, 6000u);
         assert(item_by_field(tools, "name", "create_goal") != NULL);
@@ -7210,7 +7220,7 @@ main(int argc, char **argv)
         json_t *gate;
         const char *gate_text;
         assert(json_is_array(tools));
-        assert(json_array_size(tools) == 40u);
+        assert(json_array_size(tools) == BASE_TOOL_COUNT);
         assert(item_by_field(tools, "name", "select_model") == NULL);
         assert(item_by_field(tools, "name", "create_goal") != NULL);
         assert(item_by_field(tools, "name", "update_goal") != NULL);
@@ -7253,7 +7263,7 @@ main(int argc, char **argv)
                    sizeof(error), NULL) == 0);
         tools = json_object_get(projection.create_request.value, "tools");
         input = json_object_get(projection.create_request.value, "input");
-        assert(json_array_size(tools) == 40u);
+        assert(json_array_size(tools) == BASE_TOOL_COUNT);
         assert(item_by_field(tools, "name", "select_model") == NULL);
         assert(item_by_field(tools, "name", "irc_send"));
         assert(item_by_field(tools, "name", "irc_state"));
@@ -7312,7 +7322,7 @@ main(int argc, char **argv)
                 "function_call_output");
         const char *historical_text;
 
-        assert(json_array_size(tools) == 40u);
+        assert(json_array_size(tools) == BASE_TOOL_COUNT);
         assert(item_by_field(tools, "name", "select_model") == NULL);
         assert_context_tool_schemas(tools, NULL, 60000u, 86400000u, 6000u);
         assert(item_by_field(tools, "name", "create_goal") != NULL);
@@ -7371,7 +7381,7 @@ main(int argc, char **argv)
         tools = json_object_get(projection.create_request.value, "tools");
         semantic = json_object_get(projection.model_input.value, "items");
         harness = message_matching(semantic, "When IRC chat mode is active,");
-        assert(json_array_size(tools) == 40u);
+        assert(json_array_size(tools) == BASE_TOOL_COUNT);
         assert(item_by_field(tools, "name", "select_model") == NULL);
         assert_context_tool_schemas(tools, NULL, network_config.max_wait_ms, 86400000u, 6000u);
         assert(item_by_field(tools, "name", "irc_send") != NULL);
@@ -7417,7 +7427,7 @@ main(int argc, char **argv)
         json_t *tools = json_object_get(projection.create_request.value, "tools");
         json_t *semantic = json_object_get(projection.model_input.value, "items");
 
-        assert(json_array_size(tools) == 40u);
+        assert(json_array_size(tools) == BASE_TOOL_COUNT);
         assert(item_by_field(tools, "name", "select_model") == NULL);
         assert_context_tool_schemas(tools, NULL, 60000u, 86400000u, 6000u);
         assert(item_by_field(tools, "name", "create_goal") != NULL);
