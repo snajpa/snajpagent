@@ -2650,6 +2650,9 @@ opens and controls an existing workspace-capable owner. With no operand,
 :attach reconnects the current transcript or query. All buffers of a session
 share one controller; splits displaying the same conversation share its draft
 and undo history. Different conversations keep separate drafts.
+If the editor disconnects, press Escape. If the pane reports retained input,
+use :recover in that pane before :attach. Review the recovered draft before
+sending it. Once the editor reconnects, retry the split.
 :detach releases control for all those views and preserves
 the running owner. In NORMAL, Ctrl-C requests the owner's ordinary turn interruption.
 The session prompt shows the provider, model, effort and activity reported by

@@ -264,6 +264,13 @@ native_for(struct vm *vm, const struct vm_window *window)
     return NULL;
 }
 
+static bool
+native_disconnected(const struct vm_native *native)
+{
+    return native->terminal && (snag_vm_terminal_fd(native->terminal) < 0 ||
+        !snag_view_channel_opened(&native->channel));
+}
+
 static void
 native_free(struct vm_native *native)
 {
@@ -1006,6 +1013,9 @@ static int
 native_checkpoint(struct vm *vm, struct vm_native *native, bool wait)
 {
 #ifndef _WIN32
+    /* Reopening an observer cannot retrieve a dead editor's draft. */
+    if (native_disconnected(native))
+        return snag_errno(EPIPE);
     struct snag_vm_connection *c = connection_for(vm, native->session, true);
     if (!c) return -1;
     if (!snag_view_channel_opened(&c->channel) &&
@@ -1413,7 +1423,12 @@ split(struct vm *vm, enum snag_vm_split axis)
     for (struct vm_native *n = vm->native; n; n = n->next) {
         if (n->window == vm->windows[vm->focus].id && n->authoritative &&
             native_checkpoint(vm, n, true) < 0) {
-            command_error(vm, "Cannot split before preserving the frontend editor");
+            if (errno == EPIPE || errno == ECONNRESET)
+                command_error(vm, "Editor disconnected; use :attach before splitting");
+            else if (errno == ENOTSUP)
+                command_error(vm, "Select a chat for the unsent draft before splitting");
+            else
+                command_error(vm, "Cannot verify the draft; window left unsplit");
             return;
         }
     }
@@ -2014,6 +2029,11 @@ attach(struct vm *vm, const char *selector)
             native->next = vm->native;
             vm->native = native;
         }
+        /* A replacement editor must not replay keys (including Enter) that
+         * were queued while the previous editor was disconnected. */
+        if (native_disconnected(native) &&
+            (native->pending_input.len || json_array_size(native->pending_actions)))
+            native->recover_input = true;
         if (native->recover_input) {
             window->native = false;
             command_error(vm,
@@ -2036,8 +2056,7 @@ attach(struct vm *vm, const char *selector)
             command_error(vm, c->message);
             return;
         }
-        if (native->terminal && (snag_vm_terminal_fd(native->terminal) < 0 ||
-            !snag_view_channel_opened(&native->channel))) {
+        if (native_disconnected(native)) {
             snag_view_channel_close(&native->channel);
             snag_vm_terminal_free(native->terminal);
             native->terminal = NULL;
@@ -2421,6 +2440,7 @@ native_recover(struct vm *vm)
         json_decref(native->pending_actions);
         native->pending_actions = NULL;
         native->recover_input = false;
+        if (native_disconnected(native)) native->authoritative = false;
         vm->composer = vm->insert = true;
         changed(vm);
         if (save(vm, NULL) == 0)
@@ -4710,7 +4730,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
                     }
                     /* Unsent bytes remain workspace-owned when the owner is
                      * unavailable. Allow commands to save them for :recover. */
-                    notice(vm, "Retained frontend input; use :recover after reconnecting");
+                    notice(vm, "Retained frontend input; use :recover before :attach");
                 }
                 break;
             }
@@ -5943,7 +5963,10 @@ workspace_request(struct vm *vm, const json_t *request)
         for (struct vm_native *n = vm->native; n; n = n->next) {
             if (n->window == vm->windows[vm->focus].id && n->pending_input.len &&
                 native_checkpoint(vm, n, true) < 0)
-                return json_pack("{s:s,s:s}", "type", "error", "message", "Pending editor input");
+                return json_pack("{s:s,s:s}", "type", "error", "message",
+                    native_disconnected(n) ?
+                    "Editor disconnected; operator must :recover before :attach" :
+                    "Pending editor input");
         }
         vm->command_failed = false;
         command(vm, text, true);
@@ -5959,7 +5982,7 @@ workspace_request(struct vm *vm, const json_t *request)
         json_t *row = json_pack("{s:I,s:s,s:s,s:b,s:b,s:b,s:b,s:b,s:i}",
             "id", (json_int_t)window->id, "view", view_names[window->kind],
             "session", window->session_id, "controlled", c && c->bound,
-            "syncing", draft_sync_pending(c), "starting", window->launch != 0u,
+            "syncing", c && c->bound && draft_sync_pending(c), "starting", window->launch != 0u,
             "native", window->native,
             "follow", window->follow, "verbosity", (int)window->verbosity);
         if (!row || json_array_append_new(rows, row) < 0) {

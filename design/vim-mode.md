@@ -20,7 +20,9 @@ Keyboard and model Ex lines share the command parser and window operations.
 The frontend refuses model commands during partial keyboard input and keeps
 forced shutdown, editor recovery, classic takeover and the last pane under
 operator control. A command chain can partially succeed. Reinspect `starting`,
-`controlled` and `syncing` after launch or attach. `sessions` can send work
+`controlled` and `syncing` after launch or attach. Only a bound controller can
+report `syncing`. If the editor disconnects, `:recover` converts queued keys
+to unsent text before `:attach` replaces the editor. `sessions` can send work
 without taking over the editor and can interrupt or stop detached owners by
 acquiring the ordinary controller lease.
 
@@ -81,6 +83,8 @@ editors before releasing their owners.
 Attached POSIX sessions use one lease-free standalone UI subprocess per window.
 The workspace holds one exclusive controller connection per session. Frontends
 consume owner-certified retained presentation and ordinary editor snapshots.
+The first IRC destination snapshot includes the bound connection ID and
+generation, even when a split precedes the first network event.
 The shared UI supplies prompts, Markdown, colors, captions and activity frames.
 Vim owns rectangles, focus, navigation/input routing and frontend lifetime.
 Mirrors retain independent terminal dimensions and transfer the current shared

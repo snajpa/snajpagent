@@ -479,6 +479,18 @@ host_owner(const struct snag_irc *irc)
     return irc->owner_count && irc->owners[0]->hosting ? irc->owners[0] : NULL;
 }
 
+/* A frontend can read destinations before the first network event. Capture
+ * the connection identity after binding, while the owner is still stopped. */
+static int
+initial_view(struct irc_owner *owner)
+{
+    if (snag_irc_core_view(owner->core, &owner->view) < 0) return -1;
+    owner->sent = owner->view;
+    owner->target.revision = owner->view.revision;
+    memcpy(owner->routing_room, owner->view.room, sizeof(owner->routing_room));
+    return 0;
+}
+
 int
 snag_irc_add(struct snag_irc *irc, const struct snag_config *config, const char *cwd, bool hosting,
     const char *endpoint, char *error, size_t error_size)
@@ -515,14 +527,11 @@ snag_irc_add(struct snag_irc *irc, const struct snag_config *config, const char 
     if (snag_irc_core_open(&owner->core, &local, cwd, true, receive_event,
             irc->trace_fn ? receive_trace : NULL, owner, error, error_size) < 0 ||
         snag_irc_core_copy_history(owner->core, irc->history, hosting) < 0 ||
-        snag_irc_core_view(owner->core, &owner->view) < 0)
-        goto fail;
-    if (irc->conversations_bound && snag_irc_core_bind(owner->core, NULL, owner->endpoint, 1u) < 0)
+        (irc->conversations_bound &&
+            snag_irc_core_bind(owner->core, NULL, owner->endpoint, 1u) < 0) ||
+        initial_view(owner) < 0)
         goto fail;
     snag_irc_core_defer(owner->core);
-    owner->sent = owner->view;
-    owner->target.revision = owner->view.revision;
-    memcpy(owner->routing_room, owner->view.room, sizeof(owner->routing_room));
     if (hosting) {
         memmove(irc->owners + 1u, irc->owners, irc->owner_count * sizeof(*irc->owners));
         irc->owners[0] = owner;
@@ -577,9 +586,11 @@ snag_irc_bind_conversations(struct snag_irc *irc, const json_t *conversations)
             }
         }
         if (snag_irc_core_bind(owner->core, connection, endpoint, generation) < 0 ||
-            snag_irc_core_restore_channels(owner->core, conversations) < 0)
+            snag_irc_core_restore_channels(owner->core, conversations) < 0 ||
+            initial_view(owner) < 0)
             return -1;
     }
+    if (irc->owner_count) ++irc->destinations_generation;
     irc->conversations_bound = true;
     return 0;
 }

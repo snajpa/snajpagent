@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Keep Vim panes connected when an agent hosts or joins IRC so the next split
+  works. If an editor disconnects, recover queued keystrokes as unsent text
+  before reconnecting.
+
 - Let the model start and steer local agents, check their replies and arrange
   windows in an open Vim workspace on POSIX. Show compact tool rows at verbosity
   1 and previews at 2. Add `:focus`, `:wincmd` and `:cancel` to the Ex commands.
