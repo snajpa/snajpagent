@@ -58,18 +58,14 @@ class QueryFixture(unittest.TestCase):
         self.observer = self.connect('observer')
         self.wait(lambda: any(e['type'] in ('irc_event', 'irc_event_v2') and
                   e['data'].get('nick') == 'observer' for e in self.events()))
-        # Connection observations can be queued between idle turns. Wait for
-        # the final startup MODE to be admitted and its provider turn completed
-        # before testing that an isolated NOTICE cannot trigger a turn.
-        def startup_idle():
+        # Membership updates become context without starting a provider turn.
+        def mode_admitted():
             events = self.events()
             mode = next((e['seq'] for e in events if e['type'] == 'irc_event_v2' and
                          e['data'].get('text') == '+o observer'), None)
-            admitted = [e['seq'] for e in events if e['type'] == 'irc_admitted' and
-                        mode in e['data']['sequences']]
-            return admitted and any(e['type'] in ('turn_completed', 'turn_completed_silent') and
-                                    e['seq'] > admitted[-1] for e in events)
-        self.wait(startup_idle)
+            return any(e['type'] == 'irc_admitted' and mode in e['data']['sequences']
+                       for e in events)
+        self.wait(mode_admitted)
         self.wait_idle()
 
     def start(self, *args, ready=b'queryop@'):

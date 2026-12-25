@@ -10,6 +10,7 @@ import time
 import unittest
 from pathlib import Path
 
+from irc_client import IRCClient
 from test_vm_control import frontend, owners
 
 
@@ -128,6 +129,109 @@ class SessionTools(unittest.TestCase):
         self.assertFalse(list(self.state.glob('sessions/*/view.sock')))
         self.assertEqual(len(list(self.state.glob('sessions/*/journal.bin'))), 1)
 
+    def test_irc_start_requires_caller_host(self):
+        self.assertIn('Host IRC', self.invoke('start', name='isolated', irc_nick='guest'))
+        self.assertFalse(list(self.state.glob('sessions/*/view.sock')))
+
+    def test_standby_owners_in_workspace(self):
+        port = owners.harness.free_loopback_port()
+        endpoint = f'127.0.0.1:{port}'
+        requests = []
+
+        def respond(handler, request, sequence):
+            requests.append(request)
+            if sequence == 1:
+                body = self.worker.functions_body(sequence, [
+                    ('host', 'irc_host', {'endpoint': endpoint}),
+                    ('one', 'sessions', {'action': 'start', 'name': 'east', 'irc_nick': 'map'}),
+                    ('two', 'sessions', {'action': 'start', 'name': 'west', 'irc_nick': 'ink'})])
+            else:
+                body = self.worker.response_body(sequence, 'ready')
+            self.worker.reply(handler, body.encode(), close_header=True)
+
+        self.worker.runtime_handler = respond
+        sid = self.invoke('start')['session']
+        self.invoke('send', id=sid, text='start peers')
+        self.wait(lambda: len(requests) >= 2)
+        outputs = {item['call_id']: item['output'] for item in requests[1]['input']
+                   if item.get('type') == 'function_call_output'}
+        self.assertIn('started', outputs['one'], outputs)
+        east, west = [json.loads(outputs[key])['session'] for key in ('one', 'two')]
+        child = self.start('-N', 'join', columns=132, rows=32)
+        wid, = self.snapshots()
+        self.invoke('command', 'vim_workspace', id=wid, command='attach ' + sid)
+        child.attached()
+        layout = f'vsplit; attach {east}; split; attach {west}; focus 1'
+        result = self.invoke('command', 'vim_workspace', id=wid, command=layout)
+        self.assertEqual(result['focus'], 1, result)
+        panes = {p['session']: p for p in result['windows']}
+        self.assertEqual(set(panes), {sid, east, west})
+        self.assertLess(panes[sid]['column'], panes[east]['column'])
+        self.assertEqual(panes[west]['column'], panes[east]['column'])
+        self.assertLess(panes[east]['row'], panes[west]['row'])
+        child.repaint_until(b'[map]')
+        child.repaint_until(b'[ink]')
+        self.assertNotIn('Reconciling saved drafts', ' '.join(frontend.current_rows(child).values()))
+        info = self.invoke('inspect', 'vim_workspace', id=wid)
+        self.assertTrue(all(p['controlled'] and p['visible'] for p in info['windows']), info)
+        for owner, name, nick in ((east, 'east', 'map'), (west, 'west', 'ink')):
+            pane, = [p for p in info['windows'] if p['session'] == owner]
+            self.assertEqual(pane['name'], name)
+            peer = owners.View(self.state / 'sessions' / owner)
+            try:
+                dest, = peer.until('state')['state']['destinations']
+                self.assertEqual((dest['endpoint'], dest['model'], dest['joined']),
+                                 (endpoint, nick, True))
+            finally:
+                peer.close()
+        self.assertEqual(len(requests), 2, 'joining must not run a model turn')
+        # A real message, unlike roster changes, still reaches the waiting model.
+        client = IRCClient(port, 'editor', join=False)
+        self.addCleanup(client.close)
+        client.sock.sendall(b'PRIVMSG map :route-marker\r\n')
+        self.wait(lambda: len(requests) > 2)
+        self.assertIn('route-marker', json.dumps(requests[2]['input']))
+        child.finish()
+
+    def test_attach_busy_owner_then_transfer_during_turn(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def held(handler, request, sequence):
+            release.wait(10)
+            self.worker.reply(handler, self.worker.response_body(sequence, 'still here').encode())
+
+        self.worker.runtime_handler = held
+        sid = self.invoke('start', name='existing')['session']
+        directory = self.state / 'sessions' / sid
+        peer = owners.View(directory)
+        self.addCleanup(peer.close)
+        peer.bind()
+        draft = peer.replace_draft(peer.draft()['revision'], 'unsent marker')['draft']
+        child = self.start('-N', 'transfer')
+        wid, = self.snapshots()
+
+        def pane():
+            return self.invoke('inspect', 'vim_workspace', id=wid)['windows'][0]
+
+        self.invoke('command', 'vim_workspace', id=wid, command='attach ' + sid)
+        self.wait(lambda: 'controller' in (pane()['attachment'] or ''))
+        self.assertNotIn('unsent marker', json.dumps(pane()))
+        self.assertFalse(pane()['controlled'])
+        self.invoke('send', id=sid, text='keep working')
+        self.assertEqual(peer.draft(), draft)
+        peer.send(type='detach', generation=peer.generation)
+        peer.until('detached')
+        self.invoke('command', 'vim_workspace', id=wid, command='attach ' + sid)
+        child.repaint_until(b'unsent marker')
+        self.assertTrue(pane()['controlled'])
+        self.assertTrue(self.invoke('status', id=sid)['active'])
+        release.set()
+        child.repaint_until(b'still here')
+        child.finish()
+        events = owners.read_events(directory / 'journal.bin')
+        self.assertEqual(sum(e['type'] == 'turn_started' for e in events), 1)
+
     def test_live_steer_queue_and_control(self):
         started = threading.Event()
         release = threading.Event()
@@ -226,7 +330,10 @@ class SessionTools(unittest.TestCase):
         info = self.invoke('inspect', 'vim_workspace', id=wid)
         sid = info['windows'][-1]['session']
         self.assertEqual(self.invoke('status', id=sid)['name'], 'test-owner')
-        self.assertEqual(ex('session detach')['status'], 'dispatched')
+        partial = ex('session detach; focus 1')
+        self.assertIn('ends', partial['message'])
+        self.assertIn('inspect', partial['recovery'])
+        self.assertEqual(self.invoke('inspect', 'vim_workspace', id=wid)['focus'], 2)
         self.wait(lambda: not attached())
         self.assertEqual(ex('attach ' + sid)['status'], 'dispatched')
         self.wait(attached)
