@@ -317,7 +317,8 @@ int snag_app_recovered_output(struct app_state *, const char *, json_t *);
 int snag_app_output_page(
     struct app_state *, const struct snag_response_item *, json_t **, char *, size_t);
 /* Filter structured records before quoting or excerpting their public data. */
-int snag_app_history_page(struct app_state *, const struct snag_response_item *,
+int snag_app_history_page(struct app_state *, struct snag_session *,
+    const struct snag_response_item *,
     const struct snag_wire_secrets *, json_t **, char *, size_t);
 int snag_app_goal_list(
     struct app_state *, const struct snag_response_item *, json_t **, char *, size_t);
@@ -341,6 +342,8 @@ int snag_app_sync_destinations(struct app_state *app);
 int snag_app_running_command(struct app_state *, const char *, bool *);
 int snag_app_running_snapshot(struct app_state *);
 int snag_app_running_resume(struct app_state *);
+int snag_app_environment_tool(struct app_state *, const struct snag_response_item *,
+    const struct snag_wire_secrets *, json_t **, char *, size_t);
 int snag_app_running_tool(struct app_state *, const struct snag_response_item *,
     const struct snag_credential *, json_t **, char *, size_t);
 int snag_app_skills_command(struct app_state *, const char *, bool *);

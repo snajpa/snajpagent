@@ -624,7 +624,7 @@ refuse_request(struct view_peer *peer, const json_t *message, const char *error)
 {
     const char *type = snag_json_string(message, "type");
     const char *id = snag_json_string(message, "id");
-    if (type && snag_string_in(type, "submit command queue send") && request_id(id))
+    if (type && snag_string_in(type, "submit command queue send send_queued") && request_id(id))
         return reply(peer, json_pack("{s:s,s:s,s:s}", "type", "error", "id", id, "message", error));
     uint64_t edit;
     if (type && !strcmp(type, "draft") &&
@@ -694,9 +694,10 @@ submit(struct snag_view_server *server, struct view_peer *peer, const json_t *me
         SNAG_MAX_DIRECT_PROMPT);
     if (!request_id(id) || !text) return refuse_request(peer, message, "invalid submission");
     bool command = !strcmp(snag_json_string(message, "type"), "command");
-    bool queued = !strcmp(snag_json_string(message, "type"), "queue");
-    bool independent = !strcmp(snag_json_string(message, "type"), "send");
-    if (!queued && command != snag_prompt_command(text))
+    const char *type = snag_json_string(message, "type");
+    bool queued = snag_string_in(type, "queue send_queued");
+    bool independent = snag_string_in(type, "send send_queued");
+    if ((!queued || independent) && command != snag_prompt_command(text))
         return refuse_request(peer, message, "use the command capability for slash commands");
     const json_t *route = json_object_get(message, "route");
     if ((route && !writable_route(route)) || (command && !route) ||
@@ -798,7 +799,7 @@ dispatch(struct snag_view_server *server, struct view_peer *peer, const json_t *
         (!strcmp(type, "reserve") || !strcmp(type, "reports")) ? "type" :
         !strcmp(type, "receipt") ? "type id" :
         !strcmp(type, "presented") ? "type generation audio" :
-        !strcmp(type, "send") ? "type id text" :
+        snag_string_in(type, "send send_queued") ? "type id text" :
         (!strcmp(type, "dictate_done") || !strcmp(type, "dictate_cancel")) ?
             "type generation capture" :
         !strcmp(type, "draft_get") ? "type generation route" :
@@ -858,6 +859,8 @@ dispatch(struct snag_view_server *server, struct view_peer *peer, const json_t *
             json_array_append_new(features, json_string("input_capture")) < 0 ||
             json_array_append_new(features, json_string("command_chains")) < 0 ||
             json_array_append_new(features, json_string("send")) < 0 ||
+            json_array_append_new(features, json_string("send_queued")) < 0 ||
+            json_array_append_new(features, json_string("quit_clean")) < 0 ||
             json_array_append_new(features, json_string("queue")) < 0) {
             json_decref(capabilities);
             return -1;
@@ -884,7 +887,7 @@ dispatch(struct snag_view_server *server, struct view_peer *peer, const json_t *
         return reply(peer, receipt ? json_incref(receipt->result) :
             json_pack("{s:s,s:s,s:s}", "type", "result", "id", id, "status", "unknown"));
     }
-    if (!strcmp(type, "send")) return submit(server, peer, message);
+    if (snag_string_in(type, "send send_queued")) return submit(server, peer, message);
     if (!strcmp(type, "reserve")) {
         if (peer->generation || (server->relay &&
             snag_session_relay_view_reserve(server->relay, &peer->generation) < 0))
@@ -973,6 +976,11 @@ dispatch(struct snag_view_server *server, struct view_peer *peer, const json_t *
     }
     if (!strcmp(type, "submit") || !strcmp(type, "command") || !strcmp(type, "queue"))
         return submit(server, peer, message);
+    if (!strcmp(type, "quit_clean")) {
+        for (const struct view_draft *d = server->drafts; d; d = d->next)
+            if (json_string_length(d->text)) return refuse(peer, "Owner has an unsent draft");
+        type = "quit";
+    }
     if (!strcmp(type, "cancel") || !strcmp(type, "quit")) {
         if (server->callbacks.control(server->callbacks.opaque, !strcmp(type, "quit")) < 0)
             return refuse(peer, "control unavailable");

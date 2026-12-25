@@ -19,6 +19,17 @@ still visible; side-effecting calls receive the existing read-only refusal. The
 same rule applies to missing credentials, unavailable audio routes, absent IRC
 runtime, invalid process handles, and configured tool rules.
 
+## Local session and workspace control
+
+POSIX builds with Vim support offer `sessions` and `vim_workspace` outside
+independent goal scope. Read-only turns retain the schemas and refuse calls.
+Both tools use the current dotdir. Session launch shares Vim's bootstrap;
+live messages use independent submission with sender attribution. Public
+output reads the existing history projection through a read-only snapshot,
+filtered to response chunks and turn completions. The shared tool renderer
+shows action and short target ID at level 1, then the normal argument and
+result previews at level 2 and retained detail at level 3.
+
 ## Timer
 
 `timer` is an ordinary always-visible tool. Positive `delay_ms` and nonblank

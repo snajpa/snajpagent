@@ -8173,7 +8173,7 @@ run_owner(const struct snag_cli *cli, const char *program, struct snag_session_p
     if (!cli->list && config.auto_update) (void)snag_ui_update(&app.ui, program, config.update_url);
 #endif
     /* The launch directory does not silently choose the agent's file root.
-     * New sessions begin at HOME; recorded roots survive a resume. */
+     * New sessions default to HOME; recorded roots survive a resume. */
     char *home = snag_home_directory();
     cwd = home ? snag_cwd_resolve(home, "home", error, sizeof(error)) : NULL;
     free(home);
@@ -8239,7 +8239,7 @@ run_owner(const struct snag_cli *cli, const char *program, struct snag_session_p
             invalid_message = "configured prompt cannot be rendered with the current selection";
             goto invalid;
         }
-        if (snag_session_prepare(&app.session, cwd,
+        if (snag_session_prepare(&app.session, cli->initial_cwd ? cli->initial_cwd : cwd,
                 selected_provider ? selected_provider->name : "none", new_model, new_effort,
                 error, sizeof(error)) < 0) {
             goto fail;
@@ -8731,7 +8731,7 @@ int
 snag_app_owner_main(int argc, char **argv)
 {
     int report_fd = 3;
-    if (argc != 5 || snag_fd_cloexec(4) < 0 || snag_fd_cloexec(report_fd) < 0 ||
+    if ((argc != 5 && argc != 6) || snag_fd_cloexec(4) < 0 || snag_fd_cloexec(report_fd) < 0 ||
         snag_session_peer_verify(report_fd) < 0) {
         char error[256];
         (void)snprintf(
@@ -8742,10 +8742,13 @@ snag_app_owner_main(int argc, char **argv)
     struct snag_cli cli;
     snag_cli_init(&cli);
     cli.dotdir = argv[2];
-    if (!strcmp(argv[3], "--resume") && snag_hex_is_lower(argv[4], SNAG_ID_HEX_LEN)) {
+    if (argc == 5 && !strcmp(argv[3], "--resume") &&
+        snag_hex_is_lower(argv[4], SNAG_ID_HEX_LEN)) {
         cli.resume = true;
         cli.resume_id = argv[4];
-    } else if (!strcmp(argv[3], "--new") && (!*argv[4] || snag_session_name_valid(argv[4]))) {
+    } else if (!strcmp(argv[3], "--new") && (argc == 5 || snag_path_root_len(argv[5])) &&
+        (!*argv[4] || snag_session_name_valid(argv[4]))) {
+        if (argc == 6) cli.initial_cwd = argv[5];
         cli.session_name = *argv[4] ? argv[4] : NULL;
     } else {
         owner_report(&report_fd, NULL, "Invalid owner launch arguments");

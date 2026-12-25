@@ -49,7 +49,6 @@ receipt(const json_t *value, const char *session, const char *id)
 {
     const char *status = snag_json_string(value, "status");
     const char *event = snag_json_string(value, "event");
-    if (status && !strcmp(status, "pending")) return -1;
     if (!status || !snag_string_in(status, "committed discarded rejected")) return 3;
     uint64_t seq = 0u;
     (void)snag_json_integer_u64(value, "seq", &seq);
@@ -62,77 +61,95 @@ receipt(const json_t *value, const char *session, const char *id)
     return !strcmp(status, "committed") || !strcmp(status, "discarded") ? 0 : 1;
 }
 
-static int
-exchange(struct snag_view_channel *channel, const char *session, const char *id,
-    const char *text, char *error, size_t error_size)
+/* One request at a time. State notifications can precede any acknowledgement.
+ * The CLI sleeps on the socket; an engine also services operator cancellation. */
+json_t *
+snag_view_request(struct snag_view_channel *channel, json_t *request, const char *expected,
+    snag_tool_pump_fn pump, void *opaque)
 {
-    json_t *hello = json_pack("{s:s,s:i}", "type", "hello", "version", 1);
-    int rc = hello ? snag_view_channel_send(channel, hello) : -1;
-    json_decref(hello);
-    if (rc < 0) return 1;
-    bool submitted = false;
+    const char *id = snag_json_string(request, "id");
+    bool submit = snag_string_in(snag_json_string(request, "type"), "send send_queued");
+    bool observe = !strcmp(expected, "state");
+    json_t *value = NULL;
+    if (!observe && (!request || snag_view_channel_send(channel, request) < 0)) goto out;
     uint64_t deadline = snag_monotonic_ms() + 30000u;
-    while (snag_monotonic_ms() < deadline) {
+    for (;;) {
+        if (pump && pump(opaque, 0u)) break;
         if (snag_view_channel_write(channel) < 0) break;
-        json_t *value = NULL;
-        rc = snag_view_channel_read(channel, &value);
+        int rc = snag_view_channel_read(channel, &value);
         if (rc < 0) break;
-        if (rc > 0) {
+        if (rc) {
             const char *type = snag_json_string(value, "type");
-            if (!submitted && type && !strcmp(type, "capabilities")) {
-                const json_t *features = json_object_get(value, "features");
-                bool supported = false;
-                for (size_t i = 0u; i < json_array_size(features); ++i) {
-                    const char *feature = json_string_value(json_array_get(features, i));
-                    if (feature && !strcmp(feature, "send")) supported = true;
-                }
-                const char *owner = snag_json_string(value, "session");
-                if (!supported || !owner || strcmp(owner, session)) {
+            if (snag_string_in(type, "error")) break;
+            if (type && !strcmp(type, expected)) {
+                const char *reply_id = snag_json_string(value, "id");
+                if (id && (!reply_id || strcmp(id, reply_id))) {
                     json_decref(value);
-                    (void)snag_errorf(error, error_size,
-                        "live owner does not support send; launch an updated owner");
-                    return 1;
-                }
-                json_t *request = json_pack("{s:s,s:s,s:s}",
-                    "type", "send", "id", id, "text", text);
-                rc = request ? snag_view_channel_send(channel, request) : -1;
-                json_decref(request);
-                if (rc < 0) {
-                    json_decref(value);
+                    value = NULL;
                     break;
                 }
-                submitted = true;
-            } else if (type && !strcmp(type, "result")) {
-                const char *request = snag_json_string(value, "id");
-                if (submitted && request && !strcmp(request, id)) {
-                    rc = receipt(value, session, id);
-                    if (rc >= 0) {
-                        if (rc) (void)snag_errorf(error, error_size, rc == 3 ?
-                            "outcome unknown for request %s; do not automatically resend" :
-                            "owner rejected request %s", id);
-                        json_decref(value);
-                        return rc;
-                    }
-                }
-            } else if (type && !strcmp(type, "error")) {
-                const char *message = snag_json_string(value, "message");
-                (void)snag_errorf(error, error_size, "owner rejected request %s: %s",
-                    id, message ? message : "protocol error");
+                if (!submit || !snag_string_in(snag_json_string(value, "status"), "pending"))
+                    break;
+            } else if (!snag_string_in(type, "state")) {
                 json_decref(value);
-                return 1;
+                value = NULL;
+                break;
             }
             json_decref(value);
+            value = NULL;
         }
         snag_socket_event fd = {.fd = channel->fd,
             .events = SNAG_NET_READ | (channel->output ? SNAG_NET_WRITE : 0)};
         uint64_t now = snag_monotonic_ms();
         if (now >= deadline) break;
-        if (snag_socket_poll(&fd, 1u, (int)(deadline - now)) < 0 && errno != EINTR) break;
+        int wait = (int)(deadline - now);
+        if (pump && wait > 25) wait = 25;
+        if (snag_socket_poll(&fd, 1u, wait) < 0 && errno != EINTR) break;
     }
-    (void)snag_errorf(error, error_size, submitted ?
-        "outcome unknown for request %s; no final receipt, do not automatically resend" :
-        "owner handshake failed for request %s; prompt was not sent", id);
-    return submitted ? 3 : 1;
+out:
+    json_decref(request);
+    return value;
+}
+
+int
+snag_send_hello(struct snag_view_channel *channel, const char *session, const char *feature,
+    snag_tool_pump_fn pump, void *opaque, char *error, size_t size)
+{
+    json_t *hello = snag_view_request(channel, json_pack("{s:s,s:i}", "type", "hello",
+        "version", 1), "capabilities", pump, opaque);
+    if (!hello) return snag_errorf(error, size, "owner handshake failed; no request sent");
+    const char *owner = snag_json_string(hello, "session");
+    const json_t *features = json_object_get(hello, "features");
+    bool supported = false;
+    for (size_t i = 0u; owner && !strcmp(owner, session) && i < json_array_size(features); ++i) {
+        const char *name = json_string_value(json_array_get(features, i));
+        if (name && !strcmp(name, feature)) supported = true;
+    }
+    json_decref(hello);
+    return supported ? 0 : snag_errorf(error, size,
+        "live owner does not support %s; launch an updated owner", feature);
+}
+
+static int
+exchange(struct snag_view_channel *channel, const char *session, const char *id,
+    const char *text, char *error, size_t error_size)
+{
+    if (snag_send_hello(channel, session, "send", NULL, NULL, error, error_size) < 0) return 1;
+    json_t *value = snag_view_request(channel, json_pack("{s:s,s:s,s:s}", "type", "send",
+        "id", id, "text", text), "result", NULL, NULL);
+    int rc = receipt(value, session, id);
+    if (snag_string_in(snag_json_string(value, "type"), "error")) {
+        const char *message = snag_json_string(value, "message");
+        (void)snag_errorf(error, error_size, "owner rejected request %s: %s",
+            id, message ? message : "protocol error");
+        rc = 1;
+    } else if (rc) {
+        (void)snag_errorf(error, error_size, rc == 3 ?
+            "outcome unknown for request %s; no final receipt, do not automatically resend" :
+            "owner rejected request %s", id);
+    }
+    json_decref(value);
+    return rc;
 }
 #endif /* SNAJPAGENT_VM */
 

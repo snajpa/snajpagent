@@ -7,6 +7,23 @@ A **session** is one agent run, with its own owner, model context and history. A
 conversations. A **pane/window** is a view, so two panes can share one session.
 Session and workspace names, IDs, lists and detach/resume operations are separate.
 
+## Live layout control
+
+An open, saved POSIX workspace exposes `view.sock` under its private directory
+while holding the workspace lock. It borrows the owner transport's same-user
+checks, framed JSON and inode-checked cleanup. The frontend services one
+`inspect` or `command` request at a time between input batches. Each request
+names the workspace ID. Inspection projects layout, focus, mode and window
+state, excluding drafts and transcript bodies.
+
+Keyboard and model Ex lines share the command parser and window operations.
+The frontend refuses model commands during partial keyboard input and keeps
+forced shutdown, editor recovery, classic takeover and the last pane under
+operator control. A command chain can partially succeed. Reinspect `starting`,
+`controlled` and `syncing` after launch or attach. `sessions` can send work
+without taking over the editor and can interrupt or stop detached owners by
+acquiring the ordinary controller lease.
+
 ## Attached terminal panes
 
 The ordinary terminal editor and retained-history composer share one delta undo

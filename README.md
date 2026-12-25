@@ -130,6 +130,13 @@ printf '%s\n' "Check the pending changes" | snajpagent send SESSION_ID
 Receipts report accepted, queued or discarded input; model `none` discards it.
 Inspect unknown outcomes before resending.
 
+On POSIX builds with Vim support, you can also ask the model: “Start a reviewer
+in this directory, ask it to check the diff, and show it in a vertical split.”
+`sessions` starts or resumes local agents, sends or queues work, and checks
+receipts and public replies. `vim_workspace` inspects and changes an open
+layout through Ex commands. Level 1 shows actions and outcomes. Level 2 adds
+argument and result previews. Other sessions can incur provider charges.
+
 List sessions or reopen the latest one:
 
 ```sh

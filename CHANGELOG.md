@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Let the model start and steer local agents, check their replies and arrange
+  windows in an open Vim workspace on POSIX. Show compact tool rows at verbosity
+  1 and previews at 2. Add `:focus`, `:wincmd` and `:cancel` to the Ex commands.
+
 - Keep remote MCP tool definitions out of the first request. The model requests
   details for one named server at a time; each new turn starts with server names
   only.

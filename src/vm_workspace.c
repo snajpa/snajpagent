@@ -81,6 +81,17 @@ private_directory(int parent, const char *name, bool create, char *error, size_t
     return fd;
 }
 
+int
+snag_vm_workspace_directory(struct snag_store *store, const char *id, char *error, size_t size)
+{
+    if (!valid_id(id)) return snag_errorf(error, size, "Use a full workspace ID");
+    int root = private_directory(store->root_fd, "workspaces", false, error, size);
+    if (root < 0) return -1;
+    int fd = private_directory(root, id, false, error, size);
+    (void)close(root);
+    return fd;
+}
+
 static bool
 snapshot_valid(const json_t *value, const char *id)
 {

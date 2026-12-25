@@ -342,7 +342,7 @@ snag_tool_name_valid(const char *name)
                "set_voice_mode voice_output ui_input "
                "create_goal update_goal irc_send irc_state "
                "irc_topic irc_nick irc_connect irc_host irc_disconnect irc_sleep irc_compact "
-               "timer defer_steering set_command_shell");
+               "timer defer_steering set_command_shell sessions vim_workspace");
 }
 
 static bool

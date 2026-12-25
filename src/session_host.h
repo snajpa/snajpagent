@@ -71,10 +71,11 @@ int snag_session_process_start(struct snag_session_process *);
 void snag_session_process_close(struct snag_session_process *);
 /* Exec a fresh single-threaded bootstrap before it forks the native owner.
  * The returned private stream sends one READY session ID or ERROR diagnostic.
+ * NULL terminal selects a fresh cooked PTY; cwd is an optional new-session file root.
  * Closing it never cancels startup. Reap only the short-lived bootstrap. */
 struct snag_term_host;
 int snag_session_launch(const char *program, const struct snag_term_host *terminal,
-    const char *dotdir, const char *id, const char *name, uint64_t *child);
+    const char *dotdir, const char *id, const char *name, const char *cwd, uint64_t *child);
 void snag_session_launch_reap(uint64_t *child);
 /* Redraw an external foreground job on this owner's private controlling PTY. */
 int snag_session_process_redraw(const struct snag_session_process *);

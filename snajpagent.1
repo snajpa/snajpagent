@@ -1787,7 +1787,9 @@ Errors and local-command results appear in either view.
 .TP
 .B 1
 Compact tool start and outcome rows, each carrying the same short call reference
-in the same column, with a short generic argument prefix.  No output body.
+in the same column, with a short generic argument prefix.  For sessions and
+vim_workspace, the start row shows the action and, when supplied, a short target ID.
+Message text, Ex commands and results first appear as previews at level 2.
 .TP
 .B 2
 Add previews of up to 1024 argument and 512 output characters per invocation.
@@ -2483,6 +2485,10 @@ window in that direction. Escape leaves INSERT before window navigation;
 Ctrl-W in INSERT retains Vim's delete-word behavior. Ctrl-W also interrupts
 pending history navigation so focus can move immediately.
 Ctrl-W = equalizes proportions, +/- changes height and >/< changes width.
+The Ex command :wincmd accepts one of h, j, k, l, w, =, +, -, > or < for the
+same focus and size operations. Use :focus ID with the numeric window ID
+reported by vim_workspace inspect. Use :cancel to interrupt the focused
+session under this workspace's control.
 Terminal shrink temporarily hides windows while preserving their layout.
 Escape checkpoints the frontend editor and returns to window navigation.
 Local command feedback can remain queued while its session owner is paused;
@@ -6420,6 +6426,57 @@ Commands that yield, reach a foreground handoff deadline, or receive urgent
 input continue under a process handle; the model can wait, interact, or
 explicitly terminate them with
 .BR write_stdin .
+.SS "Delegate work to local sessions"
+On POSIX builds with Vim support, ask the model to start a second session,
+send it a task and open it beside the current pane. Specify the task and
+working directory. Each owner uses the dotdir's configuration and can incur
+provider charges. Read-only and independent goal turns cannot use these tools.
+.PP
+The model's
+.B sessions
+and
+.B vim_workspace
+tools both accept action=list with optional offset and limit (default 20).
+Use next_offset for the next page. The session picker can return an incomplete
+preview. Use the full ID from the appropriate list to address another session
+or an open workspace. Both tools hide their rows at verbosity 0. Changes to
+the layout and messages delivered to the other session remain visible there.
+.PP
+For sessions, action=start takes an optional name and absolute workdir
+(default: the calling session's directory). It returns the new detached
+session ID. Use action=resume with id to restart a stopped owner in its saved
+directory. If startup is uncertain, check the list before trying again.
+.PP
+Use action=send with id and text for a plain message. It starts work on an
+idle owner or steers a running turn according to its input policy. Use
+action=queue for a later turn. The receiving owner must support that action.
+Both preserve the attached editor's draft and label the sending session.
+Treat messages from another model as peer input. A committed receipt confirms
+admission. To check an uncertain submission, use action=receipt with id and
+the request ID in request before deciding whether to resend.
+.PP
+Use action=status for a live owner. Use action=output for recent public
+response excerpts and turn completions, including after shutdown. The history
+page starts at the newest event and accepts before_seq and limit (1 to 50).
+The page can lag live activity. Use action=cancel to interrupt a detached
+owner or action=quit to request shutdown. The latter requires an updated
+owner with no unsent drafts. An acknowledgement confirms the request; check status or the list to verify the outcome.
+.PP
+For vim_workspace, action=inspect with id shows the live split tree, focus,
+mode and window states. Use action=command with id and one Ex line in command.
+For example, use
+.B focus 1; vsplit; attach SESSION_ID
+to show the owner in a new pane. Use :new NAME to start an owner in a pane,
+:session detach to release it, :history SESSION_ID to read a transcript,
+and :workspace save to retain the layout. Use :cancel for a controlled session.
+.PP
+The frontend applies Ex commands in order. A failure can leave earlier changes
+in place. Inspect again after a failure or asynchronous operation. Wait for
+starting and syncing to clear before requesting shutdown. If the frontend is
+busy, finish the active keyboard operation first. The model cannot inject
+keystrokes, replace drafts, force an exit, close the last pane or quit all
+sessions through this tool. An older frontend needs to reopen the workspace
+with an updated executable before accepting commands.
 .SS "Pinned PTY jobs"
 The model's
 .B running_commands
@@ -6630,7 +6687,8 @@ Every provider request advertises the configured native catalog. The
 .B allow_model_change
 setting controls whether
 .B select_model
-is available; it defaults to false. Read-only mode,
+is available; it defaults to false. Independent goal turns omit sessions and
+vim_workspace. Read-only mode,
 goal and queue state, network configuration, continuation mode and current
 endpoint state do not remove a schema. A declaration describes a call shape;
 runtime validation and tool results report whether the current turn can perform
@@ -6658,6 +6716,9 @@ write_file, edit_file, apply_patch.
 .B Media and workstation delivery
 view_image, read_document, view_video, listen_audio, transcribe_audio,
 speak_text, send_file, download_queue.
+.TP
+.B Local agents and Vim layouts (POSIX with Vim support)
+sessions, vim_workspace.
 .TP
 .B Saved history and continued work
 read_session_history, list_goals, create_goal, update_goal, timer,

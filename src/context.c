@@ -3422,6 +3422,45 @@ tool_schemas(const struct snag_config *config, const struct snag_session *sessio
                        "and are delivered after the turn ends instead of interrupting.",
                        json_pack("{}"))) < 0)
         goto fail;
+#if SNAJPAGENT_VM && !defined(_WIN32)
+    if (!snag_goal_scope_active(session) &&
+        (json_array_append_new(tools, tool_schema("sessions", "action",
+            "Manage native agents in this dotdir. Use only within delegated scope; launches "
+            "and messages can incur costs. Use status and output to check progress.",
+            json_pack("{s:{s:s,s:[s,s,s,s,s,s,s,s,s,s],s:s},s:{s:[s,s],s:s},s:{s:[s,s],s:s},"
+                "s:{s:[s,s],s:s},s:{s:[s,s],s:s},s:{s:[s,s],s:s},s:{s:[s,s],s:i,s:s},"
+                "s:{s:[s,s],s:i,s:s},s:{s:[s,s],s:i,s:s}}",
+                "action", "type", "string", "enum", "list", "start", "resume", "status", "send",
+                "queue", "receipt", "cancel", "quit", "output", "description",
+                "List metadata; start detached; resume stopped; inspect live status; send now "
+                "or queue for later; check receipt; cancel or quit detached; page public output.",
+                "id", "type", "string", "null", "description",
+                "Another full session ID except for list/start.",
+                "name", "type", "string", "null", "description", "Optional new owner name.",
+                "workdir", "type", "string", "null", "description",
+                "Absolute start directory; defaults to caller cwd.",
+                "text", "type", "string", "null", "description", "Plain send or queue message.",
+                "request", "type", "string", "null", "description", "Request ID for receipt.",
+                "offset", "type", "integer", "null", "minimum", 0, "description", "List offset.",
+                "limit", "type", "integer", "null", "minimum", 1, "description",
+                "List or output page size (default 20, output max 50).",
+                "before_seq", "type", "integer", "null", "minimum", 1, "description",
+                "Exclusive output cursor; starts at newest."))) < 0 ||
+        json_array_append_new(tools, tool_schema("vim_workspace", "action",
+            "Inspect/control a live Vim layout. Use only as authorized. Inspect after async "
+            "actions or partial failures. No raw keys, forced exits or draft replacement.",
+            json_pack("{s:{s:s,s:[s,s,s],s:s},s:{s:[s,s],s:s},s:{s:[s,s],s:s},"
+                "s:{s:[s,s],s:i,s:s},s:{s:[s,s],s:i,s:s}}",
+                "action", "type", "string", "enum", "list", "inspect", "command", "description",
+                "List workspaces or inspect/command an open one.",
+                "id", "type", "string", "null", "description", "Full workspace ID except list.",
+                "command", "type", "string", "null", "description",
+                "Ex line, e.g. focus 2; vsplit; session ID. Also new NAME, history ID, buffer, "
+                "close, cancel, wincmd h/j/k/l/w/=/+/-/</>, workspace save.",
+                "offset", "type", "integer", "null", "minimum", 0, "description", "List offset.",
+                "limit", "type", "integer", "null", "minimum", 1, "description",
+                "List page size (default 20)."))) < 0)) goto fail;
+#endif /* SNAJPAGENT_VM && !_WIN32 */
     return tools;
 fail:
     json_decref(tools);

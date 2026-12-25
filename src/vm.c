@@ -66,6 +66,7 @@ static const char *const help_rows[] = {
     "/query NICK opens your chat; model conversations are available for viewing",
     "Ctrl-W s/v: split    Ctrl-W w/h/j/k/l: focus    Ctrl-W =: equalize",
     "Ctrl-W +/-: height    Ctrl-W >/<: width    Ctrl-W q: close",
+    ":focus ID    :wincmd h/j/k/l/w/=/+/-/</>    :cancel: interrupt the focused owner",
     ":workspace    :workspace name NAME    :workspace save",
     "Workspace names accept quoted text. :q / :q! / :close close the focused window.",
     "Enter/:session [ID]: resume owner    :new [NAME]: create owner",
@@ -190,6 +191,10 @@ struct vm {
     struct snag_config config;
     struct snag_secret_set secrets;
     struct snag_vm_workspace *workspace, *switch_workspace;
+    struct snag_session_listener listener;
+    struct snag_view_channel peer;
+    uint64_t peer_deadline;
+    bool listen_failed;
     struct vm_read page, scan;
     struct snag_vm_connection *connections;
     struct vm_launch *launches;
@@ -1341,6 +1346,9 @@ install_workspace(struct vm *vm, struct snag_vm_workspace *next)
         free(next);
         return -1;
     }
+    snag_view_channel_close(&vm->peer);
+    snag_session_listener_close(&vm->listener);
+    vm->listen_failed = false;
     snag_vm_workspace_close(vm->workspace);
     free(vm->workspace);
     vm->workspace = next;
@@ -2119,7 +2127,7 @@ launch_owner(struct vm *vm, const char *id, const char *name)
     snag_view_channel_init(&job->channel, -1);
     if (snag_session_host_supported())
         job->fd = snag_session_launch(vm->program, &vm->terminal, vm->store.root_path,
-            id, name, &job->child);
+            id, name, NULL, &job->child);
     else job->direct = snag_app_direct_start(vm->program, vm->store.root_path,
         id, name, &job->channel);
     if (job->fd < 0 && !job->direct) {
@@ -2465,6 +2473,18 @@ classic_recover(struct vm *vm)
     return true;
 }
 
+static bool
+draft_sync_pending(struct snag_vm_connection *c)
+{
+    if (!c || !c->drafts) return false;
+    if (c->draft_wait) return true;
+    for (struct snag_vm_buffer *b = c->buffers; b; b = b->next) {
+        if (snag_vm_buffer_writable(b) && snag_vm_buffer_supported(b) &&
+            (b->draft_get || !b->draft_ready || b->draft_dirty)) return true;
+    }
+    return false;
+}
+
 static void
 quit_sessions(struct vm *vm, bool all, bool force)
 {
@@ -2535,13 +2555,7 @@ quit_sessions(struct vm *vm, bool all, bool force)
                 ":close preserves it, :session quit! discards");
             return;
         }
-        bool synchronizing = c->draft_wait != NULL;
-        for (struct snag_vm_buffer *b = c->buffers; b; b = b->next) {
-            if (!snag_vm_buffer_writable(b) ||
-                !snag_vm_buffer_supported(b)) continue;
-            synchronizing |= b->draft_get || !b->draft_ready || b->draft_dirty;
-        }
-        if (!force && c->drafts && synchronizing) {
+        if (!force && draft_sync_pending(c)) {
             command_error(vm, "Waiting for the owner draft; retry quit after synchronization");
             return;
         }
@@ -2707,13 +2721,50 @@ window_verbosity(struct vm *vm, struct vm_window *window, unsigned int level)
     changed(vm);
 }
 
+static void focus_direction(struct vm *, unsigned int);
+
 static void
-command_single(struct vm *vm, const char *text)
+window_command(struct vm *vm, unsigned int key)
+{
+    if (key == 's' || key == 'v') split(vm, key == 'v' ? SNAG_VM_VERTICAL : SNAG_VM_HORIZONTAL);
+    else if (key == 'q' || key == 'c') close_window(vm);
+    else if (key == 'w') {
+        cancel_search(vm);
+        vm->focus = (vm->focus + 1u) % vm->count;
+        vm->composer = vm->insert = false;
+        changed(vm);
+    }
+    else if (key == 'h' || key == 'j' || key == 'k' || key == 'l') focus_direction(vm, key);
+    else if (key == '=') {
+        snag_vm_layout_equalize(vm->layout);
+        changed(vm);
+    }
+    else if (key == '+' || key == '-' || key == '>' || key == '<') {
+        if (snag_vm_layout_resize(vm->layout, vm->windows[vm->focus].id,
+            key == '>' || key == '<' ? SNAG_VM_VERTICAL : SNAG_VM_HORIZONTAL,
+            key == '+' || key == '>' ? 5 : -5) < 0)
+            command_error(vm, "No matching split to resize");
+        else changed(vm);
+    }
+}
+
+static void
+command_single(struct vm *vm, const char *text, bool remote)
 {
     char *word = NULL, error[256];
     const char *rest;
     if (snag_irc_address_operand(text, &word, &rest, error, sizeof(error)) < 0) {
         command_error(vm, error);
+        return;
+    }
+    if (remote && (snag_string_in(word, "classic draft recover qa qa! x wq q!") ||
+        (!strcmp(word, "workspace") && snag_string_in(rest, "detach d")) ||
+        (!strcmp(word, "sessions") && *rest) ||
+        (!strcmp(word, "session") && (!strcmp(rest, "quit!") ||
+            (!strcmp(rest, "quit") && vm->count == 1u))) ||
+        (vm->count == 1u && snag_string_in(word, "q close")))) {
+        command_error(vm, "This command requires the operator keyboard");
+        free(word);
         return;
     }
     for (struct vm_native *native = vm->native; native; native = native->next) {
@@ -2726,7 +2777,31 @@ command_single(struct vm *vm, const char *text)
         free(word);
         return;
     }
-    if (!strcmp(word, "workspace")) {
+    if (!strcmp(word, "focus")) {
+        uint64_t id;
+        size_t index = 0u;
+        if (snag_parse_count(rest, &id) < 0) id = 0u;
+        while (index < vm->count && vm->windows[index].id != id) ++index;
+        if (index == vm->count) command_error(vm, "Use :focus WINDOW_ID");
+        else {
+            cancel_search(vm);
+            vm->focus = index;
+            vm->composer = vm->insert = false;
+            changed(vm);
+        }
+    } else if (!strcmp(word, "wincmd")) {
+        if (strlen(rest) != 1u || !strchr("hjklw=+-<>", *rest))
+            command_error(vm, "Use :wincmd h/j/k/l/w/=/+/-/</>");
+        /* Earlier Ex commands can change the rectangles before the next frame. */
+        else if (vm->dirty && strchr("hjkl", *rest) && draw(vm) < 0)
+            command_error(vm, "Cannot update the layout for directional focus");
+        else window_command(vm, (unsigned int)*rest);
+    } else if (!strcmp(word, "cancel") && !*rest) {
+        struct snag_vm_connection *c = focused_connection(vm);
+        if (c && snag_vm_connection_control(c, "cancel") == 0)
+            notice(vm, "Interrupt requested");
+        else command_error(vm, "Attach this session before requesting an interrupt");
+    } else if (!strcmp(word, "workspace")) {
         if (!*rest) {
             (void)snprintf(vm->message, sizeof(vm->message), "%s  %s%s",
                 vm->workspace->id[0] ? vm->workspace->id : "Unsaved workspace",
@@ -2903,7 +2978,7 @@ command_single(struct vm *vm, const char *text)
 }
 
 static void
-command(struct vm *vm, const char *text)
+command(struct vm *vm, const char *text, bool remote)
 {
     struct snag_command_line commands;
     if (snag_command_line_parse(text, strlen(text), ':', &commands) < 0) {
@@ -2911,12 +2986,13 @@ command(struct vm *vm, const char *text)
         snag_buf_free(&commands.parts);
         return;
     }
+    if (!commands.count && remote) command_error(vm, "Expected a single-line Ex command");
     size_t offset = 0u;
     for (size_t i = 0u; i < commands.count; ++i) {
         const char *part = (const char *)commands.parts.data + offset;
         offset += strlen(part) + 1u;
         vm->command_failed = false;
-        command_single(vm, part);
+        command_single(vm, part, remote);
         if (vm->command_failed || vm->quit || vm->quit_all || vm->detach_exit ||
             vm->quit_window || vm->classic_pending || vm->switch_workspace || stopped ||
             !strcmp(part, "session d") || !strcmp(part, "session detach") ||
@@ -3085,10 +3161,10 @@ complete_command(struct vm *vm, bool previous)
 {
     static const char *const choices[] = {
         "attach", "b", "bn", "bnext", "bp", "bprevious", "buffer", "buffers",
-        "classic", "close", "detach", "draft", "help", "history", "new",
+        "cancel", "classic", "close", "detach", "draft", "focus", "help", "history", "new",
         "q", "q!", "qa", "qa!", "w", "x", "wq", "recover", "report", "reports", "session",
         "sessions", "set", "sp", "split", "verbosity", "vsp", "vsplit",
-        "workspace", "workspaces", "draft local", "draft owner", "session detach",
+        "wincmd", "workspace", "workspaces", "draft local", "draft owner", "session detach",
         "session quit", "session quit!", "sessions quit", "sessions quit!",
         "set ignorecase", "set mouse", "set noignorecase", "set nomouse",
         "verbosity 0", "verbosity 1", "verbosity 2", "verbosity 3", "verbosity 4",
@@ -4822,7 +4898,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
             --vm->command.len;
             char mode = vm->mode;
             vm->mode = 0;
-            if (mode == ':') command(vm, (const char *)vm->command.data);
+            if (mode == ':') command(vm, (const char *)vm->command.data, false);
             else if (document_view(window)) {
                 search(vm, (const char *)vm->command.data, mode == '?', vm->search_command);
             } else {
@@ -4936,25 +5012,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
         else if (key == SNAG_VM_KEY_UP) key = 'k';
         else if (key == SNAG_VM_KEY_RIGHT) key = 'l';
         vm->prefix = 0;
-        if (key == 's' || key == 'v') split(vm, key == 'v' ? SNAG_VM_VERTICAL : SNAG_VM_HORIZONTAL);
-        else if (key == 'q' || key == 'c') close_window(vm);
-        else if (key == 'w') {
-            cancel_search(vm);
-            vm->focus = (vm->focus + 1u) % vm->count;
-            vm->composer = vm->insert = false;
-            changed(vm);
-        }
-        else if (key == 'h' || key == 'j' || key == 'k' || key == 'l') focus_direction(vm, key);
-        else if (key == '=') {
-            snag_vm_layout_equalize(vm->layout);
-            changed(vm);
-        }
-        else if (key == '+' || key == '-' || key == '>' || key == '<') {
-            (void)snag_vm_layout_resize(vm->layout, window->id,
-                key == '>' || key == '<' ? SNAG_VM_VERTICAL : SNAG_VM_HORIZONTAL,
-                key == '+' || key == '>' ? 5 : -5);
-            changed(vm);
-        }
+        window_command(vm, key);
     }
     else if (control && key == 'z') {
         if (!snag_term_can_suspend()) {
@@ -5101,7 +5159,11 @@ input_ready(struct vm *vm, int timeout)
         timeout = 20;
     int ready = snag_term_input_wait(&vm->terminal, snag_vm_reader_fd(vm->page.reader), timeout);
 #else
-    size_t count = 5u;
+    size_t count = 6u;
+    if (vm->peer.fd >= 0) {
+        int left = vm->peer_deadline > now ? (int)(vm->peer_deadline - now) : 0;
+        if (timeout < 0 || timeout > left) timeout = left;
+    }
     for (struct snag_vm_connection *c = vm->connections; c; c = c->next) {
         if (c->channel.fd >= 0) ++count;
     }
@@ -5128,7 +5190,9 @@ input_ready(struct vm *vm, int timeout)
     fds[2] = (struct pollfd){.fd = snag_clipboard_fd(vm->clipboard.source), .events = POLLIN};
     fds[3] = (struct pollfd){.fd = buffered ? vm->clipboard.output : -1, .events = POLLOUT};
     fds[4] = (struct pollfd){.fd = snag_vm_reader_fd(vm->scan.reader), .events = POLLIN};
-    size_t at = 5u;
+    fds[5] = (struct pollfd){.fd = vm->peer.fd < 0 ? vm->listener.fd : vm->peer.fd,
+        .events = vm->peer.output ? POLLOUT : POLLIN};
+    size_t at = 6u;
     for (struct snag_vm_connection *c = vm->connections; c; c = c->next) {
         if (c->channel.fd < 0) continue;
         fds[at++] = (struct pollfd){.fd = c->channel.fd,
@@ -5851,6 +5915,103 @@ input_mode(const struct vm *vm, const struct vm_window *window)
         window->visual.kind == SNAG_VM_SELECT_LINE ? "VISUAL LINE" :
         window->visual.kind == SNAG_VM_SELECT_BLOCK ? "VISUAL BLOCK" :
         window->visual.kind ? "VISUAL" : "NORMAL";
+}
+
+static json_t *
+workspace_request(struct vm *vm, const json_t *request)
+{
+    const char *action = snag_json_string(request, "type");
+    const char *id = snag_json_string(request, "workspace");
+    const char *text = snag_json_bounded_string(json_object_get(request, "command"),
+        SNAG_MAX_DIRECT_PROMPT);
+    if (!id || strcmp(id, vm->workspace->id) || !snag_string_in(action, "inspect command") ||
+        !snag_json_exact_keys(request, "type workspace command") ||
+        (!strcmp(action, "command") ? !text : !json_is_null(json_object_get(request, "command"))))
+        return json_pack("{s:s,s:s}", "type", "error", "message", "Invalid workspace request");
+    if (text) {
+        for (const unsigned char *p = (const unsigned char *)text; *p; ++p) {
+            if (*p < 0x20u || *p == 0x7fu) return json_pack("{s:s,s:s}", "type", "error",
+                "message", "Expected a single-line Ex command without control characters");
+        }
+        if (vm->mode || vm->prefix || vm->input.paste || vm->mouse_down || vm->pending_input ||
+            vm->classic_pending || vm->switch_workspace || vm->detach_exit || vm->detach_suspend ||
+            vm->quit_window || vm->quit_all || vm->quit || stopped || vm->searching ||
+            vm->windows[vm->focus].visual.kind || vm->input.sequence_length ||
+            vm->input.utf8_length || vm->windows[vm->focus].launch)
+            return json_pack("{s:s,s:s}", "type", "error", "message", "Workspace busy");
+        /* As on Escape, preserve any input not yet checkpointed by the editor. */
+        for (struct vm_native *n = vm->native; n; n = n->next) {
+            if (n->window == vm->windows[vm->focus].id && n->pending_input.len &&
+                native_checkpoint(vm, n, true) < 0)
+                return json_pack("{s:s,s:s}", "type", "error", "message", "Pending editor input");
+        }
+        vm->command_failed = false;
+        command(vm, text, true);
+        if (vm->command_failed) return json_pack("{s:s,s:s,s:s}", "type", "error",
+            "message", vm->message, "recovery", "Earlier commands may have run; inspect");
+    }
+    /* Keep private drafts, terminal packets and conversation bodies out of the reply. */
+    json_t *rows = json_array();
+    if (!rows) return NULL;
+    for (size_t i = 0u; i < vm->count; ++i) {
+        struct vm_window *window = &vm->windows[i];
+        struct snag_vm_connection *c = connection_for(vm, window->session_id, false);
+        json_t *row = json_pack("{s:I,s:s,s:s,s:b,s:b,s:b,s:b,s:b,s:i}",
+            "id", (json_int_t)window->id, "view", view_names[window->kind],
+            "session", window->session_id, "controlled", c && c->bound,
+            "syncing", draft_sync_pending(c), "starting", window->launch != 0u,
+            "native", window->native,
+            "follow", window->follow, "verbosity", (int)window->verbosity);
+        if (!row || json_array_append_new(rows, row) < 0) {
+            json_decref(rows);
+            return NULL;
+        }
+    }
+    return json_pack("{s:s,s:s,s:s,s:I,s:s,s:o,s:o,s:b}", "type", "workspace",
+        "id", id, "status", text ? "dispatched" : "inspected",
+        "focus", (json_int_t)vm->windows[vm->focus].id,
+        "mode", input_mode(vm, &vm->windows[vm->focus]), "windows", rows,
+        "layout", snag_vm_layout_json(vm->layout), "modified", vm->save_dirty);
+}
+
+/* The frontend alone owns layout and editors. Service one exchange at a time
+ * between input batches, never inside a nested paint or draft checkpoint. */
+static void
+workspace_step(struct vm *vm)
+{
+    if (!snag_session_host_supported() || vm->workspace->dir_fd < 0) return;
+    struct snag_session_listener *listener = &vm->listener;
+    if (listener->fd < 0) {
+        if (vm->listen_failed) return;
+        if (snag_session_view_listen(listener, vm->workspace->dir_fd, NULL,
+                vm->workspace->ownership.fd) < 0) {
+            vm->listen_failed = true;
+            notice(vm, "Workspace control endpoint unavailable");
+            return;
+        }
+    }
+    struct snag_view_channel *peer = &vm->peer;
+    if (peer->fd < 0) {
+        int fd = snag_session_listener_accept(listener);
+        if (fd < 0) return;
+        snag_view_channel_init(peer, fd);
+        vm->peer_deadline = snag_monotonic_ms() + 5000u;
+    }
+    if (snag_monotonic_ms() >= vm->peer_deadline) goto close_peer;
+    if (!peer->output) {
+        json_t *request = NULL;
+        int rc = snag_view_channel_read(peer, &request);
+        if (!rc) return;
+        if (rc < 0) goto close_peer;
+        json_t *reply = workspace_request(vm, request);
+        json_decref(request);
+        rc = reply ? snag_view_channel_send(peer, reply) : -1;
+        json_decref(reply);
+        if (rc < 0) goto close_peer;
+    }
+    if (!snag_view_channel_write(peer)) return;
+close_peer:
+    snag_view_channel_close(peer);
 }
 
 static int
@@ -6840,6 +7001,7 @@ interactive(struct vm *vm)
             if (vm->quit || stopped) break;
             goto out;
         }
+        workspace_step(vm);
         load_history(vm);
         int timeout = snag_vm_input_wait_ms(&vm->input, snag_monotonic_ms());
         if (vm->prompt_due) {
@@ -6928,7 +7090,8 @@ snag_vm_main(int argc, char **argv, const char *program)
     if (!snag_text_locale_init()) return 1;
     const char *dotdir_option = NULL, *name = NULL, *resume = NULL;
     bool list = false, last = false;
-    struct vm vm = {.output = -1, .stored_limit = 10u, .next_window = 2u, .mouse = true,
+    struct vm vm = {.peer.fd = -1, .listener = {.fd = -1, .dir_fd = -1},
+        .output = -1, .stored_limit = 10u, .next_window = 2u, .mouse = true,
         .clipboard = {.output = -1, .pending_fd = -1}};
     char error[sizeof(vm.message)] = "invalid workspace arguments";
     int rc = 2;
@@ -7051,6 +7214,8 @@ out:
         snag_vm_workspace_close(vm.switch_workspace);
         free(vm.switch_workspace);
     }
+    snag_view_channel_close(&vm.peer);
+    snag_session_listener_close(&vm.listener);
     snag_vm_workspace_close(vm.workspace);
     free(vm.workspace);
     snag_vm_layout_free(vm.layout);

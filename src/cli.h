@@ -59,6 +59,7 @@ struct snag_cli {
     const char *resume_id;
     const char *attach_id;
     const char *session_name;
+    const char *initial_cwd; /* Explicit new-owner bootstrap only. */
     char *prompt;
 };
 

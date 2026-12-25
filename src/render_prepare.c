@@ -126,7 +126,7 @@ snag_render_prepare_tool_start(struct snag_render_block *block,
     const struct snag_response_item *call, const char *workdir, uint64_t default_timeout_ms,
     unsigned int level, unsigned int columns)
 {
-    struct snag_buf args;
+    struct snag_buf args = {0};
     bool truncated = false;
     size_t limit = snag_presentation_limit(SNAG_PRESENT_ARGUMENTS, level);
     size_t bytes = limit == SIZE_MAX ? SNAG_MAX_TOOL_ARGUMENTS * 6u + 2u
@@ -137,19 +137,28 @@ snag_render_prepare_tool_start(struct snag_render_block *block,
     block_init(block, SNAG_PRESENT_ARGUMENTS);
     block->role = SNAG_ROLE_ACTIVITY;
     struct snag_buf row = {.max = 4096u};
-    json_t *arguments = snag_response_arguments(call);
-    int encoded = canonical_prefix(arguments, &args, bytes, &truncated);
-    json_decref(arguments);
-    if (encoded < 0) goto out;
+    bool management = snag_string_in(call->name, "sessions vim_workspace");
+    if (!management || limit) {
+        json_t *arguments = snag_response_arguments(call);
+        int encoded = canonical_prefix(arguments, &args, bytes, &truncated);
+        json_decref(arguments);
+        if (encoded < 0) goto out;
+    }
     bool arguments_truncated = truncated;
     if (snag_buf_printf(&row, "→ %s", call->name) < 0 || append_tool_ref(&row, call->call_id) < 0)
         goto out;
     size_t colored_len = row.len;
-    if (snag_buf_append(&row, "  ", 2u) < 0 ||
+    if (management) {
+        const char *action = snag_json_bounded_string(json_object_get(call->arguments, "action"),
+            7u);
+        const char *id = snag_json_string(call->arguments, "id");
+        if (snag_buf_printf(&row, "  %s", action ? action : "?") < 0 ||
+            (id && snag_hex_is_lower(id, SNAG_ID_HEX_LEN) &&
+                snag_buf_printf(&row, " %.8s", id) < 0)) goto out;
+    } else if (snag_buf_append(&row, "  ", 2u) < 0 ||
         preview(&row, (const char *)args.data, args.len, 95u, 95u, true, &truncated) < 0 ||
-        (truncated && snag_buf_append(&row, "…", 3u) < 0) ||
-        summary(block, &row, columns, colored_len) < 0)
-        goto out;
+        (truncated && snag_buf_append(&row, "…", 3u) < 0)) goto out;
+    if (summary(block, &row, columns, colored_len) < 0) goto out;
     if (limit) {
         block->truncated = arguments_truncated;
         if (preview(&block->body, (const char *)args.data, args.len, limit, SIZE_MAX, false,
@@ -199,7 +208,7 @@ snag_render_prepare_tool_finish(struct snag_render_block *block, const char *nam
     if (snag_buf_printf(&row, "← %s", name) < 0 || append_tool_ref(&row, call_id) < 0 ||
         snag_buf_append(&row, "  ", 2u) < 0)
         goto out;
-    if (json_is_integer(exit_value)) {
+    if (json_is_integer(exit_value) && !snag_string_in(name, "sessions vim_workspace")) {
         block->role = json_integer_value(exit_value) ? SNAG_ROLE_ERROR : SNAG_ROLE_SUCCESS;
         if (snag_buf_printf(&row, "exit %lld", (long long)json_integer_value(exit_value)) < 0)
             goto out;

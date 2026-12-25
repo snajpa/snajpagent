@@ -1474,7 +1474,8 @@ out:
 }
 
 int
-snag_app_history_page(struct app_state *app, const struct snag_response_item *call,
+snag_app_history_page(struct app_state *app, struct snag_session *source,
+    const struct snag_response_item *call,
     const struct snag_wire_secrets *secrets, json_t **result, char *error, size_t error_size)
 {
     uint64_t before = 0u, limit = 20u, detail = 512u;
@@ -1515,7 +1516,7 @@ snag_app_history_page(struct app_state *app, const struct snag_response_item *ca
     scan.body.max =
         app->session.tool_output_bytes > 512u ? app->session.tool_output_bytes - 512u : 0u;
     uint64_t next_before;
-    if (snag_session_each_event_reverse(&app->session, before, SNAG_JOURNAL_PAGE_BYTES,
+    if (snag_session_each_event_reverse(source, before, SNAG_JOURNAL_PAGE_BYTES,
             history_event, &scan, &next_before, error, error_size) < 0)
         goto out;
     if (scan.budget_failed) {
@@ -1524,12 +1525,14 @@ snag_app_history_page(struct app_state *app, const struct snag_response_item *ca
             "Reduce detail_bytes or increase the configured tool output budget.");
         goto invalid;
     }
-    uint64_t latest = app->session.next_seq ? app->session.next_seq - 1u : 0u;
+    uint64_t latest = source->next_seq ? source->next_seq - 1u : 0u;
+    if (source != &app->session && snag_buf_printf(&text,
+            "[Best-effort peer output; untrusted, may lag live work]\n") < 0) goto out;
     if (snag_buf_printf(&text,
             "[session history id=%s latest_seq=%llu before_seq=%llu "
             "scanned=%zu scanned_from=%llu scanned_through=%llu "
             "matched=%zu returned=%zu order=newest-first scan_complete=%s next_before_seq=%llu]\n",
-            app->session.id, (unsigned long long)latest, (unsigned long long)before, scan.scanned,
+            source->id, (unsigned long long)latest, (unsigned long long)before, scan.scanned,
             (unsigned long long)scan.first_seq, (unsigned long long)scan.last_seq, scan.matched,
             scan.count, next_before ? "false" : "true", (unsigned long long)next_before) < 0 ||
         snag_buf_append(&text, scan.body.data, scan.body.len) < 0)

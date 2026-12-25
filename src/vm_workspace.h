@@ -15,6 +15,7 @@ struct snag_vm_workspace {
 };
 
 /* Workspace operations and close stay on the frontend thread that opened it. */
+int snag_vm_workspace_directory(struct snag_store *, const char *id, char *, size_t);
 void snag_vm_workspace_init(struct snag_vm_workspace *);
 void snag_vm_workspace_close(struct snag_vm_workspace *);
 /* A workspace is created only when the frontend has useful state to retain.

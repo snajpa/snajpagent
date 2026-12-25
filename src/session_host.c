@@ -149,7 +149,7 @@ fail:
 
 int
 snag_session_launch(const char *program, const struct snag_term_host *terminal,
-    const char *dotdir, const char *id, const char *name, uint64_t *child)
+    const char *dotdir, const char *id, const char *name, const char *cwd, uint64_t *child)
 {
     int pair[2], master = -1, slave = -1;
     if (!program || program[0] != '/') return snag_errno(EINVAL);
@@ -157,17 +157,18 @@ snag_session_launch(const char *program, const struct snag_term_host *terminal,
     /* A temporary PTY retains the original cooked modes and current geometry
      * through exec, even if the workspace's real terminal disappears meanwhile.
      * Its inherited master stays open until the owner has made its own PTY. */
-    struct winsize geometry;
-    struct termios modes = terminal->input_mode;
+    struct winsize geometry = {.ws_row = 24u, .ws_col = 80u};
+    struct termios modes;
+    if (terminal) modes = terminal->input_mode;
     int error;
-    if (ioctl(STDIN_FILENO, TIOCGWINSZ, &geometry) < 0) {
+    if (terminal && ioctl(STDIN_FILENO, TIOCGWINSZ, &geometry) < 0) {
         error = errno;
         goto out;
     }
     /* The private classic renderer needs its minimum width even while the
      * semantic workspace displays a narrower terminal or a hidden split. */
     if (geometry.ws_col < SNAG_TERM_MIN_COLUMNS) geometry.ws_col = SNAG_TERM_MIN_COLUMNS;
-    if (openpty(&master, &slave, NULL, &modes, &geometry) < 0 ||
+    if (openpty(&master, &slave, NULL, terminal ? &modes : NULL, &geometry) < 0 ||
         snag_fd_cloexec(master) < 0 || snag_fd_cloexec(slave) < 0 ||
         launch_descriptor(&pair[0]) < 0 || launch_descriptor(&pair[1]) < 0 ||
         launch_descriptor(&master) < 0 || launch_descriptor(&slave) < 0) {
@@ -176,7 +177,7 @@ snag_session_launch(const char *program, const struct snag_term_host *terminal,
     }
     char *const arguments[] = {(char *)program, "--internal-session-owner",
         (char *)dotdir, id ? "--resume" : "--new", (char *)(id ? id : name ? name : ""),
-        NULL};
+        (char *)cwd, NULL};
     struct snag_session_packet failure = {0};
     const char message[] = "Cannot start session owner";
     (void)snag_session_packet_set(&failure, SNAG_SESSION_ERROR, message, sizeof(message) - 1u);
@@ -534,8 +535,9 @@ listener_open(struct snag_session_listener *listener, int dir_fd,
     /* The writer lock is borrowed, never duplicated or closed. Its ownership
      * is established by the session store before entering this host boundary. */
     if (lock_fd < 0 || fstat(lock_fd, &st) < 0) return snag_errno(EBADF);
-    if (!S_ISREG(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 0077u))
-        return snag_errno(EACCES);
+    /* The workspace holds a directory lock; session owners hold a file lock. */
+    if ((!S_ISREG(st.st_mode) && !(view && lock_fd == dir_fd && S_ISDIR(st.st_mode))) ||
+        st.st_uid != geteuid() || (st.st_mode & 0077u)) return snag_errno(EACCES);
     if (endpoint_address(dir_fd, dir_path, view, &address) < 0 ||
         remove_stale_endpoint(dir_fd, dir_path, view) < 0) return -1;
     listener->dir_fd = snag_dup_read(dir_fd);
@@ -700,13 +702,14 @@ snag_session_process_redraw(const struct snag_session_process *process)
 
 int
 snag_session_launch(const char *program, const struct snag_term_host *terminal,
-    const char *dotdir, const char *id, const char *name, uint64_t *child)
+    const char *dotdir, const char *id, const char *name, const char *cwd, uint64_t *child)
 {
     (void)program;
     (void)terminal;
     (void)dotdir;
     (void)id;
     (void)name;
+    (void)cwd;
     (void)child;
     return snag_errno(ENOTSUP);
 }

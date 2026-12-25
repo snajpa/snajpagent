@@ -740,7 +740,8 @@ snag_app_tool_run(struct app_state *app, const struct snag_response_item *call,
         *result = NULL;
         int rc = snag_secret_set_build(&secrets, app->config, credential, error, error_size);
         if (!rc) {
-            rc = snag_app_history_page(app, call, &secrets.wire, result, error, error_size);
+            rc = snag_app_history_page(app, &app->session, call, &secrets.wire, result,
+                error, error_size);
         }
         if (!rc && *result) rc = snag_secret_result(&secrets, *result, error, error_size);
         snag_secret_set_free(&secrets);
@@ -800,6 +801,22 @@ snag_app_tool_run(struct app_state *app, const struct snag_response_item *call,
             "read_file, grep or view_image.");
         return *result ? 0 : -1;
     }
+#if SNAJPAGENT_VM && !defined(_WIN32)
+    if (call && snag_string_in(call->name, "sessions vim_workspace")) {
+        if (snag_goal_scope_active(&app->session)) {
+            *result = snag_tool_result_terminal(false,
+                "Session control is unavailable in independent goal turns.");
+            return *result ? 0 : -1;
+        }
+        struct snag_secret_set secrets = {0};
+        int rc = snag_secret_set_build(&secrets, app->config, credential, error, error_size);
+        if (!rc) rc = snag_app_environment_tool(app, call, &secrets.wire, result,
+            error, error_size);
+        if (!rc && *result) rc = snag_secret_result(&secrets, *result, error, error_size);
+        snag_secret_set_free(&secrets);
+        return rc;
+    }
+#endif /* SNAJPAGENT_VM && !_WIN32 */
     if (call && call->name && strcmp(call->name, "write_file") == 0)
         return snag_tools_write_file(call, app->session.cwd, result, error, error_size);
     if (call && call->name && strcmp(call->name, "edit_file") == 0)
