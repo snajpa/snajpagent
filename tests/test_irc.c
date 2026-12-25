@@ -1599,6 +1599,11 @@ test_private_hosted_identities(void)
     init_server_config(&config, port);
     struct snag_irc *server = open_server(&config, &capture);
     assert(snag_irc_bind_conversations(server, NULL) == 0);
+    /* The first frontend frame can precede any socket activity. */
+    struct snag_irc_destinations destinations;
+    snag_irc_destinations(server, &destinations);
+    assert(destinations.count == 1u && destinations.items[0].generation == 1u);
+    assert(snag_hex_is_lower(destinations.items[0].connection, SNAG_ID_HEX_LEN));
     snag_socket sender = connect_local(port, false);
     register_peer(server, sender, "peer", false, wire, sizeof(wire));
     send_text(sender, "CAP REQ :echo-message\r\nPART #lab\r\n"
@@ -1663,6 +1668,10 @@ test_private_hosted_identities(void)
     /* Restore binds the same endpoint ID, but a nick alone cannot resume a peer. */
     server = open_server(&config, &capture);
     assert(snag_irc_bind_conversations(server, saved) == 0);
+    snag_irc_destinations(server, &destinations);
+    assert(destinations.count == 1u);
+    assert(!strcmp(destinations.items[0].connection, agent.route.connection));
+    assert(destinations.items[0].generation == agent.route.generation + 1u);
     assert(snag_irc_restore_event(server, &agent) == 0);
     sender = connect_local(port, false);
     register_peer(server, sender, "renamed", false, wire, sizeof(wire));

@@ -1090,6 +1090,9 @@ class NativePaneTests(unittest.TestCase):
         self.assertEqual(self.owner.identity(), self.owner.owner_identity)
         pane.send_key('Escape')
         time.sleep(.08)
+        pane.submit(':vsplit')
+        pane.wait('Editor disconnected; use :attach')
+        self.owner.status('detached')
         pane.submit(':attach')
         self.owner.status('attached')
         pane.wait('surviving-draft')
@@ -1101,6 +1104,33 @@ class NativePaneTests(unittest.TestCase):
         self.owner.status('detached')
 
 
+
+    def test_dead_editor_typeahead_needs_recovery_before_reconnect(self):
+        pane = self.start(True)
+        pane.send_text('draft')
+        pane.wait('PROMPT> draft')
+        os.kill(self.pane_process(pane, '--internal-ui-frontend '), signal.SIGKILL)
+        pane.wait('channel failed')
+        self.owner.status('detached')
+        pane.submit('-unsent')
+        pane.wait('Input retained')
+        pane.send_key('Escape')
+        pane.wait('NORMAL')
+        pane.submit(':attach')
+        pane.wait(':recover restores unsent text', timeout=2)
+        self.owner.status('detached')
+        pane.submit(':recover')
+        pane.wait('Frontend input recovered as unsent text', timeout=2)
+        pane.send_key('Escape')
+        pane.wait('NORMAL')
+        pane.submit(':attach')
+        self.owner.status('attached')
+        pane.wait('draft-unsent')
+        self.assertEqual(self.owner.provider.requests, [])
+        pane.send_key('Escape')
+        pane.wait('NORMAL')
+        pane.submit(':qa')
+        self.owner.status('detached')
 
     def test_classic_return_preserves_pane_output_and_replays_terminal_output(self):
         pane = self.start(True)

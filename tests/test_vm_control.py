@@ -2031,6 +2031,39 @@ class ControlTests(unittest.TestCase):
         self.owner.status('detached')
         resumed.finish()
 
+    def test_attached_agent_splits_own_workspace_after_hosting_irc(self):
+        child = self.start('-N', 'live-split', rows=24, columns=150)
+        child.command('attach ' + self.owner.sid)
+        child.attached()
+        wid, = self.snapshots()
+        provider = self.owner.provider
+        endpoint = f'127.0.0.1:{owners.harness.free_loopback_port()}'
+
+        def respond(handler, request, sequence):
+            if sequence == 1:
+                body = provider.functions_body(sequence, [
+                    ('host', 'irc_host', {'endpoint': endpoint}),
+                    ('split', 'vim_workspace', {'action': 'command', 'id': wid,
+                                                'command': 'vsplit'}),
+                    ('inspect', 'vim_workspace', {'action': 'inspect', 'id': wid})])
+            else:
+                body = provider.response_body(sequence, 'split-answer')
+            provider.reply(handler, body.encode(), close_header=True)
+
+        provider.runtime_handler = respond
+        child.write(b'isplit this pane\r')
+        self.wait_event('turn_completed')
+        results = [e['data']['result'] for e in self.owner.events() if e['type'] == 'tool_finished']
+        self.assertEqual(len(results), 3)
+        self.assertTrue(all(r['status'] == 'succeeded' for r in results),
+                        [r['model_text'] for r in results])
+        rows = json.loads(results[-1]['model_text'])['windows']
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(w['controlled'] for w in rows), rows)
+        child.repaint_until(b'split-answer')
+        child.finish('workspace detach')
+        self.owner.status('detached')
+
     def test_shared_split_controller_close_and_normal_quit(self):
         child = self.start('-N', 'splits')
         child.command('attach ' + self.owner.sid)
