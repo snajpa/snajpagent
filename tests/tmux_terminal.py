@@ -8189,6 +8189,13 @@ def run_incremental_history_case(binary, root):
             time.sleep(0.02)
         return [e for e in records(t) if e["data"]["text"] == text]
 
+    def wait_history_ready(t, after):
+        deadline = time.monotonic() + 10
+        while not any(e["data"]["kind"] == "history_ready" and e["seq"] > after
+                      for e in records(t)):
+            assert time.monotonic() < deadline, t.capture()
+            time.sleep(0.02)
+
     def payload_count(request, text):
         # Supplemental host context can repeat the current full projection.
         return sum(str(item.get("content", "")).count(text) for item in request.get("input", [])
@@ -8236,11 +8243,7 @@ def run_incremental_history_case(binary, root):
         client.wait("disconnected")
         host = launch("host", host_id)
         host.wait("set mode · +o clientop")
-        deadline = time.monotonic() + 10
-        while not any(e["data"].get("kind") == "history_ready" for e in records(client)
-                      if e["seq"] > wait_record(client, "one original conversation marker")[0]["seq"]):
-            assert time.monotonic() < deadline, client.capture()
-            time.sleep(0.02)
+        wait_history_ready(client, wait_record(client, "one original conversation marker")[0]["seq"])
         wait_irc_idle([host, client])
         assert len(wait_record(client, "one original conversation marker")) == 1
         assert client.capture().count("one original conversation marker") == 1
@@ -8251,13 +8254,20 @@ def run_incremental_history_case(binary, root):
         wait_record(host, "identical legitimate message")
         host.submit("identical legitimate message")
         wait_record(host, "identical legitimate message", 2)
+        prior_requests = sum(r.get("model") == "one-model" for r in captured)
         client.submit("/connect " + endpoint)
         missed = wait_record(client, "identical legitimate message", 2)
         assert all(e["data"]["historical"] for e in missed)
         assert len({e["data"]["sequence"] for e in missed}) == 2
         assert all(e["data"]["stream"] == first["stream"] for e in missed)
+        wait_history_ready(client, missed[-1]["seq"])
+        wait_irc_idle([client])
+        assert sum(r.get("model") == "one-model" for r in captured) == prior_requests
+        client.submit_wait("/rollout", "── rollout ──", join_wrapped=True)
+        client.submit("check replayed conversation")
         observed("identical legitimate message", 2)
         wait_irc_idle([host, client])
+        client.submit_wait("/chat", "── chat", join_wrapped=True)
         client_id = sid(client)
         client.exit(); client.close()
         client = launch("client", client_id)
