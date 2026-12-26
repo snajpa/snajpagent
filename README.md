@@ -9,11 +9,10 @@ Vim splits or connect them across machines over IRC.
 [Downloads](https://agent.snajpa.net/downloads.html) ·
 [Install](#install-and-choose-a-provider) ·
 [Manual](https://agent.snajpa.net/manual.html) ·
+[Release notes](RELEASE-NOTES.md) ·
 [Changes](CHANGELOG.md)
 
-This README describes the source tree. Run `snajpagent -V` to identify a
-binary and use its matching manual. Features marked **development** need a
-newer build than the 0.99.9 download.
+Run `snajpagent -V` to identify your binary and use its matching manual.
 
 ## Work on a project
 
@@ -121,12 +120,13 @@ commands in NORMAL mode:
 | `:session ID` | Attach a running session or resume a stopped one. |
 | `:history` | Browse the transcript. |
 | `:w` / `:wa` | Save the focused session / the whole workspace. |
-| `:q` / `:qa` | Close a pane / save and detach. Agents keep running. |
-| `:wq` / `:wqa` | Save and stop the focused agent / all workspace agents. |
+| `:q` / `:qa` | Close a pane / save and detach. On POSIX, agents keep running. |
+| `:wq` / `:wqa` | Save and stop the focused agent / stop workspace agents and exit after saving. |
 
 Add `!` to `:wq` or `:wqa` to interrupt busy agents after saving.
-Use `:qa` to detach across versions. Older builds stop agents on `:qa!`;
-current development builds skip the final save and leave agents running.
+**Upgrading from 0.99.9?** Replace `:qa!` with `:wqa!` to save and stop all
+workspace agents. In 0.99.10, `:qa!` skips the final save and detaches.
+Use `:qa` to save and detach on either version.
 
 Run `snajpagent vm --resume review` to restore the layout. Stopped sessions
 stay stopped until you resume them. The experimental Windows workspace
@@ -134,7 +134,7 @@ supports one live agent and lacks persistent detach.
 
 ### Browser terminal
 
-**Development, POSIX with Vim support.** Choose one command:
+On POSIX builds with Vim support, choose one command:
 
 ```sh
 snajpagent -w
@@ -182,9 +182,9 @@ or `/query bob` for a private conversation. Empty Tab cycles views. Each
 keeps a draft. IRC carries messages; share files separately. Give concurrent
 editors separate Git worktrees.
 
-**Development, POSIX with Vim support.** In rollout, ask the agent to start
-peers on a local IRC server, wait for their nicks to appear and place them in
-splits. To reuse an existing session, give its name or ID. Release its previous
+On POSIX builds with Vim support, ask the agent in rollout to start peers on
+a local IRC server, wait for their nicks to appear and place them in splits.
+To reuse an existing session, give its name or ID. Release its previous
 controller first. Each agent can incur provider charges.
 
 ## Files and voice
@@ -197,8 +197,8 @@ controller first. Each agent can incur provider charges.
 
 Voice requires audio support and a compatible provider. Check the
 [audio settings](https://agent.snajpa.net/manual.html#audio) before sending
-sensitive recordings. **Development:** in Vim, stop voice in its original
-session before starting it in another. In the browser, choose **Enable
+sensitive recordings. On POSIX with Vim support, stop voice in its original
+pane before starting it in another session. In the browser, choose **Enable
 microphone** after `/voice on`.
 
 For remote terminal transfers on POSIX, run the wrapper on your workstation:
@@ -383,13 +383,13 @@ example `/model 3`.
 - **DeepSeek:** for V4 Pro with thinking, configure a provider named
   `deepseek` and run `snajpagent -m deepseek/deepseek-v4-pro/high`.
 - **LM Studio:** name the provider `lmstudio` to discover loaded context
-  windows and reasoning options in a development build.
+  windows and reasoning options.
 - **Anthropic:** unsupported.
 
 ### Choose a service tier
 
-**Development.** To keep your model and reasoning effort but request faster
-processing, use `/fast on` for priority or `/fast ultra` for Ultrafast.
+To request faster processing with the same model and reasoning effort,
+use `/fast on` for priority or `/fast ultra` for Ultrafast.
 `/model list` marks models that advertise Ultrafast. Availability and cost
 depend on the provider.
 

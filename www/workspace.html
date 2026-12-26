@@ -22,8 +22,7 @@
   <main>
     <p>A session holds one agent and its history. A workspace saves the
       arrangement of panes. Several panes can show the same session.</p>
-    <p>These examples use a POSIX build with Vim support. Browser controls
-      require a <a href="manual.html#Source_builds">development build</a>.</p>
+    <p>These examples use a POSIX build with Vim support.</p>
 
     <h2 id="split">Open two sessions</h2>
     <pre><code>snajpagent vm -N review</code></pre>
@@ -41,22 +40,24 @@
 
     <h2 id="save">Save and leave</h2>
     <dl>
+      <dt><code>:w</code> or <code>:wa</code></dt><dd>Save the focused session or save the layout and all drafts, respectively.</dd>
       <dt><code>:q</code></dt><dd>Close one pane. Closing the last pane detaches the workspace.</dd>
       <dt><code>:qa</code> or <code>:workspace detach</code></dt><dd>Save the layout, leave agents running and print the resume command.</dd>
+      <dt><code>:wq</code> or <code>:wqa</code></dt><dd>Save and stop the focused agent, or save the layout, stop all workspace agents and exit.</dd>
     </dl>
-    <p>In development builds, <code>:w</code> saves the current session and
-      <code>:wa</code> saves the workspace. Use <code>:wq</code> to save and stop
-      one agent or <code>:wqa</code> to save and stop all workspace agents.
-      Append <code>!</code> to either shutdown command to interrupt busy agents.</p>
-    <p>Use <code>:qa</code> to detach across versions. Older builds stop agents on
-      <code>:qa!</code>. Current development builds skip the final save and leave agents running.</p>
+    <p>Append <code>!</code> to <code>:wq</code> or <code>:wqa</code> to interrupt
+      busy agents after saving.</p>
+    <p><strong>Upgrading from 0.99.9?</strong> Replace <code>:qa!</code> with
+      <code>:wqa!</code> to save and stop all workspace agents. In 0.99.10,
+      <code>:qa!</code> detaches without a final save. Use <code>:qa</code>
+      to save and detach on either version.</p>
     <pre><code>snajpagent vm --resume review</code></pre>
     <p>Restoring the layout leaves stopped sessions stopped. Use
-      <code>:session ID</code> to resume one. In development builds,
-      <code>:recover</code> also retrieves chat drafts that had no recipient.</p>
+      <code>:session ID</code> to resume one. Use <code>:recover</code> to review
+      chat drafts that had no recipient.</p>
 
     <h2 id="web">Use a browser</h2>
-    <p>Choose one command. Open the complete link in the launching terminal
+    <p>Choose one command. Open the complete link printed in the terminal
       and leave the command running. The link grants control of the terminal.
       Keep it private.</p>
     <dl>

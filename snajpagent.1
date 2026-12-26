@@ -113,9 +113,9 @@ secure tunnel.
 .SS Documentation and build identity
 Run
 .B snajpagent \-V
-to identify the executable.  Use the manual supplied with the same build.
-The web manual follows the source tree.  See Unreleased in CHANGELOG.md
-for changes since the last download, including the browser terminal.
+to identify the executable. Use the manual supplied with the same build.
+The web manual follows the source tree. See RELEASE-NOTES.md for upgrade
+instructions and CHANGELOG.md for the change list.
 .PP
 An update takes effect at the next launch.  To move a running session to the
 new code, exit normally and run the printed resume command.
@@ -1069,7 +1069,7 @@ an entirely unsent draft is restored. Resume restores query tabs; use /history
 for retained messages. Use /query NICK to open or select an operator query.
 Vim private buffers and their controls are described under Private conversation windows.
 .PP
-The development query transport retains a separate send result for each chunk.
+The query transport retains a separate send result for each chunk.
 It records pending before transmission, written after the complete frame, and
 acknowledged after local delivery, an ordered native-server echo, or an exact
 labeled server response. External servers offering labeled-response and batch
@@ -2522,8 +2522,7 @@ After a successful save, the shell displays a copyable workspace resume command.
 If the final write fails, the workspace reports the error and exits with
 nonzero status. The previous save remains available.
 Use :session detach, :session d or :detach to release only the focused session
-and keep the workspace open. Earlier development builds used :session detach
-for the whole workspace; that operation is now :workspace detach.
+and keep the workspace open. Use :workspace detach to leave the workspace.
 .PP
 In the colon command line, Tab completes command names and fixed options;
 repeated Tab cycles matches and Shift-Tab cycles backwards. Enter executes the
@@ -2794,9 +2793,15 @@ Report mouse clicks & drags as well as mouse reporting.
 Exit, suspension and classic terminal handoff restore mouse modes; returning
 to the workspace reapplies the current setting.
 .SS "Save, detach or quit"
-Use :qa to leave agents running or :wqa to save and shut them down.
+On POSIX, use :qa to leave agents running or :wqa to save and shut them down.
+See Sessions in a Windows workspace for the in-process workspace limits.
 The suffix a selects the workspace. An exclamation mark overrides a check
 without changing the scope. Letters in brackets are optional.
+.PP
+When upgrading from 0.99.9, replace :qa! with :wqa! to save and stop all
+workspace agents. In 0.99.10, :qa! detaches without a final write. Use :qa
+to save and detach on either version. In 0.99.10, :wq and :x stop the
+focused agent; use :qa if you previously used those commands to detach.
 .TP
 .B :w[rite]
 Save the focused session's buffers and drafts in the workspace file.
@@ -2830,7 +2835,6 @@ workspace open and leave agents running. :close refuses the last pane.
 .PP
 Use :q! or :qa! to leave without a final write. Earlier autosaves and
 drafts already shared with an agent or another pane remain available.
-Older builds used :qa! to stop agents. Use :qa to detach across versions.
 .PP
 A busy agent blocks :wq and :wqa. Add ! to interrupt active work after
 saving. Forced writes (:w!, :wa!) still require writable storage.
@@ -5363,14 +5367,14 @@ Targeted IRC source and history lookups seek past unrelated checkpoint bodies.
 The selected boundary and returned records retain full hash verification;
 seeking is not a whole-journal integrity scan.
 .PP
-Development IRC records named
+IRC records named
 .B irc_event_v2
 carry connection, conversation and local-identity metadata. Their sessions use
 checkpoint snapshot revision 3. Earlier binaries reject these records and
 checkpoints; retain a matching reader for such journals. Existing sessions keep
 their current checkpoint revision until a new-format IRC event is recorded.
 Installing a binary or opening a Vim workspace leaves existing journals in
-their current format. Live direct-message routing remains under development.
+their current format.
 .PP
 Repeated request preparation and reopening preserve one copy of the compaction
 or recovery prefix. Retry notices continue from the saved attempt count;
@@ -5487,8 +5491,8 @@ Automatic setup never consumes piped task input or runs for execution, resume,
 session listing, or a missing explicitly specified configuration.  Invalid
 existing configuration produces an error and remains on disk for correction.
 .SH "Native MCP"
-Current development builds connect directly to configured Streamable HTTP MCP
-servers and expose their tools in the model's normal tool catalog.
+snajpagent connects directly to configured Streamable HTTP MCP servers and
+loads a server's tool definitions when the model asks for them.
 The client supports stateless protocol 2026-07-28 and initialized protocols
 2025-03-26, 2025-06-18 and 2025-11-25. Local stdio and deprecated HTTP+SSE servers
 are outside this transport implementation.
