@@ -2419,7 +2419,7 @@ Escape to return to NORMAL mode.  Enter the following commands one at a time:
 .nf
     :vsplit
     :new tests
-    :w
+    :wa
 .fi
 .PP
 The split starts as a second view of the same session.  The next command
@@ -2752,8 +2752,9 @@ Ctrl-W in INSERT retains Vim's delete-word behavior. Ctrl-W also interrupts
 pending history navigation so focus can move immediately.
 .PP
 Ctrl-W = equalizes proportions, +/- changes height and >/< changes width.
-The Ex command :wincmd accepts one of h, j, k, l, w, =, +, -, > or < for the
-same focus and size operations. Use :focus ID with the numeric window ID
+Ctrl-W q, c and o run :q, :close and :only, respectively.
+The Ex command :wincmd accepts h, j, k, l, w, o, =, +, -, > or < for the
+same focus, window and size operations. Use :focus ID with the numeric window ID
 reported by vim_workspace inspect. To bring a running session into a split,
 use :vsplit; attach SESSION_ID. If it has another controller, release it
 there first with :detach in Vim or /s d in the ordinary terminal. Its work
@@ -2793,15 +2794,49 @@ Report mouse clicks & drags as well as mouse reporting.
 Exit, suspension and classic terminal handoff restore mouse modes; returning
 to the workspace reapplies the current setting.
 .SS "Save, detach or quit"
-.B :w
-or :workspace save writes the current layout and drafts. :qa, :x and :wq save
-and detach the workspace, leaving running sessions active.
-.B :qa!
-saves the layout and drafts, requests normal shutdown of all sessions
-controlled by the workspace, and exits after their acknowledgements. A live
-observed session must first be attached; otherwise shutdown is refused before
-stopping any session. Shutdown waits for the current outgoing owner request
-to finish sending; repeating the quit command is unnecessary.
+Use :qa to leave agents running or :wqa to save and shut them down.
+The suffix a selects the workspace. An exclamation mark overrides a check
+without changing the scope. Letters in brackets are optional.
+.TP
+.B :w[rite]
+Save the focused session's buffers and drafts in the workspace file.
+The first save establishes a layout. With no session selected, save the workspace.
+.TP
+.B :wa[ll]
+Save the layout and all drafts, like :workspace save.
+.TP
+.B :q[uit]
+Close the focused pane. The last view releases control of the session.
+Closing the last pane saves and detaches the workspace. Agents keep running.
+.TP
+.B :qa[ll], :quita[ll]
+Save and detach the workspace, like :workspace detach.
+.TP
+.B :wq
+Save the focused session, stop its agent and close the pane. Other views of
+that agent show the stored session.
+.TP
+.B :wqa[ll]
+Save the workspace, stop its agents and exit. Splits share one session.
+Attach any observed live sessions first. Unrelated sessions keep running.
+.TP
+.B :x[it], :exi[t], :xa[ll]
+Like :wq or, for :xa, :wqa. Write only if the saved state would change.
+In NORMAL mode, ZZ runs :x and ZQ runs :q!.
+.TP
+.B :clo[se], :on[ly]
+Close the current pane, or keep only the current pane. Both keep the
+workspace open and leave agents running. :close refuses the last pane.
+.PP
+Use :q! or :qa! to leave without a final write. Earlier autosaves and
+drafts already shared with an agent or another pane remain available.
+Older builds used :qa! to stop agents. Use :qa to detach across versions.
+.PP
+A busy agent blocks :wq and :wqa. Add ! to interrupt active work after
+saving. Forced writes (:w!, :wa!) still require writable storage.
+If a required write fails, shutdown never starts. The workspace waits for
+normal shutdown acknowledgements. Session history remains on disk.
+.PP
 .B :session quit
 stops the focused controlled session. Unsent drafts or unresolved submissions
 block this command; :session quit! discards that session's drafts and requests
@@ -2822,20 +2857,14 @@ can update as verification finishes. A cold picker shows "Preparing session list
 below the new-session entry until session rows are available. R refreshes the
 list. Cached rows are display hints; opening a session verifies its source normally.
 .PP
-.B :q, :q! and :close
-close the focused pane and preserve its drafts. The last view of a session
-releases control and preserves its owner. Closing the last workspace pane saves
-and detaches the workspace; on the Windows backend it returns to the picker
-while the in-process agent remains live. Terminal loss also releases control
-and preserves native owners.
-.PP
+Terminal loss releases control and preserves native owners.
 Detaching after a quit request leaves the wait; the requested shutdown may finish.
 .B :workspace
 shows its name, ID and save status;
 .B :workspace name NAME
 renames it and :workspace save writes immediately. Quote names containing spaces.
-Layout, filter and draft changes save at one-second intervals; clean exit,
-switch and suspend also save. A save failure stays visible and can be retried.
+Layout, filter and draft changes save at one-second intervals. Switching
+workspaces and suspending also save. A save failure stays visible and can be retried.
 Leaving an untouched initial picker creates no saved workspace.
 After a successful save and terminal restoration, normal workspace exit prints
 its shell-quoted snajpagent vm --resume command. The command uses the current
@@ -2911,9 +2940,9 @@ Splits share this agent and can also display other stored histories. Closing its
 last window keeps the agent and drafts hidden; :buffers reopens them. Closing the
 last workspace window returns to the picker while the agent remains live.
 .PP
-Use :session quit to stop the agent, or :qa! to save the workspace and stop it
-before exiting. :qa, :x, :wq and :workspace detach require the session to be
-stopped on this backend.
+Use :session quit to stop the agent, or :wqa to save the workspace and stop
+it before exiting. On this backend :qa, :qa! and :workspace detach require
+the agent to stop first.
 Workspace switching requires the live agent to finish shutting down first.
 Closing the console or terminating the workspace ends its in-process agent;
 resume the stored session explicitly to continue.

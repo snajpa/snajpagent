@@ -268,6 +268,7 @@ snag_vm_connection_close(struct snag_vm_connection *connection)
     connection->drafts = connection->detaching = connection->detach_sent = false;
     connection->terminal_drafts = connection->terminal_unrouted = false;
     connection->cancel_pending = connection->quit_pending = false;
+    connection->quit_idle_supported = connection->quit_idle = connection->quit_refused = false;
     connection->feedback_supported = connection->feedback_origin_supported = false;
     connection->command_verbosity = connection->input_echo = connection->input_local = false;
     connection->input_capture = connection->dictation_control = false;
@@ -718,10 +719,11 @@ int
 snag_vm_connection_control(struct snag_vm_connection *connection, const char *intent)
 {
     if (connection->direct && !strcmp(intent, "detach")) return snag_errno(ENOTSUP);
-    if (!strcmp(intent, "quit")) {
+    if (snag_string_in(intent, "quit quit_idle")) {
         if (!connection->bound || connection->detach_sent) return snag_errno(EBUSY);
         if (!connection->quitting) {
             connection->quitting = connection->quit_pending = true;
+            connection->quit_idle = !strcmp(intent, "quit_idle") && connection->quit_idle_supported;
             message(connection, "Waiting for session shutdown");
         }
         return 0;
@@ -1028,6 +1030,7 @@ receive(struct snag_vm_connection *connection, const json_t *value)
         for (size_t j = 0u; j < json_array_size(features); ++j) {
             const char *feature = json_string_value(json_array_get(features, j));
             if (feature && !strcmp(feature, "drafts")) connection->drafts = true;
+            if (feature && !strcmp(feature, "quit_idle")) connection->quit_idle_supported = true;
             if (feature && !strcmp(feature, "terminal_drafts")) connection->terminal_drafts = true;
             if (feature && !strcmp(feature, "irc_queries")) connection->irc_queries = true;
             if (feature && !strcmp(feature, "irc_channels")) connection->irc_channels = true;
@@ -1315,7 +1318,11 @@ receive(struct snag_vm_connection *connection, const json_t *value)
             return snag_errno(EPROTO);
     } else if (!strcmp(type, "error")) {
         const char *id = snag_json_string(value, "id");
-        if (!id && connection->feedback_deadline) return snag_errno(EPROTO);
+        const char *intent = snag_json_string(value, "intent");
+        if (intent && !strcmp(intent, "quit_idle") && connection->quit_idle) {
+            connection->quit_idle = connection->quitting = false;
+            connection->quit_refused = true;
+        } else if (!id && connection->feedback_deadline) return snag_errno(EPROTO);
         uint64_t edit;
         if (json_object_get(value, "edit")) {
             if (snag_json_integer_u64(value, "edit", &edit) < 0 || !edit ||
@@ -1390,7 +1397,8 @@ snag_vm_connection_step(struct snag_vm_connection *connection)
         return;
     }
     if (connection->bound && connection->quit_pending && !connection->channel.output) {
-        if (send_message(connection, json_pack("{s:s,s:I}", "type", "quit",
+        const char *intent = connection->quit_idle ? "quit_idle" : "quit";
+        if (send_message(connection, json_pack("{s:s,s:I}", "type", intent,
             "generation", (json_int_t)connection->generation)) < 0) goto failed;
         connection->quit_pending = false;
     }

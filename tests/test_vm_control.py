@@ -174,7 +174,7 @@ class ControlTests(unittest.TestCase):
         child.write(b'ikeep this draft')
         self.wait_synced('keep this draft')
         self.escape(child)
-        child.command('w')
+        child.command('wa')
         child.repaint_until(b'Workspace saved')
         saved = next(iter(self.snapshots().values()))
         self.assertEqual(len(saved['state']['windows']), 2)
@@ -190,6 +190,78 @@ class ControlTests(unittest.TestCase):
         resumed.finish('workspace detach')
         self.assertEqual(self.inputs(), [])
 
+    def test_write_saves_only_focused_session_not_new_layout(self):
+        child = self.start('-N', 'focused-write')
+        child.command('attach ' + self.owner.sid)
+        child.attached()
+        child.command('wall')
+        child.repaint_until(b'Workspace saved')
+        child.write(b'inew draft\x1b:vsp; write!; qa!\r')
+        child.wait_exit()
+        self.assertEqual(child.process.returncode, 0)
+        saved = next(iter(self.snapshots().values()))['state']
+        self.assertEqual(len(saved['windows']), 1)
+        self.assertEqual(rollout(saved['buffers'][0])['draft'], 'new draft')
+        self.owner.status('detached')
+
+    def test_force_detach_does_not_save_or_stop_the_owner(self):
+        child = self.start('-N', 'force-detach')
+        child.command('attach ' + self.owner.sid)
+        child.attached()
+        child.command('workspace save')
+        child.repaint_until(b'Workspace saved')
+        # One chain: no opportunity for an ordinary autosave between commands.
+        child.command('vsp; qa!')
+        child.wait_exit()
+        self.assertEqual(child.process.returncode, 0)
+        self.assertEqual(len(next(iter(self.snapshots().values()))['state']['windows']), 1)
+        self.owner.status('detached')
+        self.assertEqual(self.owner.identity(), self.owner.owner_identity)
+
+    def test_save_quit_busy_needs_force_and_keeps_draft(self):
+        started = threading.Event()
+
+        def held(handler, request, sequence):
+            started.set()
+            self.owner.release.wait(15)
+
+        self.owner.provider.runtime_handler = held
+        self.addCleanup(self.owner.release.set)
+        child = self.start('-N', 'busy-quit')
+        child.command('attach ' + self.owner.sid)
+        child.attached()
+        child.write(b'iwork on this\r')
+        self.wait_for(started.is_set)
+        child.until('»'.encode())
+        child.write(b'keep-me')
+        self.wait_synced('keep-me')
+        child.command('wqa')
+        child.repaint_until(b'Agent is busy')
+        self.assertIsNone(child.process.poll())
+        self.owner.status('attached')
+        child.finish('wqall!')
+        self.owner.status('stored')
+        row, = next(iter(self.snapshots().values()))['state']['buffers']
+        self.assertEqual(rollout(row)['draft'], 'keep-me')
+        self.assertEqual(len(self.inputs()), 1)
+
+    def test_ZZ_stops_one_owner_once_even_with_shared_panes(self):
+        child = self.start('-N', 'zz')
+        child.command('attach ' + self.owner.sid)
+        child.attached()
+        child.command('vsp')
+        child.write(b'ikept by ZZ')
+        self.wait_synced('kept by ZZ')
+        self.escape(child)
+        child.write(b'ZZ')
+        self.wait_snapshot(lambda rows: len(next(iter(rows.values()))['state']['windows']) == 1)
+        self.owner.status('stored')
+        self.assertIsNone(child.process.poll())
+        child.finish('q')
+        row, = next(iter(self.snapshots().values()))['state']['buffers']
+        self.assertEqual(rollout(row)['draft'], 'kept by ZZ')
+        self.assertEqual(self.inputs(), [])
+
     def test_workspace_quit_and_write_preserve_sessions_and_layout(self):
         self.workspace_save_and_leave('quit-workspace', 'qa')
 
@@ -201,7 +273,7 @@ class ControlTests(unittest.TestCase):
         child.command('vsp')
         child.attached()
         self.escape(child)
-        child.command('w')
+        child.command('wa')
         child.repaint_until(b'Workspace saved')
         saved = next(iter(self.snapshots().values()))['state']['windows']
         self.assertEqual(len(saved), 2)
@@ -228,7 +300,7 @@ class ControlTests(unittest.TestCase):
         child.write(b'ikeep this draft')
         self.wait_synced('keep this draft')
         self.escape(child)
-        child.command('w')
+        child.command('wa')
         child.repaint_until(b'Workspace saved')
         pid = child.state()['pid']
 
@@ -302,8 +374,8 @@ class ControlTests(unittest.TestCase):
             os.kill(self.owner.owner, signal.SIGCONT)
         self.owner.status('detached')
 
-    def test_workspace_write_exit_preserves_sessions_and_layout(self):
-        self.workspace_save_and_leave('write-exit-workspace', 'x')
+    def test_workspace_quitall_preserves_sessions_and_layout(self):
+        self.workspace_save_and_leave('write-exit-workspace', 'quitall')
 
     def test_presentation_state_advances_without_a_model_history_event(self):
         child = self.start('-N', 'output-position')
@@ -1410,7 +1482,9 @@ class ControlTests(unittest.TestCase):
             actual = expected = None
             while time.monotonic() < deadline:
                 child.read(.02)
-                label = re.escape(marker) + r'[^›»]*[›»] '
+                # The completed turn can leave a spinner and a » echo above
+                # the idle editor. Only › is the idle input prompt.
+                label = re.escape(marker) + r'[^›»│]*› '
                 prompts = [(row, match.end()) for row, text in current_rows(child).items()
                            for match in re.finditer(label, text) if row < rows - 1]
                 # Committed input echoes contain the same label above the live editor.
@@ -1730,13 +1804,13 @@ class ControlTests(unittest.TestCase):
         child.command('attach')
         child.attached()
         child.write(b'iobserver-controller-draft')
-        self.wait_synced('observer-controller-draft')
         child.repaint_until(b'observer-controller-draft')
+        self.wait_synced('observer-controller-draft')
         self.assertEqual([event['data']['text'] for event in self.inputs()],
                          ['observer-watermark-marker'])
         self.assertEqual(self.owner.identity(), self.owner.owner_identity)
         self.escape(child)
-        child.finish('close')
+        child.finish('q')
         self.owner.status('detached')
 
     def test_history_scan_keeps_other_live_pane_refreshing(self):
@@ -1820,7 +1894,7 @@ class ControlTests(unittest.TestCase):
         child.resize(24, 160)
         child.repaint_until(b'live-scan-complete', timeout=10)
         child.repaint_until(b'scan-tail-marker', timeout=15)
-        child.finish('qa!')
+        child.finish('wqa!')
         after = journal.stat()
         self.assertEqual((after.st_size, after.st_mtime_ns), (before.st_size, before.st_mtime_ns))
 
@@ -1832,7 +1906,7 @@ class ControlTests(unittest.TestCase):
         self.wait_synced('retained 👩‍💻')
         child.repaint_until('retained 👩‍💻'.encode())
         # No autosave pause between the last edit and clean detach.
-        child.write(b'A-final\x1b:close\r')
+        child.write(b'A-final\x1b:q\r')
         child.wait_exit()
         self.owner.status('detached')
         self.assertEqual(self.owner_draft()['text'], 'retained 👩‍💻-final')
@@ -1850,7 +1924,7 @@ class ControlTests(unittest.TestCase):
         child.write(b'ibase draft')
         self.wait_synced('base draft')
         self.escape(child)
-        child.finish('close')
+        child.finish('q')
         path, = (self.root / 'state' / 'workspaces').glob('*/workspace.json')
         for choice in ('owner', 'local'):
             saved = json.loads(path.read_text())
@@ -1865,7 +1939,7 @@ class ControlTests(unittest.TestCase):
             buffer = rollout(next(iter(rows.values()))['state']['buffers'][0])
             self.assertEqual(buffer['draft'], 'local ' + choice)
             self.assertEqual(buffer['conflict']['text'], 'owner ' + choice)
-            resumed.finish('close')
+            resumed.finish('q')
             self.owner.status('detached')
             self.owner_draft('later owner edit')
             previous = json.loads(path.read_text())['activity_ms']
@@ -1878,7 +1952,7 @@ class ControlTests(unittest.TestCase):
             resumed.command('draft ' + choice)
             expected = choice + ' ' + choice
             self.wait_synced(expected)
-            resumed.finish('close')
+            resumed.finish('q')
             self.owner.status('detached')
             self.assertEqual(self.owner_draft()['text'], expected)
         self.assertEqual(self.inputs(), [])
@@ -1890,7 +1964,7 @@ class ControlTests(unittest.TestCase):
         child.write(b'ione side')
         self.wait_synced('one side')
         self.escape(child)
-        child.finish('close')
+        child.finish('q')
         path, = (self.root / 'state' / 'workspaces').glob('*/workspace.json')
         saved = json.loads(path.read_text())
         rollout(saved['state']['buffers'][0])['draft'] = 'local offline edit'
@@ -1898,12 +1972,12 @@ class ControlTests(unittest.TestCase):
         path.write_text(json.dumps(saved))
         resumed = self.start('--resume', 'offline', expect=b'Workspace restored')
         self.wait_synced('local offline edit')
-        resumed.finish('close')
+        resumed.finish('q')
         self.assertEqual(self.owner_draft()['text'], 'local offline edit')
         self.owner_draft('owner changed')
         resumed = self.start('--resume', 'offline', expect=b'Workspace restored')
         self.wait_synced('owner changed')
-        resumed.finish('close')
+        resumed.finish('q')
         saved = json.loads(path.read_text())
         saved['state']['v'] = 3
         saved['state'].pop('classic')
@@ -1924,7 +1998,7 @@ class ControlTests(unittest.TestCase):
         path.write_text(json.dumps(saved))
         resumed = self.start('--resume', 'offline', expect=b'Workspace restored')
         self.wait_synced('owner changed')
-        resumed.finish('close')
+        resumed.finish('q')
         self.assertEqual(self.inputs(), [])
 
     def restore_offline_conflict(self, name, owner_text):
@@ -1934,7 +2008,7 @@ class ControlTests(unittest.TestCase):
         child.write(b'ibase draft')
         self.wait_synced('base draft')
         self.escape(child)
-        child.finish('close')
+        child.finish('q')
         self.owner.status('detached')
         path, = (self.root / 'state' / 'workspaces').glob('*/workspace.json')
         saved = json.loads(path.read_text())
@@ -1969,7 +2043,7 @@ class ControlTests(unittest.TestCase):
         self.wait_snapshot(lambda rows:
             rollout(next(iter(rows.values()))['state']['buffers'][0])['draft'] == 'retained owner copy' and
             rollout(next(iter(rows.values()))['state']['buffers'][0])['conflict'] is None)
-        child.finish('close')
+        child.finish('q')
         self.assertEqual(self.owner_draft()['text'], 'retained owner copy')
         self.assertEqual(self.inputs(), [])
 
@@ -1991,7 +2065,7 @@ class ControlTests(unittest.TestCase):
         self.owner.status('detached')
         resumed = self.start('--resume', 'unacknowledged', expect=b'Workspace restored')
         self.wait_synced('acknowledged-suffix')
-        resumed.finish('close')
+        resumed.finish('q')
         self.owner.status('detached')
         self.assertEqual(self.owner_draft()['text'], 'acknowledged-suffix')
         self.assertEqual(self.inputs(), [])
@@ -2014,7 +2088,7 @@ class ControlTests(unittest.TestCase):
         child.signal(signal.SIGCONT)
         self.wait_synced('edited during suspend')
         child.repaint_until(b'edited during suspend')
-        child.finish('close')
+        child.finish('q')
         self.assertEqual(self.inputs(), [])
 
     def test_workspace_switch_flushes_shared_owner_and_preserves_source(self):
@@ -2095,7 +2169,7 @@ class ControlTests(unittest.TestCase):
         child.command('session quit')
         child.repaint_until(b'Unsent draft')
         self.assertIsNone(child.process.poll())
-        child.finish('close')
+        child.finish('q')
         self.owner.status('detached')
         resumed = self.start('--resume', 'composing', expect=b'Workspace restored')
         resumed.attached()
@@ -2154,7 +2228,7 @@ class ControlTests(unittest.TestCase):
         child.command('attach missing-session')
         child.command('session quit')
         child.repaint_until(b'Unsent draft')
-        child.finish('qa!')
+        child.finish('wqa!')
         self.owner.status('stored')
 
     def test_rejected_command_keeps_text_and_recover_never_resubmits(self):
@@ -2178,7 +2252,7 @@ class ControlTests(unittest.TestCase):
         self.assertFalse(any(event['type'] == 'service_tier_changed'
                              for event in self.owner.events()))
         self.assertEqual(self.owner.provider.requests, [])
-        child.finish('close')
+        child.finish('q')
         self.owner.status('detached')
         self.assertEqual(self.owner_draft()['text'], command)
 
@@ -2188,7 +2262,7 @@ class ControlTests(unittest.TestCase):
         child.attached()
         peer = self.owner.view()
         instance = peer.capabilities['instance']
-        child.finish('close')
+        child.finish('q')
         path, = (self.root / 'state' / 'workspaces').glob('*/workspace.json')
         saved = json.loads(path.read_text())
         rollout(saved['state']['buffers'][0])['pending'] = {
@@ -2204,7 +2278,7 @@ class ControlTests(unittest.TestCase):
         resumed.command('recover')
         resumed.repaint_until(b'Submission recovered')
         self.assertEqual(self.inputs(), [])
-        resumed.finish('close')
+        resumed.finish('q')
 
     def test_signal_detaches_preserves_draft_and_idle_emits_no_frames(self):
         child = self.start('-N', 'signal-draft')
@@ -2223,7 +2297,7 @@ class ControlTests(unittest.TestCase):
         resumed = self.start('--resume', 'signal-draft', expect=b'Workspace restored')
         resumed.attached()
         resumed.repaint_until(b'durable-unsent')
-        resumed.finish('close')
+        resumed.finish('q')
 
     def test_workspace_detach_preserves_splits_with_a_frozen_owner(self):
         child = self.start('-N', 'detach-workspace', columns=180)
@@ -2257,7 +2331,7 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(len(rows[sid]['state']['windows']), 3)
         self.assertEqual(rollout(rows[sid]['state']['buffers'][0])['draft'],
                          'preserve workspace draft')
-        resumed = self.start('--resume', sid, expect=b'Workspace restored')
+        resumed = self.start('--resume', sid, expect=b'Workspace restored', columns=180)
         resumed.attached()
         resumed.repaint_until(b'preserve workspace draft')
         self.assertEqual(self.owner.identity(), self.owner.owner_identity)
@@ -2284,7 +2358,7 @@ class ControlTests(unittest.TestCase):
         child.attached()
         self.owner.status('attached')
         self.assertEqual(self.owner.identity(), self.owner.owner_identity)
-        child.finish('close')
+        child.finish('q')
 
     def test_undo_stops_at_submitted_and_adopted_draft_boundaries(self):
         child = self.start('-N', 'undo-boundaries')
@@ -2315,7 +2389,7 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(rollout(next(iter(rows.values()))['state']['buffers'][0])['draft'],
                          'remote replacement')
         self.assertEqual(len(self.inputs()), 1)
-        child.finish('close')
+        child.finish('q')
 
     def test_receipt_after_frontend_loss_does_not_repeat_prompt(self):
         child = self.start('-N', 'lost-receipt')
@@ -2350,7 +2424,7 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(rollout(next(iter(self.snapshots().values()))['state']['buffers'][0])['draft'],
                          'newer-text')
         self.assertEqual(len(self.inputs()), 1)
-        resumed.finish('close')
+        resumed.finish('q')
 
     def test_insert_joining_graphemes_keeps_resumable_cursor(self):
         child = self.start('-N', 'clusters')
@@ -2360,7 +2434,7 @@ class ControlTests(unittest.TestCase):
                                   rollout(next(iter(rows.values()))['state']['buffers'][0])['draft'] == '👩‍💻')
         self.assertEqual(rollout(next(iter(rows.values()))['state']['buffers'][0])['cursor'], len('👩‍💻'.encode()))
         self.escape(child)
-        child.finish('close')
+        child.finish('q')
         resumed = self.start('--resume', 'clusters', expect=b'Workspace restored')
         resumed.write(b'A\x7f')
         self.wait_snapshot(lambda rows:
@@ -2378,7 +2452,7 @@ class ControlTests(unittest.TestCase):
             rollout(next(iter(rows.values()))['state']['buffers'][0])['draft'] ==
             'preserve this')
         self.assertEqual(self.inputs(), [])
-        child.finish('close')
+        child.finish('q')
         self.owner.status('detached')
 
     def test_fast_escape_colon_leaves_insert_without_submitting(self):
@@ -2390,7 +2464,7 @@ class ControlTests(unittest.TestCase):
                            rollout(next(iter(rows.values()))['state']['buffers'][0])['draft']
                            == 'preserve this')
         self.assertEqual(self.inputs(), [])
-        child.finish('close')
+        child.finish('q')
         self.owner.status('detached')
 
 

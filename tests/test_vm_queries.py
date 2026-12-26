@@ -133,11 +133,11 @@ class QueryWorkspaceTests(QueryFixture):
                          ['query-peer', 'observer', 'rollout'])
         child.command('close')
         child.command('close')
-        child.finish('close')
+        child.finish('q')
         resumed = self.workspace_start('--resume', 'private-panes')
         resumed.repaint_until(b'[query-peer]')
         resumed.repaint_until(b'unsent peer')
-        resumed.finish('close')
+        resumed.finish('q')
 
     def test_buffer_picker_cycle_and_read_only_agent_query(self):
         self.direct('queryop', 'operator chat body')
@@ -184,7 +184,7 @@ class QueryWorkspaceTests(QueryFixture):
                            self.buffers().get('query-peer', {}).get('draft') == 'shared text')
         self.assertEqual(len(self.state()['buffers'][0]['buffers']), 5)
         child.command('close')
-        child.finish('close')
+        child.finish('q')
 
     def test_visual_copy_and_addressed_split_preserve_private_destination(self):
         self.direct('queryop', 'copy this private line')
@@ -207,7 +207,7 @@ class QueryWorkspaceTests(QueryFixture):
         self.assertEqual(self.state()['windows'][0]['history']['route'],
                          self.state()['windows'][1]['history']['route'])
         child.command('close')
-        child.finish('close')
+        child.finish('q')
 
     def test_shutdown_checks_hidden_conversation_drafts(self):
         self.query('query-peer')
@@ -221,7 +221,7 @@ class QueryWorkspaceTests(QueryFixture):
         child.command('buffers')
         child.write(b'/query-peer\r\r')
         child.repaint_until(b'keep hidden private draft')
-        child.finish('close')
+        child.finish('q')
 
     def test_scoped_private_commands_keep_the_conversation_window(self):
         self.query('query-peer')
@@ -242,7 +242,7 @@ class QueryWorkspaceTests(QueryFixture):
         child.command('history')
         child.write(b'//me waves\r')
         child.repaint_until(b'No matches')
-        child.finish('close')
+        child.finish('q')
 
     def test_nick_change_keeps_draft_pinned_and_recoverable(self):
         self.query('query-peer')
@@ -274,7 +274,7 @@ class QueryWorkspaceTests(QueryFixture):
         self.assertNotIn(b'never retarget this draft', bytes(replacement.buf))
         self.assertNotIn(b'never retarget this draft', bytes(self.peer.buf))
         self.assertEqual(self.buffers()['query-peer']['route']['peer'], 'query-peer')
-        child.finish('close')
+        child.finish('q')
 
     def test_private_history_search_and_submission_stay_in_query(self):
         self.direct('queryop', 'private history needle')

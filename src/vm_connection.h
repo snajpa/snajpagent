@@ -56,6 +56,7 @@ struct snag_vm_connection {
     bool commands, queue, drafts, terminal_commands, irc_queries, irc_channels, irc_connections;
     bool reports_supported, reports_subscribed, reports_changed, detaching, detach_sent;
     bool cancel_pending, quit_pending, terminal_drafts, terminal_unrouted;
+    bool quit_idle_supported, quit_idle, quit_refused;
     bool feedback_supported, feedback_origin_supported, command_verbosity, command_chains;
     bool input_echo, input_local, input_capture;
 };

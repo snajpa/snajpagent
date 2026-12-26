@@ -726,12 +726,9 @@ The main decisions are:
   visible layouts; cache eviction never deletes history.
 - Explicit yanks update an internal register and attempt workstation clipboard
   delivery. Remote delivery uses the existing negotiated wrapper transport.
-- `:qa` / `:x` / `:wq` save and detach the workspace; `:w` saves it. `:qa!`
-  stops all controlled sessions and exits with recoverable layout/drafts.
-  `:session quit` stops one session; `:detach` releases its controller;
-  `:q` / `:q!` / `:close` close the focused window and preserve drafts.
-  Closing the last window detaches the workspace, or hides the live in-process
-  agent on Windows. These meanings hold in every buffer and picker.
+- `:qa` saves and detaches. `:wqa` saves and stops the workspace's agents.
+  `:q` and `:wq` act on the focused pane and session. The `!` suffix never
+  expands scope. Direct Windows agents stay in process until stopped.
 - `WITH_VM=1` includes the module in ordinary and release builds. `WITH_VM=0`
   removes its implementation. Runtime activation remains explicit.
 
@@ -1795,15 +1792,23 @@ Workspace commands have the same scope in every pane, report and picker:
 
 | Command | Effect |
 | --- | --- |
-| `:w` / `:workspace save` | Save layout, buffers and drafts independently of session health. |
-| `:qa` / `:x` / `:wq` / `:workspace detach` | Save and detach the workspace; native owners continue. |
-| `:qa!` | Save the workspace, request normal shutdown of all controlled sessions, and exit after acknowledgement. Preserve workspace drafts. |
-| `:q` / `:q!` / `:close` / `Ctrl-W q` | Close the focused window and preserve drafts, releasing control when its last view closes. Closing the last workspace window detaches, or hides the live in-process agent on Windows. |
+| `:w[rite]` | Replace the focused session's records in the last workspace snapshot. Establish a layout on first save. |
+| `:wa[ll]` / `:workspace save` | Save layout, buffers and drafts independently of session health. |
+| `:q[uit]` / `Ctrl-W q` | Close a pane. Detach on the last pane, or hide the in-process Windows agent. |
+| `:qa[ll]` / `:quita[ll]` / `:workspace detach` | Save and detach; native owners continue. |
+| `:q!` / `ZQ`, `:qa!` | Leave one pane or the workspace without requesting a final write. Preserve shared and previously saved drafts. |
+| `:wq`, `:wqa[ll]` | Write, then stop the focused owner and close its pane, or stop all workspace owners and exit. |
+| `:x[it]` / `:exi[t]` / `ZZ`, `:xa[ll]` | As above, skipping unchanged writes. |
+| `:clo[se]` / `Ctrl-W c`, `:on[ly]` / `Ctrl-W o` | Close the focused pane or all others, keeping at least one pane and all agents. |
 | `:session detach` / `:detach` | Release the focused session controller for all its buffers. |
 | `:session quit` | Request normal shutdown of the focused controlled session; refuse unsent drafts or unresolved submissions. |
 | `:session quit!` | Discard that session's drafts and request normal shutdown. |
 | `:sessions quit[!]` | Apply shutdown to all controlled sessions and exit; `!` permits retained drafts. |
 
+The workspace checks all targets before a write-and-stop command. An active
+turn requires `!`; a failed write always blocks shutdown. New owners also check
+for a busy turn at dispatch (`quit_idle`); older ones use the controller's
+last state. Each session receives at most one quit, independent of pane count.
 Shutdown uses the existing owner protocol and never sends SIGKILL. After controller
 preflight and workspace save, an admitted quit stops new draft submissions and
 follows the current outgoing frame. Repeated quit requests coalesce; transport
@@ -2063,7 +2068,7 @@ data-structure shape.
 | View projection | Retrospective verbosity toggles preserve source position; hidden anchors restore predictably. Completion records do not duplicate streamed text. HOLD does not move on incoming output. |
 | Input | Slow/fragmented Escape, UTF-8 and bracketed paste; a paste ending exactly at a read boundary appears without an extra key. Pasted Vim commands never execute. Composer edits, undo and queue handling preserve text. |
 | Grid | PTY screen assertions cover partial writes, blocked output, resize, wide/combining text, external return and force-redraw. No protocol frame or raw model escape reaches the visible terminal. |
-| Windows and lifecycle | Same-conversation splits share one draft; different queries/channels have distinct drafts and frozen routes. Session buffers share one controller. Verify pane-local `:q`/`:q!` and workspace-wide `:qa`/`:qa!` scope in transcripts and queries, `:close`, `:detach`, unsent drafts, failed attach, stale generation and lost acknowledgement without duplicate input or owner kill. |
+| Windows and lifecycle | Same-conversation splits share one draft; different queries/channels have distinct drafts and frozen routes. Session buffers share one controller. Verify pane-local `:q`/`:q!` and workspace-wide `:qa`/`:qa!` scope in transcripts and queries, `:wq`/`:wqa`, busy refusals, failed writes, `:close`, `:only`, `:detach`, unsent drafts, failed attach, stale generation and lost acknowledgement without duplicate input or owner kill. |
 | Saved workspaces | `vm -N`, `-l N`, `--resume`, `--last`, rename and atomic save use a separate namespace from agent CLI flags. Restore split proportions, buffer addresses and anchors across exit/crash; detect live locks and corrupt/newer snapshots. Retain conflicting newer drafts. Never send saved text or restart stopped agents implicitly. |
 | IRC direct routing | Operator and agent DMs work with the built-in and an external IRC fixture, including peers without common channels. Verify exact recipient/identity, same nick on different endpoints/sessions, nick changes/reuse, reconnect, line splitting, errors, NOTICE/actions and mid-send focus changes. Public `/all` never includes queries. |
 | IRC privacy and history | Uninvolved clients, channel history and hosting-agent context never receive peer DMs. Operator DMs stay out of model admission/default history and IRC summaries. Agent DMs wake the right admission path. Resume and read-only history retain recipient/provenance; older readers reject the new schema before mutation. |

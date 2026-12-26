@@ -41,11 +41,15 @@
 
     <h2 id="save">Save and leave</h2>
     <dl>
-      <dt><code>:w</code></dt><dd>Save the workspace and keep it open.</dd>
       <dt><code>:q</code></dt><dd>Close one pane. Closing the last pane detaches the workspace.</dd>
-      <dt><code>:workspace detach</code></dt><dd>Save the layout, leave agents running and print the resume command.</dd>
-      <dt><code>:qa!</code></dt><dd>Stop the sessions under this workspace’s control and exit.</dd>
+      <dt><code>:qa</code> or <code>:workspace detach</code></dt><dd>Save the layout, leave agents running and print the resume command.</dd>
     </dl>
+    <p>In development builds, <code>:w</code> saves the current session and
+      <code>:wa</code> saves the workspace. Use <code>:wq</code> to save and stop
+      one agent or <code>:wqa</code> to save and stop all workspace agents.
+      Append <code>!</code> to either shutdown command to interrupt busy agents.</p>
+    <p>Use <code>:qa</code> to detach across versions. Older builds stop agents on
+      <code>:qa!</code>. Current development builds skip the final save and leave agents running.</p>
     <pre><code>snajpagent vm --resume review</code></pre>
     <p>Restoring the layout leaves stopped sessions stopped. Use
       <code>:session ID</code> to resume one. In development builds,

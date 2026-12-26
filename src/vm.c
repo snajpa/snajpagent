@@ -63,18 +63,20 @@ static const char *const help_rows[] = {
     "Mouse: click an attached pane to INSERT; drag to select and copy; wheel hovered pane",
     "Drag separators to resize. Read-only history/report clicks place the source cursor.",
     ":set mouse/nomouse: enable/disable terminal mouse reporting",
-    ":split [BUFFER] or :sp    :vsplit [BUFFER] or :vsp    :close    :q    :qa",
+    ":split [BUFFER] or :sp    :vsplit [BUFFER] or :vsp    :close    :only",
     ":buffers: conversations    :buffer ADDRESS/ID    :bn/:bp: cycle",
     "/query NICK opens your chat; model conversations are available for viewing",
     "Ctrl-W s/v: split    Ctrl-W w/h/j/k/l: focus    Ctrl-W =: equalize",
-    "Ctrl-W +/-: height    Ctrl-W >/<: width    Ctrl-W q: close",
-    ":focus ID    :wincmd h/j/k/l/w/=/+/-/</>    :cancel: interrupt the focused owner",
+    "Ctrl-W +/-: height    Ctrl-W >/<: width    Ctrl-W q/c: quit/close    Ctrl-W o: only",
+    ":focus ID    :wincmd h/j/k/l/w/o/=/+/-/</>    :cancel: interrupt the focused owner",
     ":workspace    :workspace name NAME    :workspace save",
     ":web: status    :web on [PORT or 127.0.0.1:PORT]    :web link    :web off",
-    "Workspace names accept quoted text. :q / :q! / :close close the focused window.",
+    "Workspace names accept quoted text. :close keeps the last pane. :only keeps this pane.",
     "Enter/:session [ID]: resume owner    :new [NAME]: create owner",
-    ":qa / :x / :wq / :workspace detach: save and detach workspace; sessions continue",
-    ":w: save workspace    :qa!: stop workspace sessions and exit",
+    ":w[rite]: save session    :wa[ll]: save workspace    :q[uit]: leave pane",
+    ":qa[ll]: save and detach    :qa! / :q! (ZQ): leave without writing; agents continue",
+    ":wq: save and stop this agent    :wqa[ll]: save and stop all workspace agents",
+    ":x[it] / ZZ and :xa[ll]: like :wq and :wqa, write only changes. ! permits busy shutdown",
     ":session quit[!]: stop session    :sessions quit[!]: stop all controlled sessions",
     ":session detach (or :detach): detach the focused session; workspace stays open",
     "NORMAL: navigate/edit    INSERT: type into pane    COMMAND-LINE (Ex): : commands",
@@ -241,7 +243,7 @@ struct vm {
     char message[512];
     int output;
     bool dirty, save_dirty, buffers_dirty, meaningful, quit, suspend, entering, paste_failed;
-    bool composer, insert, quit_all, detach_suspend, command_failed;
+    bool composer, insert, quit_all, detach_suspend, command_failed, skip_exit_save;
     bool classic_pending, classic_ready, classic_uncertain;
     bool mouse, mouse_reported, mouse_down, mouse_select, mouse_follow, unfocused;
     uint64_t mouse_window;
@@ -952,6 +954,7 @@ state_restore(struct vm *vm, const json_t *state, char *error, size_t size)
     vm->composer = vm->insert = false;
     vm->quit_all = false;
     vm->quit_window = 0u;
+    vm->skip_exit_save = false;
     vm->dirty = true;
     return 0;
 invalid:
@@ -1168,10 +1171,8 @@ native_checkpoint(struct vm *vm, struct vm_native *native)
 /* Editors stream drafts into workspace buffers. Saving this state must never
  * request a fresh editor snapshot, reconnect a session or wait for a reply. */
 static int
-save(struct vm *vm, const char *name)
+write_state(struct vm *vm, const char *name, json_t *state)
 {
-    if (!vm->meaningful && !name) return 0;
-    json_t *state = state_snapshot(vm);
     char error[256] = "cannot save workspace";
     int rc = -1;
     if (state) {
@@ -1194,6 +1195,109 @@ save(struct vm *vm, const char *name)
     else vm->save_dirty = false;
     /* Failed storage stays visible; retry on another edit or explicit save. */
     vm->save_at = 0u;
+    return rc;
+}
+
+static int
+save(struct vm *vm, const char *name)
+{
+    if (!vm->meaningful && !name) return 0;
+    return write_state(vm, name, state_snapshot(vm));
+}
+
+static int
+check_state(const json_t *state, char *error, size_t size)
+{
+    struct vm checked = {0};
+    int rc = state_restore(&checked, state, error, size);
+    while (checked.native) {
+        struct vm_native *native = checked.native;
+        checked.native = native->next;
+        native_free(native);
+    }
+    snag_vm_connections_free(checked.connections);
+    snag_buf_free(&checked.classic.bytes);
+    windows_free(checked.windows, checked.count);
+    snag_vm_layout_free(checked.layout);
+    json_decref(checked.buffers);
+    return rc;
+}
+
+/* The workspace is the atomic file. For a session write, replace just its
+ * records in the last checkpoint. The first write also establishes a layout. */
+static int
+replace_session(json_t *dest, const json_t *src, const char *key, const char *id)
+{
+    json_t *rows = json_object_get(dest, key);
+    if (!rows) {
+        if (json_object_set_new(dest, key, json_array()) < 0) return -1;
+        rows = json_object_get(dest, key);
+    }
+    const json_t *from = json_object_get(src, key);
+    size_t index = json_array_size(rows);
+    for (size_t i = index; i > 0u; --i) {
+        if (strcmp(snag_json_string(json_array_get(rows, i - 1u), "session"), id)) continue;
+        index = i - 1u;
+        if (json_array_remove(rows, index) < 0) return -1;
+    }
+    for (size_t i = 0u; i < json_array_size(from); ++i) {
+        json_t *row = json_array_get(from, i);
+        if (!strcmp(snag_json_string(row, "session"), id) &&
+            json_array_insert(rows, index++, row) < 0) return -1;
+    }
+    if (!json_array_size(rows)) return json_object_del(dest, key);
+    return 0;
+}
+
+static int
+write_editors(struct vm *vm, bool all, bool update)
+{
+    if (update && !vm->meaningful) return 0;
+    struct snag_vm_connection *c = all ? NULL : focused_connection(vm);
+    json_t *saved = json_object_get(vm->workspace->snapshot, "state");
+    json_t *state = state_snapshot(vm);
+    if (!state) {
+        command_error(vm, "Cannot capture workspace state");
+        return -1;
+    }
+    bool partial = false;
+    if (c && saved && json_equal(json_object_get(saved, "v"), json_object_get(state, "v"))) {
+        json_t *copy = json_deep_copy(saved);
+        json_t *classic = json_object_get(state, "classic");
+        const char *previous = snag_json_string(json_object_get(saved, "classic"), "session");
+        bool replace = !strcmp(vm->classic.session, c->session) ||
+            (previous && !strcmp(previous, c->session));
+        if (!copy || replace_session(copy, state, "buffers", c->session) < 0 ||
+            replace_session(copy, state, "native_input", c->session) < 0 ||
+            (replace && json_object_set(copy, "classic", classic) < 0)) {
+            json_decref(state);
+            json_decref(copy);
+            command_error(vm, "Cannot retain focused session");
+            return -1;
+        }
+        partial = !json_equal(copy, state);
+        json_decref(state);
+        state = copy;
+        /* A new editor can depend on a window or a pending submission that
+         * was not in the last saved layout. Never commit a broken link. */
+        char error[256];
+        if (partial && check_state(state, error, sizeof(error)) < 0) {
+            json_decref(state);
+            command_error(vm, "Session depends on other workspace changes; use :wa first");
+            return -1;
+        }
+    }
+    if (update && json_equal(state, saved)) {
+        json_decref(state);
+        return 0;
+    }
+    uint64_t due = vm->save_at;
+    vm->meaningful = true;
+    int rc = write_state(vm, NULL, state);
+    if (partial && rc == 0) {
+        vm->save_dirty = true;
+        vm->save_at = due;
+    }
     return rc;
 }
 
@@ -1422,19 +1526,8 @@ restore_workspace(struct vm *vm, const char *selector)
     if (!next) return -1;
     snag_vm_workspace_init(next);
     char error[256] = "cannot restore workspace";
-    struct vm checked = {0};
     int rc = snag_vm_workspace_open(next, &vm->store, selector, error, sizeof(error));
-    if (!rc) rc = state_restore(&checked, json_object_get(next->snapshot, "state"),
-        error, sizeof(error));
-    while (checked.native) {
-        struct vm_native *native = checked.native;
-        checked.native = native->next;
-        native_free(native);
-    }
-    snag_vm_connections_free(checked.connections);
-    snag_buf_free(&checked.classic.bytes);
-    windows_free(checked.windows, checked.count);
-    snag_vm_layout_free(checked.layout);
+    if (!rc) rc = check_state(json_object_get(next->snapshot, "state"), error, sizeof(error));
     if (rc < 0) {
         snag_vm_workspace_close(next);
         free(next);
@@ -2102,7 +2195,7 @@ attach(struct vm *vm, const char *selector)
         }
         window->load = LOAD_NONE;
         vm->composer = vm->insert = true;
-        notice(vm, "INSERT  Esc: window navigation; :close detaches this frontend");
+        notice(vm, "INSERT  Esc: window navigation; :q leaves this pane");
         changed(vm);
         return;
     }
@@ -2501,12 +2594,23 @@ draft_sync_pending(struct snag_vm_connection *c)
     return false;
 }
 
+enum quit_write { QUIT_EXPLICIT, QUIT_WRITE, QUIT_UPDATE };
+
 static void
-quit_sessions(struct vm *vm, bool all, bool force)
+quit_sessions(struct vm *vm, bool all, bool force, enum quit_write write)
 {
     struct snag_vm_connection *focused = focused_connection(vm);
     struct vm_launch *direct = direct_session(vm);
     bool any = false;
+    if (write && ((all && vm->launches && !direct) || vm->windows[vm->focus].launch)) {
+        command_error(vm, "Session is starting; wait before saving and quitting");
+        return;
+    }
+    if (write && !all && focused && !focused->bound && !focused->exited &&
+        (focused->instance[0] || focused->control || snag_view_channel_opened(&focused->channel))) {
+        command_error(vm, "Session is not controlled; :attach before saving and quitting");
+        return;
+    }
     for (struct vm_native *native = vm->native; native; native = native->next)
         if ((native->pending_input.len || json_array_size(native->pending_actions)) &&
             (all || (focused && !strcmp(native->session, focused->session)))) {
@@ -2514,7 +2618,7 @@ quit_sessions(struct vm *vm, bool all, bool force)
             return;
         }
     /* Frontends own editors; this process retains the single controller lease. */
-    if (!force || all) {
+    if (!force || all || write) {
         for (struct vm_native *native = vm->native; native; native = native->next) {
             if (!native->terminal || !native->authoritative ||
                 (!all && (!focused || strcmp(native->session, focused->session)))) continue;
@@ -2522,7 +2626,7 @@ quit_sessions(struct vm *vm, bool all, bool force)
                 command_error(vm, errno == ENOTSUP ?
                     "Unsent draft without an exact chat route; :session quit! discards it" :
                     "Cannot inspect frontend draft or exact chat route; "
-                    ":close preserves it, :session quit! discards it");
+                    ":q preserves it, :session quit! discards it");
                 return;
             }
         }
@@ -2542,12 +2646,12 @@ quit_sessions(struct vm *vm, bool all, bool force)
     }
     if (vm->classic.bytes.len && (all || vm->count == 1u || (focused &&
         !strcmp(focused->session, vm->classic.session)))) {
-        if (!force) {
-            command_error(vm, "Unsent classic input; :recover it, :close preserves it, "
+        if (!force && !write) {
+            command_error(vm, "Unsent classic input; :recover it, :q preserves it, "
                 "or :session quit! discards it");
             return;
         }
-        if (!all) {
+        if (!all && !write) {
             snag_buf_reset(&vm->classic.bytes);
             vm->classic_uncertain = false;
         }
@@ -2559,16 +2663,29 @@ quit_sessions(struct vm *vm, bool all, bool force)
             command_error(vm, "Session is detaching; :attach it before requesting shutdown");
             return;
         }
+        if (write && !force && (!json_is_false(json_object_get(c->state, "active")) ||
+            c->inflight)) {
+            command_error(vm, "E37: Agent is busy (add ! to interrupt and quit)");
+            return;
+        }
         if (!force && (!c->terminal_drafts || c->terminal_unrouted)) {
             command_error(vm, !c->terminal_drafts ?
                 "Owner cannot inspect terminal drafts; :classic to inspect, "
-                ":close preserves them, :session quit! discards" :
+                ":q preserves them, :session quit! discards" :
                 "Unsent owner draft without an exact chat route; :classic to inspect it");
             return;
         }
+        if (write) {
+            for (struct snag_vm_buffer *b = c->buffers; !force && b; b = b->next) {
+                if (!b->pending && !b->draft_conflict) continue;
+                command_error(vm, "Unresolved submission or draft conflict; inspect before quit");
+                return;
+            }
+            continue;
+        }
         if (!force && snag_vm_connection_unsaved(c)) {
             command_error(vm, "Unsent draft or unresolved submission; "
-                ":close preserves it, :session quit! discards");
+                ":q preserves it, :session quit! discards");
             return;
         }
         if (!force && draft_sync_pending(c)) {
@@ -2576,10 +2693,14 @@ quit_sessions(struct vm *vm, bool all, bool force)
             return;
         }
     }
-    if (all && save(vm, NULL) < 0) return;
+    /* Preflight every target and commit the draft before sending any quit.
+     * The owner quit protocol also interrupts a running turn. */
+    if (write) {
+        if (write_editors(vm, all, write == QUIT_UPDATE) < 0) return;
+    } else if (all && save(vm, NULL) < 0) return;
     for (struct snag_vm_connection *c = vm->connections; c; c = c->next) {
         if (!c->bound || (!all && c != focused)) continue;
-        if (force && !all) {
+        if (force && !all && !write) {
             snag_vm_connection_discard(c);
             for (struct vm_native *n = vm->native; n; n = n->next) {
                 if (strcmp(n->session, c->session)) continue;
@@ -2587,7 +2708,8 @@ quit_sessions(struct vm *vm, bool all, bool force)
                 n->unrouted_text = NULL;
             }
         }
-        if (snag_vm_connection_control(c, "quit") < 0) {
+        const char *intent = write && !force ? "quit_idle" : "quit";
+        if (snag_vm_connection_control(c, intent) < 0) {
             command_error(vm, "Cannot request session shutdown");
             return;
         }
@@ -2597,6 +2719,7 @@ quit_sessions(struct vm *vm, bool all, bool force)
         snag_app_direct_stop(direct->direct);
         any = true;
     }
+    if (write && (all || vm->count == 1u)) vm->skip_exit_save = true;
     if (any) {
         vm->quit_all = all;
         vm->quit_window = all ? 0u : vm->windows[vm->focus].id;
@@ -2726,6 +2849,7 @@ detach_session(struct vm *vm)
     snag_vm_connection_detach(connection);
     vm->composer = vm->insert = false;
     vm->quit_window = 0u;
+    vm->skip_exit_save = false;
     notice(vm, connection->quitting ? "Detached from pending session shutdown" :
         connection->detaching ? connection->message : "Session detached; owner continues running");
     changed(vm);
@@ -2746,11 +2870,109 @@ window_verbosity(struct vm *vm, struct vm_window *window, unsigned int level)
 
 static void focus_direction(struct vm *, unsigned int);
 
+/* Match only valid Ex prefixes. Resolve scope and force before checking
+ * permissions, including for commands received via the workspace socket. */
+enum ex_action { EX_NONE, EX_WRITE, EX_QUIT, EX_WQ, EX_EXIT, EX_CLOSE, EX_ONLY };
+
+struct ex_command {
+    enum ex_action action;
+    bool all, force;
+};
+
+static struct ex_command
+ex_command(const char *word)
+{
+    static const struct {
+        const char *name;
+        size_t min;
+        enum ex_action action;
+        bool all;
+    } commands[] = {
+        {"write", 1u, EX_WRITE, false}, {"wall", 2u, EX_WRITE, true},
+        {"quit", 1u, EX_QUIT, false}, {"qall", 2u, EX_QUIT, true},
+        {"quitall", 5u, EX_QUIT, true}, {"wq", 2u, EX_WQ, false},
+        {"wqall", 3u, EX_WQ, true}, {"xit", 1u, EX_EXIT, false},
+        {"exit", 3u, EX_EXIT, false}, {"xall", 2u, EX_EXIT, true},
+        {"close", 3u, EX_CLOSE, false}, {"only", 2u, EX_ONLY, false}
+    };
+    size_t n = strlen(word);
+    bool force = n && word[n - 1u] == '!';
+    if (force) --n;
+    for (size_t i = 0u; i < sizeof(commands) / sizeof(*commands); ++i) {
+        if (n >= commands[i].min && !strncmp(word, commands[i].name, n))
+            return (struct ex_command){commands[i].action, commands[i].all, force};
+    }
+    return (struct ex_command){0};
+}
+
+/* A pane can be the last view of a draft while other agents stay open.
+ * Drop only local edits, never a shared draft or a submission receipt. */
+static void
+force_close(struct vm *vm)
+{
+    struct snag_vm_buffer *b = focused_buffer(vm);
+    if (b && b->draft_dirty && b->draft_ready && !b->draft_conflict && !submission_from(vm, b)) {
+        for (size_t i = 0u; i < vm->count; ++i) {
+            if (i != vm->focus && window_buffer(vm, &vm->windows[i]) == b) {
+                close_window(vm);
+                return;
+            }
+        }
+        struct snag_vm_connection *c = b->connection;
+        json_t *sent = c->draft_wait == b && c->draft_sent ? c->draft_sent : b->owner_draft;
+        const char *text = snag_json_string(sent, "text");
+        if (!text || snag_vm_draft_replace(b, 0u, b->draft.len, text, strlen(text)) < 0) {
+            command_error(vm, "Cannot restore the shared draft");
+            return;
+        }
+        b->cursor = (size_t)json_integer_value(json_object_get(sent, "cursor"));
+        b->draft_dirty = false;
+        json_decref(b->native_history);
+        b->native_history = NULL;
+        snag_vm_editor_reset(&b->editor);
+    }
+    close_window(vm);
+}
+
+static void
+leave_windows(struct vm *vm, struct ex_command ex)
+{
+    if (ex.action == EX_WRITE) {
+        if (!write_editors(vm, ex.all, false))
+            notice(vm, !ex.all && focused_connection(vm) ?
+                "Workspace saved: focused session" : "Workspace saved");
+    } else if (ex.action == EX_WQ || ex.action == EX_EXIT) {
+        quit_sessions(vm, ex.all, ex.force, ex.action == EX_EXIT ? QUIT_UPDATE : QUIT_WRITE);
+    } else if (ex.action == EX_ONLY) {
+        uint64_t keep = vm->windows[vm->focus].id;
+        for (struct vm_native *n = vm->native; n; n = n->next) {
+            if (n->window == keep || !n->unrouted) continue;
+            command_error(vm, "Unsent draft without an exact chat route; keep its editor open");
+            return;
+        }
+        while (vm->count > 1u) {
+            size_t before = vm->count;
+            vm->focus = vm->windows[0].id == keep ? 1u : 0u;
+            close_window(vm);
+            if (vm->count == before) return;
+        }
+    } else if (ex.action == EX_CLOSE && vm->count == 1u && !direct_session(vm)) {
+        command_error(vm, "E444: Cannot close last window; use :q");
+    } else if (ex.force && (ex.all || vm->count == 1u) && !direct_session(vm)) {
+        vm->skip_exit_save = true;
+        vm->quit = true;
+    } else if (ex.all) detach_workspace(vm);
+    else if (ex.force && vm->count > 1u) force_close(vm);
+    else close_window(vm);
+}
+
 static void
 window_command(struct vm *vm, unsigned int key)
 {
     if (key == 's' || key == 'v') split(vm, key == 'v' ? SNAG_VM_VERTICAL : SNAG_VM_HORIZONTAL);
-    else if (key == 'q' || key == 'c') close_window(vm);
+    else if (key == 'q') close_window(vm);
+    else if (key == 'c' || key == 'o')
+        leave_windows(vm, ex_command(key == 'c' ? "close" : "only"));
     else if (key == 'w') {
         cancel_search(vm);
         vm->focus = (vm->focus + 1u) % vm->count;
@@ -2842,12 +3064,15 @@ command_single(struct vm *vm, const char *text, bool remote)
         command_error(vm, error);
         return;
     }
-    if (remote && (snag_string_in(word, "classic draft recover qa qa! x wq q! web") ||
+    struct ex_command ex = ex_command(word);
+    if (remote && (ex.action == EX_EXIT || ex.action == EX_WQ || ex.force ||
+        (ex.action == EX_QUIT && (ex.all || vm->count == 1u)) ||
+        (ex.action == EX_CLOSE && vm->count == 1u) ||
+        snag_string_in(word, "classic draft recover web") ||
         (!strcmp(word, "workspace") && snag_string_in(rest, "detach d")) ||
         (!strcmp(word, "sessions") && *rest) ||
         (!strcmp(word, "session") && (!strcmp(rest, "quit!") ||
-            (!strcmp(rest, "quit") && vm->count == 1u))) ||
-        (vm->count == 1u && snag_string_in(word, "q close")))) {
+            (!strcmp(rest, "quit") && vm->count == 1u))))) {
         command_error(vm, "This command requires the operator keyboard");
         free(word);
         return;
@@ -2856,8 +3081,8 @@ command_single(struct vm *vm, const char *text, bool remote)
         if (native->window != vm->windows[vm->focus].id || !native->unrouted) continue;
         /* Navigation must keep this editor alive. Workspace writes and exit
          * already retain its text for explicit recovery without routing it. */
-        if (snag_string_in(word, "workspace web w qa x wq") ||
-            (vm->count == 1u && snag_string_in(word, "close q q!")) ||
+        if (snag_string_in(word, "workspace web") || ex.action == EX_WRITE ||
+            ex.action == EX_ONLY || (ex.action == EX_QUIT && (ex.all || vm->count == 1u)) ||
             (!strcmp(word, "session") && snag_string_in(rest, "quit quit!"))) break;
         command_error(vm, "Unsent draft without an exact chat route; "
             "i to edit it, :session quit! discards it");
@@ -2879,8 +3104,8 @@ command_single(struct vm *vm, const char *text, bool remote)
             changed(vm);
         }
     } else if (!strcmp(word, "wincmd")) {
-        if (strlen(rest) != 1u || !strchr("hjklw=+-<>", *rest))
-            command_error(vm, "Use :wincmd h/j/k/l/w/=/+/-/</>");
+        if (strlen(rest) != 1u || !strchr("hjklwo=+-<>", *rest))
+            command_error(vm, "Use :wincmd h/j/k/l/w/o/=/+/-/</>");
         /* Earlier Ex commands can change the rectangles before the next frame. */
         else if (vm->dirty && strchr("hjkl", *rest) && draw(vm) < 0)
             command_error(vm, "Cannot update the layout for directional focus");
@@ -2926,7 +3151,7 @@ command_single(struct vm *vm, const char *text, bool remote)
         }
     } else if (!strcmp(word, "sessions") &&
         (!strcmp(rest, "quit") || !strcmp(rest, "quit!"))) {
-        quit_sessions(vm, true, rest[4] == '!');
+        quit_sessions(vm, true, rest[4] == '!', QUIT_EXPLICIT);
     } else if (!strcmp(word, "reports")) {
         struct snag_vm_connection *c = focused_connection(vm);
         if (*rest || !c) command_error(vm, "Use :reports in a session window");
@@ -2957,7 +3182,7 @@ command_single(struct vm *vm, const char *text, bool remote)
     else if (!strcmp(word, "session")) {
         if (!strcmp(rest, "d") || !strcmp(rest, "detach")) detach_session(vm);
         else if (!strcmp(rest, "quit") || !strcmp(rest, "quit!"))
-            quit_sessions(vm, false, rest[4] == '!');
+            quit_sessions(vm, false, rest[4] == '!', QUIT_EXPLICIT);
         else session_request(vm, rest);
     }
     else if (!strcmp(word, "new")) {
@@ -2997,15 +3222,7 @@ command_single(struct vm *vm, const char *text, bool remote)
         if (vm->count > count && *rest) buffer_select(vm, rest);
     }
     else if (*rest) command_error(vm, "Unexpected command argument");
-    else if (snag_string_in(word, "close q q!")) close_window(vm);
-    else if (!strcmp(word, "qa!")) {
-        quit_sessions(vm, true, true);
-    }
-    else if (snag_string_in(word, "qa x wq")) detach_workspace(vm);
-    else if (!strcmp(word, "w")) {
-        vm->meaningful = true;
-        if (save(vm, NULL) == 0) notice(vm, "Workspace saved");
-    }
+    else if (ex.action) leave_windows(vm, ex);
     else if (!strcmp(word, "detach")) {
         detach_session(vm);
     } else if (!strcmp(word, "recover") && native_recover(vm)) {
@@ -3255,7 +3472,9 @@ complete_command(struct vm *vm, bool previous)
     static const char *const choices[] = {
         "attach", "b", "bn", "bnext", "bp", "bprevious", "buffer", "buffers",
         "cancel", "classic", "close", "detach", "draft", "focus", "help", "history", "new",
-        "q", "q!", "qa", "qa!", "w", "x", "wq", "recover", "report", "reports", "session",
+        "only", "q", "q!", "qa", "qa!", "quit", "quitall", "qall", "w", "w!", "write",
+        "wa", "wa!", "wall", "wq", "wq!", "wqa", "wqa!", "wqall", "x", "x!", "xit", "exit",
+        "xa", "xa!", "xall", "recover", "report", "reports", "session",
         "sessions", "set", "sp", "split", "verbosity", "vsp", "vsplit",
         "web", "web on", "web off", "web link", "web status",
         "wincmd", "workspace", "workspaces", "draft local", "draft owner", "session detach",
@@ -3887,7 +4106,7 @@ composer_key(struct vm *vm, const struct snag_vm_input_event *event)
         buffer_cycle(vm, c->editor.input->view_reverse);
         vm->composer = vm->insert = true;
     } else if (result == SNAG_VM_EDIT_UPLOAD) upload(vm, c->editor.upload_directory);
-    else if (result == SNAG_VM_EDIT_EXIT) quit_sessions(vm, false, true);
+    else if (result == SNAG_VM_EDIT_EXIT) quit_sessions(vm, false, true, QUIT_EXPLICIT);
     else if (result == SNAG_VM_EDIT_CENTER) vm->windows[vm->focus].center_composer = true;
     changed(vm);
     return true;
@@ -4686,6 +4905,9 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
     }
     if (vm->clipboard.settling || vm->quit || vm->detach_deadline || vm->detach_suspend ||
         vm->switch_workspace || vm->classic_pending) return 0;
+    /* Do not lose edits made while waiting for an owner to exit. */
+    if ((vm->quit_all || vm->quit_window) && event->kind != SNAG_VM_FOCUS)
+        vm->skip_exit_save = false;
     if (event->kind == SNAG_VM_FOCUS) {
         vm->unfocused = !event->focused;
         if (vm->unfocused) vm->mouse_down = false;
@@ -5036,6 +5258,16 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
         }
         if (key != SNAG_VM_KEY_ENTER) vm->command_cursor = at;
         vm->dirty = true;
+        return 0;
+    }
+    if (vm->prefix == 'Z') {
+        vm->prefix = 0;
+        if (!control && (key == 'Z' || key == 'Q')) command(vm, key == 'Z' ? "x" : "q!", false);
+        return 0;
+    }
+    if (!vm->prefix && !vm->insert && !window->native_select &&
+        !window->visual.kind && !control && key == 'Z') {
+        vm->prefix = 'Z';
         return 0;
     }
     if (control && key == 'c' && (vm->searching || vm->copying)) {
@@ -5578,6 +5810,12 @@ connections_step(struct vm *vm)
             if (!pending) snag_vm_connection_detach(c);
         }
         connection_step(vm, c);
+        if (c->quit_refused) {
+            c->quit_refused = false;
+            vm->quit_all = vm->skip_exit_save = false;
+            vm->quit_window = 0u;
+            notice(vm, c->message);
+        }
         for (struct snag_vm_buffer *b = c->buffers; b; b = b->next) {
             int edited = snag_vm_editor_poll(b);
             if (edited < 0) notice(vm, "Cannot continue input history search");
@@ -7259,7 +7497,8 @@ interactive(struct vm *vm)
                         (void)snag_vm_connection_open(c, &vm->store, c->control);
             }
         }
-        if (vm->save_dirty && vm->save_at && snag_monotonic_ms() >= vm->save_at)
+        if (!vm->skip_exit_save && vm->save_dirty && vm->save_at &&
+            snag_monotonic_ms() >= vm->save_at)
             (void)save(vm, NULL);
         uint64_t now = snag_monotonic_ms();
         for (size_t i = 0u; i < vm->count; ++i) {
@@ -7287,7 +7526,7 @@ interactive(struct vm *vm)
             int remaining = vm->prompt_due > now ? (int)(vm->prompt_due - now) : 0;
             if (timeout < 0 || timeout > remaining) timeout = remaining;
         }
-        if (vm->save_at) {
+        if (!vm->skip_exit_save && vm->save_at) {
             uint64_t now = snag_monotonic_ms();
             int remaining = vm->save_at > now ? (int)(vm->save_at - now) : 0;
             if (timeout < 0 || timeout > remaining) timeout = remaining;
@@ -7313,7 +7552,7 @@ interactive(struct vm *vm)
     /* Save once on the way out. A write failure sets the exit status rather
      * than sending the operator back into a detached workspace. */
     vm->quit = true;
-    rc = save(vm, NULL) < 0 ? 1 : 0;
+    rc = !vm->skip_exit_save && save(vm, NULL) < 0 ? 1 : 0;
 out:
     error = errno;
     snag_shutdown_detach(&shutdown);

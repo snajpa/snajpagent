@@ -373,6 +373,29 @@ captured_input_snapshot(void)
     snag_vm_layout_free(vm.layout);
 }
 
+static void
+force_close_unsent_draft(void)
+{
+    const char *id = "0123456789abcdef0123456789abcdef";
+    struct snag_vm_connection *c = snag_vm_connection_new(id);
+    assert(c);
+    struct vm_window windows[] = {{.id = 1u, .kind = VIEW_TRANSCRIPT},
+        {.id = 2u, .kind = VIEW_HELP}};
+    memcpy(windows[0].session_id, id, sizeof(windows[0].session_id));
+    struct vm vm = {.windows = windows, .count = 2u, .connections = c};
+    vm.layout = snag_vm_layout_new(1u);
+    assert(vm.layout && !snag_vm_layout_split(vm.layout, 1u, 2u, SNAG_VM_VERTICAL));
+    struct snag_vm_buffer *b = c->rollout;
+    b->owner_draft = json_pack("{s:s,s:i,s:i}", "text", "saved", "cursor", 5, "revision", 1);
+    b->draft_ready = true;
+    assert(b->owner_draft && !snag_vm_draft_replace(b, 0u, 0u, "saved-new", 9u));
+    leave_windows(&vm, ex_command("q!"));
+    assert(vm.count == 1u && !vm.quit && vm.windows[0].id == 2u);
+    assert(b->draft.len == 5u && !memcmp(b->draft.data, "saved", 5u));
+    snag_vm_layout_free(vm.layout);
+    snag_vm_connections_free(c);
+}
+
 int
 main(void)
 {
@@ -383,6 +406,7 @@ main(void)
     frontend_frame_omits_unconsumed_owner_state();
     retired_frontend_paint();
     captured_input_snapshot();
+    force_close_unsent_draft();
     const char *session = "0123456789abcdef0123456789abcdef";
     struct snag_vm_connection source = {0};
     memcpy(source.session, session, sizeof(source.session));
@@ -417,7 +441,7 @@ main(void)
     assert(!memcmp(vm.classic.command, original, sizeof(original)));
     assert(!vm.classic_pending && vm.native == &native && rollout.terminal_auto);
     vm.command_failed = false;
-    quit_sessions(&vm, true, false);
+    quit_sessions(&vm, true, false, QUIT_EXPLICIT);
     assert(vm.command_failed && strstr(vm.message, "Retained frontend input"));
     assert(vm.native == &native && json_array_size(native.pending_actions) == 1u);
     json_decref(native.pending_actions);

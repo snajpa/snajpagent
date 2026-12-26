@@ -184,7 +184,7 @@ class ReportSearchTests(unittest.TestCase):
         child.repaint_until('command › /search private-query'.encode())
         self.assertEqual(self.inputs(), [])
         self.assertEqual(self.owner.journal.read_bytes(), before)
-        child.finish('close')
+        child.finish('q')
         self.owner.status('detached')
 
     def test_native_search_entry_stays_local_and_can_reopen_the_editor(self):
@@ -200,7 +200,7 @@ class ReportSearchTests(unittest.TestCase):
         child.repaint_until(b'semantic-answer')
         self.assertEqual(len(self.inputs()), 1)
         self.assertEqual(self.inputs()[0]['data']['text'], 'ordinary-after-local-search')
-        child.finish('close')
+        child.finish('q')
 
     def test_native_search_text_and_leading_space_never_reach_the_owner(self):
         child = self.attached('local-search-text')
@@ -211,7 +211,7 @@ class ReportSearchTests(unittest.TestCase):
                 child.repaint_until(b'No matches')
                 self.assertEqual(self.inputs(), [])
                 self.assertEqual(self.owner.journal.read_bytes(), before)
-        child.finish('close')
+        child.finish('q')
 
     def test_report_search_is_scoped_and_keeps_owner_idle(self):
         child = self.attached('report-search')

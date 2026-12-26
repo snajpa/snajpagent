@@ -73,10 +73,23 @@ class CrossSessionTests(ChannelFixture):
     def finish(self):
         self.normal()
         self.child.command('close')
-        self.child.finish('close')
+        self.child.finish('q')
+
+    def test_wq_stops_only_the_focused_owner(self):
+        self.child.write(b'ikeep-source-rollout')
+        self.normal()
+        self.child.command('wq')
+        self.wait_snapshot(lambda rows: rows and len(self.state()['windows']) == 1)
+        self.assertIsNone(self.child.process.poll())
+        self.assertEqual(self.rollout(self.source)['draft'], 'keep-source-rollout')
+        self.assertEqual(self.rollout(self.target)['draft'], 'keep-target-rollout')
+        self.assertTrue(self.owner(self.target)['control'])
+        self.wait(lambda: sum(link.fileno() >= 0 for link in self.server.links.values()) == 2)
+        self.child.finish('wqa')
+        self.wait(lambda: all(link.fileno() < 0 for link in self.server.links.values()))
 
     def test_workspace_force_quit_stops_all_sessions_and_keeps_layout_drafts(self):
-        self.child.finish('qa!')
+        self.child.finish('wqa!')
         self.wait(lambda: all(link.fileno() < 0 for link in self.server.links.values()))
         saved = self.state()
         self.assertEqual(len(saved['windows']), 2)
@@ -106,7 +119,7 @@ class CrossSessionTests(ChannelFixture):
     def test_workspace_force_quit_refuses_an_observed_session_before_stopping_any(self):
         self.child.command('session detach')
         self.wait_snapshot(lambda rows: rows and not self.owner(self.source)['control'])
-        self.child.command('qa!')
+        self.child.command('wqa!')
         self.child.repaint_until(b'is not controlled')
         self.assertIsNone(self.child.process.poll())
         self.assertTrue(all(link.fileno() >= 0 for link in self.server.links.values()))
@@ -114,7 +127,7 @@ class CrossSessionTests(ChannelFixture):
         self.child.command('attach ' + self.source)
         self.child.attached()
         self.child.repaint_until(('Attached session ' + self.source).encode())
-        self.child.finish('qa!')
+        self.child.finish('wqa!')
         self.wait(lambda: all(link.fileno() < 0 for link in self.server.links.values()))
 
     def test_workspace_force_quit_saves_before_stopping_sessions(self):
@@ -132,14 +145,14 @@ class CrossSessionTests(ChannelFixture):
         finally:
             self.child.signal(signal.SIGCONT)
         try:
-            self.child.command('qa!')
+            self.child.command('wqa!')
             self.child.repaint_until(b'cannot save workspace')
             self.assertIsNone(self.child.process.poll())
             self.assertTrue(all(link.fileno() >= 0 for link in self.server.links.values()))
         finally:
             path.rmdir()
             original.rename(path)
-        self.child.finish('qa!')
+        self.child.finish('wqa!')
         self.wait(lambda: all(link.fileno() < 0 for link in self.server.links.values()))
 
     def test_session_detach_keeps_workspace_and_other_session_attached(self):

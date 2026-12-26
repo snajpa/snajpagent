@@ -79,7 +79,7 @@ class WorkspaceCatalogTests(unittest.TestCase):
         child.write(b'G\r')
         child.repaint_until(('REPORT ' + self.owner.sid[:8] + ' ' + reports[-1]['id'][:8]).encode())
         child.repaint_until(b'Help and settings')
-        child.finish('close')
+        child.finish('q')
         self.owner.status('stored')
         self.assertEqual(self.owner.journal.read_bytes(), before)
 
@@ -102,7 +102,7 @@ class WorkspaceCatalogTests(unittest.TestCase):
         child.command('reports')
         child.repaint_until(b'incomplete final catalogue entry')
         self.assertEqual(self.reports(2), reports)
-        child.finish('close')
+        child.finish('q')
 
 
 if __name__ == '__main__':

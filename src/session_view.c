@@ -864,6 +864,7 @@ dispatch(struct snag_view_server *server, struct view_peer *peer, const json_t *
             json_array_append_new(features, json_string("send")) < 0 ||
             json_array_append_new(features, json_string("send_queued")) < 0 ||
             json_array_append_new(features, json_string("quit_clean")) < 0 ||
+            json_array_append_new(features, json_string("quit_idle")) < 0 ||
             json_array_append_new(features, json_string("queue")) < 0) {
             json_decref(capabilities);
             return -1;
@@ -982,6 +983,13 @@ dispatch(struct snag_view_server *server, struct view_peer *peer, const json_t *
     }
     if (!strcmp(type, "submit") || !strcmp(type, "command") || !strcmp(type, "queue"))
         return submit(server, peer, message);
+    if (!strcmp(type, "quit_idle")) {
+        /* A turn may have started while the controller was saving. */
+        if (!json_is_false(json_object_get(server->state, "active")))
+            return reply(peer, json_pack("{s:s,s:s,s:s}", "type", "error", "intent", type,
+                "message", "E37: Agent is busy (add ! to interrupt and quit)"));
+        type = "quit";
+    }
     if (!strcmp(type, "quit_clean")) {
         for (const struct view_draft *d = server->drafts; d; d = d->next)
             if (json_string_length(d->text)) return refuse(peer, "Owner has an unsent draft");

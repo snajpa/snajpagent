@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+- Change Vim quit commands. `:qa!` now detaches without a final write; earlier
+  builds stopped all agents. Use `:qa` to save and detach across versions.
+  `:wq` and `:wqa` now save and stop one agent or all workspace agents. Add
+  `!` to interrupt active work. Use `:x` / `:xa` to write only changes.
+  `:w` saves one session, `:wa` the layout and all drafts. Add `:only`, `ZZ`
+  and `ZQ`. `:close` keeps the last pane open.
+
 - Select Ultrafast with `/fast ultra` or toggle it with `/ultrafast`.
   `/model list` marks supported models. Switching to an unsupported model
   temporarily uses the provider default. `/fast on` still requests priority.

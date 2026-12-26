@@ -120,9 +120,13 @@ commands in NORMAL mode:
 | `:new tests` | Start a new session in the current pane. |
 | `:session ID` | Attach a running session or resume a stopped one. |
 | `:history` | Browse the transcript. |
-| `:w` | Save the workspace. |
-| `:workspace detach` | Save and leave the agents running. |
-| `:qa!` | Stop controlled sessions and exit. |
+| `:w` / `:wa` | Save the focused session / the whole workspace. |
+| `:q` / `:qa` | Close a pane / save and detach. Agents keep running. |
+| `:wq` / `:wqa` | Save and stop the focused agent / all workspace agents. |
+
+Add `!` to `:wq` or `:wqa` to interrupt busy agents after saving.
+Use `:qa` to detach across versions. Older builds stop agents on `:qa!`;
+current development builds skip the final save and leave agents running.
 
 Run `snajpagent vm --resume review` to restore the layout. Stopped sessions
 stay stopped until you resume them. The experimental Windows workspace

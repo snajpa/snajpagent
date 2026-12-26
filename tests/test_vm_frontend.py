@@ -491,6 +491,38 @@ class WorkspaceTests(unittest.TestCase):
                                 capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_ex_scopes_aliases_and_last_window(self):
+        child = self.start('-N', 'ex-windows')
+        child.command('clo')
+        child.repaint_until(b'Cannot close last window')
+        child.command('split; vsp; focus 2; onl; wal!')
+        child.repaint_until(b'Workspace saved')
+        state = next(iter(self.snapshots().values()))['state']
+        self.assertEqual([w['id'] for w in state['windows']], [2])
+        for command in ('wqa!!', 'wqall extra', 'quitalll', 'ex', 'wqalz'):
+            child.command(command)
+            child.read(.05)
+            self.assertIsNone(child.process.poll())
+        child.command('vsp; quit; split; close; write!')
+        child.repaint_until(b'Workspace saved')
+        child.finish('xall')
+        self.assertEqual(len(next(iter(self.snapshots().values()))['state']['windows']), 1)
+
+    def test_write_vs_update_and_force_leave(self):
+        for command in ('xit', 'exit', 'x', 'xa', 'xal!', 'xall', 'q!', 'qall!', 'quitall!', 'ZQ'):
+            with self.subTest(command=command):
+                child = self.start('-N', 'update-' + command)
+                child.command('wa')
+                child.repaint_until(b'Workspace saved')
+                before = self.snapshots()
+                if command == 'ZQ':
+                    child.write(b'ZQ')
+                    child.wait_exit()
+                    self.assertEqual(child.process.returncode, 0)
+                else:
+                    child.finish(command)
+                self.assertEqual(before, self.snapshots())
+
     def test_ex_command_chain_preserves_quoted_names_and_split_order(self):
         child = self.start('-N', 'chain-start')
         child.command("  vsp ; :split ; workspace name 'chain; workspace'; w ; ")
@@ -885,9 +917,10 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(list((self.root / 'state' / 'sessions').iterdir()), [])
 
     def test_untouched_picker_does_not_create_workspace(self):
-        child = self.start()
-        child.finish('qa')
-        self.assertEqual(self.snapshots(), {})
+        for leave in ('qa', 'x', 'xa'):
+            child = self.start()
+            child.finish(leave)
+            self.assertEqual(self.snapshots(), {}, leave)
         self.assertEqual(list((self.root / 'state' / 'sessions').iterdir()), [])
         self.assertNotIn(b'You can resume', child.output)
 
@@ -916,13 +949,13 @@ class WorkspaceTests(unittest.TestCase):
         saved = self.wait_snapshot(lambda rows: any(row['name'] == 'renamed'
                                                   for row in rows.values()))
         sid, = saved
-        child.finish('close')
+        child.finish('q')
         command = self.resume_hint(child, sid)
         self.assertIn(b'\x1b[1;32m' + '• You can resume this workspace'.encode(), child.output)
         self.assertIn(b'following command:\x1b[0m', child.output)
         resumed = self.start(*command[4:], extra_env={'NO_COLOR': '1'})
         self.assertIn(b'\trenamed\topen\t', self.cli('-l').stdout)
-        resumed.finish('close')
+        resumed.finish('q')
         self.resume_hint(resumed, sid)
         self.assertNotIn(b'\x1b[1;32m', resumed.output.rsplit(b'\x1b[?1049l', 1)[-1])
 

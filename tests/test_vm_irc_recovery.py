@@ -104,7 +104,7 @@ class RecoveryTests(ChannelFixture):
         text = 'uncertain private é界 body'
         self.uncertain(text)
         previous = self.focused_buffer()['route']
-        self.child.finish('close')
+        self.child.finish('q')
         self.child = self.workspace_start('--resume', 'irc-recovery')
         self.term = self.child
         self.child.attached()
@@ -121,7 +121,7 @@ class RecoveryTests(ChannelFixture):
         inputs = [e['data'] for e in self.events() if e['type'] == 'input_received']
         self.assertNotIn(text, json.dumps(inputs, ensure_ascii=False))
         self.normal()
-        self.child.finish('close')
+        self.child.finish('q')
 
     def test_recovered_body_stays_pinned_if_peer_nick_changes(self):
         text = 'uncertain message for original peer'
@@ -141,7 +141,7 @@ class RecoveryTests(ChannelFixture):
         self.assertFalse(any(nick == 'queryop' and 'PRIVMSG renamed-peer :' in line
                              for nick, line in self.server.lines))
         self.assertNotIn(text, json.dumps(self.seen, ensure_ascii=False))
-        self.child.finish('close')
+        self.child.finish('q')
 
     def test_query_with_text_keeps_the_disconnected_target(self):
         self.uncertain('original uncertain body')
@@ -151,7 +151,7 @@ class RecoveryTests(ChannelFixture):
         self.assertIn('IRC query changed; reopen before sending', report)
         self.assertFalse(any('never send this' in line for _, line in self.server.lines))
         self.assertNotIn('never send this', json.dumps(self.seen))
-        self.child.finish('close')
+        self.child.finish('q')
 
     def test_join_from_disconnected_query_uses_current_connection(self):
         self.uncertain('original uncertain body')
@@ -164,7 +164,7 @@ class RecoveryTests(ChannelFixture):
         current = self.focused_buffer()['route']
         self.assertEqual(current['connection'], previous['connection'])
         self.assertGreater(current['generation'], previous['generation'])
-        self.child.finish('close')
+        self.child.finish('q')
 
 
 if __name__ == '__main__':

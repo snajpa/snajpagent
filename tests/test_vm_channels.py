@@ -99,7 +99,7 @@ class ChannelWorkspaceTests(ChannelFixture):
         self.child.write(b'@priv\thello\r')
         self.operator_wire('PRIVMSG private-peer :@private-peer hello')
         self.normal()
-        self.child.finish('close')
+        self.child.finish('q')
 
     def test_cancelled_query_draft_is_retained_only_in_its_conversation(self):
         from test_vm_mouse import current_rows
@@ -166,11 +166,11 @@ class ChannelWorkspaceTests(ChannelFixture):
         self.assert_no_wire('lab-pane-draft')
         self.normal()
         child.command('close')
-        child.finish('close')
+        child.finish('q')
         child = self.workspace_start('--resume', 'channel-panes')
         child.repaint_until(b'lab-pane-draft')
         self.assert_no_wire('lab-pane-draft')
-        child.finish('close')
+        child.finish('q')
 
     def test_channel_history_and_private_query_are_separate(self):
         self.server.send('queryop', ':peer!u@fake PRIVMSG #lab :lab-public-body\r\n'
@@ -199,7 +199,7 @@ class ChannelWorkspaceTests(ChannelFixture):
         self.child.repaint_until(b'private-hidden-body')
         self.normal()
         self.child.command('close')
-        self.child.finish('close')
+        self.child.finish('q')
 
 
 class StandaloneFeedbackTests(ChannelFixture):
@@ -250,7 +250,7 @@ class ChannelPrefixWorkspaceTests(ChannelFixture):
         child.repaint_until(b'[$side]')
         child.repaint_until(b'custom-channel-retained-in-pane')
         child.write(b'\x1b')
-        child.finish('close')
+        child.finish('q')
 
 
 class HostedChannelWorkspaceTests(QueryFixture):
@@ -298,7 +298,7 @@ class HostedChannelWorkspaceTests(QueryFixture):
         self.assertEqual(routes[0]['room'], '#lab')
         self.assertEqual(routes[1]['peer'], 'query-peer')
         child.command('close')
-        child.finish('close')
+        child.finish('q')
         self.child = self.workspace_start('--resume', 'hosted-panes')
         self.child.attached()
         self.child.repaint_until(b'hosted-pane-draft')
@@ -307,7 +307,7 @@ class HostedChannelWorkspaceTests(QueryFixture):
         self.peer.drain(.1)
         self.assertNotIn(b'hosted-private-draft', self.peer.buf)
         self.normal()
-        self.child.finish('close')
+        self.child.finish('q')
 
 
 if __name__ == '__main__':

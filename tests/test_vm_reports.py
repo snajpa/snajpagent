@@ -61,7 +61,7 @@ class ReportTests(unittest.TestCase):
         resumed.command('report')
         resumed.repaint_until(b'REPORT')
         self.assertEqual(self.inputs(), [])
-        resumed.finish('close')
+        resumed.finish('q')
 
     def test_search_orders_two_commands_at_the_same_journal_position(self):
         child = self.attached('ordered-commands')
@@ -169,7 +169,7 @@ class ReportTests(unittest.TestCase):
         child.write(b'G')
         self.wait_snapshot(lambda rows:
             next(iter(rows.values()))['state']['windows'][0].get('byte', 0) > 0)
-        child.finish('close')
+        child.finish('q')
         saved = next(iter(self.snapshots().values()))['state']
         self.assertEqual(saved['windows'][0]['kind'], 'report')
         self.assertGreater(saved['windows'][0]['byte'], 0)
@@ -223,12 +223,12 @@ class ReportTests(unittest.TestCase):
         child.command('history')
         child.repaint_until(b'newer unsent text')
         self.assertEqual(self.inputs(), [])
-        child.finish('close')
+        child.finish('q')
         self.owner.status('detached')
 
     def test_saved_pending_command_queries_receipt_without_reexecution(self):
         child = self.attached('lost-receipt')
-        child.finish('close')
+        child.finish('q')
         self.owner.status('detached')
         peer = self.owner.view(bind=True)
         request = peer.command('/fast on')

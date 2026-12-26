@@ -229,14 +229,14 @@ class WorkspaceNotificationTests(unittest.TestCase):
         resumed.repaint_until(b'newer unsent draft')
         resumed.command('report ' + reports[1]['id'])
         resumed.repaint_until(b'configuration reloaded:')
-        resumed.finish('close')
+        resumed.finish('q')
         self.owner.status('detached')
 
     def test_reports_created_while_workspace_closed_are_discovered(self):
         child = self.start('-N', 'offline-notifications')
         child.command('attach ' + self.owner.sid)
         child.attached()
-        child.finish('close')
+        child.finish('q')
         peer = self.owner.view(bind=True)
         peer.result(peer.command('/configure'))
         self.owner.wait_event('control_finished')
@@ -249,7 +249,7 @@ class WorkspaceNotificationTests(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text())['state']['windows'][0]['kind'], 'transcript')
         resumed.command('report')
         resumed.repaint_until(b'configuration reloaded:')
-        resumed.finish('close')
+        resumed.finish('q')
 
 
 if __name__ == '__main__':

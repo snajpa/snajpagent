@@ -728,6 +728,9 @@ class SessionViewTests(unittest.TestCase):
         request = peer.submit('start held turn')
         self.assertEqual(peer.result(request)['status'], 'committed')
         self.assertTrue(started.wait(5))
+        # A turn can start after a controller has checked its local state.
+        peer.send(type='quit_idle', generation=peer.generation)
+        self.assertIn('Agent is busy', peer.until('error')['message'])
         steering = peer.submit('change the pending task')
         receipt = peer.result(steering)
         self.assertEqual(receipt['status'], 'committed', receipt)

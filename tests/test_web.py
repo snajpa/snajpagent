@@ -154,7 +154,7 @@ class WebTests(Terminal):
         self.wait('Draft')
         self.request('/input', b':help\r', 409, headers=first)
         self.assertEqual(len(list(self.state.glob('sessions/*/view.sock'))), 1)
-        self.request('/input', b':qa!\r')
+        self.request('/input', b':wqa!\r')
         self.assertEqual(self.process.wait(timeout=8), 0)
 
     def tty(self, *args):
@@ -469,7 +469,7 @@ class WebTests(Terminal):
         self.wait('draft-kept')
         ready.set()
         self.wait('finished', keep='draft-kept')
-        self.request('/input', b'\x1b[27u:qa!\r')
+        self.request('/input', b'\x1b[27u:wqa!\r')
         self.assertEqual(self.process.wait(timeout=8), 0)
 
     def test_single_session_and_prompt(self):

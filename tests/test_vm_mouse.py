@@ -309,7 +309,7 @@ class ReportMouseTests(unittest.TestCase):
         self.assertEqual(rollout(self.save(child, 'status')['buffers'][0])['draft'], 'status')
         self.assertEqual(self.inputs(), [])
         self.assertEqual(self.owner.journal.read_bytes(), before)
-        child.finish('qa!')
+        child.finish('wqa!')
 
 
 if __name__ == '__main__':

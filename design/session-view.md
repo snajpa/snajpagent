@@ -91,7 +91,7 @@ All message names below are the JSON `type` value. A new client sends
 `{"type":"hello","version":1}`. `capabilities` supplies `version`, the full
 `session` ID, a random live-owner `instance` ID and `features`.
 The implemented features are `observe`, `control`, `submit`, `cancel`, `quit`,
-`detach`, `receipts`, `drafts`, `commands`, `queue`, `send`, `send_queued`, `quit_clean`, `terminal_commands`, `reports`,
+`detach`, `receipts`, `drafts`, `commands`, `queue`, `send`, `send_queued`, `quit_clean`, `quit_idle`, `terminal_commands`, `reports`,
 `irc_queries`, `irc_channels`, `irc_connections` and `editor_feedback`.
 
 After hello, `state` messages contain a `state` object with committed `seq`,
@@ -116,6 +116,7 @@ still causes the history reader to return its new page.
 | `reserve` | `reserved` with a `generation`, or `error`. Uses the same exclusive reservation as the classic terminal. |
 | `commit` with `generation` | `bound` with that generation. The client may then submit input. Classic STATUS now reports attached. |
 | `submit` with `generation`, 32-character lowercase hexadecimal `id`, and `text` | `result` with that ID and `pending`, followed by `committed` or `rejected`. Input without `route` addresses the rollout, including when the previous terminal showed IRC. A query route addresses that exact operator conversation. Active work uses existing steering/queue admission. Slash commands use the separate `command` exchange; `/ro` retains the ordinary read-only prompt syntax. |
+| `quit_idle` with `generation` | After saving drafts, a bound controller requests normal `quit` only while the owner is idle. A busy owner replies with `error` and `intent: quit_idle` and keeps the controller attached. |
 | `quit_clean` with `generation` | Bound controller requests normal `quit` only if no routed owner draft has text. The model client also checks `unrouted_drafts` at bind. |
 | `send_queued` with `id` and `text` | Independent input with the future-turn policy of `queue`. Requires its own advertised capability. |
 | `send` with `id` and `text` | Uses the same rollout input admission and receipts as `submit`, independently of the controlling attachment. Requires hello and the advertised capability; accepts no generation, route, command or draft revision. The existing controller and draft remain unchanged. |

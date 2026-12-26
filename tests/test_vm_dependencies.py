@@ -273,7 +273,7 @@ class DependencyTests(unittest.TestCase):
         child.repaint_until(b'Match')
         child.repaint_until(b'preview-start')
         self.assertNotIn(b'irc-ui-secret', child.output)
-        child.finish('close')
+        child.finish('q')
         self.assertEqual(journal.read_bytes(), original)
 
 

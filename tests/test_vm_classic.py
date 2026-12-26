@@ -42,7 +42,7 @@ class ClassicTests(unittest.TestCase):
         child.until(b'semantic-answer', 10)
         self.owner.wait_event('response_completed')
         self.returned(child)
-        child.finish('close')
+        child.finish('q')
         self.owner.status('detached')
         self.assertEqual(len(self.inputs()), 1)
         self.assertIn('fast-classic-marker', json.dumps(self.inputs()[0]))
@@ -54,7 +54,7 @@ class ClassicTests(unittest.TestCase):
         child.command('classic')
         child.repaint_until(b'Use :classic SESSION_ID or select a session')
         self.assertIsNone(child.process.poll())
-        child.finish('close')
+        child.finish('q')
         self.assertIsNone(self.saved()['classic'])
         self.owner.status('detached')
         self.assertEqual(self.owner.identity(), self.owner.owner_identity)
@@ -72,7 +72,7 @@ class ClassicTests(unittest.TestCase):
         child.until(b'semantic-answer', 10)
         self.owner.wait_event('response_completed')
         self.returned(child)
-        child.finish('close')
+        child.finish('q')
         self.assertEqual(len(self.inputs()), 1)
         actual = self.inputs()[0]['data']['text']
         if actual != text:
@@ -93,7 +93,7 @@ class ClassicTests(unittest.TestCase):
         child.until('›'.encode())
         child.resize(18, 120)
         self.returned(child)
-        child.finish('close')
+        child.finish('q')
         self.owner.status('detached')
         self.assertEqual(self.inputs(), [])
 
@@ -125,7 +125,7 @@ class ClassicTests(unittest.TestCase):
             rollout(next(iter(rows.values()))['state']['buffers'][0])['draft'] == '')
         self.assertEqual(rollout(self.saved()['buffers'][0])['draft'], '')
         child.command('close')
-        child.finish('close')
+        child.finish('q')
         self.owner.status('detached')
         self.assertEqual(self.inputs(), [])
 
@@ -156,13 +156,13 @@ class ClassicTests(unittest.TestCase):
         child.write(b'\x1b:workspace save\r')
         self.wait_snapshot(lambda rows: next(iter(rows.values()))['state']['classic'] is None)
         self.assertEqual(rollout(self.saved()['buffers'][0])['draft'], 'kept\n\\x1b[A')
-        child.finish('close')
+        child.finish('q')
         self.assertEqual(self.inputs(), [])
         self.owner.status('stored')
 
     def test_saved_typeahead_never_replays_and_recovers_to_its_own_session(self):
         child = self.start('-N', 'uncertain')
-        child.finish('close')
+        child.finish('q')
         path, = (self.root / 'state' / 'workspaces').glob('*/workspace.json')
         saved = json.loads(path.read_text())
         saved['state']['classic'] = {'session': self.owner.sid,
@@ -180,7 +180,7 @@ class ClassicTests(unittest.TestCase):
         self.wait_snapshot(lambda rows: next(iter(rows.values()))['state']['classic'] is None)
         self.assertEqual(self.saved()['buffers'][0]['session'], self.owner.sid)
         self.assertEqual(rollout(self.saved()['buffers'][0])['draft'], 'unknown\n\\x00\\xff')
-        child.finish('close')
+        child.finish('q')
         self.assertEqual(self.inputs(), [])
 
     def test_busy_owner_rejects_handshake_and_keeps_queued_input(self):
@@ -194,7 +194,7 @@ class ClassicTests(unittest.TestCase):
         child.repaint_until(b'sessions')
         self.assertEqual(base64.b64decode(self.saved()['classic']['input']), b'queued-for-owner\r')
         self.assertEqual(self.inputs(), [])
-        child.finish('close')
+        child.finish('q')
         self.owner.status('attached')
         self.owner.finish(attached, b'/s d')
 
@@ -228,7 +228,7 @@ class ClassicTests(unittest.TestCase):
         child.write(b'/exit\r')
         child.until(b'\x1b[?1049h')
         self.owner.status('stored')
-        child.finish('close')
+        child.finish('q')
 
 
 if __name__ == '__main__':

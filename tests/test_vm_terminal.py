@@ -979,7 +979,7 @@ class NativePaneTests(unittest.TestCase):
         pane.send_text('without-recipient\x1b:w\r')
         pane.wait('Workspace saved', timeout=3)
         snapshot, = (self.root / 'state' / 'workspaces').glob('*/workspace.json')
-        pane.submit(':x')
+        pane.submit(':qa')
         pane.wait_dead()
         self.owner.status('detached')
         saved = json.loads(snapshot.read_text())['state']

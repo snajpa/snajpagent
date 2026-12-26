@@ -80,11 +80,11 @@ class ConnectionWorkspaceTests(ChannelFixture):
         child.write(b'\x1b[Z\x1b[Z\x1b[Z')
         child.repaint_until(b'keep-connection-draft')
         self.normal()
-        child.finish('close')
+        child.finish('q')
         child = self.workspace_start('--resume', 'connection-panes')
         child.repaint_until(b'[' + self.server.endpoint.encode() + b']')
         child.repaint_until(b'keep-connection-draft')
-        child.finish('close')
+        child.finish('q')
 
 
 if __name__ == '__main__':

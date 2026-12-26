@@ -364,6 +364,8 @@ class SessionTools(unittest.TestCase):
         self.assertEqual(ex('focus 999')['type'], 'error')
         self.assertEqual(ex('split\nqa!')['type'], 'error')
         self.assertEqual(ex('help; qa!')['type'], 'error')
+        for command in ('qall!', 'quitall', 'wq', 'wqal!', 'wqall', 'exit', 'xi!', 'xall', 'qu!'):
+            self.assertEqual(ex(command)['type'], 'error', command)
         self.assertEqual(len(ex('close')['windows']), 1)
         self.assertEqual(ex('close')['type'], 'error')
         child.finish()

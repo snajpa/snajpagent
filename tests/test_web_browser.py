@@ -108,7 +108,7 @@ class BrowserTests(Terminal):
         keys.press('Enter')
         self.scroll(page)
         keys.press('Escape')
-        keys.type(':qa!')
+        keys.type(':wqa!')
         keys.press('Enter')
         self.assertEqual(self.process.wait(timeout=8), 0)
 
@@ -396,7 +396,7 @@ class BrowserTests(Terminal):
         page.reload()
         self.until(page, "document.querySelector('#screen').innerText.includes('Draft from')")
         self.snapshot(page, 'reload')
-        keys.type(':qa!')
+        keys.type(':wqa!')
         keys.press('Enter')
         self.assertEqual(self.process.wait(timeout=8), 0)
 

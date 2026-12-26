@@ -176,7 +176,7 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
                 break
             child.read(.02)
         self.assertEqual(inputs.count('input-during-owner-startup'), 1)
-        child.finish('qa!')
+        child.finish('wqa!')
         self.status(sid, 'stored')
 
     def test_startup_typeahead_keeps_escape_and_background_draft(self):
@@ -205,7 +205,7 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
                 break
             child.read(.02)
         self.assertEqual(inputs.count('kept-before-owner-ready'), 1)
-        child.finish('qa!')
+        child.finish('wqa!')
         self.status(sid, 'stored')
 
     def test_failed_startup_keeps_typeahead_for_explicit_recovery(self):
@@ -231,7 +231,7 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         self.assertFalse(any(e['type'] == 'input_received' and
                              e['data']['text'] == 'kept-after-startup-failure'
                              for e in self.events(journal)))
-        child.finish('close')
+        child.finish('q')
 
     def test_session_picker_first_entry_starts_a_new_session(self):
         child = self.start('-N', 'picker-new')
@@ -239,7 +239,7 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         self.assertEqual(self.journals(), [])
         child.write(b'\r')
         journal = self.ready(child)
-        child.finish('qa!')
+        child.finish('wqa!')
         self.status(journal.parent.name, 'stored')
 
     def test_session_picker_keeps_existing_selection_across_refresh(self):
@@ -270,7 +270,7 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         self.ready(child, 2)
         self.assertEqual(existing.read_bytes(), before)
         self.assertEqual(len(self.owner_pids()), 1)
-        child.finish('qa!')
+        child.finish('wqa!')
 
     def test_workspace_save_and_exit_after_an_owner_dies(self):
         child = self.start('-N', 'one-stopped', columns=180)
@@ -293,7 +293,7 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         self.assertEqual({b['session']: rollout(b)['draft'] for b in saved['buffers']},
                          {first: 'first draft', second: 'second draft'})
         child.command('sp')
-        child.finish('wq')
+        child.finish('qa')
         self.status(second, 'detached')
         state = next(iter(self.snapshots().values()))['state']
         self.assertEqual(len(state['windows']), 3)
@@ -355,7 +355,7 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         resumed.repaint_until(b'beta draft')
         self.assertEqual(self.owner_pids(), pids)
         self.assertEqual(len(next(iter(self.snapshots().values()))['state']['windows']), 2)
-        resumed.finish('qa!')
+        resumed.finish('wqa!')
         for journal in (first, second):
             self.status(journal.parent.name, 'stored')
 
@@ -372,19 +372,19 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         child.until(b'launch-answer-marker', 10)
         child.write(b'\x1b')
         time.sleep(.06)
-        child.finish('close')
+        child.finish('q')
         self.status(journal.parent.name, 'detached')
         self.assertEqual(len([e for e in self.events(journal) if e['type'] == 'input_received']), 1)
         resumed = self.start('--resume', 'layout', expect=b'\x1b[?1049h')
         resumed.attached()
-        resumed.finish('qa!')
+        resumed.finish('wqa!')
         self.status(journal.parent.name, 'stored')
 
     def test_explicit_resume_and_saved_workspace_never_restart_stopped_owner(self):
         journal = self.seed()
         child = self.start('-N', 'saved', '--session', journal.parent.name, expect=b'\x1b[?1049h')
         self.ready(child)
-        child.finish('qa!')
+        child.finish('wqa!')
         self.status(journal.parent.name, 'stored')
         count = len([e for e in self.events(journal) if e['type'] == 'input_received'])
         restored = self.start('--resume', 'saved', expect=b'\x1b[?1049h')
@@ -394,7 +394,7 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         restored.command('session')
         self.ready(restored)
         self.assertEqual(len([e for e in self.events(journal) if e['type'] == 'input_received']), count)
-        restored.finish('qa!')
+        restored.finish('wqa!')
 
     def test_picker_enter_resumes_and_live_selection_keeps_same_owner(self):
         journal = self.seed()
@@ -404,12 +404,12 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         self.ready(child)
         pids = self.owner_pids()
         self.assertEqual(len(pids), 1)
-        child.command('close')
+        child.command('q')
         child.wait_exit()
         again = self.start('--session', journal.parent.name, expect=b'\x1b[?1049h')
         self.ready(again)
         self.assertEqual(self.owner_pids(), pids)
-        again.finish('qa!')
+        again.finish('wqa!')
 
     def test_startup_error_is_reported_without_replacing_old_owner(self):
         child = self.start('-N', 'failure')
@@ -423,7 +423,7 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         self.assertEqual(len(self.owner_pids()), 1)
         child.write(b'\x17h')
         child.attached()
-        child.finish('qa!')
+        child.finish('wqa!')
         self.assertTrue(journal.exists())
 
     def test_slow_launch_does_not_take_over_repurposed_window(self):
@@ -445,7 +445,7 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         self.status(journal.parent.name, 'detached')
         child.command('session ' + journal.parent.name)
         self.ready(child)
-        child.finish('qa!')
+        child.finish('wqa!')
 
     def test_exec_failure_reports_then_allows_explicit_retry(self):
         copy = self.root / 'exec-retry-binary'
@@ -471,14 +471,14 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         child.command('new retried')
         journal = self.ready(child)
         self.assertFalse(any(e['type'] == 'input_received' for e in self.events(journal)))
-        child.finish('qa!')
+        child.finish('wqa!')
         self.status(journal.parent.name, 'stored')
 
     def test_frontend_loss_during_bootstrap_preserves_launch_and_private_pty(self):
         child, receipt, release = self.barrier()
         child.command('new survivor')
         self.wait_file(receipt)
-        child.finish('close')
+        child.finish('q')
         # Close the actual PTY before allowing exec to establish the native owner.
         child.close()
         self._cleanups = [item for item in self._cleanups if item[0] != child.close]
@@ -494,7 +494,7 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         self.assertEqual(len(self.journals()), 1)
         restored.write(b'j\r')
         self.ready(restored)
-        restored.finish('qa!')
+        restored.finish('wqa!')
 
     def test_repeated_resume_in_splits_joins_one_pending_launch(self):
         journal = self.seed()
@@ -512,7 +512,7 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
             all(window['history']['session'] == journal.parent.name
                 for window in next(iter(rows.values()))['state']['windows']))
         self.assertEqual(len(self.owner_pids()), 1)
-        child.finish('qa!')
+        child.finish('wqa!')
         self.status(journal.parent.name, 'stored')
 
     def test_irc_bind_failure_reports_retained_session_and_can_be_retried(self):
@@ -537,7 +537,7 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         listener.close()
         child.command('session ' + journal.parent.name)
         self.ready(child)
-        child.finish('qa!')
+        child.finish('wqa!')
         self.status(journal.parent.name, 'stored')
 
     def test_live_busy_owner_is_never_replaced(self):
@@ -549,8 +549,8 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         second.repaint_until(b'controller')
         self.assertEqual(self.owner_pids(), pids)
         self.status(journal.parent.name, 'attached')
-        second.finish('close')
-        first.finish('qa!')
+        second.finish('q')
+        first.finish('wqa!')
 
     def test_tiny_terminal_can_start_unnamed_owner(self):
         child = self.start('-N', 'tiny')
@@ -562,7 +562,7 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         self.assertEqual(len(self.journals()), 1)
         child.resize(12, 100)
         journal = self.ready(child)
-        child.finish('qa!')
+        child.finish('wqa!')
         self.status(journal.parent.name, 'stored')
 
     def test_multiple_explicit_new_requests_create_independent_owners(self):
@@ -585,7 +585,7 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         self.assertEqual(listing.returncode, 0, listing.stderr)
         self.assertEqual({row.split('\t')[1] for row in
                           listing.stdout.decode().splitlines()[1:]}, {'first', 'second'})
-        child.finish('qa!')
+        child.finish('wqa!')
         for journal in self.journals():
             self.status(journal.parent.name, 'stored')
 

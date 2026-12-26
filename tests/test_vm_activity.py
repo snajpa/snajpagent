@@ -85,7 +85,7 @@ class ActivityWorkspaceTests(ChannelFixture):
                         and read.get('received') == 2)
         self.directory('renamed', 0)
         self.child.repaint_until(b"/peer [model's chat] [1 unread]")
-        self.child.finish('close')
+        self.child.finish('q')
         self.incoming('renamed', 'while-workspace-closed')
         self.child = self.workspace_start('--resume', 'activity-panes')
         self.child.repaint_until(b'/renamed [your chat] [1 unread]')
@@ -96,7 +96,7 @@ class ActivityWorkspaceTests(ChannelFixture):
         self.normal()
         self.directory('renamed', 0)
         self.child.repaint_until(b'[0 unread] [draft]')
-        self.child.finish('close')
+        self.child.finish('q')
         serialized = str(self.seen)
         self.assertNotIn('first-operator-private', serialized)
         self.assertNotIn('second-operator-private', serialized)
@@ -125,7 +125,7 @@ class ActivityWorkspaceTests(ChannelFixture):
         self.saved_read('peer', lambda read: read.get('seq', 0) >= last
                         and read.get('received') == 3)
         self.directory('peer', 0)
-        self.child.finish('close')
+        self.child.finish('q')
 
     def test_directory_refreshes_owner_updates_received_while_output_is_stalled(self):
         self.incoming('peer', 'before-stalled-terminal')
@@ -169,7 +169,7 @@ class ActivityWorkspaceTests(ChannelFixture):
         self.child.repaint_until(b'[chosen]')
         self.child.repaint_until(b'selected-conversation-body')
         self.assertNotIn(b'inserted-conversation-body', self.child.output)
-        self.child.finish('close')
+        self.child.finish('q')
 
     def test_background_pane_and_channel_role_history_share_only_their_read_position(self):
         first = self.incoming('peer', 'initial-background-body')
@@ -199,7 +199,7 @@ class ActivityWorkspaceTests(ChannelFixture):
         self.child.repaint_until(b'unread-in-background-pane')
         self.saved_read('peer', lambda read: read.get('received') == 2)
         self.directory('peer', 0)
-        self.child.finish('close')
+        self.child.finish('q')
 
     @unittest.skipUnless(os.environ.get('SNAJPAGENT_TEST_OLD_BINARY'),
                          'set SNAJPAGENT_TEST_OLD_BINARY to exercise an older owner')
@@ -211,7 +211,7 @@ class ActivityWorkspaceTests(ChannelFixture):
         self.assertTrue(any(e['type'] == 'session_checkpoint'
                             and 'irc_activity' in e['data']['state'] for e in self.events()))
         self.directory('peer', 140)
-        self.child.finish('close')
+        self.child.finish('q')
         self.term = self.start('--resume', self.sid)
         self.term.write(b'/exit\r')
         self.term.wait_exit()
@@ -224,7 +224,7 @@ class ActivityWorkspaceTests(ChannelFixture):
         self.child.repaint_until(b'/peer [your chat] [? unread]')
         self.query('peer')
         self.child.repaint_until(b'checkpoint-message-139')
-        self.child.finish('close')
+        self.child.finish('q')
 
 
 if __name__ == '__main__':
