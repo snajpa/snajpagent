@@ -1115,6 +1115,21 @@ def one(items, event_type):
     return matches[0]
 
 
+def wait_irc_event(child, session_id, kind, **fields):
+    # Roster updates become context; local disconnects only enter history.
+    deadline = time.monotonic() + MIN_WAIT_S
+    while True:
+        log = events(session_id)
+        admitted = {seq for e in log if e["type"] == "irc_admitted"
+                    for seq in e["data"]["sequences"]}
+        if any(e["type"] in ("irc_event", "irc_event_v2") and e["data"]["kind"] == kind and
+               (e["seq"] in admitted if kind != "disconnected" else not e["data"]["input"]) and
+               all(e["data"].get(k) == v for k, v in fields.items()) for e in log):
+            return
+        assert time.monotonic() < deadline, (kind, fields, log[-3:])
+        child.drain(0.05)
+
+
 def wait_turn_completed(child, session_id, needle, timeout=8.0):
     deadline = time.monotonic() + wait_budget(timeout)
     while True:
@@ -4771,27 +4786,13 @@ def test_config_editor_reload():
     child.send_wait(b"session setup\r", "reloadop › session setup".encode())
     peer = IRCClient(network_port, "reloadpeer")
     peer.close()
-    # Membership notifications start a turn; /config is idle-only.
-    deadline = time.monotonic() + MIN_WAIT_S
-    while True:
-        if session_ids() == before:
-            assert time.monotonic() < deadline, bytes(child.buf)
-            child.drain(0.05)
-            continue
-        session_id = new_session(before)
-        log = events(session_id)
-        turns = [event["data"]["turn_id"] for event in log
-                 if event["type"] == "turn_started" and
-                 "event=quit sender=reloadpeer" in event["data"]["text"]]
-        if any(event["type"] == "turn_completed" and
-               event["data"]["turn_id"] in turns for event in log):
-            break
-        assert time.monotonic() < deadline, bytes(child.buf)
-        child.drain(0.05)
+    session_id = new_session(before, child)
+    wait_irc_event(child, session_id, "quit", nick="reloadpeer")
+    wait_turn_completed(child, session_id, "session setup")
     # Unrelated edits cannot resurrect a runtime-stopped configured host,
     # nor erase a runtime-added outgoing endpoint. Keep its sockets intact.
     end = child.send_wait(b"/server stop\r", b"hosting stopped; outgoing connections unchanged", start=end)
-    wait_turn_completed(child, session_id, "endpoint removed")
+    wait_irc_event(child, session_id, "disconnected", text="endpoint removed")
     upstream = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     upstream.bind(("127.0.0.1", 0))
     upstream.listen(8)
@@ -4823,7 +4824,7 @@ def test_config_editor_reload():
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             assert probe.connect_ex(("127.0.0.1", replacement_port)) == 0
         end = child.send_wait(b"/disconnect\r", b"outgoing connections removed; hosting unchanged", start=end)
-        wait_turn_completed(child, session_id, f"endpoint={outgoing} ")
+        wait_irc_event(child, session_id, "disconnected", endpoint=outgoing)
     finally:
         for link in links:
             link.close()
@@ -5844,10 +5845,9 @@ def test_network_view_routing_and_atomic_catchup():
         human = IRCClient(port, "remoteop")
         peer_agent = IRCClient(port, "peerbot", agent=True)
 
-        # Membership events also start turns. Finish setup before testing two
-        # distinct messages, or the second may legitimately steer a join turn.
         for nick in ("remoteop", "peerbot"):
-            wait_turn_completed(child, session_id, f"event=join sender={nick}")
+            wait_irc_event(child, session_id, "join", nick=nick)
+        wait_turn_completed(child, session_id, "session setup")
 
         tab_first = b"tab-catchup-one"
         tab_second = b"tab-catchup-two"
@@ -5907,7 +5907,7 @@ def test_network_view_routing_and_atomic_catchup():
         active_output = bytes(child.buf[active_start:])
         visible_active = re.sub(LIVE_GAP, b"", active_output)
         active_labels = re.findall(
-            "(?:◴|◷|◶|◵)  [0-9]{2}:[0-9]{2}:[0-9]{2}".encode() +
+            "(?:◴|◷|◶|◵) [0-9]{2}:[0-9]{2}:[0-9]{2}".encode() +
             re.escape(DEFAULT_ACTIVE_PROMPT + b"rollout active steer"),
             visible_active,
         )
@@ -5986,7 +5986,8 @@ def test_chat_mention_completion_and_steering():
         child.send_wait(b"session setup\r", "localop › session setup".encode())
         session_id = new_session(before, child)
         human = IRCClient(port, "remoteop")
-        wait_turn_completed(child, session_id, "event=join sender=remoteop")
+        wait_irc_event(child, session_id, "join", nick="remoteop")
+        wait_turn_completed(child, session_id, "session setup")
         for prompt, marker in (("slow", b"working slowly"),):
             start = len(child.buf)
             boundary = child.send_wait_idle(b"/rollout\r", "── rollout ──".encode(), start=start)
@@ -6110,7 +6111,8 @@ def test_network_chat_and_managed_mention():
 
         stream_start = len(child.buf)
         for nick in ("remoteop", "peerbot"):
-            wait_turn_completed(child, session_id, f"event=join sender={nick}")
+            wait_irc_event(child, session_id, "join", nick=nick)
+        wait_turn_completed(child, session_id, "session setup")
         model_wire_start = len(human.buf)
         child.send(b"network_view_stream\r")
         deadline = time.monotonic() + 4.0
