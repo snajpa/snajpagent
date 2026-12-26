@@ -8873,7 +8873,8 @@ voice_direct_turn(struct app_state *app, unsigned int number)
 }
 
 static void
-voice_direct_complete(struct app_state *app, bool apply, bool duplicate, const char *answer)
+voice_direct_complete(
+    struct app_state *app, bool apply, bool duplicate, const char *answer, bool settle)
 {
     char error[256] = {0}, turn[33], hash[65];
     strcpy(turn, app->session.active_turn_id);
@@ -8931,6 +8932,7 @@ voice_direct_complete(struct app_state *app, bool apply, bool duplicate, const c
     snag_app_voice_event(app, "response_completed", completed);
     json_decref(completed);
     snag_response_graph_free(&graph);
+    if (!settle) return;
     completed = snag_app_turn_completed_data(turn, turn, app->session.final_item_id);
     assert(completed && snag_session_commit(&app->session, "turn_completed",
         json_incref(completed), NULL, error, sizeof(error)) == 0);
@@ -8951,6 +8953,11 @@ test_voice_direct_working_model_case(unsigned int mode)
     /* An unconfigured credential and unreachable provider cannot relay work.
      * The host must admit it directly without another reasoning request. */
     strcpy(config.providers[0].base_url, "http://127.0.0.1:9");
+    if (mode == 5u) {
+        config.providers[0].auth = SNAG_AUTH_CHATGPT;
+        strcpy(config.audio.provider, config.providers[0].name);
+        assert(snag_provider_native_audio(snag_config_provider(&config, config.audio.provider)));
+    }
     struct app_state app = {.config = &config};
     snag_store_init(&app.store);
     snag_session_init(&app.session);
@@ -9013,7 +9020,7 @@ test_voice_direct_working_model_case(unsigned int mode)
         } else {
             if (mode == 3u) {
                 voice_direct_complete(
-                    &app, false, false, "Old result, before the requested correction.");
+                    &app, false, false, "Old result, before the requested correction.", true);
                 assert(snag_app_voice_service(&app) == 0);
                 assert(!snag_app_voice_fixture_result(&app));
                 assert(app.session.pending_steering_count == 1u);
@@ -9025,17 +9032,19 @@ test_voice_direct_working_model_case(unsigned int mode)
                 json_decref(saved);
                 voice_direct_turn(&app, 2u);
             }
-            voice_direct_complete(
-                &app, true, mode == 4u, "The inspection found three source files.");
+            voice_direct_complete(&app, true, mode == 4u || mode == 5u,
+                "The inspection found three source files.", mode != 5u);
+            if (mode == 5u) assert(app.session.active_turn);
         }
         assert(snag_app_voice_service(&app) == 0 && app.voice);
         result = snag_app_voice_fixture_result(&app);
+        if (mode == 5u) assert(result && "steered answer must precede turn settlement");
         assert(result && json_is_true(json_object_get(result, "final")));
         assert(!strcmp(snag_json_string(result, "call_id"), "direct-call"));
         assert(strstr(snag_json_string(result, "text"), mode == 1u
             ? "before this steering entered" : "The inspection found three source files."));
         json_decref(result);
-        if (mode == 4u) {
+        if (mode == 4u || mode == 5u) {
             assert(snag_app_voice_service(&app) == 0);
             result = snag_app_voice_fixture_result(&app);
             assert(result && json_is_true(json_object_get(result, "final")));
@@ -9057,7 +9066,7 @@ test_voice_direct_working_model_case(unsigned int mode)
 static void
 test_voice_direct_working_model(void)
 {
-    for (unsigned int mode = 0u; mode < 5u; ++mode)
+    for (unsigned int mode = 0u; mode < 6u; ++mode)
         test_voice_direct_working_model_case(mode);
 }
 
@@ -9164,7 +9173,7 @@ test_voice_result_secrets(void)
         memcpy(answer + offset, secret, strlen(secret));
         char steering[33];
         strcpy(steering, app.session.pending_steering[0].steering_id);
-        voice_direct_complete(&app, true, false, answer);
+        voice_direct_complete(&app, true, false, answer, true);
         assert(snag_app_voice_service(&app) == 0 && app.voice);
         result = snag_app_voice_fixture_result(&app);
         text = snag_json_string(result, "text");
