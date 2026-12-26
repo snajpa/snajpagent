@@ -163,7 +163,7 @@ static int
 await_result(struct snag_binary_io *io, struct snag_binary_io_result *out)
 {
     assert(snag_wakeup_wait(snag_binary_io_wake(io), 10000) == 1);
-    int rc = snag_binary_io_take(io, out);
+    int rc = binary_fixture_take_result(io, out);
     assert(rc != 1);
     return rc;
 }
@@ -264,7 +264,7 @@ test_group_ack(void)
     assert(!snag_binary_io_take_batch(io, &result, &committed));
     assert(!result.error && !result.retryable && result.durable.next_seq == 3u &&
         same_anchor(&result.written, &result.durable));
-    assert(snag_binary_io_take(io, &saved) < 0 && errno == ENOENT);
+    assert(binary_fixture_take_result(io, &saved) < 0 && errno == ENOENT);
     struct snag_binary_anchor middle = result.durable;
     struct snag_binary_record last = record("three");
     assert(!snag_binary_io_submit(io, &last, 1u, 0u));

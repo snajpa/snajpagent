@@ -339,10 +339,19 @@ fixture_free(struct fixture *fixture)
 }
 
 static int
+checkpoint_status(struct snag_binary_io *io, struct snag_binary_publication_result *out)
+{
+    struct snag_buf access = {0};
+    int rc = snag_binary_io_checkpoint_take_access(io, out, &access);
+    if (rc == 0) snag_buf_free(&access);
+    return rc;
+}
+
+static int
 await_checkpoint(struct snag_binary_io *io, struct snag_binary_publication_result *out)
 {
     assert(snag_wakeup_wait(snag_binary_io_wake(io), 10000) == 1);
-    int rc = snag_binary_io_checkpoint_take(io, out);
+    int rc = checkpoint_status(io, out);
     assert(rc != 1);
     return rc;
 }
@@ -357,7 +366,7 @@ journal_commit(struct snag_binary_io *io)
     assert(!snag_binary_io_submit(io, &record, 1u, 0u));
     assert(snag_wakeup_wait(snag_binary_io_wake(io), 10000) == 1);
     struct snag_binary_io_result result;
-    assert(!snag_binary_io_take(io, &result) && !result.checkpoint_receipt);
+    assert(!binary_fixture_take_result(io, &result) && !result.checkpoint_receipt);
     return result;
 }
 
@@ -368,7 +377,7 @@ pin_publication(struct snag_binary_io *io)
     assert(!snag_binary_io_checkpoint_receipt_submit(io, root, 101u));
     assert(snag_wakeup_wait(snag_binary_io_wake(io), 10000) == 1);
     struct snag_binary_io_result result;
-    assert(!snag_binary_io_take(io, &result) && result.checkpoint_receipt);
+    assert(!binary_fixture_take_result(io, &result) && result.checkpoint_receipt);
     return result;
 }
 
@@ -391,7 +400,7 @@ test_publication_gates(enum gate gate)
     struct snag_binary_publication_result result;
     memset(&result, 0x5a, sizeof(result));
     struct snag_binary_publication_result sentinel = result;
-    assert(snag_binary_io_checkpoint_take(io, &result) == 1);
+    assert(checkpoint_status(io, &result) == 1);
     assert(!memcmp(&result, &sentinel, sizeof(result)));
     assert(snag_binary_io_close(io) < 0 && errno == EBUSY);
     check_file(&fixture, "checkpoint.1", &fixture.slots[1]);
@@ -411,7 +420,7 @@ test_publication_gates(enum gate gate)
     check_file(&fixture, "checkpoint.0", &expected);
     snag_file_info info;
     assert(snag_lstat_at(fixture.directory, result.temporary, &info) < 0 && errno == ENOENT);
-    assert(snag_binary_io_checkpoint_take(io, &result) < 0 && errno == ENOENT);
+    assert(checkpoint_status(io, &result) < 0 && errno == ENOENT);
     assert(!snag_binary_io_close(io));
     snag_buf_free(&expected);
     fixture_free(&fixture);
@@ -506,15 +515,15 @@ test_priority_and_wake(bool checkpoint_first)
     struct snag_binary_io_result committed;
     struct snag_binary_publication_result published;
     if (checkpoint_first) {
-        assert(!snag_binary_io_checkpoint_take(io, &published));
+        assert(!checkpoint_status(io, &published));
     } else {
-        assert(!snag_binary_io_take(io, &committed));
+        assert(!binary_fixture_take_result(io, &committed));
     }
     assert(snag_wakeup_wait(snag_binary_io_wake(io), 0) == 1);
     if (checkpoint_first) {
-        assert(!snag_binary_io_take(io, &committed));
+        assert(!binary_fixture_take_result(io, &committed));
     } else {
-        assert(!snag_binary_io_checkpoint_take(io, &published));
+        assert(!checkpoint_status(io, &published));
     }
     assert(snag_wakeup_wait(snag_binary_io_wake(io), 0) == 0);
     assert(published.boundary.end == fixture.before.end);
@@ -913,8 +922,8 @@ test_invalid(void)
     capture = saved;
     assert(!snag_binary_io_checkpoint_submit(io, &capture));
     struct snag_binary_publication_result result;
-    assert(snag_binary_io_checkpoint_take(NULL, &result) < 0);
-    assert(snag_binary_io_checkpoint_take(io, NULL) < 0);
+    assert(checkpoint_status(NULL, &result) < 0);
+    assert(checkpoint_status(io, NULL) < 0);
     assert(!await_checkpoint(io, &result));
     assert(!snag_binary_io_close(io));
     io = snag_binary_io_start(fixture.journal, &fixture.before, NULL);
@@ -1085,7 +1094,7 @@ selected_sources(bool missing, bool indexed, bool corrupt, bool stale)
         assert(!snag_binary_io_checkpoint_receipt_submit(io, captured_root, 101u));
         assert(snag_wakeup_wait(snag_binary_io_wake(io), 10000) == 1);
         struct snag_binary_io_result pinned;
-        assert(!snag_binary_io_take(io, &pinned) && pinned.checkpoint_receipt);
+        assert(!binary_fixture_take_result(io, &pinned) && pinned.checkpoint_receipt);
         assert(pinned.durable.next_seq == fixture.before.next_seq + 1u);
     }
     assert(!snag_binary_io_close(io));

@@ -4,11 +4,21 @@
 
 #include "fs.h"
 #include "store_binary_index.h"
+#include "store_binary_io.h"
 #include "store_binary_wire.h"
 
 #include <assert.h>
 #include <errno.h>
 #include <string.h>
+
+static inline int
+binary_fixture_take_result(struct snag_binary_io *io, struct snag_binary_io_result *out)
+{
+    struct snag_buf batch = {0};
+    int rc = snag_binary_io_take_batch(io, out, &batch);
+    if (rc == 0) snag_buf_free(&batch);
+    return rc;
+}
 
 /* Fixture buffers model actual journal bytes. Record views need separately
  * owned decoded scratch so their addresses never masquerade as file offsets. */
