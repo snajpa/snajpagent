@@ -929,9 +929,14 @@ opens the workspace picker. Selecting another workspace saves and detaches the
 current one, then restores the destination; a failed destination open keeps the
 current workspace usable. `:sessions` opens the agent-session picker, `:new [NAME]`
 creates an agent session, `:session [ID]` explicitly resumes the current or selected
-agent, `:buffer ADDRESS` selects a buffer and `:help` shows the
-supported controls. Session names, endpoint names and peer nicks in examples are
-ordinary user-selected identifiers, never special roles.
+agent and `:buffer ADDRESS` selects a buffer. Session names, endpoint names and
+peer nicks in examples are ordinary user-selected identifiers, never special roles.
+
+`:help` opens a horizontal split and keeps the original pane attached, including
+any draft or pending launch. Invoking `:help` in that split reuses it. `q`, `:q`
+and `:close` close the help split and focus its sibling in the layout, even after
+resume. A sole help window returns to the session picker. Workspace-wide quit
+commands retain their usual scope.
 
 On POSIX, `:workspace detach` (or `:workspace d`) gives all controllers one shared
 500 ms interval to finish pending edits and release their leases. The final save

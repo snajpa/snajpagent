@@ -426,6 +426,24 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         child.finish('wqa!')
         self.assertTrue(journal.exists())
 
+    def test_help_keeps_the_launch_target_and_focus(self):
+        child, receipt, release = self.barrier()
+        child.command('new slow')
+        self.wait_file(receipt)
+        child.command('help')
+        child.repaint_until(b'q or :q')
+        release.touch()
+        child.repaint_until(b'Session ready:', 10)
+        child.command('workspace save')
+        rows = self.wait_snapshot(lambda rows: rows and
+            [w['kind'] for w in next(iter(rows.values()))['state']['windows']] ==
+            ['transcript', 'help'])
+        state = next(iter(rows.values()))['state']
+        self.assertEqual(state['focus'], state['windows'][1]['id'])
+        child.command('q')
+        self.ready(child)
+        child.finish('wqa!')
+
     def test_slow_launch_does_not_take_over_repurposed_window(self):
         child, receipt, release = self.barrier()
         child.command('new slow')
@@ -433,14 +451,14 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         self.assertEqual(frontend.normalized_modes(saved['modes']), child.original)
         self.assertEqual(saved['blocked'], [])
         self.assertEqual(saved['group'], saved['pid'])
-        child.command('help')
-        child.repaint_until(b'j/k or arrows')
+        child.command('workspaces')
+        child.repaint_until(b'workspaces')
         release.touch()
         child.repaint_until(b'Session ready:', 10)
         child.command('workspace save')
         rows = self.wait_snapshot(lambda rows: next(iter(rows.values()))['state']['windows'][0]['kind']
-                                 == 'help')
-        self.assertEqual(next(iter(rows.values()))['state']['windows'][0]['kind'], 'help')
+                                 == 'workspaces')
+        self.assertEqual(next(iter(rows.values()))['state']['windows'][0]['kind'], 'workspaces')
         journal, = self.journals()
         self.status(journal.parent.name, 'detached')
         child.command('session ' + journal.parent.name)

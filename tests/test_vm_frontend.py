@@ -993,6 +993,39 @@ class WorkspaceTests(unittest.TestCase):
                     next(iter(rows.values()))['state']['focus'] == focus)
         child.finish()
 
+    def test_quit_when_help_is_the_only_saved_window(self):
+        # Older workspaces could save help in place of their only picker.
+        child = self.start('-N', 'only-help')
+        child.command('help; only')
+        child.repaint_until(b'q or :q')
+        child.finish()
+        child = self.start('--resume', 'only-help', expect=b'q or :q')
+        child.command('q')
+        child.repaint_until(b'New session')
+        child.finish('q')
+
+    def test_help_returns_to_its_split_after_resume(self):
+        child = self.start('-N', 'help-return', rows=32, columns=120)
+        child.command('vsp; focus 1; help; help; workspace save')
+        child.repaint_until(b'Workspace saved')
+        state = next(iter(self.snapshots().values()))['state']
+        self.assertEqual([w['kind'] for w in state['windows']], ['sessions', 'sessions', 'help'])
+        self.assertEqual(state['focus'], state['windows'][-1]['id'])
+        child.finish()
+        child = self.start('--resume', 'help-return', expect=b'j/k or arrows',
+                           rows=32, columns=120)
+        for keys in (b':q\r', b':quit!\r', b':close\r', b'\x17q', b'\x17c', b'q'):
+            with self.subTest(keys=keys):
+                child.write(keys)
+                child.command('workspace save')
+                child.repaint_until(b'Workspace saved')
+                state = next(iter(self.snapshots().values()))['state']
+                self.assertEqual([w['id'] for w in state['windows']], [1, 2])
+                self.assertEqual(state['focus'], 1)
+                child.command('help')
+                child.repaint_until(b'j/k or arrows')
+        child.finish()
+
     def test_split_layout_named_resume_and_tiny_resize(self):
         child = self.start('-N', 'operations')
         child.command('vsp')
@@ -1000,7 +1033,7 @@ class WorkspaceTests(unittest.TestCase):
         child.command('help')
         child.command('workspace save')
         saved = self.wait_snapshot(lambda values: len(values) == 1 and
-                                  len(next(iter(values.values()))['state']['windows']) == 3)
+                                  len(next(iter(values.values()))['state']['windows']) == 4)
         sid, snapshot = next(iter(saved.items()))
         child.resize(1, 1)
         child.write(b'\x17w')

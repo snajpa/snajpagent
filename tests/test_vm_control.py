@@ -353,6 +353,26 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(self.owner_draft()['text'], 'keep this draft')
         self.assertEqual(self.inputs(), [])
 
+    def test_quit_help_preserves_the_attached_pane_and_draft(self):
+        child = self.start('-N', 'help-draft', rows=32, columns=100)
+        child.command('attach ' + self.owner.sid)
+        child.attached()
+        child.write(b'iunsent help draft')
+        self.wait_synced('unsent help draft')
+        self.escape(child)
+        child.command('help')
+        child.repaint_until(b'j/k or arrows')
+        child.command('q')
+        child.repaint_until(b'unsent help draft')
+        self.owner.status('attached')
+        self.assertEqual(self.owner.identity(), self.owner.owner_identity)
+        child.write(b'A retained')
+        self.wait_synced('unsent help draft retained')
+        child.finish()
+        self.owner.status('detached')
+        self.assertEqual(self.owner_draft()['text'], 'unsent help draft retained')
+        self.assertEqual(self.inputs(), [])
+
     def test_quit_closes_only_focused_pane_and_preserves_draft(self):
         self.close_split_with_quit('q')
 

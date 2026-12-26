@@ -88,8 +88,15 @@ snag_vm_layout_split(struct snag_vm_layout *layout, uint64_t existing, uint64_t 
     return 0;
 }
 
+static uint64_t
+first_leaf(const struct snag_vm_layout *layout)
+{
+    while (!layout->window) layout = layout->first;
+    return layout->window;
+}
+
 int
-snag_vm_layout_close(struct snag_vm_layout *layout, uint64_t window)
+snag_vm_layout_close(struct snag_vm_layout *layout, uint64_t window, uint64_t *sibling)
 {
     if (!layout || !window || !snag_vm_layout_contains(layout, window))
         return snag_errno(EINVAL);
@@ -103,13 +110,14 @@ snag_vm_layout_close(struct snag_vm_layout *layout, uint64_t window)
         kept = layout->first;
     }
     if (closed) {
+        if (sibling) *sibling = first_leaf(kept);
         *layout = *kept;
         free(closed);
         free(kept);
         return 0;
     }
     return snag_vm_layout_close(snag_vm_layout_contains(layout->first, window) ?
-        layout->first : layout->second, window);
+        layout->first : layout->second, window, sibling);
 }
 
 static size_t
@@ -217,13 +225,6 @@ inside(struct snag_vm_rectangle area, unsigned int row, unsigned int column)
 {
     return row >= area.row && row - area.row < area.rows &&
         column >= area.column && column - area.column < area.columns;
-}
-
-static uint64_t
-first_leaf(const struct snag_vm_layout *layout)
-{
-    while (!layout->window) layout = layout->first;
-    return layout->window;
 }
 
 int

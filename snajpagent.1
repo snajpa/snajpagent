@@ -2427,9 +2427,9 @@ starts a separate session named tests in that pane.  The last saves the
 layout.  To show a running agent instead, use :attach SESSION_ID in place
 of :new tests.  Each agent can incur provider charges.
 .PP
-Press Ctrl-W followed by h or l to move left or right.  Use :help to list
-keys and :workspace detach to leave the agents running on POSIX.  Restore
-the layout with
+Press Ctrl-W followed by h or l to move left or right. Use :help to list
+keys and press q to return to your pane. On POSIX, use :workspace detach
+to leave the agents running. Restore the layout with
 .BR "snajpagent vm --resume review" .
 .SS "Sessions and layouts"
 A session is one agent run, with its own identity, model context and history.
@@ -2740,8 +2740,13 @@ opens the agent picker;
 .B :workspaces
 opens the workspace picker. Switching workspaces releases the old session
 controllers. Restoring a native pane requests a fresh attachment.
+.PP
 .B :help
-shows the current controls.
+opens the controls in a horizontal split. Press q or type :q and press Enter
+to close help and return to the original pane. Its session stays attached
+and its draft stays in place. If help is the only pane in a saved layout,
+closing it opens the session picker.
+.PP
 .B :split
 or :sp divides horizontally; :vsplit or :vsp divides vertically.
 In NORMAL mode, Ctrl-W s/v also splits. Ctrl-W w or Ctrl-W Ctrl-W cycles focus.
@@ -2811,7 +2816,8 @@ The first save establishes a layout. With no session selected, save the workspac
 Save the layout and all drafts, like :workspace save.
 .TP
 .B :q[uit]
-Close the focused pane. The last view releases control of the session.
+Close the focused pane. In help, return to the original pane or the session
+picker. Closing the last view of a session releases control of that session.
 Closing the last pane saves and detaches the workspace. Agents keep running.
 .TP
 .B :qa[ll], :quita[ll]
@@ -2831,7 +2837,8 @@ In NORMAL mode, ZZ runs :x and ZQ runs :q!.
 .TP
 .B :clo[se], :on[ly]
 Close the current pane, or keep only the current pane. Both keep the
-workspace open and leave agents running. :close refuses the last pane.
+workspace open and leave agents running. :close refuses the last pane
+unless it shows help, which returns to the session picker.
 .PP
 Use :q! or :qa! to leave without a final write. Earlier autosaves and
 drafts already shared with an agent or another pane remain available.

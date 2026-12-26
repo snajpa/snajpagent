@@ -115,6 +115,7 @@ commands in NORMAL mode:
 
 | Command | Effect |
 | --- | --- |
+| `:help` | Show controls in a split. Press `q` or type `:q` to return. |
 | `:vsplit` | Show the same session in a second pane. |
 | `:new tests` | Start a new session in the current pane. |
 | `:session ID` | Attach a running session or resume a stopped one. |

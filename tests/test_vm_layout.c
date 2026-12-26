@@ -86,7 +86,8 @@ mouse(void)
     p = arrange(layout, 1u, 21u, 81u);
     assert(rectangle(&p, 1u)->columns == 1u);
     assert(snag_vm_layout_drag(layout, 3u, 1u, 1u, &horizontal, 0u, 0u) == 0);
-    assert(snag_vm_layout_close(layout, 2u) == 0);
+    uint64_t sibling = 0u;
+    assert(snag_vm_layout_close(layout, 2u, &sibling) == 0 && sibling == 3u);
     assert(snag_vm_layout_drag(layout, 1u, 21u, 81u, &horizontal, 0u, 0u) < 0);
     snag_vm_layout_free(layout);
 }
@@ -110,7 +111,7 @@ main(void)
     assert(!snag_vm_layout_new(UINT64_MAX) && errno == EINVAL);
     struct snag_vm_layout *layout = snag_vm_layout_new(1u);
     assert(layout && snag_vm_layout_count(layout) == 1u);
-    assert(snag_vm_layout_close(layout, 1u) < 0 && errno == EBUSY);
+    assert(snag_vm_layout_close(layout, 1u, NULL) < 0 && errno == EBUSY);
     assert(snag_vm_layout_split(layout, 1u, 2u, SNAG_VM_VERTICAL) == 0);
     assert(snag_vm_layout_split(layout, 1u, 3u, SNAG_VM_VERTICAL) == 0);
     assert(!snag_vm_layout_contains(layout, 0u));
@@ -142,11 +143,11 @@ main(void)
     (void)arrange(layout, 4u, UINT_MAX, UINT_MAX);
     assert(snag_vm_layout_split(layout, 4u, 1u, SNAG_VM_HORIZONTAL) < 0);
     assert(snag_vm_layout_split(layout, 99u, 5u, SNAG_VM_HORIZONTAL) < 0);
-    assert(snag_vm_layout_close(layout, 99u) < 0);
-    assert(snag_vm_layout_close(layout, 2u) == 0);
+    assert(snag_vm_layout_close(layout, 99u, NULL) < 0);
+    assert(snag_vm_layout_close(layout, 2u, NULL) == 0);
     assert(snag_vm_layout_count(layout) == 3u && !snag_vm_layout_contains(layout, 2u));
-    assert(snag_vm_layout_close(layout, 3u) == 0);
-    assert(snag_vm_layout_close(layout, 1u) == 0);
+    assert(snag_vm_layout_close(layout, 3u, NULL) == 0);
+    assert(snag_vm_layout_close(layout, 1u, NULL) == 0);
     assert(snag_vm_layout_count(layout) == 1u && snag_vm_layout_contains(layout, 4u));
     assert(snag_vm_layout_resize(layout, 4u, SNAG_VM_HORIZONTAL, 10) < 0 && errno == ENOENT);
     snag_vm_layout_free(layout);

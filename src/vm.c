@@ -52,6 +52,7 @@ enum history_load { LOAD_NONE, LOAD_FIRST, LOAD_LAST, LOAD_PREVIOUS, LOAD_NEXT,
 static const char *const view_names[] = {"sessions", "workspaces", "help", "transcript",
     "report", "reports", "buffers"};
 static const char *const help_rows[] = {
+    "q or :q: close help and return to the previous pane",
     "j/k or arrows: select    gg/G: first/last    Ctrl-D/U: half page",
     "/: filter picker or search text    ?: backward search    n/N: repeat/reverse",
     ":set ignorecase/noignorecase    Ctrl-C: cancel search    R: refresh",
@@ -1637,7 +1638,9 @@ close_window(struct vm *vm)
         return;
     }
     cancel_search(vm);
-    if (snag_vm_layout_close(vm->layout, vm->windows[vm->focus].id) < 0) {
+    uint64_t sibling = 0u;
+    bool help = vm->windows[vm->focus].kind == VIEW_HELP;
+    if (snag_vm_layout_close(vm->layout, vm->windows[vm->focus].id, &sibling) < 0) {
         command_error(vm, "Cannot close this window");
         return;
     }
@@ -1649,6 +1652,12 @@ close_window(struct vm *vm)
     memmove(vm->windows + vm->focus, vm->windows + vm->focus + 1u,
         (vm->count - vm->focus - 1u) * sizeof(*vm->windows));
     if (vm->focus >= --vm->count) vm->focus = vm->count - 1u;
+    /* The window array is in creation order, not split order. The sibling
+     * also identifies the opening pane after a workspace restore. */
+    if (help) {
+        for (size_t i = 0u; i < vm->count; ++i)
+            if (vm->windows[i].id == sibling) vm->focus = i;
+    }
     vm->composer = vm->insert = false;
     detach_unused(vm);
     changed(vm);
@@ -2937,7 +2946,12 @@ force_close(struct vm *vm)
 static void
 leave_windows(struct vm *vm, struct ex_command ex)
 {
-    if (ex.action == EX_WRITE) {
+    if (!ex.all && (ex.action == EX_QUIT || ex.action == EX_CLOSE) &&
+        vm->windows[vm->focus].kind == VIEW_HELP) {
+        /* Older workspaces can resume with help as the only window. */
+        if (vm->count == 1u) view(vm, VIEW_SESSIONS);
+        else close_window(vm);
+    } else if (ex.action == EX_WRITE) {
         if (!write_editors(vm, ex.all, false))
             notice(vm, !ex.all && focused_connection(vm) ?
                 "Workspace saved: focused session" : "Workspace saved");
@@ -2970,7 +2984,7 @@ static void
 window_command(struct vm *vm, unsigned int key)
 {
     if (key == 's' || key == 'v') split(vm, key == 'v' ? SNAG_VM_VERTICAL : SNAG_VM_HORIZONTAL);
-    else if (key == 'q') close_window(vm);
+    else if (key == 'q') leave_windows(vm, ex_command("q"));
     else if (key == 'c' || key == 'o')
         leave_windows(vm, ex_command(key == 'c' ? "close" : "only"));
     else if (key == 'w') {
@@ -3276,8 +3290,11 @@ command_single(struct vm *vm, const char *text, bool remote)
     else if (!strcmp(word, "workspaces")) {
         refresh(vm);
         view(vm, VIEW_WORKSPACES);
-    } else if (!strcmp(word, "help")) view(vm, VIEW_HELP);
-    else command_error(vm, "Unknown workspace command; use :help");
+    } else if (!strcmp(word, "help")) {
+        size_t count = vm->count;
+        if (vm->windows[vm->focus].kind != VIEW_HELP) split(vm, SNAG_VM_HORIZONTAL);
+        if (vm->count > count) view(vm, VIEW_HELP);
+    } else command_error(vm, "Unknown workspace command; use :help");
     detach_unused(vm);
     free(word);
     vm->dirty = true;
@@ -5350,6 +5367,10 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
         else if (key == SNAG_VM_KEY_RIGHT) key = 'l';
         vm->prefix = 0;
         window_command(vm, key);
+    }
+    else if (!control && key == 'q' && window->kind == VIEW_HELP) {
+        vm->prefix = 0;
+        leave_windows(vm, ex_command("q"));
     }
     else if (control && key == 'z') {
         if (vm->browser || vm->web_input || !snag_term_can_suspend()) {

@@ -24,8 +24,9 @@ size_t snag_vm_layout_count(const struct snag_vm_layout *);
 /* New window becomes the second child. Failure preserves the previous tree. */
 int snag_vm_layout_split(struct snag_vm_layout *, uint64_t existing, uint64_t added,
     enum snag_vm_split);
-/* The final leaf stays present; the frontend decides the last-window action. */
-int snag_vm_layout_close(struct snag_vm_layout *, uint64_t window);
+/* The final leaf stays present. On success, optionally return the first
+ * window in the sibling branch that took over the closed window's space. */
+int snag_vm_layout_close(struct snag_vm_layout *, uint64_t window, uint64_t *sibling);
 void snag_vm_layout_equalize(struct snag_vm_layout *);
 /* Adjust the nearest containing split on this axis, in percentage points. */
 int snag_vm_layout_resize(struct snag_vm_layout *, uint64_t window, enum snag_vm_split,

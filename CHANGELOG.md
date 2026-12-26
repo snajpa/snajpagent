@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Open Vim `:help` in its own split. Press `q` or use `:q` to return to the
+  original pane with its session and draft intact.
 - Show queued voice requests and accepted follow-ups before the final transcript.
 - Return native voice follow-up answers while unrelated commands are still running.
 
