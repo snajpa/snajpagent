@@ -6063,6 +6063,11 @@ def run_runtime_history_case(binary, root, provider, environment, sequenced=Fals
         assert not re.search(r"\d{2}:\d{2}:\d{2} history ", screen), screen
         terminal.submit_wait("/disconnect", "outgoing connections removed; hosting unchanged", join_wrapped=True)
         release.set()
+        if not sequenced:
+            wait_irc_idle([terminal])
+            assert len(requests) == 1, "history replay or disconnect started a turn"
+            terminal.submit_wait("/rollout", "── rollout ──", join_wrapped=True)
+            terminal.submit("check retained history")
         deadline = time.monotonic() + 8.0
         while len(requests) < 2:
             assert time.monotonic() < deadline, terminal.capture()
@@ -6072,6 +6077,10 @@ def run_runtime_history_case(binary, root, provider, environment, sequenced=Fals
         assert history in second and endpoint in second and "agent7" in second
         assert "no active endpoints" in second
         _, log = read_events(terminal.dotdir)
+        removed = [event["data"] for event in event_list(log, "irc_event")
+                   if event["data"]["kind"] == "disconnected" and
+                   event["data"]["text"] == "endpoint removed"]
+        assert removed and all(not event["input"] for event in removed)
         assert not event_list(log, "steering_added"), "historical mention became urgent input"
         assert not event_list(log, "irc_reply_reminder")
         assert not event_list(log, "turn_failed") and provider.failure is None
