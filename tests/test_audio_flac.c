@@ -127,6 +127,16 @@ main(int argc, char **argv)
         if (decoded.data[2u * i] != (unsigned char)i ||
             decoded.data[2u * i + 1u] != (unsigned char)((uint16_t)i >> 8u)) goto done;
     encoded.len = 1u;
+    const float limits[] = {-2.f, -1.f, -1.5f / 32768.f, -0.5f / 32768.f,
+        0.5f / 32768.f, 1.5f / 32768.f, 32767.5f / 32768.f, 1.f, 2.f};
+    const int16_t expected[] = {-32768, -32768, -2, 0, 0, 2, 32767, 32767, 32767};
+    decoded.len = 0u;
+    if (roundtrip(limits, sizeof(limits) / sizeof(*limits), &encoded, &decoded) ||
+        decoded.len != sizeof(expected)) goto done;
+    for (size_t i = 0u; i < sizeof(expected) / sizeof(*expected); ++i)
+        if (decoded.data[2u * i] != (unsigned char)expected[i] ||
+            decoded.data[2u * i + 1u] != (unsigned char)((uint16_t)expected[i] >> 8u)) goto done;
+    encoded.len = 1u;
     encoded.max = SIZE_MAX;
 #if SIZE_MAX > INT64_MAX
     if (!snag_av_flac(samples, 1u, &encoded, NULL, NULL, error, sizeof(error)) ||
