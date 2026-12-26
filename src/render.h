@@ -277,7 +277,8 @@ int snag_render_durable(struct snag_render *render, int fd, struct snag_render_s
     const char *type, uint32_t timeout_ms, uint32_t max_output_bytes);
 int snag_render_tool_block(struct snag_render *render, const struct snag_render_block *block);
 int snag_render_event(struct snag_render *render, uint64_t seq, const char *type);
-int snag_render_resume_hint(struct snag_render *render, const char *command, size_t command_len);
+int snag_render_resume_hint(struct snag_render *render, bool workspace,
+    const char *command, size_t command_len);
 int snag_render_protocol(
     struct snag_render *render, const char *label, const char *text, size_t len);
 int snag_render_transport(struct snag_render *render, char direction, const char *text, size_t len);

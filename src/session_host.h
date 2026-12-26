@@ -100,12 +100,16 @@ int snag_session_endpoint_connect(int dir_fd, const char *dir_path);
  * terminal. STATUS has an empty request and a one-byte boolean response. */
 int snag_session_endpoint_status(int dir_fd, const char *dir_path);
 int snag_session_stream_pair(int fds[2]);
+#ifndef _WIN32
+int snag_session_inherited_channel(const char *descriptor);
+#endif
 /* 1 same effective user, 0 awaiting first kernel credential, -1 refusal/error.
  * Does not consume frame bytes. Cache success only for this connection. */
 int snag_session_peer_verify(int fd);
 /* A complete frame returns 1; partial/would-block returns 0; errors return -1.
  * Reset a received packet only after its payload has been consumed. */
 int snag_session_packet_read(int fd, struct snag_session_packet *);
+bool snag_session_ready_id(const struct snag_session_packet *, char id[SNAG_ID_HEX_LEN + 1u]);
 int snag_session_packet_write(int fd, struct snag_session_packet *);
 int snag_session_packet_set(struct snag_session_packet *, enum snag_session_message,
                              const void *, size_t);

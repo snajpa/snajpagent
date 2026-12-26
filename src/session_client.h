@@ -43,7 +43,7 @@ struct snag_session_typeahead {
     unsigned char command[SNAG_SESSION_COMMAND_BYTES];
     char session[SNAG_ID_HEX_LEN + 1u];
     int signal;
-    bool resume;
+    bool resume, bound;
     const volatile sig_atomic_t *cancelled;
     struct snag_term_host *suspend_terminal;
 };

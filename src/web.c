@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "web.h"
+#include "app.h"
 #include "base.h"
+#include "session_host.h"
 #include "cli.h"
 #include "json.h"
 #include "net.h"
@@ -46,6 +48,7 @@ struct client {
 
 struct snag_web {
     const char *const *argv;
+    int channel;
     struct snag_vm_terminal *terminal;
     struct snag_vm_grid grid;
     struct snag_buf input;
@@ -228,8 +231,8 @@ open_display(struct snag_web *s, struct client *c, char *body, bool open)
     } else {
         if (snag_vm_grid_resize(&s->grid, rows, columns) < 0) return -1;
         if (!s->terminal) {
-            s->terminal = snag_vm_terminal_command(s->argv, s->device, (unsigned int)rows,
-                (unsigned int)columns, NULL, NULL);
+            s->terminal = snag_vm_terminal_command(s->argv, s->channel, s->device,
+                (unsigned int)rows, (unsigned int)columns);
             if (!s->terminal) return -1;
         } else if (snag_vm_terminal_resize(s->terminal, (unsigned int)rows,
             (unsigned int)columns) < 0) return -1;
@@ -450,10 +453,11 @@ snag_web_step(struct snag_web *s, const struct pollfd *fds, struct snag_buf *inp
 static int
 serve(struct snag_web *s)
 {
-    while (!stopped) {
+    while (!stopped && (!s->vim || !s->display)) {
         int pty = snag_vm_terminal_fd(s->terminal);
         bool done = s->terminal && pty < 0;
-        if (s->display && !s->display->out.len && s->dirty && paint(s) < 0) return -1;
+        if (!s->vim && s->display && !s->display->out.len && s->dirty && paint(s) < 0)
+            return -1;
         if (done && (!s->display || !s->display->out.len)) return 0;
         struct pollfd fds[2u + WEB_FDS] = {
             {.fd = pty, .events = POLLIN | (snag_vm_terminal_writing(s->terminal) ? POLLOUT : 0)},
@@ -547,36 +551,20 @@ snag_web_size(const struct snag_web *s, size_t *rows, size_t *columns)
     *columns = s->columns;
 }
 
-static int
-print_link(const struct snag_web *s)
-{
-    if (printf("Open this private terminal link in your browser (Ctrl-C to stop):\n%s\n",
-        s->link) < 0) return -1;
-    return fflush(stdout);
-}
-
-/* Browser-only Vim waits for an authenticated viewport before opening panes. */
 int
-snag_web_wait(struct snag_web *s)
+snag_web_wait(struct snag_web *s, int *signal_number)
 {
     stopped = 0;
     struct snag_shutdown shutdown = {0};
     int rc = -1;
     if (snag_wakeup_create(wake) < 0 || snag_shutdown_install(&shutdown, stop, true) < 0)
         goto out;
-    if (print_link(s) < 0) goto out;
-    while (!stopped && !s->display) {
-        struct pollfd fds[WEB_FDS + 1u] = {{.fd = wake[0], .events = POLLIN}};
-        int timeout = -1;
-        (void)snag_web_poll(s, fds + 1u, &timeout);
-        if (poll(fds, WEB_FDS + 1u, timeout) < 0) {
-            if (errno == EINTR) continue;
-            goto out;
-        }
-        if (snag_web_step(s, fds + 1u, NULL) < 0) goto out;
-    }
-    rc = stopped ? 0 : 1;
+    if (printf("Open this private terminal link in your browser (Ctrl-C to stop):\n%s\n",
+            s->link) < 0 || fflush(stdout) < 0) goto out;
+    /* Vim takes over the listener once the browser supplies a viewport. */
+    if (!serve(s)) rc = stopped ? 0 : 1;
 out:
+    *signal_number = stopped;
     snag_shutdown_finish(&shutdown);
     snag_wakeup_close(wake);
     return rc;
@@ -587,7 +575,7 @@ finish(struct snag_vm_terminal *terminal)
 {
     if (!terminal) return 0;
     if (snag_vm_terminal_fd(terminal) >= 0) snag_vm_terminal_stop(terminal);
-    /* Allow normal workspace shutdown to checkpoint drafts. A hung child
+    /* Allow the terminal client to detach and report its final session. A hung child
      * is killed and joined by the terminal destructor after this grace. */
     uint64_t until = snag_monotonic_ms() + 5000u;
     while (snag_vm_terminal_status(terminal) < 0 && snag_monotonic_ms() < until) {
@@ -600,51 +588,74 @@ finish(struct snag_vm_terminal *terminal)
     return status < 0 ? 1 : status;
 }
 
-int
-snag_web_run(const char *program, int argc, char **argv, const char *option,
-    const char *listen)
+/* The owner reports its initial ID and the terminal client reports any
+ * committed switch on exit. Never infer the session from screen text or --last. */
+static void
+resume_session(int fd, const char *program, const struct snag_cli *cli)
 {
-    struct snag_web *s = snag_web_open(snag_cli_web_port(listen));
+    struct snag_session_packet packet = {0};
+    char id[SNAG_ID_HEX_LEN + 1u] = "";
+    while (snag_session_packet_read(fd, &packet) == 1) {
+        if (!snag_session_ready_id(&packet, id)) return;
+        packet.used = 0u;
+    }
+    if (!id[0]) return;
+    char *dotdir = snag_app_dotdir(cli->dotdir, NULL, 0u);
+    if (!dotdir) return;
+    enum snag_color_mode color = snag_cli_color(cli, SNAG_COLOR_AUTO);
+    if (!cli->color) {
+        struct snag_config config;
+        snag_config_init(&config);
+        if (!snag_config_load(&config, cli->config_path, dotdir, NULL, 0u)) color = config.color;
+        snag_config_free(&config);
+    }
+    snag_app_print_resume(program, dotdir, id, false, color, true);
+    free(dotdir);
+}
+
+int
+snag_web_run(const char *program, int argc, char **argv, const struct snag_cli *cli)
+{
+    struct snag_web *s = snag_web_open(snag_cli_web_port(cli->web_listen));
     char *path = snag_program_path(program);
-    const char **command = calloc((size_t)argc + 3u, sizeof(*command));
-    int rc = -1;
-    struct snag_shutdown shutdown = {0};
-    if (!path || !command || !s) goto out;
+    const char **command = calloc((size_t)argc + 4u, sizeof(*command));
+    int pair[2] = {-1, -1}, signal_number = 0, rc = -1;
+    char descriptor[32];
+    if (!path || !command || !s || snag_session_stream_pair(pair) < 0) goto out;
+    s->channel = pair[1];
+    (void)snprintf(descriptor, sizeof(descriptor), "%d", s->channel);
     size_t count = 0u;
     command[count++] = path;
+    command[count++] = "--internal-web-frontend";
+    command[count++] = descriptor;
     for (int i = 0; i < argc; ++i) {
-        if (argv[i] == option || argv[i] == listen) continue;
-        /* Keep a leading positional prompt out of subcommand dispatch. */
-        if (count == 1u && argv[i][0] != '-') command[count++] = "--";
-        command[count++] = argv[i];
+        if (argv[i] != cli->web && argv[i] != cli->web_listen) command[count++] = argv[i];
     }
     s->argv = command;
     s->vim = false;
-    stopped = 0;
-    if (snag_wakeup_create(wake) < 0 || snag_shutdown_install(&shutdown, stop, true) < 0)
-        goto out;
-    if (print_link(s) < 0) goto out;
-    rc = serve(s);
+    rc = snag_web_wait(s, &signal_number);
 out:
     if (rc < 0) (void)fprintf(stderr, "snajpagent: web terminal: %s\n", strerror(errno));
+    if (pair[1] >= 0) (void)close(pair[1]);
     int status = s ? finish(s->terminal) : 1;
     snag_web_close(s);
-    snag_shutdown_finish(&shutdown);
-    snag_wakeup_close(wake);
+    if (signal_number == SIGINT && rc >= 0) {
+        resume_session(pair[0], path, cli);
+        if (status == 128 + SIGTERM) status = 0;
+    }
+    if (pair[0] >= 0) (void)close(pair[0]);
     free(command);
     free(path);
     return rc < 0 ? 1 : status;
 }
 #else
 int
-snag_web_run(const char *program, int argc, char **argv, const char *option,
-    const char *listen)
+snag_web_run(const char *program, int argc, char **argv, const struct snag_cli *cli)
 {
     (void)program;
     (void)argc;
     (void)argv;
-    (void)option;
-    (void)listen;
+    (void)cli;
     (void)fprintf(stderr, "snajpagent: --web requires a POSIX build with Vim support\n");
     return 2;
 }

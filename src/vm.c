@@ -2246,13 +2246,8 @@ launches_step(struct vm *vm)
             job->fd = -1;
             const char *data = (const char *)job->packet.bytes + SNAG_SESSION_HEADER;
             size_t length = rc > 0 ? snag_session_packet_length(&job->packet) : 0u;
-            bool ready = rc > 0 && snag_session_packet_type(&job->packet) == SNAG_SESSION_READY &&
-                length == SNAG_ID_HEX_LEN;
             char id[SNAG_ID_HEX_LEN + 1u] = "";
-            if (ready) {
-                memcpy(id, data, length);
-                ready = snag_hex_is_lower(id, SNAG_ID_HEX_LEN);
-            }
+            bool ready = rc > 0 && snag_session_ready_id(&job->packet, id);
             char message[512];
             if (ready) (void)snprintf(message, sizeof(message), "Session ready: %s", id);
             else if (rc > 0 && snag_session_packet_type(&job->packet) == SNAG_SESSION_ERROR)
@@ -7429,6 +7424,7 @@ snag_vm_main(int argc, char **argv, const char *program)
         }
     }
     if (web || no_web) vm.web_port = web ? port : -1;
+    stopped = 0;
     if (vm.web_port >= 0) {
 #ifndef _WIN32
         vm.web = snag_web_open(vm.web_port);
@@ -7438,10 +7434,12 @@ snag_vm_main(int argc, char **argv, const char *program)
             goto failed;
         }
         vm.browser = true;
-        int ready = snag_web_wait(vm.web);
+        int signal_number = 0;
+        int ready = snag_web_wait(vm.web, &signal_number);
         if (!ready) {
+            stopped = signal_number;
             rc = 0;
-            goto out;
+            goto detached;
         }
         if (ready < 0) {
             (void)snprintf(error, sizeof(error), "web server: %s", strerror(errno));
@@ -7458,15 +7456,13 @@ snag_vm_main(int argc, char **argv, const char *program)
     }
     if (name) vm.meaningful = true;
     rc = interactive(&vm);
-    /* Signal-driven shutdown must finish even when terminal output is stalled. */
-    if (rc == 0 && !stopped && vm.workspace->id[0]) {
-        char *command = snag_app_resume_command(vm.program, vm.store.root_path,
-            vm.workspace->id, true);
-        if (command) (void)fprintf(stderr,
-            "• You can resume this workspace with the following command%s:\n%s\n",
-            snag_command_shell_note(), command);
-        free(command);
-    }
+#ifndef _WIN32
+detached:
+#endif
+    /* Never wait for a stalled terminal during signal-driven TUI shutdown. */
+    if (!rc && (!stopped || (vm.browser && stopped == SIGINT)))
+        snag_app_print_resume(vm.program, vm.store.root_path, vm.workspace->id,
+            true, vm.config.color, stopped != 0);
     goto out;
 need_terminal:
     (void)snprintf(error, sizeof(error), "vm requires an interactive terminal");

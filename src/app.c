@@ -7243,8 +7243,8 @@ append_command_option(struct snag_buf *command, const char *option, const char *
                : 0;
 }
 
-char *
-snag_app_resume_command(const char *program, const char *dotdir, const char *id, bool workspace)
+static char *
+resume_command(const char *program, const char *dotdir, const char *id, bool workspace)
 {
     struct snag_buf command = {.max = RESUME_COMMAND_MAX};
     char *resolved = snag_program_path(program && *program ? program : SNAJPAGENT_NAME);
@@ -7274,11 +7274,28 @@ out:
     return result;
 }
 
+void
+snag_app_print_resume(const char *program, const char *dotdir, const char *id,
+    bool workspace, enum snag_color_mode color, bool interrupted)
+{
+    if (!id[0]) return;
+    char *command = resume_command(program, dotdir, id, workspace);
+    if (!command) return;
+    struct snag_render render;
+    snag_render_init(&render, 0u);
+    snag_render_set_color(&render, color);
+    /* The launching terminal may have echoed ^C without a newline. */
+    if (interrupted && render.stderr_terminal) (void)snag_term_write(STDERR_FILENO, "\n", 1u);
+    (void)snag_render_resume_hint(&render, workspace, command, strlen(command));
+    snag_render_free(&render);
+    free(command);
+}
+
 static void
 write_resume_command(struct app_state *app, const char *program, const char *dotdir)
 {
     if (!dotdir || app->session.log_fd < 0 || app->session.delete_requested) return;
-    char *command = snag_app_resume_command(program, dotdir, app->session.id, false);
+    char *command = resume_command(program, dotdir, app->session.id, false);
     if (command)
         (void)snag_ui_send(
             &app->ui, (struct snag_ui_command){
@@ -8612,7 +8629,8 @@ out:
 }
 
 static int
-attach_session(const struct snag_cli *cli, char *error, size_t error_size)
+attach_session(const struct snag_cli *cli, struct snag_session_typeahead *typeahead,
+    char *error, size_t error_size)
 {
     char *selected = NULL;
     int peer;
@@ -8624,42 +8642,48 @@ attach_session(const struct snag_cli *cli, char *error, size_t error_size)
         return snag_errorf(
             error, error_size, "attachment requires terminal stdin, stdout and stderr");
     if (select_startup_session(cli, &selected, NULL, error, error_size) < 0) return -1;
-    struct snag_session_typeahead typeahead = {.resume = cli->resume};
-    memcpy(typeahead.session, selected, sizeof(typeahead.session));
+    memcpy(typeahead->session, selected, sizeof(typeahead->session));
     peer = connect_session((void *)cli, selected, NULL, error, error_size);
     free(selected);
     if (peer < 0) return -1;
     return snag_session_client_terminal(
-        peer, false, 0u, connect_session, (void *)cli, &typeahead, error, error_size);
+        peer, false, 0u, connect_session, (void *)cli, typeahead, error, error_size);
 }
 
 static int
-run_session(const struct snag_cli *cli, const char *program)
+run_session(const struct snag_cli *cli, const char *program, int report)
 {
     struct snag_session_process process = {.master = -1, .slave = -1, .peer = -1};
     char error[256] = {0};
     int rc;
+    struct snag_session_typeahead typeahead = {.resume = cli->resume};
     if (cli->attach) {
-        rc = attach_session(cli, error, sizeof(error));
+        rc = attach_session(cli, &typeahead, error, sizeof(error));
     } else if (cli->execute || cli->list || !snag_session_host_supported() ||
                !snag_term_host_capable()) {
-        return run_owner(cli, program, NULL, -1, NULL);
+        return run_owner(cli, program, NULL, report, NULL);
     } else {
         rc = snag_session_process_start(&process);
         if (rc < 0) {
-            if (errno == ENOTTY) return run_owner(cli, program, NULL, -1, NULL);
+            if (errno == ENOTTY) return run_owner(cli, program, NULL, report, NULL);
             (void)snag_errorf(
                 error, sizeof(error), "cannot start native session: %s", strerror(errno));
         } else if (rc == 0) {
-            rc = run_owner(cli, program, &process, -1, NULL);
+            rc = run_owner(cli, program, &process, report, NULL);
             snag_session_process_close(&process);
             return rc;
         } else {
             rc = snag_session_client_terminal(process.peer, true, process.child, connect_session,
-                (void *)cli, NULL, error, sizeof(error));
+                (void *)cli, report >= 0 ? &typeahead : NULL, error, sizeof(error));
             process.peer = -1;
             snag_session_process_close(&process);
         }
+    }
+    /* The initial owner reports startup. Only a committed attachment can
+     * supersede that ID (including a later /session switch). */
+    if (report >= 0) {
+        if (typeahead.bound) owner_report(&report, typeahead.session, NULL);
+        else (void)close(report);
     }
     if (rc < 0) {
         (void)fprintf(stderr, "%s: %s\n", program, error[0] ? error : strerror(errno));
@@ -8697,13 +8721,13 @@ list_saved_sessions(const struct snag_cli *cli, const char *program)
 }
 
 int
-snag_app_run(const struct snag_cli *cli, const char *program)
+snag_app_run(const struct snag_cli *cli, const char *program, int report)
 {
     if (cli->list && !cli->update_model_cache) return list_saved_sessions(cli, program);
     if (!cli->resume || cli->execute || !snag_session_host_supported() ||
         !snag_isatty(STDIN_FILENO) || !snag_isatty(STDOUT_FILENO) || !snag_isatty(STDERR_FILENO) ||
         !snag_text_locale_init()) {
-        return run_session(cli, program);
+        return run_session(cli, program, report);
     }
     char error[256] = {0};
     char *id = NULL;
@@ -8722,7 +8746,7 @@ snag_app_run(const struct snag_cli *cli, const char *program)
         (void)fprintf(stderr, "%s: session is running; attaching with its existing settings%s\n",
             program, cli->prompt ? "; follow-up was not submitted; enter it after attaching" : "");
     }
-    int rc = run_session(&selected, program);
+    int rc = run_session(&selected, program, report);
     free(id);
     return rc;
 }

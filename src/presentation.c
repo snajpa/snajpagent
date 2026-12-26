@@ -56,7 +56,7 @@ snag_presentation_apply(struct snag_render *render, const struct snag_ui_command
     case SNAG_UI_EVENT:
         return snag_render_event(render, command->data.seq, command->text);
     case SNAG_UI_RESUME:
-        return snag_render_resume_hint(render, command->text, command->len);
+        return snag_render_resume_hint(render, false, command->text, command->len);
     case SNAG_UI_PROTOCOL:
         return snag_render_protocol(render, command->label, command->text, command->len);
     case SNAG_UI_TRANSPORT:

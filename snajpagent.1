@@ -1610,8 +1610,11 @@ browser page. Keep the command running. Reload to reconnect to the same
 terminal. Opening the original link in another tab gives that tab control
 and disconnects the previous display. Closing a tab leaves the terminal
 running. Use /exit in a single session or :workspace detach in Vim to end
-the web display. Ctrl-C in the launching terminal stops the server. Running
-owners follow the usual terminal detach and quit rules.
+the web display. Press Ctrl-C in the launching terminal to stop the server.
+If a session is attached or a workspace has been saved, the terminal prints
+its resume command. Add -w to reopen a single session in the browser. Vim
+remembers the display mode. Running owners follow the usual terminal detach
+and quit rules.
 .SS "Private links and SSH"
 The link grants terminal control. Keep it private, including the fragment
 after the # sign. The server uses HTTP on 127.0.0.1 only.

@@ -217,7 +217,7 @@ render_sink_fixture(struct snag_render *render)
     strcpy(render->chat_room, irc.room);
     assert(snag_render_irc_event(render, &irc) == 0);
     const char *resume = "'snajpagent' --resume '0123'";
-    assert(!snag_render_resume_hint(render, resume, strlen(resume)));
+    assert(!snag_render_resume_hint(render, false, resume, strlen(resume)));
 }
 
 static int
@@ -3716,7 +3716,7 @@ capture_resume_hint(enum snag_color_mode color, char *out, size_t out_size)
     struct output_capture capture = capture_open(false, true);
     snag_render_init(&render, 0u);
     snag_render_set_color(&render, color);
-    assert(snag_render_resume_hint(&render, command, sizeof(command) - 1u) == 0);
+    assert(snag_render_resume_hint(&render, false, command, sizeof(command) - 1u) == 0);
     snag_render_free(&render);
     return capture_close(&capture, out, out_size, 0u);
 }

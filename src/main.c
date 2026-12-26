@@ -8,6 +8,7 @@
 #include "render.h"
 #include "remote.h"
 #include "send.h"
+#include "session_host.h"
 #include "snajpagent.h"
 #include "skills.h"
 #include "store_convert.h"
@@ -48,6 +49,16 @@ run(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "--internal-session-owner"))
         return snag_app_owner_main(argc, argv);
     (void)snag_office_worker(argc,argv);
+    int report = -1;
+#if SNAJPAGENT_VM && !defined(_WIN32)
+    if (argc >= 3 && !strcmp(argv[1], "--internal-web-frontend")) {
+        report = snag_session_inherited_channel(argv[2]);
+        if (report < 0) return 2;
+        argv[2] = argv[0];
+        argc -= 2;
+        argv += 2;
+    }
+#endif
     snag_cli_init(&cli);
     if (snag_cli_parse(&cli, argc, argv, error, sizeof(error)) < 0) {
         struct snag_render render;
@@ -69,12 +80,12 @@ run(int argc, char **argv)
         return 0;
     }
     if (cli.web) {
-        rc = snag_web_run(argv[0], argc - 1, argv + 1, cli.web, cli.web_listen);
+        rc = snag_web_run(argv[0], argc - 1, argv + 1, &cli);
     } else {
         bool handled = false;
         rc = cli.mcp ? snag_mcp_cli(&cli) : snag_login_dispatch(&cli, &handled);
         if (cli.mcp) handled = true;
-        if (!handled) rc = snag_app_run(&cli, argv[0]);
+        if (!handled) rc = snag_app_run(&cli, argv[0], report);
     }
     snag_cli_free(&cli);
     return rc;

@@ -33,7 +33,6 @@ snag_ui_frontend_state(const json_t *state)
 }
 
 #if SNAJPAGENT_VM && !defined(_WIN32)
-#include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
 #include <unistd.h>
@@ -264,21 +263,10 @@ int
 snag_ui_frontend_main(const char *descriptor)
 {
 #if SNAJPAGENT_VM && !defined(_WIN32)
-    char *end;
-    errno = 0;
-    long fd = descriptor ? strtol(descriptor, &end, 10) : -1;
-    if (!descriptor || *descriptor < '0' || *descriptor > '9' || errno || *end ||
-        fd <= STDERR_FILENO || fd > INT_MAX)
-        return 2;
-    int flags = fcntl((int)fd, F_GETFL);
-    if (flags < 0 || snag_fd_cloexec((int)fd) < 0 ||
-        fcntl((int)fd, F_SETFL, flags | O_NONBLOCK) < 0 ||
-        snag_session_peer_verify((int)fd) <= 0) {
-        (void)close((int)fd);
-        return 2;
-    }
+    int fd = snag_session_inherited_channel(descriptor);
+    if (fd < 0) return 2;
     struct snag_view_channel channel;
-    snag_view_channel_init(&channel, (int)fd);
+    snag_view_channel_init(&channel, fd);
     if (!snag_text_locale_init()) {
         snag_view_channel_close(&channel);
         return 2;

@@ -5,6 +5,8 @@ import http.client
 import json
 import os
 import re
+import shlex
+import signal
 import socket
 import select
 import subprocess
@@ -244,6 +246,75 @@ class WebTests(Terminal):
         self.wait('New session')
         self.request('/input', b':qa\r')
         self.assertEqual(self.process.wait(timeout=8), 0)
+
+    def interrupt(self, sid, vm=False, colored=False):
+        self.process.send_signal(signal.SIGINT)
+        status = self.process.wait(timeout=8)
+        output = self.process.stderr.read().decode().strip()
+        kind = 'workspace' if vm else 'session'
+        header = f'• You can resume this {kind} with the following command:'
+        if colored:
+            header = '\x1b[1;32m' + header + '\x1b[0m'
+        self.assertEqual(output.splitlines()[:1], [header], output)
+        self.assertEqual(len(output.splitlines()), 2)
+        command = shlex.split(output.splitlines()[1])
+        self.assertEqual(command, [str(owners.BINARY)] + (['vm'] if vm else []) +
+                         ['--dotdir', str(self.state), '--resume', sid])
+        self.assertEqual(status, 0)
+        return command
+
+    def test_interrupt_single_and_reattach(self):
+        self.start('-w', '-N', 'one', '--color=always')
+        self.connect(False)
+        self.wait('›')
+        path, = self.state.glob('sessions/*/view.sock')
+        sid = path.parent.name
+        command = self.interrupt(sid, colored=True)
+        self.start('-w', *command[-2:])
+        self.connect(False)
+        self.wait('›')
+        self.interrupt(sid)
+        self.assertEqual(list(self.state.glob('sessions/*/view.sock')), [path])
+
+    def test_interrupt_configured_color(self):
+        config = self.state / 'config.ini'
+        config.write_text(config.read_text().replace('color = never', 'color = always'))
+        self.start('-w', '-N', 'colored')
+        self.connect(False)
+        self.wait('›')
+        path, = self.state.glob('sessions/*/view.sock')
+        self.interrupt(path.parent.name, colored=True)
+
+    def test_interrupt_after_switch(self):
+        self.start('-w', '-N', 'destination')
+        self.connect(False)
+        self.wait('›')
+        path, = self.state.glob('sessions/*/view.sock')
+        sid = path.parent.name
+        self.request('/input', b'/s d\r')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+        self.start('-w', '-N', 'source')
+        self.connect(False)
+        self.wait('›')
+        self.request('/input', f'/session attach {sid}\r'.encode())
+        self.wait('Attached session')
+        self.interrupt(sid)
+
+    def test_interrupt_saved_workspace(self):
+        self.start('vm', '-w', '-N', 'lab')
+        self.connect(True)
+        self.wait('New session')
+        path, = self.state.glob('workspaces/*/workspace.json')
+        command = self.interrupt(path.parent.name, vm=True)
+        self.start('vm', *command[-2:])
+        # The workspace already exists, even before a browser reconnects.
+        self.interrupt(path.parent.name, vm=True)
+
+    def test_interrupt_before_session_creation(self):
+        self.start('-w')
+        self.process.send_signal(signal.SIGINT)
+        self.assertEqual(self.process.wait(timeout=4), 0)
+        self.assertNotIn(b'You can resume', self.process.stderr.read())
 
     def test_single_session_and_prompt(self):
         self.start('-w', '-N', 'one')

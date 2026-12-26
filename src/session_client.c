@@ -524,7 +524,10 @@ snag_session_client_terminal(int peer, bool attached, uint64_t child,
     bool move_attempted = false;
     uint64_t command_deadline = 0u;
     terminal_signal = terminal_resize = 0;
-    if (typeahead) typeahead->signal = 0;
+    if (typeahead) {
+        typeahead->signal = 0;
+        typeahead->bound = false;
+    }
     if (error_size) error[0] = '\0';
     if (cancelled && *cancelled) {
         result = 128 + *cancelled;
@@ -657,8 +660,11 @@ snag_session_client_terminal(int peer, bool attached, uint64_t child,
             destination[0] = 0;
             notice_peer = client.peer;
             (void)snprintf(notice, sizeof(notice), "%s", client.event_data);
-        } else if (event == SNAG_SESSION_READY && destination[0]) {
-            if (typeahead) memcpy(typeahead->session, destination, sizeof(destination));
+        } else if (event == SNAG_SESSION_READY) {
+            if (typeahead) {
+                typeahead->bound = true;
+                if (destination[0]) memcpy(typeahead->session, destination, sizeof(destination));
+            }
             destination[0] = 0;
         } else if (event == SNAG_SESSION_SWITCH) {
             notice_peer = client.peer;

@@ -11,6 +11,7 @@
 #include "term_host.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,6 +62,16 @@ enum snag_session_message
 snag_session_packet_type(const struct snag_session_packet *packet)
 {
     return (enum snag_session_message)packet->bytes[3];
+}
+
+bool
+snag_session_ready_id(const struct snag_session_packet *packet, char id[SNAG_ID_HEX_LEN + 1u])
+{
+    if (snag_session_packet_type(packet) != SNAG_SESSION_READY ||
+        snag_session_packet_length(packet) != SNAG_ID_HEX_LEN) return false;
+    memcpy(id, packet->bytes + SNAG_SESSION_HEADER, SNAG_ID_HEX_LEN);
+    id[SNAG_ID_HEX_LEN] = '\0';
+    return snag_hex_is_lower(id, SNAG_ID_HEX_LEN);
 }
 
 int
@@ -616,6 +627,25 @@ snag_session_listener_accept(const struct snag_session_listener *listener)
         return snag_errno(saved);
     }
     return fd;
+}
+
+int
+snag_session_inherited_channel(const char *descriptor)
+{
+    char *end;
+    errno = 0;
+    long fd = descriptor ? strtol(descriptor, &end, 10) : -1;
+    if (!descriptor || *descriptor < '0' || *descriptor > '9' || errno || *end ||
+        fd <= STDERR_FILENO || fd > INT_MAX)
+        return -1;
+    int flags = fcntl((int)fd, F_GETFL);
+    if (flags < 0 || snag_fd_cloexec((int)fd) < 0 ||
+        fcntl((int)fd, F_SETFL, flags | O_NONBLOCK) < 0 ||
+        snag_session_peer_verify((int)fd) <= 0) {
+        (void)close((int)fd);
+        return -1;
+    }
+    return (int)fd;
 }
 
 int

@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Print the resume command when Ctrl-C stops a web server. Vim uses the
+  same colored heading and copyable command format as single sessions.
+
 - Reject terminal-only Vim launches without a usable terminal before creating
   session state. Report a missing workspace when no layouts have been saved.
 

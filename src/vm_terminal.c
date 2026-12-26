@@ -238,7 +238,7 @@ terminal_spawn(const char *const *argv, int channel, const char *audio, unsigned
     terminal->terminal = vterm_new((int)rows, (int)columns);
     if (!terminal->terminal) goto fail;
     vterm_set_utf8(terminal->terminal, 1);
-    if (channel >= 0 || emit) vterm_parser_set_filter(terminal->terminal, &parser_filter, terminal);
+    if (!audio || emit) vterm_parser_set_filter(terminal->terminal, &parser_filter, terminal);
     vterm_output_set_callback(terminal->terminal, terminal_output, terminal);
     terminal->screen = vterm_obtain_screen(terminal->terminal);
     if (!terminal->screen) goto fail;
@@ -261,21 +261,18 @@ terminal_spawn(const char *const *argv, int channel, const char *audio, unsigned
         if (!strncmp(environ[i], "TMUX=", 5u) || !strncmp(environ[i], "TMUX_PANE=", 10u) ||
             !strncmp(environ[i], "STY=", 4u)) continue;
         if (!strncmp(environ[i], "SNAJPAGENT_WEB_AUDIO=", 21u) ||
-            !strncmp(environ[i], "TERM=", 5u) || (channel < 0 &&
+            !strncmp(environ[i], "TERM=", 5u) || (audio &&
             !strncmp(environ[i], "TERM_PROGRAM=", 13u))) continue;
         environment[used++] = environ[i];
     }
     environment[used++] = "TERM=xterm-256color";
-    if (channel < 0) {
+    if (audio) {
         (void)snprintf(device, sizeof(device), "SNAJPAGENT_WEB_AUDIO=%s", audio);
         environment[used++] = device;
         environment[used++] = "TERM_PROGRAM=" SNAG_WEB_HOST;
     }
-    int spawned = channel < 0 ?
-        snag_child_spawn_terminal(&terminal->child, argv[0], argv, environment,
-            (unsigned short)rows, (unsigned short)columns) :
-        snag_child_spawn_terminal_channel(&terminal->child, argv[0], argv, environment,
-            (unsigned short)rows, (unsigned short)columns, channel);
+    int spawned = snag_child_spawn_terminal_channel(&terminal->child, argv[0], argv, environment,
+        (unsigned short)rows, (unsigned short)columns, channel);
     free(environment);
     if (spawned < 0) goto fail;
     terminal->fd = terminal->child.fd[0];
@@ -303,11 +300,10 @@ snag_vm_terminal_frontend(const char *program, int channel, unsigned int rows,
 }
 
 struct snag_vm_terminal *
-snag_vm_terminal_command(const char *const *argv, const char *audio, unsigned int rows,
-    unsigned int columns,
-    int (*emit)(void *, const void *, size_t), void *opaque)
+snag_vm_terminal_command(const char *const *argv, int channel, const char *audio,
+    unsigned int rows, unsigned int columns)
 {
-    return terminal_spawn(argv, -1, audio, rows, columns, emit, opaque);
+    return terminal_spawn(argv, channel, audio, rows, columns, NULL, NULL);
 }
 
 void

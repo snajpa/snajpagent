@@ -911,17 +911,20 @@ class WorkspaceTests(unittest.TestCase):
     def test_detach_prints_quoted_command_for_saved_workspace(self):
         self.root = self.root / "operator's workspace"
         self.root.mkdir()
-        child = self.start('-N', 'original')
+        child = self.start('-N', 'original', extra_env={'NO_COLOR': None})
         child.command('workspace name renamed')
         saved = self.wait_snapshot(lambda rows: any(row['name'] == 'renamed'
                                                   for row in rows.values()))
         sid, = saved
         child.finish('close')
         command = self.resume_hint(child, sid)
-        resumed = self.start(*command[4:])
+        self.assertIn(b'\x1b[1;32m' + '• You can resume this workspace'.encode(), child.output)
+        self.assertIn(b'following command:\x1b[0m', child.output)
+        resumed = self.start(*command[4:], extra_env={'NO_COLOR': '1'})
         self.assertIn(b'\trenamed\topen\t', self.cli('-l').stdout)
         resumed.finish('close')
         self.resume_hint(resumed, sid)
+        self.assertNotIn(b'\x1b[1;32m', resumed.output.rsplit(b'\x1b[?1049l', 1)[-1])
 
     def test_window_navigation_stays_in_the_requested_split_direction(self):
         child = self.start('-N', 'tall-splits', rows=70, columns=24)

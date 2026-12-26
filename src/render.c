@@ -4563,33 +4563,21 @@ snag_render_event(struct snag_render *render, uint64_t seq, const char *type)
 }
 
 int
-snag_render_resume_hint(struct snag_render *render, const char *command, size_t command_len)
+snag_render_resume_hint(struct snag_render *render, bool workspace,
+    const char *command, size_t command_len)
 {
-    static const char header[] = "• You can resume this session with the following command";
     const char *note = snag_command_shell_note();
-    size_t max = command_len;
-    bool colored;
-    int rc = -1;
-
     if (!render || !command || !command_len) return snag_errno(EINVAL);
-    if (!snag_size_add(max, sizeof(header) + 2u, &max) || !snag_size_add(max, strlen(note), &max))
-        return snag_errno(EOVERFLOW);
-    colored = render->color_stderr && !render->sink.text;
-    if (colored && (!snag_size_add(max, sizeof(COLOR_LIFECYCLE) - 1u, &max) ||
-                       !snag_size_add(max, sizeof(COLOR_RESET) - 1u, &max)))
-        return snag_errno(EOVERFLOW);
-    struct snag_buf block = {.max = max};
-    if (colored && snag_buf_append(&block, COLOR_LIFECYCLE, sizeof(COLOR_LIFECYCLE) - 1u) < 0)
-        goto out;
-    if (snag_buf_append(&block, header, sizeof(header) - 1u) < 0 ||
-        snag_buf_append(&block, note, strlen(note)) < 0 || snag_buf_putc(&block, ':') < 0)
-        goto out;
-    if (colored && snag_buf_append(&block, COLOR_RESET, sizeof(COLOR_RESET) - 1u) < 0) goto out;
+    bool colored = render->color_stderr && !render->sink.text;
+    struct snag_buf block = {.max = SIZE_MAX};
+    int rc = -1;
+    if (snag_buf_printf(&block, "%s• You can resume this %s with the following command%s:%s",
+            colored ? COLOR_LIFECYCLE : "", workspace ? "workspace" : "session", note,
+            colored ? COLOR_RESET : "") < 0) goto out;
+    size_t heading = block.len;
     if (snag_buf_putc(&block, '\n') < 0 || snag_buf_append(&block, command, command_len) < 0 ||
-        snag_buf_putc(&block, '\n') < 0)
-        goto out;
+        snag_buf_putc(&block, '\n') < 0) goto out;
     if (render->sink.text) {
-        size_t heading = sizeof(header) - 1u + strlen(note) + 1u;
         if (render->color_stderr && write_literal(render, STDERR_FILENO, COLOR_LIFECYCLE) < 0)
             goto out;
         rc = render_write(render, STDERR_FILENO, (const char *)block.data, heading, true);
