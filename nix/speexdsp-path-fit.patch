@@ -477,7 +477,7 @@
  extern void spx_drft_init(struct drft_lookup *l,int n);
 --- /dev/null
 +++ b/libspeexdsp/echo_path_fit.h
-@@ -0,0 +1,297 @@
+@@ -0,0 +1,301 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/* Estimate a dominant echo path from the causal raw prefix. Its background
 + * proposal cannot change current output; the next block validates promotion. */
@@ -486,6 +486,10 @@
 +#include <stdint.h>
 +#include <stddef.h>
 +#include <math.h>
++
++#if defined(__OpenBSD__) && defined(__clang__) && !defined(isfinite)
++#define isfinite(value) __builtin_isfinite(value)
++#endif
 +
 +struct EchoPathFit {
 +    int block, length, history_length, fft_size;
