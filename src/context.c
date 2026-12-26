@@ -1923,11 +1923,10 @@ compact_source_bytes(struct context_builder *builder, size_t *bytes)
  * trailing function_call without its output (or vice versa) would be rejected
  * by the provider, so the cut walks back off one. A zero result means nothing
  * fits and the caller keeps its own error. */
-static int
-compact_fit_prefix(struct context_builder *builder, size_t *count_out)
+static size_t
+compact_fit_prefix(const struct context_builder *builder)
 {
-    size_t count = json_array_size(builder->request_input);
-    size_t low = 0u, high = count, best = 0u;
+    size_t low = 0u, high = json_array_size(builder->request_input);
 
     while (low < high) {
         size_t mid = low + (high - low + 1u) / 2u, bytes = 2u;
@@ -1941,20 +1940,16 @@ compact_fit_prefix(struct context_builder *builder, size_t *count_out)
             else
                 bytes += item_bytes + (i != 0u);
         }
-        if (fits) {
-            best = mid;
-            low = mid;
-        } else
-            high = mid - 1u;
+        if (fits) low = mid;
+        else high = mid - 1u;
     }
-    while (best) {
+    while (low) {
         const char *type =
-            snag_json_string(json_array_get(builder->request_input, best - 1u), "type");
+            snag_json_string(json_array_get(builder->request_input, low - 1u), "type");
         if (!type || strcmp(type, "function_call") != 0) break;
-        --best;
+        --low;
     }
-    *count_out = best;
-    return 0;
+    return low;
 }
 
 static int
@@ -1996,8 +1991,9 @@ compact_complete_boundary(
          * history can still be summarised instead of failing the turn every
          * time. Only the compaction source is truncated; the live history
          * keeps every byte. */
-        size_t total = json_array_size(builder->request_input), keep = 0u;
-        if (compact_fit_prefix(builder, &keep) == 0 && keep) {
+        size_t keep = compact_fit_prefix(builder);
+        if (keep) {
+            size_t total = json_array_size(builder->request_input);
             char marker[192];
             (void)snprintf(marker, sizeof(marker),
                 "[compaction source truncated: %zu item%s of one oversized history group omitted "

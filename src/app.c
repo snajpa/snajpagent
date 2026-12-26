@@ -84,9 +84,8 @@ static atomic_int pending_shutdown_signal;
 static _Atomic(struct snag_ui *) shutdown_ui;
 static void write_resume_command(struct app_state *, const char *, const char *);
 static int submit_idle(struct app_state *, const char *, enum snag_render_view, bool *);
-static int refresh_metrics(struct app_state *, bool);
 
-static int
+static void
 refresh_metrics(struct app_state *app, bool force)
 {
     uint64_t now;
@@ -97,13 +96,13 @@ refresh_metrics(struct app_state *app, bool force)
     struct snag_metrics_sample sample;
     char error[256] = {0};
 
-    if (!app || app->store.root_fd < 0 || !app->session.id[0] || !app->config) return 0;
+    if (!app || app->store.root_fd < 0 || !app->session.id[0] || !app->config) return;
     now = snag_monotonic_ms();
     bool attached = app->ui.opened && (!app->ui.native || app->ui.direct ||
         snag_ui_session_attachment(&app->ui));
     interval = (uint64_t)app->config->metrics_refresh_seconds * 1000u;
     if (!force && app->metrics_last_write_ms && attached == app->metrics_attached &&
-        now - app->metrics_last_write_ms < interval) return 0;
+        now - app->metrics_last_write_ms < interval) return;
     provider = app->turn_provider ? app->turn_provider->name : app->session.default_provider;
     model = app->turn_model && *app->turn_model
                 ? app->turn_model
@@ -126,10 +125,9 @@ refresh_metrics(struct app_state *app, bool force)
         .last_response_output_tokens = app->last_response_output_tokens,
         .turn_active = app->session.active_turn,
         .response_open = app->session.response_open};
-    if (snag_metrics_write(app->store.root_fd, &sample, error, sizeof(error)) < 0) return 0;
+    if (snag_metrics_write(app->store.root_fd, &sample, error, sizeof(error)) < 0) return;
     app->metrics_last_write_ms = now;
     app->metrics_attached = attached;
-    return 0;
 }
 
 static void
@@ -187,7 +185,7 @@ persist_session(struct app_state *app, char *error, size_t error_size)
         (void)snag_history_bind(&app->ui.history, app->session.dir_path);
         history_warning(app);
     }
-    if (rc == 0) (void)refresh_metrics(app, false);
+    if (rc == 0) refresh_metrics(app, false);
     return rc;
 }
 #define app_textf snag_app_textf
@@ -282,7 +280,7 @@ service_attachment(struct app_state *app, bool external)
             rc = snag_ui_public_continue(&app->ui, app->execute ? STDERR_FILENO : STDOUT_FILENO);
     }
     if (generation && snag_ui_session_ready(&app->ui, generation) < 0 && errno != ESTALE) return -1;
-    (void)refresh_metrics(app, false);
+    refresh_metrics(app, false);
     return rc;
 }
 
@@ -4902,7 +4900,7 @@ snag_app_active_input_pump(void *opaque, unsigned int timeout_ms)
 {
     struct app_state *app = opaque;
 again:;
-    (void)refresh_metrics(app, false);
+    refresh_metrics(app, false);
     bool leaving = snag_ui_leaving(&app->ui);
     enum snag_term_action action = SNAG_TERM_NONE;
     char *line = NULL;
@@ -7766,7 +7764,7 @@ interactive_loop(struct app_state *app, const char *initial)
         restore_submission = NULL;
         free(owned);
         owned = NULL;
-        (void)refresh_metrics(app, false);
+        refresh_metrics(app, false);
         if (!app->automatic_work_held && service_pager(app) < 0) goto ui_failed;
         if (service_attachment(app, app->pager != NULL) < 0) {
             if (!app->automatic_work_held)
@@ -8287,7 +8285,7 @@ run_owner(const struct snag_cli *cli, const char *program, struct snag_session_p
         app.turn_effort = snag_app_resolve_effort(app.session.default_effort);
         app.turn_provider = selected_provider;
     }
-    (void)refresh_metrics(&app, true);
+    refresh_metrics(&app, true);
     if (selection.context_set &&
         record_context_selection(&app, &selection.context, error, sizeof(error)) < 0)
         goto fail;
@@ -8357,7 +8355,7 @@ fail:
 report:
     (void)snag_ui_text(&app.ui, SNAG_UI_ERROR, invalid_message);
 out:
-    (void)refresh_metrics(&app, true);
+    refresh_metrics(&app, true);
     owner_report(&report_fd, app.session.log_fd >= 0 ? app.session.id : NULL, invalid_message);
 #if SNAJPAGENT_VM
     if (direct && rc)

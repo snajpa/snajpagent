@@ -653,7 +653,7 @@ move_selection(struct top_context *context, int direction)
     } else context->selected = 0u;
 }
 
-static int
+static void
 kill_confirmed(struct top_context *context, const struct top_row *target, int signal_number,
     char *message, size_t message_size)
 {
@@ -668,14 +668,14 @@ kill_confirmed(struct top_context *context, const struct top_row *target, int si
         view.process_pid != target->process_pid ||
         view.process_started_ms != target->process_started_ms) {
         (void)snag_strcpy(message, message_size, "session owner changed; select and confirm again");
-        return 0;
+        return;
     }
     snag_session_init(&session);
     if (snag_session_locate(&context->store, &session, target->id, NULL, NULL, error,
             sizeof(error)) < 0) {
         snag_session_close(&session);
         (void)snag_strcpy(message, message_size, "selected session is no longer live");
-        return 0;
+        return;
     }
     lock_fd = snag_open_read_security_at(session.dir_fd, "lock", false);
     if (lock_fd < 0 || fcntl(lock_fd, F_GETLK, &lock) < 0 || lock.l_type != F_WRLCK ||
@@ -683,14 +683,13 @@ kill_confirmed(struct top_context *context, const struct top_row *target, int si
         if (lock_fd >= 0) (void)close(lock_fd);
         snag_session_close(&session);
         (void)snag_strcpy(message, message_size, "session lock owner no longer matches metrics");
-        return 0;
+        return;
     }
     (void)close(lock_fd);
     if (kill((pid_t)view.process_pid, signal_number) < 0)
         (void)snag_strcpy(message, message_size, strerror(errno));
     else snprintf(message, message_size, "signal %d requested", signal_number);
     snag_session_close(&session);
-    return 0;
 }
 static int
 parse_signal(const char *text)
