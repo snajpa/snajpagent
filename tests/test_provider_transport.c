@@ -5870,18 +5870,29 @@ test_ui_output_order_and_failure(void)
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     /* Beginning a public item must not erase an already delivered shutdown. */
     {
-        struct snag_buf delivered = {.max = 16u};
+        FILE *visible = tmpfile();
+        int saved = dup(STDOUT_FILENO);
+        assert(visible && saved >= 0 && !fflush(stdout));
+        assert(dup2(fileno(visible), STDOUT_FILENO) == STDOUT_FILENO);
+        struct snag_ui_command begin = {.kind = SNAG_UI_PUBLIC_BEGIN,
+            .data.public = {STDOUT_FILENO, SNAG_PRESENT_CONVERSATION}};
+        struct snag_ui_command text_item = {.kind = SNAG_UI_PUBLIC, .text = "active\n", .len = 7u};
+        assert(!snag_ui_send(&ui, begin));
+        assert(!snag_ui_send(&ui, text_item));
+        assert(!snag_ui_text(&ui, SNAG_UI_ROLLOUT_END, NULL));
+        off_t before = lseek(STDOUT_FILENO, 0, SEEK_CUR);
+        assert(before > 0);
+
         snag_ui_signal(&ui);
-        assert(
-            snag_ui_send(&ui, (struct snag_ui_command){.kind = SNAG_UI_PUBLIC_BEGIN,
-                                  .label = NULL,
-                                  .data.public = {STDOUT_FILENO, SNAG_PRESENT_CONVERSATION}}) == 0);
-        assert(snag_ui_public(&ui, "stopped", 7u, &delivered) == 0);
-        assert(delivered.len == 0u);
+        text_item.text = "stopped";
+        assert(!snag_ui_send(&ui, begin));
+        assert(!snag_ui_send(&ui, text_item));
         assert(snag_ui_text(&ui, SNAG_UI_ROLLOUT_END, NULL) == 0);
+        assert(lseek(STDOUT_FILENO, 0, SEEK_CUR) == before);
+        assert(dup2(saved, STDOUT_FILENO) == STDOUT_FILENO);
+        assert(!close(saved) && !fclose(visible));
         assert(snag_ui_poll(&ui, 0, &action, &line) == 1);
         assert(action == SNAG_TERM_EXIT);
-        snag_buf_free(&delivered);
     }
     assert(close(pipefd[1]) == 0);
     assert(snag_ui_send(&ui,
