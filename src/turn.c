@@ -663,11 +663,10 @@ snag_tool_result_terminal(bool succeeded, const char *model_text)
 }
 
 json_t *
-snag_tool_result_outcome_unknown(const char *reason)
+snag_tool_result_owner_lost(void)
 {
-    char text[192];
-    (void)snprintf(text, sizeof(text), "Tool outcome is unknown: %s", reason);
-    return snag_tool_result("outcome_unknown", reason, text, -1, 0u);
+    return snag_tool_result("outcome_unknown", "owner_lost", "Tool outcome is unknown: owner_lost",
+        -1, 0u);
 }
 
 static int

@@ -5143,7 +5143,7 @@ terminalize_pending(struct app_state *app, const char *turn_id, const char *unst
             if (snag_tools_collect(handle, "steering_handoff", &result, error, error_size) < 0)
                 return -1;
         } else {
-            result = call->started ? snag_tool_result_outcome_unknown("owner_lost")
+            result = call->started ? snag_tool_result_owner_lost()
                                    : snag_tool_result_not_run(unstarted_reason);
         }
         if (result && snag_app_recovered_output(app, handle, result) < 0) {
@@ -5166,7 +5166,7 @@ snag_app_close_active_processes(struct app_state *app, const char *turn_id, cons
         json_t *result = NULL;
         memcpy(handle, app->session.processes[0].handle, sizeof(handle));
 #ifdef SNAJPAGENT_TEST_FIXTURE
-        result = snag_tool_result_outcome_unknown("owner_lost");
+        result = snag_tool_result_owner_lost();
 #else
         if (snag_tools_close_managed(handle, user_interrupt, snag_app_active_input_pump, app,
                 snag_ui_wake_fd(&app->ui), &result, error, error_size) < 0)
@@ -5660,7 +5660,7 @@ handoff:
             if (snag_tools_collect(calls[i].handle, handoff, &result, error, error_size) < 0)
                 return -1;
         } else if (calls[i].started) {
-            result = snag_tool_result_outcome_unknown("owner_lost");
+            result = snag_tool_result_owner_lost();
         } else {
             /* Steering attempted every call in the admission wave. Anything
              * still unstarted was capacity-blocked, not superseded by input. */

@@ -1207,7 +1207,7 @@ snag_tools_close_managed(const char *handle, bool user_interrupt, snag_tool_pump
 {
     struct managed_process *proc = find_process(handle);
     if (!proc) {
-        *result = snag_tool_result_outcome_unknown("owner_lost");
+        *result = snag_tool_result_owner_lost();
         return *result ? 0 : -1;
     }
     begin_close(proc, user_interrupt);

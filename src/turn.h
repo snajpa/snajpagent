@@ -157,7 +157,7 @@ json_t *snag_tool_result(const char *status, const char *reason, const char *mod
     int exit_code, uint64_t duration_ms);
 json_t *snag_tool_result_not_run(const char *reason);
 json_t *snag_tool_result_terminal(bool succeeded, const char *model_text);
-json_t *snag_tool_result_outcome_unknown(const char *reason);
+json_t *snag_tool_result_owner_lost(void);
 int snag_tool_result_valid(const json_t *result);
 
 #endif
