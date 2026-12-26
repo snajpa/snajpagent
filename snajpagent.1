@@ -1619,6 +1619,8 @@ and quit rules.
 The server groups terminal writes up to 4 ms apart for at most 16 ms per
 batch. The browser paints changed rows, the cursor and the active pane
 together at the next display refresh. Input and audio run independently.
+On macOS and iOS, the last row starts one cell in from the rounded corner.
+This space is outside the terminal text and is never copied.
 .SS "Private links and SSH"
 The link grants terminal control. Keep it private, including the fragment
 after the # sign. The server uses HTTP on 127.0.0.1 only.

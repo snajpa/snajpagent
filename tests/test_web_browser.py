@@ -293,6 +293,37 @@ class BrowserTests(Terminal):
         self.assertEqual(result, [[0, 'old', 'erase', 'draft'],
                                   ['answer', '', 'draft', True, True], 2, 'resized'])
 
+    def test_last_row_corner(self):
+        self.start('vm', '-w')
+        for platform, cells in [('MacIntel', 1), ('iPhone', 1), ('iPad', 1), ('Linux x86_64', 0)]:
+            with self.subTest(platform=platform):
+                page = self.browser.new_page(viewport={'width': 390, 'height': 655})
+                self.addCleanup(page.close)
+                page.add_init_script(f"Object.defineProperty(navigator, 'platform', "
+                                     f"{{value: '{platform}', configurable:true}})")
+                page.goto(self.url)
+                self.until(page, "document.querySelector('#screen').innerText.includes('NORMAL')")
+                self.snapshot(page, 'corner-' + platform)
+                first, last, column, cursor, right, width = page.evaluate('''async () => {
+                    const screen = document.querySelector('#screen');
+                    const cols = Number(dimensions.split(' ')[1]);
+                    draw([2, cols, 1, 2, 0, '', [0, 1, 0, 0, 0, 'a'],
+                        [1, cols, 0, 0, 0, 'x'.repeat(cols)]]);
+                    await new Promise(resolve => requestAnimationFrame(resolve));
+                    const top = screen.firstChild.firstChild.getBoundingClientRect();
+                    const bottom = screen.lastChild.firstChild.getBoundingClientRect();
+                    const w = bottom.width / cols;
+                    const [col] = position({clientX: bottom.x + 2.5 * w, clientY: bottom.y + 3});
+                    return [top.x, bottom.x / w, col,
+                        (document.querySelector('#cursor').getBoundingClientRect().x - bottom.x) / w,
+                        bottom.right, innerWidth];
+                }''')
+                self.assertEqual(first, 0)
+                self.assertAlmostEqual(last, cells, delta=.05)
+                self.assertEqual(column, 2)
+                self.assertAlmostEqual(cursor, 2, delta=.05)
+                self.assertLessEqual(right, width + .1)
+
     def test_workspace_keyboard_and_resize(self):
         page = self.open('vm', '-w', '-N', 'example')
         keys = page.keyboard

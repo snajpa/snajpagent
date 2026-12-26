@@ -14,6 +14,7 @@ body {
 }
 #screen {position: absolute; inset: 0; white-space: pre; overflow: hidden; cursor: text}
 #screen div {height: var(--h); line-height: var(--h)}
+#screen div:last-child {transform-origin: left center; transform: var(--bottom, none)}
 #screen span {display: inline-block; vertical-align: top; height: var(--h); unicode-bidi: isolate}
 #measure {position: absolute; visibility: hidden; white-space: pre}
 #keys, #cursor {position: absolute; width: var(--w); height: var(--h); pointer-events: none}

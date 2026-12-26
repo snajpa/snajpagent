@@ -8,6 +8,10 @@ const border = document.querySelector('#focus');
 const lines = [], painted = [];
 const dirty = new Map();
 let nextFrame, animation;
+// Apple window corners can clip the mode label. Fit one extra cell into
+// the last row only; keep the terminal dimensions and copied text intact.
+const inset = /^(Mac|iPhone|iPad|iPod)/.test(navigator.platform) ? 1 : 0;
+let bottomScale = 1;
 let panes = [], copyEnabled = true;
 const statusLine = document.querySelector('#status');
 const measure = document.querySelector('#measure');
@@ -90,6 +94,10 @@ function present() {
     const [rows, cols, y, x, tracking, layout] = nextFrame;
     nextFrame = null;
     if (rows !== lines.length || cols !== gridColumns) scaleGrid(rows, cols);
+    if (inset && cols !== gridColumns) {
+        bottomScale = cols / (cols + inset);
+        display.style.setProperty('--bottom', `scaleX(${bottomScale}) translateX(var(--w))`);
+    }
     gridColumns = cols;
     painted.length = rows;
     const [policy, ...areas] = layout.split(';');
@@ -112,7 +120,11 @@ function present() {
     dirty.clear();
     cursor.hidden = y < 0;
     if (y >= 0) {
-        keys.style.left = cursor.style.left = `calc(var(--w) * ${x})`;
+        const bottom = inset && y === rows - 1;
+        const scale = bottom ? bottomScale : 1;
+        const left = (x + (bottom ? inset : 0)) * scale;
+        keys.style.width = cursor.style.width = `calc(var(--w) * ${scale})`;
+        keys.style.left = cursor.style.left = `calc(var(--w) * ${left})`;
         keys.style.top = cursor.style.top = `calc(var(--h) * ${y})`;
     }
     if (statusLine.textContent === 'Connecting…') statusLine.hidden = true;
@@ -327,8 +339,10 @@ window.addEventListener('paste', e => {
 
 let drag = null;
 function position(e) {
-    return [Math.max(0, Math.floor(e.clientX / cellWidth)),
-        Math.max(0, Math.floor(e.clientY / cellHeight))];
+    const y = Math.max(0, Math.floor(e.clientY / cellHeight));
+    let x = e.clientX / cellWidth;
+    if (y === lines.length - 1) x = x / bottomScale - inset;
+    return [Math.max(0, Math.floor(x)), y];
 }
 function pointer(e, button, release = false) {
     const [x, y] = position(e);

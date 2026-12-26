@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Leave one cell clear at the bottom left of the browser terminal on macOS
+  and iOS so rounded corners do not clip the mode label.
+
 - Reduce browser terminal flicker during streaming replies. Group prompt
   updates and paint changed rows once per display refresh in -w and vm -w.
 
