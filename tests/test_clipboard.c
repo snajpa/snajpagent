@@ -65,7 +65,6 @@ helper(int argc, char **argv)
     const char *expected = getenv("SNAJPAGENT_TEST_CLIPBOARD_CWD");
     assert(directory && expected && !strcmp(directory, expected));
     free(directory);
-#ifndef _WIN32
     struct rlimit cpu, files;
     assert(getrlimit(RLIMIT_CPU, &cpu) == 0 && getrlimit(RLIMIT_FSIZE, &files) == 0);
     char limits[128];
@@ -73,7 +72,6 @@ helper(int argc, char **argv)
         (unsigned long long)cpu.rlim_cur, (unsigned long long)cpu.rlim_max,
         (unsigned long long)files.rlim_cur, (unsigned long long)files.rlim_max);
     assert(!strcmp(limits, getenv("SNAJPAGENT_TEST_CLIPBOARD_LIMITS")));
-#endif
     const char *mode = getenv("SNAJPAGENT_TEST_CLIPBOARD_MODE");
     if (mode && !strcmp(mode, "stall")) {
         for (;;) (void)snag_wakeup_wait(SNAG_WAKE_INVALID, 100);
@@ -189,7 +187,6 @@ main(int argc, char **argv)
     if (argc > 1) return helper(argc, argv);
     char *directory = snag_realpath(".");
     assert(directory && setenv("SNAJPAGENT_TEST_CLIPBOARD_CWD", directory, 1) == 0);
-#ifndef _WIN32
     struct rlimit cpu, files;
     assert(getrlimit(RLIMIT_CPU, &cpu) == 0 && getrlimit(RLIMIT_FSIZE, &files) == 0);
     char limits[128];
@@ -197,14 +194,12 @@ main(int argc, char **argv)
         (unsigned long long)cpu.rlim_cur, (unsigned long long)cpu.rlim_max,
         (unsigned long long)files.rlim_cur, (unsigned long long)files.rlim_max);
     assert(setenv("SNAJPAGENT_TEST_CLIPBOARD_LIMITS", limits, 1) == 0);
-#endif
     char path[] = "/tmp/snag-clipboard-XXXXXX";
     int output = mkstemp(path);
     assert(output >= 0 && write(output, "prior", 5u) == 5 && close(output) == 0);
     assert(setenv("SNAJPAGENT_TEST_CLIPBOARD_OUTPUT", path, 1) == 0);
     char *program = snag_program_path(argv[0]);
     assert(program);
-#ifndef _WIN32
     char **environment = snag_environment_entries();
     const char *converter[] = {program, "--converter-limits", NULL};
     struct snag_child child;
@@ -226,7 +221,6 @@ main(int argc, char **argv)
     assert(child.exit_code == 0);
     snag_child_free(&child);
     snag_environment_entries_free(environment);
-#endif
     struct snag_clipboard_backend backend = {.kind = SNAG_CLIPBOARD_WAYLAND, .program = program};
     char text[] = "{\\rtf1 literal}\n$(touch nope) `literal` e\xcc\x81 \xe7\x95\x8c\n";
     struct snag_clipboard *copy = snag_clipboard_open(-1, text, strlen(text), &backend);

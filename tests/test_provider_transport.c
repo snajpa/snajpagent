@@ -13282,7 +13282,6 @@ main(int argc, char **argv)
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--voice-acoustic")) {
-#if SNAJPAGENT_AUDIO_DEVICE
         test_playback_interrupt_fence();
         test_playback_pause();
         test_duplex_idle_capture();
@@ -13294,7 +13293,6 @@ main(int argc, char **argv)
         test_echo_path_lifetime(480, 24000, 6000);
         test_echo_path_lifetime(160, 16000, 4000);
         test_echo_path_lifetime(80, 8000, 2000);
-#endif
         puts("test_provider_transport voice acoustic: ok");
         return 0;
     }
@@ -13304,9 +13302,7 @@ main(int argc, char **argv)
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--voice-clock")) {
-#if SNAJPAGENT_AUDIO_DEVICE
         test_native_report_clock();
-#endif
         puts("test_provider_transport native report clock: ok");
         return 0;
     }
