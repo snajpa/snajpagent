@@ -60,12 +60,14 @@ compile_state 'commanded Office, others off' \
 	mkdir -p "$tmp/minimal/src"
 	cp Makefile META config.mk configure "$tmp/minimal/"
 	cp src/*.c src/*.h src/*.inc "$tmp/minimal/src/"
+	cp src/web.html src/web.js "$tmp/minimal/src/"
 	cd "$tmp/minimal"
 	unset MAKEFLAGS MFLAGS MAKEOVERRIDES
 	# Model a development shell that usually enables resident voice.
 	export WITH_RESIDENT_VOICE=1
 	sh ./configure --minimal
 	"$make_cmd" -j2 BUILD_VERSION=0.0.0-minimal-fixture all
+	[ -s build/web.html.inc ] && [ -s build/web.js.inc ] || exit 1
 	[ "$(./snajpagent -V)" = 'snajpagent 0.0.0-minimal-fixture' ]
 	if ./snajpagent vm > vm.log 2>&1; then exit 1; fi
 	grep -Fq 'Vim mode is unavailable in this build (WITH_VM=0)' vm.log

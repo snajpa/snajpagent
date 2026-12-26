@@ -53,6 +53,9 @@ MARKDOWN_TEXT = (
     "> final quoted boundary"
 )
 DEFAULT_IDLE_PROMPT = " openai/gpt-5.5-2026-04-23/medium   0% ›"
+# The fixture reserves one provider-spinner cell. An inactive goal spinner
+# takes no space, leaving only the literal separator before the clock.
+FIXTURE_CLOCK = r" [0-9]{2}:[0-9]{2}:[0-9]{2}"
 
 # How long a harness waits for the app to supply the next tool call. A supply
 # budget, not a speed assertion: generous enough to survive a loaded machine,
@@ -897,20 +900,19 @@ def run_status_case(binary, root):
         binary, case, 40, 14
     ) as terminal:
         idle = terminal.wait(DEFAULT_IDLE_PROMPT, join_wrapped=True)
-        assert re.search(r"(?m)^   [0-9]{2}:[0-9]{2}:[0-9]{2}" +
+        assert re.search(r"(?m)^ " + FIXTURE_CLOCK +
                          re.escape(DEFAULT_IDLE_PROMPT), idle), idle
         active = terminal.submit_wait("terminal_status", DEFAULT_ACTIVE_PROMPT, timeout=3.0,
                                join_wrapped=True)
         # The provider spinner is configured as " ◴", so its frame alternates
         # between a blank space and the glyph; accept either and assert the
         # clock-and-prompt shape the idle and activity rows now share.
+        active_prompt = re.compile(r"(?m)^[◴ ]" + FIXTURE_CLOCK +
+                                   re.escape(DEFAULT_ACTIVE_PROMPT))
         active = terminal.wait_until(
-            lambda screen: re.search(
-                r"(?m)^[◴ ]  [0-9]{2}:[0-9]{2}:[0-9]{2}" + re.escape(DEFAULT_ACTIVE_PROMPT),
-                screen) is not None,
+            active_prompt.search,
             "active prompt with the shared clock prefix", 3.0, join_wrapped=True)
-        assert re.search(r"(?m)^[◴ ]  [0-9]{2}:[0-9]{2}:[0-9]{2}" +
-                         re.escape(DEFAULT_ACTIVE_PROMPT), active), active
+        assert active_prompt.search(active), active
         terminal.wait("status-first-fragment", timeout=3.0)
         time.sleep(0.85)
         middle = terminal.capture(join_wrapped=True)
@@ -1173,7 +1175,7 @@ def run_markdown_case(binary, root):
                     f"model block and next visible block have an extra empty row:\n{screen}"
                 )
             if not (after_model.startswith("\n\nworking\u2026") or
-                    re.match(r"\n\n   [0-9]{2}:[0-9]{2}:[0-9]{2}" +
+                    re.match(r"\n\n " + FIXTURE_CLOCK +
                              re.escape(DEFAULT_ACCOUNTED_IDLE_PROMPT), after_model)):
                 raise AssertionError(
                     f"model block and next visible block lack one empty row:\n{screen}"
