@@ -13,15 +13,8 @@ class RetryFixture(QueryFixture):
     retry_default = None
 
     def setUp(self):
+        # QueryFixture waits for membership admission and an idle provider.
         super().setUp()
-        # The join is durable before the normal background debounce starts its
-        # turn. Wait for that actual admission before installing a failure hook.
-        self.wait(lambda: any(e['type'] == 'turn_started' and
-                  'event=join sender=observer' in e['data'].get('text', '')
-                  for e in self.events()))
-        self.wait_idle()
-        # Peer cleanup can admit a new IRC turn after the retry assertions.
-        # Restore its ordinary handler before those peers disconnect.
         self.addCleanup(setattr, self.provider, 'runtime_handler', self.respond)
 
     def start(self, *args, **kwargs):
