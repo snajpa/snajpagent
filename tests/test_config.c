@@ -1202,9 +1202,9 @@ main(void)
            config.prompt);
     assert(strstr(config.prompt, "{context:3}%"));
     assert(strstr(config.prompt, "{goal_spinner}") != NULL);
-    assert(strcmp(config.prompt_spinner_goal, " ⚑") == 0);
-    assert(strcmp(config.prompt_spinner_provider, " ◴◷◶◵") == 0);
-    assert(strcmp(config.prompt_spinner_tool, " ⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏") == 0);
+    assert(strcmp(config.prompt_spinner_goal, "\\0⚑") == 0);
+    assert(strcmp(config.prompt_spinner_provider, "\\0◴◷◶◵") == 0);
+    assert(strcmp(config.prompt_spinner_tool, "\\0⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏") == 0);
     assert(config.prompt_spinner_per_second == 8u);
     assert(config.prompt_tool_spinner_off_delay_ms == 500u);
     {

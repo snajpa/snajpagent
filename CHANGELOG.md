@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+- Resume a session or Vim workspace on its previous browser port, including
+  ports chosen by `-w`. The current tab reconnects automatically. Use `-w 0`
+  for a free port or `--no-web` to switch back to the terminal.
+- Resume attached panes at the latest output. Omit empty history on attachment
+  and collapse inactive indicators in the default prompt. The previous
+  fixed-width spinner settings remain available in `[ui]`.
+
 - Clear stale session control flags when switching Vim workspaces. Keep
   saved drafts and reattach native panes on restore.
 

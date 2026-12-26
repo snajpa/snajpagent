@@ -2,6 +2,8 @@
 #include "web.h"
 #include "app.h"
 #include "base.h"
+#include "fs.h"
+#include "store_internal.h"
 #include "session_host.h"
 #include "cli.h"
 #include "json.h"
@@ -46,7 +48,16 @@ struct client {
     uint64_t deadline;
 };
 
+/* Only the current display has the one-use return key. Prove the server
+ * identity to that tab before it sends its key to a reused loopback port. */
+struct web_return {
+    char tag[SNAG_ID_HEX_LEN + 1u], proof[SNAG_ID_HEX_LEN + 1u];
+    char digest[SNAG_SHA256_HEX_LEN + 1u];
+};
+
 struct snag_web {
+    int port;
+    struct web_return ticket;
     const char *const *argv;
     int channel;
     struct snag_vm_terminal *terminal;
@@ -233,8 +244,54 @@ number(const char *text, size_t max, size_t *value)
     return true;
 }
 
-/* Only a caller holding the launch URL can create the PTY, resize it or
- * submit input. Each new stream supersedes the old tab's input lease. */
+/* One private, atomic preference per session or workspace. Neither the
+ * launch token nor the tab's return key belongs in durable state. */
+#define WEB_STATE "web.resume"
+
+static int
+load_listener(int dir, struct web_return *ticket)
+{
+    if (dir < 0) return -1;
+    int fd = snag_open_read_security_at(dir, WEB_STATE, false);
+    if (fd < 0) return -1;
+    char data[160];
+    ssize_t n = snag_store_verify_private_fd(fd, false, WEB_STATE, NULL, 0u) < 0 ?
+        -1 : read(fd, data, sizeof(data));
+    (void)close(fd);
+    if (n <= 0 || (size_t)n >= sizeof(data) || memchr(data, 0, (size_t)n)) return -1;
+    data[n] = '\0';
+    char *fields = strchr(data, '\n');
+    if (!fields) return -1;
+    *fields++ = '\0';
+    size_t port;
+    if (!number(data, USHRT_MAX, &port) || !port) return -1;
+    if (ticket && snag_hex_is_lower(fields, 2u * SNAG_ID_HEX_LEN + SNAG_SHA256_HEX_LEN)) {
+        memcpy(ticket->tag, fields, SNAG_ID_HEX_LEN);
+        memcpy(ticket->proof, fields + SNAG_ID_HEX_LEN, SNAG_ID_HEX_LEN);
+        memcpy(ticket->digest, fields + 2u * SNAG_ID_HEX_LEN, SNAG_SHA256_HEX_LEN);
+    }
+    return (int)port;
+}
+
+int
+snag_web_save(const struct snag_web *s, int dir)
+{
+    if (!s) return snag_unlink_at(dir, WEB_STATE, false) < 0 && errno != ENOENT ? -1 : 0;
+    char data[160], temp[SNAG_ID_HEX_LEN + 1u];
+    const struct web_return *t = &s->ticket;
+    int n = snprintf(data, sizeof(data), "%d\n%s%s%s", s->port, t->tag, t->proof, t->digest);
+    if (n < 0 || (size_t)n >= sizeof(data) || snag_random_id(temp) < 0) return -1;
+    int fd = snag_create_private_at(dir, temp, true);
+    if (fd < 0) return -1;
+    int rc = snag_write_full(fd, data, (size_t)n);
+    if (close(fd) < 0) rc = -1;
+    if (!rc) rc = snag_rename_at(dir, temp, dir, WEB_STATE);
+    if (rc < 0) (void)snag_unlink_at(dir, temp, false);
+    return rc;
+}
+
+/* Opening a display (including from a fresh link) replaces the old ticket
+ * and supersedes the old tab's input lease. Resizing does neither. */
 static int
 open_display(struct snag_web *s, struct client *c, char *body, bool open)
 {
@@ -261,12 +318,19 @@ open_display(struct snag_web *s, struct client *c, char *body, bool open)
         s->dirty = true;
     }
     if (!open) return empty(c, "200 OK");
+    struct web_return next;
+    char key[SNAG_ID_HEX_LEN + 1u];
+    if (snag_random_id(next.tag) < 0 || snag_random_id(next.proof) < 0 ||
+        snag_random_id(key) < 0) return -1;
+    snag_sha256_hex(key, SNAG_ID_HEX_LEN, next.digest);
+    s->ticket = next;
     if (s->display) drop(s, s->display);
     s->display = c;
     s->grid.valid = false;
     (void)snprintf(s->view, sizeof(s->view), "%lu", ++s->generation);
     return snag_buf_printf(&c->out, "HTTP/1.1 200 OK\r\n%sContent-Type: application/x-ndjson\r\n"
-        "X-View: %s\r\nX-Vim: %d\r\n\r\n", headers, s->view, s->vim ? 1 : 0);
+        "X-View: %s\r\nX-Vim: %d\r\nX-Return: %s%s%s\r\nX-Terminal: %s\r\n\r\n",
+        headers, s->view, s->vim ? 1 : 0, next.tag, next.proof, key, s->bearer + 7u);
 }
 
 static int
@@ -352,15 +416,28 @@ parse(struct snag_web *s, struct client *c)
     if (!strcmp(start, "GET /terminal.js HTTP/1.1"))
         return reply(c, "200 OK", "text/javascript; charset=utf-8", script, sizeof(script));
     if (strncmp(start, "POST ", 5u)) return empty(c, "404 Not Found");
-    if (!origin || strcmp(origin, s->origin) || !auth || strcmp(auth, s->bearer))
-        return empty(c, "403 Forbidden");
+    if (!origin || strcmp(origin, s->origin) || !auth) return empty(c, "403 Forbidden");
+    bool probe = !strcmp(start, "POST /probe HTTP/1.1");
+    bool resume = !strcmp(start, "POST /resume HTTP/1.1");
+    if (probe || resume) {
+        if (s->generation || !s->ticket.tag[0] || strncmp(auth, "Bearer ", 7u) ||
+            !snag_hex_is_lower(auth + 7u, SNAG_ID_HEX_LEN)) return empty(c, "403 Forbidden");
+        if (probe) {
+            if (strcmp(auth + 7u, s->ticket.tag)) return empty(c, "403 Forbidden");
+        } else {
+            char digest[SNAG_SHA256_HEX_LEN + 1u];
+            snag_sha256_hex(auth + 7u, SNAG_ID_HEX_LEN, digest);
+            if (strcmp(digest, s->ticket.digest)) return empty(c, "403 Forbidden");
+        }
+    } else if (strcmp(auth, s->bearer)) return empty(c, "403 Forbidden");
     if (!length || !number(length, WEB_BODY, &c->length)) return empty(c, "400 Bad Request");
     if (c->in.len < c->body + c->length) return 0;
     if (c->in.len != c->body + c->length) return empty(c, "400 Bad Request");
     if (strcmp(start, "POST /input HTTP/1.1") && strcmp(start, "POST /audio HTTP/1.1") &&
         memchr(data + c->body, 0, c->length))
         return empty(c, "400 Bad Request");
-    return dispatch(s, c, start, view, audio);
+    if (probe) return reply(c, "200 OK", "text/plain", s->ticket.proof, SNAG_ID_HEX_LEN);
+    return dispatch(s, c, resume ? "POST /open HTTP/1.1" : start, view, audio);
 }
 
 static int
@@ -526,7 +603,7 @@ snag_web_close(struct snag_web *s)
 }
 
 struct snag_web *
-snag_web_open(int port)
+snag_web_open(int *port, int directory)
 {
     struct snag_web *s = calloc(1u, sizeof(*s));
     if (!s) return NULL;
@@ -535,12 +612,12 @@ snag_web_open(int port)
     s->input.max = WEB_BODY;
     for (size_t i = 0u; i < WEB_CLIENTS; ++i) s->slots[i].fd = -1;
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
-    address.sin_port = htons((uint16_t)port);
+    address.sin_port = htons((uint16_t)*port);
     socklen_t length = sizeof(address);
     memcpy(s->bearer, "Bearer ", 7u);
     int fd = s->listener = snag_socket_open(AF_INET, SOCK_STREAM, 0);
     int reuse = 1;
-    if (fd < 0 || (port && setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse))) ||
+    if (fd < 0 || setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0 ||
         snag_random_id(s->bearer + 7u) < 0 || web_audio_listen(s) < 0 ||
         snag_socket_bind(fd, (struct sockaddr *)&address, length) < 0 ||
         snag_socket_listen(fd, WEB_CLIENTS) < 0 ||
@@ -550,8 +627,11 @@ snag_web_open(int port)
         errno = saved;
         return NULL;
     }
-    (void)snprintf(s->origin, sizeof(s->origin), "http://127.0.0.1:%u",
-        (unsigned int)ntohs(address.sin_port));
+    s->port = ntohs(address.sin_port);
+    if (*port && load_listener(directory, &s->ticket) != s->port)
+        memset(&s->ticket, 0, sizeof(s->ticket));
+    *port = s->port;
+    (void)snprintf(s->origin, sizeof(s->origin), "http://127.0.0.1:%d", s->port);
     (void)snprintf(s->link, sizeof(s->link), "%s/#%s", s->origin, s->bearer + 7u);
     return s;
 }
@@ -621,7 +701,8 @@ finish(struct snag_vm_terminal *terminal)
 /* The owner reports its initial ID and the terminal client reports any
  * committed switch on exit. Never infer the session from screen text or --last. */
 static void
-resume_session(int fd, const char *program, const struct snag_cli *cli)
+finish_session(int fd, const char *program, const struct snag_cli *cli, const struct snag_web *s,
+    bool interrupted)
 {
     struct snag_session_packet packet = {0};
     char id[SNAG_ID_HEX_LEN + 1u] = "";
@@ -632,6 +713,20 @@ resume_session(int fd, const char *program, const struct snag_cli *cli)
     if (!id[0]) return;
     char *dotdir = snag_app_dotdir(cli->dotdir, NULL, 0u);
     if (!dotdir) return;
+    struct snag_store store;
+    struct snag_session target;
+    snag_store_init(&store);
+    snag_session_init(&target);
+    if (snag_store_open(&store, dotdir, NULL, 0u) < 0 ||
+        snag_store_open_session_directory(&store, &target, id, NULL, 0u) < 0 ||
+        snag_web_save(s, target.dir_fd) < 0)
+        (void)fprintf(stderr, "snajpagent: cannot save web listener for %s\n", id);
+    snag_session_close(&target);
+    snag_store_close(&store);
+    if (!interrupted) {
+        free(dotdir);
+        return;
+    }
     enum snag_color_mode color = snag_cli_color(cli, SNAG_COLOR_AUTO);
     if (!cli->color) {
         struct snag_config config;
@@ -646,9 +741,37 @@ resume_session(int fd, const char *program, const struct snag_cli *cli)
 int
 snag_web_run(const char *program, int argc, char **argv, const struct snag_cli *cli)
 {
-    struct snag_web *s = snag_web_open(snag_cli_web_port(cli->web_listen));
+    char *id = NULL, error[256] = "";
+    int directory = -1;
+    /* A browser-only picker cannot choose a target before its display exists. */
+    if ((cli->resume || cli->attach) && (!cli->web || cli->resume_id || cli->attach_id ||
+            cli->last || cli->session_name) &&
+        snag_app_select_session(cli, &id, NULL, &directory, error, sizeof(error)) < 0) {
+        (void)fprintf(stderr, "%s: %s\n", program, error[0] ? error : strerror(errno));
+        return 3;
+    }
+    int port = snag_cli_web_choice(load_listener(directory, NULL), cli->web != NULL,
+        cli->no_web, cli->web_listen);
+    if (port < 0) {
+        struct snag_cli selected = *cli;
+        snag_cli_select(&selected, id);
+        int result = snag_app_run(&selected, program, -1);
+        if (!result && cli->no_web && snag_web_save(NULL, directory) < 0)
+            (void)fprintf(stderr, "snajpagent: cannot clear web preference\n");
+        if (directory >= 0) (void)close(directory);
+        free(id);
+        return result;
+    }
+    struct snag_web *s = snag_web_open(&port, directory);
+    if (directory >= 0) (void)close(directory);
+    if (!s) {
+        (void)fprintf(stderr, "snajpagent: web server: %s; use -w 0 or --no-web\n",
+            strerror(errno));
+        free(id);
+        return 1;
+    }
     char *path = snag_program_path(program);
-    const char **command = calloc((size_t)argc + 4u, sizeof(*command));
+    const char **command = calloc((size_t)argc + 5u, sizeof(*command));
     int pair[2] = {-1, -1}, signal_number = 0, rc = -1;
     char descriptor[32];
     if (!path || !command || !s || snag_session_stream_pair(pair) < 0) goto out;
@@ -658,6 +781,7 @@ snag_web_run(const char *program, int argc, char **argv, const struct snag_cli *
     command[count++] = path;
     command[count++] = "--internal-web-frontend";
     command[count++] = descriptor;
+    command[count++] = id ? id : "";
     for (int i = 0; i < argc; ++i) {
         if (argv[i] != cli->web && argv[i] != cli->web_listen) command[count++] = argv[i];
     }
@@ -668,11 +792,10 @@ out:
     if (rc < 0) (void)fprintf(stderr, "snajpagent: web terminal: %s\n", strerror(errno));
     if (pair[1] >= 0) (void)close(pair[1]);
     int status = s ? finish(s->terminal) : 1;
+    if (rc >= 0) finish_session(pair[0], path, cli, s, signal_number == SIGINT);
+    if (signal_number == SIGINT && status == 128 + SIGTERM) status = 0;
     snag_web_close(s);
-    if (signal_number == SIGINT && rc >= 0) {
-        resume_session(pair[0], path, cli);
-        if (status == 128 + SIGTERM) status = 0;
-    }
+    free(id);
     if (pair[0] >= 0) (void)close(pair[0]);
     free(command);
     free(path);
@@ -682,7 +805,7 @@ out:
 int
 snag_web_run(const char *program, int argc, char **argv, const struct snag_cli *cli)
 {
-    (void)program;
+    if (!cli->web) return snag_app_run(cli, program, -1);
     (void)argc;
     (void)argv;
     (void)cli;

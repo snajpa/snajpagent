@@ -819,8 +819,14 @@ prompt_label(struct snag_term *term, size_t *len)
     }
     snag_term_destination_prefix(term, term->destination_label, 128u);
     size_t prefix = strlen(term->destination_label);
+    const char *label = term->label;
+    /* The clock separator doubles as the idle margin when indicators collapse. */
+    bool compact = term->default_prompt &&
+        !term->animation.frames[SNAG_TERM_SPINNER_PROVIDER].inactive_len &&
+        !term->animation.frames[SNAG_TERM_SPINNER_GOAL].inactive_len;
+    if (compact && prefix && *label == ' ') ++label;
     (void)snprintf(term->destination_label + prefix, sizeof(term->destination_label) - prefix,
-        "%s%s", term->audio_label, term->label);
+        "%s%s%s", compact && !prefix && *label != ' ' ? " " : "", term->audio_label, label);
     *len = strlen(term->destination_label);
     return term->destination_label;
 }

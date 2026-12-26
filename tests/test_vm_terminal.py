@@ -194,7 +194,8 @@ class NativePaneTests(unittest.TestCase):
                                if record.get('op') == 'host' and
                                record.get('text', '').startswith('Attached session '))
                 records = records[boundary:]
-                self.assertTrue(any(record['op'] == 'history' for record in records))
+                self.assertEqual(records[0]['text'], 'Attached session ' + self.owner.sid)
+                self.assertFalse(any(record['op'] == 'history' for record in records))
                 # A fresh local clock must differ; the frontend restores the
                 # captured owner clock instead of observing the current time.
                 time.sleep(1.1)

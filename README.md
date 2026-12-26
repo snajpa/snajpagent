@@ -141,8 +141,9 @@ snajpagent vm -w --resume review
 Open the printed link and keep the command running. **Keep the link private:**
 it grants terminal control. In a terminal workspace, `:web on` shares the
 current panes and `:web off` stops sharing. Use `:web on 8080` or `-w 8080`
-to choose a loopback port. To return to the terminal after detaching, run
-`snajpagent vm --no-web --resume review`.
+to choose a loopback port. Sessions and workspaces remember the port even
+with bare `-w`. Leave the tab open and run the printed resume command to
+reconnect. Use `-w 0` for a new port or `--no-web` to return to the terminal.
 
 The wheel scrolls the pane under the pointer. Drag to copy. If the browser
 reserves Ctrl-W, press F2 followed by the window key. See the

@@ -8578,9 +8578,9 @@ connect_session(void *opaque, const char *prefix, char *selected, char *error, s
     return peer;
 }
 
-static int
-select_startup_session(
-    const struct snag_cli *cli, char **selected, bool *live, char *error, size_t error_size)
+int
+snag_app_select_session(const struct snag_cli *cli, char **selected, bool *live, int *directory,
+    char *error, size_t error_size)
 {
     struct app_state app = {.cli = cli};
     struct snag_session target;
@@ -8620,6 +8620,10 @@ select_startup_session(
         goto out;
     }
     if (live) *live = snag_session_is_live(&app.store, &target);
+    if (directory) {
+        *directory = target.dir_fd;
+        target.dir_fd = -1;
+    }
 out:
     snag_session_close(&target);
     snag_store_close(&app.store);
@@ -8641,7 +8645,7 @@ attach_session(const struct snag_cli *cli, struct snag_session_typeahead *typeah
     if (!snag_isatty(STDIN_FILENO) || !snag_isatty(STDOUT_FILENO) || !snag_isatty(STDERR_FILENO))
         return snag_errorf(
             error, error_size, "attachment requires terminal stdin, stdout and stderr");
-    if (select_startup_session(cli, &selected, NULL, error, error_size) < 0) return -1;
+    if (snag_app_select_session(cli, &selected, NULL, NULL, error, error_size) < 0) return -1;
     memcpy(typeahead->session, selected, sizeof(typeahead->session));
     peer = connect_session((void *)cli, selected, NULL, error, error_size);
     free(selected);
@@ -8732,14 +8736,12 @@ snag_app_run(const struct snag_cli *cli, const char *program, int report)
     char error[256] = {0};
     char *id = NULL;
     bool live = false;
-    if (select_startup_session(cli, &id, &live, error, sizeof(error)) < 0) {
+    if (snag_app_select_session(cli, &id, &live, NULL, error, sizeof(error)) < 0) {
         (void)fprintf(stderr, "%s: %s\n", program, error[0] ? error : strerror(errno));
         return 3;
     }
     struct snag_cli selected = *cli;
-    selected.session_name = NULL;
-    selected.last = false;
-    selected.resume_id = id;
+    snag_cli_select(&selected, id);
     if (live) {
         selected.attach = true;
         selected.attach_id = id;

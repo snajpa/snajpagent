@@ -117,7 +117,7 @@ class WebTests(Terminal):
         for args in (('-w', '-e'), ('-w', '-l'), ('-w', 'login'), ('-w', 'mcp'),
                      ('vm', '-w', '-l'), ('vm', '-wrong=3210'), ('-w', '65536'),
                      ('-w', '0.0.0.0:8010'), ('vm', '--web='), ('vm', '-w', '--no-web'),
-                     ('vm', '--no-web', '-l'), ('--web', '-w'), ('vm', '-w', '-w')):
+                     ('--no-web', '-w', '--resume'), ('--no-web', '-e'), ('vm', '--no-web', '-l'), ('--web', '-w'), ('vm', '-w', '-w')):
             with self.subTest(args=args):
                 p = subprocess.run([owners.BINARY, *args], env=self.env, cwd=self.home,
                                    capture_output=True, timeout=5)
@@ -167,7 +167,8 @@ class WebTests(Terminal):
 
     def test_resume_remembers_web(self):
         self.tty('-N', 'lab').finish()
-        for selector in (('-w', '--resume', 'lab'), ('--last',), ('--resume', 'lab')):
+        port = None
+        for selector in (('-w', '--resume', 'lab'), ('--last',), ('-w', '--resume', 'lab')):
             self.start('vm', *selector)
             self.connect(True)
             self.wait('New session')
@@ -175,7 +176,9 @@ class WebTests(Terminal):
             self.assertEqual(self.process.wait(timeout=8), 0)
             saved, = self.state.glob('workspaces/*/workspace.json')
             self.assertNotIn(urlsplit(self.url).fragment, saved.read_text())
-            self.assertEqual(json.loads(saved.read_text())['state']['web'], 0)
+            port = port or urlsplit(self.url).port
+            self.assertEqual(json.loads(saved.read_text())['state']['web'], port)
+            self.assertEqual(urlsplit(self.url).port, port)
         self.tty('--no-web', '--resume', 'lab').finish()
         self.assertNotIn('web', json.loads(saved.read_text())['state'])
         child = self.tty('--last')
@@ -209,6 +212,79 @@ class WebTests(Terminal):
         self.request('/input', b':web off\r')
         self.assertEqual(self.process.wait(timeout=8), 0)
         self.tty('--last').finish()
+
+    def test_only_latest_display_can_resume_same_workspace(self):
+        self.start('vm', '-w', '-N', 'first')
+        self.connect(True)
+        self.wait('New session')
+        replaced = self.stream.getheader('X-Return')
+        self.connect(True)
+        self.wait('New session')
+        current = self.stream.getheader('X-Return')
+        port = urlsplit(self.url).port
+        self.request('/input', b':qa\r')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+        path, = self.state.glob('workspaces/*/web.resume')
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        for secret in (urlsplit(self.url).fragment, current[64:]):
+            self.assertNotIn(secret, path.read_text())
+
+        def auth(value):
+            return dict(self.headers, Authorization='Bearer ' + value)
+
+        self.start('vm', '-w', str(port), '-N', 'other')
+        self.request('/probe', status=403, headers=auth(current[:32]))
+        self.request('/resume', b'24 100', 403, headers=auth(current[64:]))
+        self.stop(self.process)
+        self.start('vm', '--resume', 'first')
+        self.request('/probe', status=403, headers=auth(replaced[:32]))
+        self.request('/resume', b'24 100', 403, headers=auth(replaced[64:]))
+        self.request('/probe', status=403, headers=dict(auth(current[:32]), Origin='null'))
+        probe = self.request('/probe', headers=auth(current[:32]))
+        self.assertEqual(probe.read().decode(), current[32:64])
+        self.connect(True)
+        self.wait('New session')
+        self.request('/resume', b'24 100', 403, headers=auth(current[64:]))
+        self.request('/input', b':qa\r')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+
+    def test_single_overrides_and_terminal_preference(self):
+        import test_vm_frontend as vm
+        vm.BINARY = owners.BINARY
+        self.start('-w', '-N', 'one')
+        self.connect(False)
+        self.wait('›')
+        path, = self.state.glob('sessions/*/view.sock')
+        sid = path.parent.name
+        port = urlsplit(self.url).port
+        self.interrupt(sid)
+        self.start('-w', '--resume', '-N', 'one')
+        self.assertEqual(urlsplit(self.url).port, port)
+        self.connect(False)
+        self.wait('›')
+        self.interrupt(sid)
+        with socket.socket() as busy:
+            busy.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            busy.bind(('127.0.0.1', port))
+            busy.listen()
+            result = subprocess.run([owners.BINARY, '--dotdir', self.state, '--resume', sid],
+                                    env=self.env, cwd=self.home, capture_output=True, timeout=5)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b'-w 0 or --no-web', result.stderr)
+            self.start('--last', '-w', '0')
+            self.assertNotEqual(urlsplit(self.url).port, port)
+            self.connect(False)
+            self.wait('›')
+            self.interrupt(sid)
+        for options in (['--no-web'], []):
+            child = vm.Terminal(self.home, [*options, '--resume', sid], subcommand=None,
+                                extra_env=dict(self.env, TERM='xterm-256color'))
+            self.addCleanup(child.close)
+            child.until(b'Attached session')
+            child.write(b'/session detach\r')
+            child.wait_exit()
+            self.assertEqual(child.process.returncode, 0)
+            self.assertFalse((path.parent / 'web.resume').exists())
 
     def test_listen_and_rotate(self):
         with socket.socket() as reserved:
@@ -271,8 +347,11 @@ class WebTests(Terminal):
         self.wait('›')
         path, = self.state.glob('sessions/*/view.sock')
         sid = path.parent.name
+        host, old = self.host, self.headers
         command = self.interrupt(sid, colored=True)
-        self.start('-w', *command[-2:])
+        self.start(*command[-2:])
+        self.assertEqual(self.host, host)
+        self.request('/open', b'24 100', 403, headers=old)
         self.connect(False)
         self.wait('›')
         self.interrupt(sid)

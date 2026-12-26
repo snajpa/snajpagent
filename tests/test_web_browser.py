@@ -2,6 +2,7 @@
 """Optional Playwright keyboard and viewport checks against the real web server."""
 
 import os
+import signal
 import time
 import unittest
 from pathlib import Path
@@ -323,6 +324,46 @@ class BrowserTests(Terminal):
                 self.assertEqual(column, 2)
                 self.assertAlmostEqual(cursor, 2, delta=.05)
                 self.assertLessEqual(right, width + .1)
+
+    def test_resume_open_tab(self):
+        page = self.open('vm', '-w', '-N', 'lab')
+        page.keyboard.type(':new')
+        page.keyboard.press('Enter')
+        self.until(page, "document.querySelector('#screen').innerText.includes('INSERT')")
+        page.keyboard.type('Kept draft')
+        self.until(page, "document.querySelector('#screen').innerText.includes('Kept draft')")
+        for selector in (('--last',), ('-w', '--resume', 'lab')):
+            self.process.send_signal(signal.SIGINT)
+            self.assertEqual(self.process.wait(timeout=8), 0)
+            self.until(page, "document.querySelector('#keys').disabled")
+            host, old = self.host, self.headers
+            self.start('vm', *selector)
+            self.assertEqual(self.host, host)
+            self.request('/open', b'24 100', 403, headers=old)
+            self.until(page, "!document.querySelector('#keys').disabled")
+            self.until(page, "document.querySelector('#screen').innerText.includes('Kept draft')")
+            page.keyboard.press('Escape')
+            page.keyboard.type(':web status')
+            page.keyboard.press('Enter')
+            self.until(page, "document.querySelector('#screen').innerText.includes('Web on')")
+        page.reload()
+        self.until(page, "document.querySelector('#screen').innerText.includes('Kept draft')")
+
+    def test_single_open_tab(self):
+        page = self.open('-w', '-N', 'one')
+        self.until(page, "document.querySelector('#screen').innerText.includes('›')")
+        sid, = self.state.glob('sessions/*/view.sock')
+        self.process.send_signal(signal.SIGINT)
+        self.assertEqual(self.process.wait(timeout=8), 0)
+        self.until(page, "document.querySelector('#keys').disabled")
+        host = self.host
+        self.start('--resume', sid.parent.name)
+        self.assertEqual(self.host, host)
+        self.until(page, "!document.querySelector('#keys').disabled")
+        self.until(page, "document.querySelector('#screen').innerText.includes('›')")
+        page.keyboard.type('Recovered tab')
+        self.until(page, "document.querySelector('#screen').innerText.includes('Recovered tab')")
+        self.assertEqual(list(self.state.glob('sessions/*/view.sock')), [sid])
 
     def test_workspace_keyboard_and_resize(self):
         page = self.open('vm', '-w', '-N', 'example')

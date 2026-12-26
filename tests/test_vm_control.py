@@ -919,6 +919,25 @@ class ControlTests(unittest.TestCase):
         self.owner.status('detached')
         self.assertEqual(self.owner.identity(), self.owner.owner_identity)
 
+    def test_resume_follows_attached_session_after_scrollback(self):
+        child = self.start('-N', 'live-follow', columns=140)
+        child.command('attach ' + self.owner.sid)
+        child.attached()
+        child.write(b'ifollow seed\r')
+        child.repaint_until(b'semantic-answer')
+        self.escape(child)
+        child.write(b'gg')
+        self.wait_snapshot(lambda rows:
+            not next(iter(rows.values()))['state']['windows'][0]['history']['follow'])
+        child.finish('workspace detach')
+        self.owner.status('detached')
+        child = self.start('--resume', 'live-follow', columns=140, expect=b'Workspace restored')
+        child.attached()
+        child.repaint_until(b'semantic-answer')
+        child.finish('workspace detach')
+        window = next(iter(self.snapshots().values()))['state']['windows'][0]
+        self.assertTrue(window['history']['follow'])
+
     def test_empty_native_history_reaches_its_logical_start(self):
         self.assertEqual(self.owner.journal.name, 'journal.bin')
         child = self.start('-N', 'native-start', columns=140)
@@ -926,7 +945,10 @@ class ControlTests(unittest.TestCase):
         child.attached()
         from test_vm_mouse import current_rows
         child.repaint_until(b'Attached session ' + self.owner.sid.encode())
-        first_row = current_rows(child)[0]
+        rows = current_rows(child)
+        first_row = rows[0]
+        self.assertEqual(first_row.strip(), 'Attached session ' + self.owner.sid)
+        self.assertNotIn('history: 0 shown', '\n'.join(rows.values()))
         child.write(b'gg')
         self.wait_snapshot(lambda rows:
             not next(iter(rows.values()))['state']['windows'][0]['history']['follow'])

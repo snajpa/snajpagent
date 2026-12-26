@@ -50,13 +50,15 @@ run(int argc, char **argv)
         return snag_app_owner_main(argc, argv);
     (void)snag_office_worker(argc,argv);
     int report = -1;
+    const char *selected = NULL;
 #if SNAJPAGENT_VM && !defined(_WIN32)
-    if (argc >= 3 && !strcmp(argv[1], "--internal-web-frontend")) {
+    if (argc >= 4 && !strcmp(argv[1], "--internal-web-frontend")) {
         report = snag_session_inherited_channel(argv[2]);
         if (report < 0) return 2;
-        argv[2] = argv[0];
-        argc -= 2;
-        argv += 2;
+        selected = argv[3];
+        argv[3] = argv[0];
+        argc -= 3;
+        argv += 3;
     }
 #endif
     snag_cli_init(&cli);
@@ -79,7 +81,9 @@ run(int argc, char **argv)
         snag_cli_free(&cli);
         return 0;
     }
-    if (cli.web) {
+    snag_cli_select(&cli, selected);
+    if (cli.web || (report < 0 && !cli.execute && !cli.list && !cli.update_model_cache &&
+            (cli.no_web || cli.resume))) {
         rc = snag_web_run(argv[0], argc - 1, argv + 1, &cli);
     } else {
         bool handled = false;

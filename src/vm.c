@@ -650,7 +650,7 @@ state_snapshot(const struct vm *vm)
     json_t *result = json_pack("{s:i,s:I,s:o,s:o,s:o}", "v", 16,
         "focus", (json_int_t)vm->windows[vm->focus].id, "layout", layout,
         "windows", windows, "buffers", buffers);
-    /* Absent means terminal-only; zero requests a fresh port on each launch. */
+    /* Absent means terminal-only; old snapshots with zero get a port on first resume. */
     if (result && vm->web_port >= 0 &&
         json_object_set_new(result, "web", json_integer(vm->web_port)) < 0) {
         json_decref(result);
@@ -825,8 +825,8 @@ state_restore(struct vm *vm, const json_t *state, char *error, size_t size)
             window->anchor_source = json_is_true(json_object_get(saved, "source"));
             window->verbosity = (unsigned int)level;
             window->verbosity_set = true;
-            window->follow = json_is_true(json_object_get(saved, "follow"));
             window->native = json_is_true(json_object_get(row, "native"));
+            window->follow = json_is_true(json_object_get(saved, "follow"));
             json_t *route = json_object_get(saved, "route");
             if (version >= 8 && !json_is_null(route)) {
                 struct snag_irc_conversation_target target;
@@ -938,8 +938,15 @@ state_restore(struct vm *vm, const json_t *state, char *error, size_t size)
     vm->focus = focus;
     vm->next_window = next + 1u;
     for (size_t i = 0u; i < vm->count; ++i) {
-        struct snag_vm_buffer *buffer = window_buffer(vm, &vm->windows[i]);
-        if (buffer && vm->windows[i].kind == VIEW_TRANSCRIPT) buffer->opened = true;
+        struct vm_window *window = &vm->windows[i];
+        struct snag_vm_buffer *buffer = window_buffer(vm, window);
+        if (!buffer || window->kind != VIEW_TRANSCRIPT) continue;
+        buffer->opened = true;
+        /* HOLD is transient for a session. Only read-only history restores an anchor. */
+        if (window->native || buffer->connection->control) {
+            window->follow = true;
+            window->load = LOAD_LAST;
+        }
     }
     (void)buffer_catalog(vm);
     vm->composer = vm->insert = false;
@@ -1178,6 +1185,11 @@ save(struct vm *vm, const char *name)
         }
     }
     json_decref(state);
+#ifndef _WIN32
+    if (!rc && (vm->web || vm->web_port < 0) &&
+        snag_web_save(vm->web_port < 0 ? NULL : vm->web, vm->workspace->dir_fd) < 0)
+        notice(vm, "Cannot save browser reconnection; open the next private link");
+#endif
     if (rc < 0) command_error(vm, error);
     else vm->save_dirty = false;
     /* Failed storage stays visible; retry on another edit or explicit save. */
@@ -1386,7 +1398,7 @@ install_workspace(struct vm *vm, struct snag_vm_workspace *next)
 #ifndef _WIN32
     if (!vm->browser && vm->output >= 0) {
         snag_web_close(vm->web);
-        vm->web = vm->web_port < 0 ? NULL : snag_web_open(vm->web_port);
+        vm->web = vm->web_port < 0 ? NULL : snag_web_open(&vm->web_port, vm->workspace->dir_fd);
         vm->show_link = false;
         if (vm->web_port >= 0)
             notice(vm, vm->web ? "Workspace restored; use :web link" :
@@ -2779,7 +2791,7 @@ web_command(struct vm *vm, const char *args)
     } else if (on) {
         const char *spec = args + 2;
         while (*spec == ' ') ++spec;
-        int port = *spec ? snag_cli_web_port(spec) : vm->web_port >= 0 ? vm->web_port : 0;
+        int port = snag_cli_web_choice(vm->web_port, true, false, *spec ? spec : NULL);
         if (port < 0) {
             command_error(vm, "Use :web on [PORT or 127.0.0.1:PORT]");
             return;
@@ -2789,7 +2801,7 @@ web_command(struct vm *vm, const char *args)
                 command_error(vm, "Change the port in the launching terminal with -w PORT");
                 return;
             }
-            struct snag_web *next = snag_web_open(port);
+            struct snag_web *next = snag_web_open(&port, vm->workspace->dir_fd);
             if (!next) {
                 command_error(vm, "Cannot start web server; check the port or use :web on 0");
                 return;
@@ -7355,7 +7367,7 @@ snag_vm_main(int argc, char **argv, const char *program)
     if (!snag_text_locale_init()) return 1;
     const char *dotdir_option = NULL, *name = NULL, *resume = NULL;
     bool web = false, no_web = false;
-    int port = 0;
+    const char *listen = NULL;
     bool list = false, last = false;
     struct vm vm = {.peer.fd = -1, .listener = {.fd = -1, .dir_fd = -1},
         .web_port = -1, .output = -1, .stored_limit = 10u, .next_window = 2u, .mouse = true,
@@ -7386,8 +7398,8 @@ snag_vm_main(int argc, char **argv, const char *program)
         else if ((!strncmp(arg, "-w", 2u) || !strcmp(arg, "--web") ||
             !strncmp(arg, "--web=", 6u)) && !web) {
             web = true;
-            port = snag_cli_web_port(snag_cli_web_listen(argc, argv, &i));
-            if (port < 0) goto invalid;
+            listen = snag_cli_web_listen(argc, argv, &i);
+            if (snag_cli_web_port(listen) < 0) goto invalid;
         } else if (!strcmp(arg, "--no-web") && !no_web) no_web = true;
         else if (!strcmp(arg, "-N") && !name && i + 1 < argc) name = argv[++i];
         else if (!strcmp(arg, "--resume") && !resume && i + 1 < argc) resume = argv[++i];
@@ -7438,11 +7450,11 @@ snag_vm_main(int argc, char **argv, const char *program)
             goto failed;
         }
     }
-    if (web || no_web) vm.web_port = web ? port : -1;
+    vm.web_port = snag_cli_web_choice(vm.web_port, web, no_web, listen);
     stopped = 0;
     if (vm.web_port >= 0) {
 #ifndef _WIN32
-        vm.web = snag_web_open(vm.web_port);
+        vm.web = snag_web_open(&vm.web_port, vm.workspace->dir_fd);
         if (!vm.web) {
             (void)snprintf(error, sizeof(error), "web server: %s; use -w 0 or --no-web",
                 strerror(errno));

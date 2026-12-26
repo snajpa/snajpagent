@@ -39,6 +39,17 @@ snag_cli_markdown(const struct snag_cli *cli, bool fallback)
     return cli->markdown ? !strcmp(cli->markdown, "--markdown") : fallback;
 }
 
+/* Pin name, prefix and --last selection before handing off to another frontend. */
+void
+snag_cli_select(struct snag_cli *cli, const char *id)
+{
+    if (!id || !*id) return;
+    cli->session_name = NULL;
+    cli->last = false;
+    if (cli->attach) cli->attach_id = id;
+    else cli->resume_id = id;
+}
+
 void
 snag_cli_free(struct snag_cli *cli)
 {
@@ -204,6 +215,15 @@ snag_cli_web_port(const char *text)
     return port;
 }
 
+/* An omitted operand keeps the saved listener. An explicit zero requests a new one. */
+int
+snag_cli_web_choice(int saved, bool web, bool off, const char *listen)
+{
+    if (off) return -1;
+    if (listen) return snag_cli_web_port(listen);
+    return web && saved < 0 ? 0 : saved;
+}
+
 const char *
 snag_cli_web_listen(int argc, char **argv, int *i)
 {
@@ -241,6 +261,7 @@ parse_options(
         {"--view", 0, true, NULL, NULL},
         {"--effort", 0, true, &cli->effort, NULL},
         {"--web", 'w', true, NULL, NULL},
+        {"--no-web", 0, false, NULL, &cli->no_web},
         {"--listen", 's', true, &cli->irc_listen, NULL},
         {"--client", 'c', true, NULL, NULL},
         {"--last", 0, false, NULL, &cli->last},
@@ -402,6 +423,7 @@ snag_cli_parse(struct snag_cli *cli, int argc, char **argv, char *error, size_t 
         }
         if (parse_options(cli, argc, argv, &i, error, error_size) < 0) return -1;
     }
+    if (cli->last && !cli->execute) cli->resume = true;
     if ((cli->resume || cli->attach) && positional >= 0 && !dashdash && !cli->last) {
         if (strlen(argv[positional]) > SNAG_ID_HEX_LEN)
             return snag_fail(error, error_size, EOVERFLOW, "session id is too long or unavailable");
@@ -432,6 +454,9 @@ snag_cli_parse(struct snag_cli *cli, int argc, char **argv, char *error, size_t 
                           strcmp(argv[1], "-V") != 0)))
         return snag_errorf(error, error_size, "-h, --help and -V must stand alone");
     if (cli->help || cli->version) return 0;
+    if (cli->no_web && (cli->web || cli->execute || cli->list || cli->update_model_cache ||
+            (!cli->resume && !cli->attach && !cli->last)))
+        return snag_errorf(error, error_size, "--no-web requires interactive resume or attach");
     if (cli->web && (cli->list || cli->execute || cli->update_model_cache))
         return snag_errorf(error, error_size, "--web requires an interactive session");
     if (cli->session_name) {
@@ -453,7 +478,7 @@ snag_cli_parse(struct snag_cli *cli, int argc, char **argv, char *error, size_t 
             cli->irc_no_listen || cli->irc_no_client || cli->irc_client_count ||
             cli->irc_model_nick || cli->irc_operator_nick || cli->irc_room_name)
             return snag_errorf(error, error_size,
-                "--attach accepts only --web, --dotdir and a live session id or -N NAME");
+                "--attach accepts --web or --no-web, --dotdir and a live session id or -N NAME");
         return 0;
     }
     if (cli->execute && cli->view)
@@ -560,6 +585,7 @@ snag_cli_usage(int fd)
         "       " SNAJPAGENT_NAME " [OPTIONS] mcp list|status|tools|reload|login|logout [SERVER]\n"
         "       " SNAJPAGENT_NAME " [OPTIONS] logout [PROVIDER]\n"
         "  -w, --web [LISTEN]           local browser (PORT or 127.0.0.1:PORT)\n"
+        "      --no-web                  resume in the terminal and remember that choice\n"
         "  -s, --listen[=ENDPOINT]      host the IRC server on ENDPOINT\n"
         "  -c, --client[=ENDPOINT]      connect to IRC; repeatable\n"
         "      --no-listen              suppress the configured listener\n"

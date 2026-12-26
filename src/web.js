@@ -15,7 +15,7 @@ let bottomScale = 1;
 let panes = [], copyEnabled = true;
 const statusLine = document.querySelector('#status');
 const measure = document.querySelector('#measure');
-const token = location.hash.slice(1) || history.state?.terminal;
+let token = location.hash.slice(1) || history.state?.terminal;
 // Keep the link credential out of the visible address and copied URLs.
 if (location.hash) history.replaceState({terminal: token}, '', '/');
 const palette = ['#191c22', '#ff7275', '#8ad69c', '#f7cb76', '#7baaff', '#c693ec', '#65cbd2',
@@ -152,7 +152,9 @@ function finish(message) {
         cancelAnimationFrame(animation);
         present();
     }
-    releaseAudio(true);
+    releaseAudio();
+    view = '';
+    drag = null;
     closed = true;
     cursor.hidden = true;
     keys.disabled = true;
@@ -160,8 +162,8 @@ function finish(message) {
     statusLine.hidden = false;
 }
 
-async function post(path, body, stream) {
-    const headers = {Authorization: 'Bearer ' + token};
+async function post(path, body, stream, credential = token) {
+    const headers = {Authorization: 'Bearer ' + credential};
     if (stream) headers['X-Audio'] = stream;
     if (view) headers['X-View'] = view;
     const response = await fetch(path, {method: 'POST', headers, body,
@@ -271,10 +273,14 @@ window.addEventListener('pagehide', () => releaseAudio(true));
 // Keep edits ordered even when a paste spans several PTY writes. Never retry input.
 let pending = Promise.resolve();
 function send(path, body) {
-    if (!closed) statusLine.hidden = true;
+    if (closed || !view) return;
+    statusLine.hidden = true;
+    const lease = ticket;
     pending = pending.then(async () => {
-        if (!closed && view) await post(path, body);
-    }).catch(() => finish('Input interrupted. Reload to reconnect.'));
+        if (view && lease === ticket) await post(path, body);
+    }).catch(() => {
+        if (view && lease === ticket) finish('Input interrupted. Reload to reconnect.');
+    });
 }
 function write(data) { if (data) send('/input', data); }
 
@@ -410,13 +416,18 @@ display.addEventListener('wheel', e => {
 window.addEventListener('focus', () => keys.focus({preventScroll:true}));
 window.addEventListener('blur', () => { drag = null; });
 
-async function start() {
-    if (!/^[0-9a-f]{32}$/.test(token)) return finish('Open the complete private terminal link.');
-    const response = await post('/open', fit());
+// Keep the return key in this page only. A copy of the old launch URL cannot
+// revive a terminal, and a different service on the port sees only a random tag.
+let ticket;
+async function readDisplay(response) {
+    ticket = response.headers.get('X-Return');
+    token = response.headers.get('X-Terminal');
+    history.replaceState({terminal: token}, '', '/');
     view = response.headers.get('X-View');
     vim = response.headers.get('X-Vim') === '1';
     if (vim) document.title = 'snajpagent vm';
-    new ResizeObserver(fit).observe(display);
+    statusLine.textContent = 'Connecting…';
+    closed = keys.disabled = false;
     keys.focus({preventScroll:true});
     const reader = response.body.getReader(), decoder = new TextDecoder();
     let buffer = '';
@@ -432,6 +443,32 @@ async function start() {
             buffer = buffer.slice(at + 1);
         }
     }
-    if (!closed) finish('Terminal disconnected. Reload if the server is still running.');
+}
+
+async function start() {
+    if (!/^[0-9a-f]{32}$/.test(token)) return finish('Open the complete private terminal link.');
+    new ResizeObserver(fit).observe(display);
+    let response = await post('/open', fit());
+    for (;;) {
+        try { await readDisplay(response); } catch { /* Lost display stream. */ }
+        finish('Terminal disconnected. Waiting for resume…');
+        if (!/^[0-9a-f]{96}$/.test(ticket)) return;
+        let delay = 300;
+        for (;;) {
+            await new Promise(resolve => setTimeout(resolve, delay));
+            delay = Math.min(2000, delay * 2);
+            let proof;
+            try {
+                const probe = await post('/probe', '', null, ticket.slice(0, 32));
+                proof = await probe.text();
+            } catch (error) {
+                if (error instanceof TypeError) continue; // Listener not running yet.
+                return finish('Display replaced. Open the current private link.');
+            }
+            if (proof !== ticket.slice(32, 64)) return finish('Open the current private link.');
+            response = await post('/resume', fit(), null, ticket.slice(64));
+            break;
+        }
+    }
 }
 start().catch(() => finish('Cannot connect. Check the private link and reload.'));

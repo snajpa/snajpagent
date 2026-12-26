@@ -139,9 +139,9 @@ snag_config_init(struct snag_config *config)
     config->typing_pause_ms = 500u;
     memcpy(config->pager, "on", 3u);
     memcpy(config->prompt, snag_default_prompt, sizeof(snag_default_prompt));
-    memcpy(config->prompt_spinner_goal, " ⚑", sizeof(" ⚑"));
-    memcpy(config->prompt_spinner_provider, " ◴◷◶◵", sizeof(" ◴◷◶◵"));
-    memcpy(config->prompt_spinner_tool, " ⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏", sizeof(" ⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"));
+    memcpy(config->prompt_spinner_goal, "\\0⚑", sizeof("\\0⚑"));
+    memcpy(config->prompt_spinner_provider, "\\0◴◷◶◵", sizeof("\\0◴◷◶◵"));
+    memcpy(config->prompt_spinner_tool, "\\0⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏", sizeof("\\0⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"));
     config->prompt_spinner_per_second = 8u;
     config->prompt_tool_spinner_off_delay_ms = 500u;
     memcpy(config->irc.listen, "localhost:6667", 15u);

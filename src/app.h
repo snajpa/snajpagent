@@ -7,6 +7,9 @@ char *snag_app_dotdir(const char *override, char *error, size_t error_size);
 void snag_app_print_resume(const char *program, const char *dotdir, const char *id,
     bool workspace, enum snag_color_mode color, bool interrupted);
 
+/* Optional directory receives the verified, open session directory. */
+int snag_app_select_session(const struct snag_cli *, char **selected, bool *live, int *directory,
+    char *error, size_t error_size);
 int snag_app_run(const struct snag_cli *cli, const char *program, int report);
 int snag_app_owner_main(int argc, char **argv);
 

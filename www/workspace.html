@@ -69,8 +69,10 @@
       read it without changing focus. Drag to copy; if the browser blocks it,
       hold <kbd>Shift</kbd> while selecting and use the browser’s Copy command.</p>
     <p>Closing the tab leaves the terminal running. Reload to reconnect.
-      A saved workspace remembers its display mode. To switch back, detach
-      the workspace and run:</p>
+      Sessions and workspaces remember their browser port. Leave the tab open
+      across Ctrl-C and run the printed resume command to reconnect. Use
+      <code>-w 0</code> for a free port or <code>--no-web</code> to return to
+      the terminal:</p>
     <pre><code>snajpagent vm --no-web --resume review</code></pre>
   </main>
   <footer>

@@ -466,6 +466,9 @@ snag_presentation_local_records(int fd, const char *id,
         size_t length = text ? strlen(text) : 0u;
         bool local = !json_is_object(json_object_get(record, "route"));
         bool cancelled = false;
+        /* Attachment notices belong to the display that emitted them. */
+        if (!strcmp(op, "host") && text && !strncmp(text, "Attached session ", 17u))
+            command = false;
         if (!strcmp(op, "submitted")) {
             command = local && snag_prompt_command(text);
             cancelled = local && json_integer_value(json_object_get(record, "data")) &&

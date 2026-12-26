@@ -32,7 +32,7 @@ struct snag_cli {
     bool execute;
     bool list;
     uint64_t list_stored;
-    bool last;
+    bool last, no_web;
     bool prompt_after_dashdash;
     bool help;
     bool manual;
@@ -67,11 +67,13 @@ struct snag_cli {
 void snag_cli_init(struct snag_cli *cli);
 enum snag_color_mode snag_cli_color(const struct snag_cli *cli, enum snag_color_mode fallback);
 bool snag_cli_markdown(const struct snag_cli *cli, bool fallback);
+void snag_cli_select(struct snag_cli *, const char *id);
 void snag_cli_free(struct snag_cli *cli);
 int snag_cli_parse(struct snag_cli *cli, int argc, char **argv, char *error, size_t error_size);
 /* A separate listen operand must be distinguishable from ordinary prompt text. */
 const char *snag_cli_web_listen(int, char **, int *);
 int snag_cli_web_port(const char *);
+int snag_cli_web_choice(int saved, bool web, bool off, const char *listen);
 void snag_cli_usage(int fd);
 void snag_cli_help(bool manual);
 

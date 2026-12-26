@@ -2351,12 +2351,11 @@ apply_message(struct snag_ui_display *display, struct snag_ui_command *command, 
     if (command->kind == SNAG_UI_IRC && display_conversation_event(display, command->data.irc) < 0)
         return -1;
     int presented = snag_presentation_apply(render, command);
-    if (!presented && display->native_barrier && command->kind == SNAG_UI_HISTORY &&
-        !command->data.replay.turn)
-        return snag_presentation_local(display->presentation, render);
     if (presented != 1) return presented;
 
     switch (command->kind) {
+    case SNAG_UI_PRESENTATION_LOCAL:
+        return display->native_barrier ? snag_presentation_local(display->presentation, render) : 0;
     case SNAG_UI_PRESENTATION_REPLAY: {
         const json_t *origin = json_object_get(command->data.presentation.record, "origin");
         const char *id = snag_json_string(origin, "frontend");
@@ -4693,7 +4692,7 @@ struct history_window {
     uint64_t remaining;
     const struct snag_irc_conversation_target *conversation;
     size_t prefix_irc;
-    bool wants_irc;
+    bool wants_irc, content;
 };
 
 static bool
@@ -4748,6 +4747,7 @@ history_collect(void *opaque, const struct snag_session *state, uint64_t seq, co
         !strcmp(type, "irc_admitted") ? json_object_get(data, "steering") : data;
     const char *text = !irc ? snag_json_string(text_data, "text") : NULL;
     if (text && strstr(text, "[IRC update id=")) window->wants_irc = true;
+    if (!irc) window->content = true;
     if (!strcmp(type, "turn_started")) --window->remaining;
     if (json_array_append_new(
             window->events, json_pack("{s:s,s:O}", "type", type, "data", (json_t *)data)) < 0)
@@ -4760,7 +4760,7 @@ history_collect(void *opaque, const struct snag_session *state, uint64_t seq, co
 static int
 history_show(
     struct snag_ui *ui, struct snag_session *session, uint64_t count, struct snag_render *report,
-    const struct snag_irc_conversation_target *conversation)
+    const struct snag_irc_conversation_target *conversation, bool attachment)
 {
     /* One response's public text plus one separator per fragment, under the
      * response-public byte bound. */
@@ -4785,6 +4785,20 @@ history_show(
             (void)snag_ui_text(ui, SNAG_UI_ERROR, message);
             errno = saved;
         }
+    }
+    if (!rc && attachment) {
+        /* Legacy prefixes can have records but no stored turn count. */
+        bool empty = !session->turn_count && !session->pending_input && !before && !window.content;
+        char notice[256];
+        (void)snprintf(notice, sizeof(notice), "Attached session %s%s", session->id,
+            empty ? "" : "; recent history follows. Use /history N for earlier turns.");
+        rc = snag_ui_text(ui, SNAG_UI_HOST, notice);
+        if (empty) {
+            json_decref(window.events);
+            return rc;
+        }
+    }
+    if (!rc && count) {
         bool first = true;
         for (size_t i = json_array_size(window.events); !rc && i; --i) {
             const json_t *entry = json_array_get(window.events, i - 1u);
@@ -4833,18 +4847,15 @@ history_show(
 int
 snag_ui_history(struct snag_ui *ui, struct snag_session *session, uint64_t count)
 {
-    return history_show(ui, session, count, NULL, NULL);
+    return history_show(ui, session, count, NULL, NULL, false);
 }
 
 int
 snag_ui_attachment_history(struct snag_ui *ui, struct snag_session *session, uint64_t turns)
 {
-    char notice[256];
-    (void)snprintf(notice, sizeof(notice),
-        "Attached session %s; recent history follows. Use /history N for earlier turns.",
-        session->id);
-    if (snag_ui_text(ui, SNAG_UI_HOST, notice) < 0) return -1;
-    return snag_ui_history(ui, session, turns);
+    if (history_show(ui, session, turns, NULL, NULL, true) < 0) return -1;
+    return ui->frontend ? 0 : snag_ui_send(ui,
+        (struct snag_ui_command){.kind = SNAG_UI_PRESENTATION_LOCAL});
 }
 
 int
@@ -4861,7 +4872,7 @@ snag_ui_history_report(
     render.markdown = false;
     /* Only this engine thread renders into the report; the UI keeps its terminal. */
     snag_term_output_bind(&target);
-    int rc = history_show(ui, session, count, &render, conversation);
+    int rc = history_show(ui, session, count, &render, conversation, false);
     snag_term_output_bind(previous);
     snag_render_free(&render);
     return rc;

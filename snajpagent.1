@@ -1207,11 +1207,11 @@ same file-backed data without a network endpoint.
 .TP
 .BR \-w " [LISTEN], " \-\-web "[=LISTEN]"
 Serve one interactive session or Vim workspace in a local browser. Specify
-this flag separately. Supply a loopback port or omit it for a free port.
+this flag separately. Omit the port to reuse the saved port or choose a free one.
 See Browser terminal for examples, the private link and keys.
 .TP
 .B \-\-no-web
-Open a Vim workspace in the terminal and save that choice for the next resume.
+Resume a session or Vim workspace in the terminal and remember that choice.
 .TP
 .BR \-s " [" endpoint "]", " \-\-listen" [= endpoint ]
 Host the built-in IRC server in this foreground process and select its
@@ -1491,7 +1491,7 @@ and requires an ID to choose one.
 Use /session name NAME in an existing session to set or replace its name.
 .TP
 .BR \-\-last
-Resume the most recently used saved session.  Requires
+Resume the most recently used saved session. For one-shot execution, also use
 .BR \-\-resume .
 .TP
 .BR \-e
@@ -1596,14 +1596,24 @@ complete link printed by the command in your browser:
 .fi
 .PP
 Use a port number, :PORT, localhost:PORT or 127.0.0.1:PORT after -w.
-For example, -w 127.0.0.1:8080 listens on port 8080. Omit the address or
-use port 0 to choose a free port. Use -- before a numeric initial prompt.
-A busy port reports an error; retry with -w 0 or choose another port.
-.SS "Restore a web workspace"
-Vim saves web mode and the requested port with the workspace. Both --last
-and --resume restore that choice with a fresh private link. Use -w to open
-a terminal workspace in the browser or --no-web to return to the terminal.
-The workspace picker keeps a browser-only display on its current port.
+For example, -w 127.0.0.1:8080 listens on port 8080. Use -- before a
+numeric initial prompt.
+.SS "Resume in the browser or terminal"
+A session or Vim workspace remembers the port it actually used, even when
+-w picked it. After detaching, run the printed --resume command or use
+--last. Leaving the port out of -w also reuses the saved port. If the port
+is busy, choose another with -w PORT or request a free port with -w 0.
+Use --no-web to resume in the terminal and remember that choice instead.
+A plain --attach still uses the terminal. The workspace picker keeps a
+browser-only display on its current port.
+.PP
+Keep the current tab open across Ctrl-C and resume. It reconnects when the
+same session or workspace returns on the same port. Each launch still
+prints a fresh private link. Use it if you closed the tab, changed ports,
+or started the previous server with a version without automatic reconnect.
+The private web.resume file stores the port and verification data, not the
+link or the tab's return key. Opening a new display replaces the old one.
+Input is disabled while disconnected. Re-enable browser audio if needed.
 .SS "Reconnect or stop the browser"
 The first connection starts the interactive terminal at the size of the
 browser page. Keep the command running. Reload to reconnect to the same
@@ -1612,8 +1622,7 @@ and disconnects the previous display. Closing a tab leaves the terminal
 running. Use /exit in a single session or :workspace detach in Vim to end
 the web display. Press Ctrl-C in the launching terminal to stop the server.
 If a session is attached or a workspace has been saved, the terminal prints
-its resume command. Add -w to reopen a single session in the browser. Vim
-remembers the display mode. Running owners follow the usual terminal detach
+its resume command. Running owners follow the usual terminal detach
 and quit rules.
 .PP
 The server groups terminal writes up to 4 ms apart for at most 16 ms per
@@ -1902,7 +1911,9 @@ answer behavior.
 The timestamp is local time captured once per composer.  Editing, view changes,
 and status redraws retain it; submission or Ctrl-C cancellation ends that capture.
 The goal flag is independent of the activity slot.  Tool calls take priority
-over model/provider work in the same activity column; idle reserves one space.
+over model/provider work in the same activity column. In the default prompt,
+inactive indicators take no space. One space separates [nick] from the first
+indicator or the clock. Without a nick the prompt starts with one space.
 .PP
 The provider indicator runs during response, token-count, compaction and model-list
 operations, including their transport waits. A retained turn or retry delay alone
@@ -2484,7 +2495,9 @@ Use :history to open the retained, read-only transcript for workspace search,
 navigation and selection. History views use the Markdown and tool formatter at
 the pane's width. New history views start at verbosity0; saved views retain their
 selected level. :verbosity changes the historical view. FOLLOW fills its height
-with recent history; HOLD preserves the selected source position. Pending reads
+with recent history; HOLD preserves the selected source position in read-only
+history. Attached session panes resume at the latest output, even if you
+scrolled back before detaching. Pending reads
 continue after resize or catalogue refresh. Transcript-only restore reads the
 displayed sessions; :sessions loads the session catalogue.
 .SS "Name and detach a workspace"
@@ -6398,7 +6411,9 @@ Render supported terminal Markdown.  Default:
 .TP
 .B resume_history_turns
 Turns to show on resume.  Default: 1.  Accepts any nonnegative decimal count;
-large counts show all turns.  Zero shows only the counts.  Replay ends with
+large counts show all turns. On initial attachment an empty session shows
+only its ID, without the history hint or a zero summary. With saved turns,
+zero shows only the counts. Replay ends with
 shown, completed and total session turns.  Unfinished, failed and interrupted
 turns include their saved public output.  Completed refusals and goal turns
 are included.  History before compaction remains available.  Network chat
@@ -6566,6 +6581,14 @@ spinner.  The activity slot uses the tool sequence during a tool call,
 otherwise the provider sequence during provider operations and its inactive
 item while no provider operation is running, including a parked turn. A selected
 sequence with no active frames uses its inactive item.  Defaults:
+.PP
+.nf
+prompt_spinner_goal = "\e0⚑"
+prompt_spinner_provider = "\e0◴◷◶◵"
+prompt_spinner_tool = "\e0⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+.fi
+.PP
+To keep the previous fixed-width spacing, use these settings in [ui]:
 .PP
 .nf
 prompt_spinner_goal = " ⚑"
@@ -8611,9 +8634,9 @@ loopback link, including the fragment.  In a shared terminal workspace,
 use :web link.  A new launch issues a new link.  If the port is busy,
 try -w 0.  See Private links and SSH for a remote session.
 .TP
-.B A workspace reopens in the browser.
-The saved layout remembers the display mode.  To return to the terminal,
-detach the workspace and run snajpagent vm --no-web --resume NAME.
+.B A session or workspace reopens in the browser.
+Add --no-web to the resume command to return to the terminal. For example,
+run snajpagent --no-web --resume ID or snajpagent vm --no-web --resume NAME.
 .TP
 .B An agent is visible but will not accept input.
 Check which pane has focus.  Press i to enter INSERT.  If another terminal
