@@ -1615,6 +1615,10 @@ If a session is attached or a workspace has been saved, the terminal prints
 its resume command. Add -w to reopen a single session in the browser. Vim
 remembers the display mode. Running owners follow the usual terminal detach
 and quit rules.
+.PP
+The server groups terminal writes up to 4 ms apart for at most 16 ms per
+batch. The browser paints changed rows, the cursor and the active pane
+together at the next display refresh. Input and audio run independently.
 .SS "Private links and SSH"
 The link grants terminal control. Keep it private, including the fragment
 after the # sign. The server uses HTTP on 127.0.0.1 only.

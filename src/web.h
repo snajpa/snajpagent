@@ -22,6 +22,8 @@ int snag_web_wait(struct snag_web *, int *signal_number);
 void snag_web_size(const struct snag_web *, size_t *, size_t *);
 /* Share the workspace poll, decoder and composed frame. HTTP never calls
  * back into the workspace while it owns a request or client slot. */
+void snag_web_pty_output(struct snag_web *);
+bool snag_web_settling(const struct snag_web *);
 size_t snag_web_poll(struct snag_web *, struct pollfd *, int *);
 int snag_web_step(struct snag_web *, const struct pollfd *, struct snag_buf *);
 int snag_web_frame(struct snag_web *, struct snag_vm_grid *, const struct snag_buf *,

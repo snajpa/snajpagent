@@ -260,6 +260,39 @@ class BrowserTests(Terminal):
         page.keyboard.press('Enter')
         self.assertEqual(self.process.wait(timeout=8), 0)
 
+    def test_paint_coalesces_partial_updates(self):
+        page = self.open('-w')
+        self.until(page, "document.querySelector('#screen').innerText.includes('›')")
+        # Exercise the embedded renderer in a single JS task so the test is
+        # independent of network packet boundaries and display refresh rate.
+        result = page.evaluate('''async () => {
+            const screen = document.querySelector('#screen');
+            const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
+            const row = (n, text) => [n, text.length, 0, 0, 0, text];
+            const line = n => screen.children[n].textContent;
+            draw([3, 60, 2, 1, 0, '', row(0, 'old'), row(1, 'erase'), row(2, 'draft')]);
+            await tick();
+            const draft = screen.lastChild.firstChild;
+            const changes = new MutationObserver(() => {});
+            changes.observe(screen, {subtree:true, childList:true});
+            // Prompt removal, streaming output and prompt repaint. The last
+            // delta alone does not include the new first row or the clear.
+            draw([3, 60, -1, -1, 0, '', [2], row(0, 'partial')]);
+            draw([3, 60, -1, -1, 0, '', row(0, 'answer'), [1]]);
+            draw([3, 60, 2, 5, 0, '', row(2, 'draft')]);
+            const pending = [changes.takeRecords().length, line(0), line(1), line(2)];
+            changes.disconnect();
+            await tick();
+            const after = [line(0), line(1), line(2), draft === screen.lastChild.firstChild,
+                !document.querySelector('#cursor').hidden];
+            draw([4, 50, 0, 1, 0, '', row(3, 'stale')]);
+            draw([2, 32, -1, -1, 0, '', row(0, 'resized'), [1]]);
+            await tick();
+            return [pending, after, screen.childElementCount, screen.textContent];
+        }''')
+        self.assertEqual(result, [[0, 'old', 'erase', 'draft'],
+                                  ['answer', '', 'draft', True, True], 2, 'resized'])
+
     def test_workspace_keyboard_and_resize(self):
         page = self.open('vm', '-w', '-N', 'example')
         keys = page.keyboard

@@ -5,7 +5,9 @@ const display = document.querySelector('#screen');
 const keys = document.querySelector('#keys');
 const cursor = document.querySelector('#cursor');
 const border = document.querySelector('#focus');
-const lines = [];
+const lines = [], painted = [];
+const dirty = new Map();
+let nextFrame, animation;
 let panes = [], copyEnabled = true;
 const statusLine = document.querySelector('#status');
 const measure = document.querySelector('#measure');
@@ -16,7 +18,7 @@ const palette = ['#191c22', '#ff7275', '#8ad69c', '#f7cb76', '#7baaff', '#c693ec
     '#d5d9de', '#858e99', '#ff9391', '#a8eeb0', '#ffe49a', '#a7c8ff', '#e3b2fb', '#9de3eb', '#fff'];
 const levels = [0, 95, 135, 175, 215, 255];
 let view = '', vim = false, mouse = false, closed = false;
-let cellWidth, cellHeight, dimensions;
+let cellWidth, cellHeight, dimensions, viewport, gridColumns;
 
 function color(value, fallback) {
     if (!value) return fallback;
@@ -31,11 +33,14 @@ function color(value, fallback) {
     return `rgb(${levels[Math.floor(cube/36)]},${levels[Math.floor(cube/6)%6]},${levels[cube%6]})`;
 }
 
-function drawRow([index, ...cells]) {
+function drawRow(cells) {
+    const index = cells[0], old = painted[index];
+    if (old && old.length === cells.length && cells.every((value, i) => value === old[i])) return;
+    painted[index] = cells;
     const fragment = document.createDocumentFragment();
     const line = [];
     lines[index] = line;
-    for (let i = 0; i < cells.length; i += 5) {
+    for (let i = 1; i < cells.length; i += 5) {
         const [width, style, fg, bg, text] = cells.slice(i, i + 5);
         const span = document.createElement('span');
         const front = color(fg, 'var(--fg)'), back = color(bg, 'var(--bg)');
@@ -60,16 +65,33 @@ function drawRow([index, ...cells]) {
     display.children[index].replaceChildren(fragment);
 }
 
-function draw([rows, cols, y, x, tracking, layout, ...changes]) {
-    // A mirrored terminal keeps its own geometry. Fit the whole grid and
-    // map pointer events through the same scale, including the status row.
-    const [height, width] = dimensions.split(' ').map(Number);
-    const scale = Math.min(1, width / cols, height / rows);
-    cellWidth = measure.getBoundingClientRect().width / measure.textContent.length * scale;
-    cellHeight = display.clientHeight / height * scale;
+// A wire update is a delta. Keep the latest version of *each* row and
+// one cursor/layout until the browser is ready, even in a background tab.
+function draw(frame) {
+    if (closed) return;
+    if (!nextFrame) animation = requestAnimationFrame(present);
+    else if (frame[0] !== nextFrame[0] || frame[1] !== nextFrame[1]) dirty.clear();
+    nextFrame = frame.slice(0, 6);
+    for (let i = 6; i < frame.length; i++) dirty.set(frame[i][0], frame[i]);
+}
+
+// A mirrored terminal keeps its own geometry. Use the same cell size for
+// drawing and pointer events without measuring the DOM during a repaint.
+function scaleGrid(rows, cols) {
+    const scale = Math.min(1, viewport.cols / cols, viewport.rows / rows);
+    cellWidth = viewport.width * scale;
+    cellHeight = viewport.height * scale;
     document.body.style.setProperty('--w', `${cellWidth}px`);
     document.body.style.setProperty('--h', `${cellHeight}px`);
     display.style.fontSize = `${scale}em`;
+}
+
+function present() {
+    const [rows, cols, y, x, tracking, layout] = nextFrame;
+    nextFrame = null;
+    if (rows !== lines.length || cols !== gridColumns) scaleGrid(rows, cols);
+    gridColumns = cols;
+    painted.length = rows;
     const [policy, ...areas] = layout.split(';');
     copyEnabled = policy !== '0';
     lines.length = rows;
@@ -86,7 +108,8 @@ function draw([rows, cols, y, x, tracking, layout, ...changes]) {
     mouse = !!tracking;
     while (display.childElementCount > rows) display.lastChild.remove();
     while (display.childElementCount < rows) display.append(document.createElement('div'));
-    for (const row of changes) drawRow(row);
+    for (const row of dirty.values()) drawRow(row);
+    dirty.clear();
     cursor.hidden = y < 0;
     if (y >= 0) {
         keys.style.left = cursor.style.left = `calc(var(--w) * ${x})`;
@@ -97,14 +120,12 @@ function draw([rows, cols, y, x, tracking, layout, ...changes]) {
 
 function fit() {
     const box = measure.getBoundingClientRect();
-    cellWidth = box.width / measure.textContent.length;
-    cellHeight = box.height;
-    document.body.style.setProperty('--w', `${cellWidth}px`);
-    const cols = Math.max(1, Math.floor(display.clientWidth / cellWidth));
-    const rows = Math.max(1, Math.floor(display.clientHeight / cellHeight));
+    const width = box.width / measure.textContent.length, height = display.clientHeight;
+    const cols = Math.max(1, Math.floor(display.clientWidth / width));
+    const rows = Math.max(1, Math.floor(height / box.height));
     // Distribute the spare pixels so the status row meets the bottom edge.
-    cellHeight = display.clientHeight / rows;
-    document.body.style.setProperty('--h', `${cellHeight}px`);
+    viewport = {rows, cols, width, height: height / rows};
+    scaleGrid(lines.length || rows, gridColumns || cols);
     const size = `${rows} ${cols}`;
     if (view && dimensions !== size) {
         drag = null;
@@ -115,6 +136,10 @@ function fit() {
 }
 
 function finish(message) {
+    if (nextFrame) {
+        cancelAnimationFrame(animation);
+        present();
+    }
     releaseAudio(true);
     closed = true;
     cursor.hidden = true;

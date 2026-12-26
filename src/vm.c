@@ -969,6 +969,9 @@ native_step(struct vm *vm, struct vm_native *native)
     vm->reading_input = true;
     size_t before = snag_vm_terminal_history_rows(native->terminal);
     int progress = snag_vm_terminal_step(native->terminal);
+#ifndef _WIN32
+    if (progress > 0) snag_web_pty_output(vm->web);
+#endif
     size_t after = snag_vm_terminal_history_rows(native->terminal);
     vm->reading_input = reading;
     if (before == after) return progress;
@@ -6446,7 +6449,15 @@ draw(struct vm *vm)
 {
     size_t rows = snag_term_host_rows(), columns = snag_term_host_columns();
 #ifndef _WIN32
-    if (vm->browser) snag_web_size(vm->web, &rows, &columns);
+    if (vm->browser) {
+        /* Keep the last published grid as the delta base. A terminal with
+         * a browser mirror still flushes its local output immediately. */
+        if (snag_web_settling(vm->web)) {
+            vm->dirty = false;
+            return 0;
+        }
+        snag_web_size(vm->web, &rows, &columns);
+    }
 #endif
     if (!rows) rows = 1u;
     if (!columns) columns = 1u;

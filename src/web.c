@@ -63,6 +63,7 @@ struct snag_web {
     char origin[48], bearer[8u + SNAG_ID_HEX_LEN], view[32];
     unsigned long generation;
     size_t offset;
+    uint64_t paint_at, paint_by;
     bool vim, dirty, full;
 };
 
@@ -136,13 +137,32 @@ done:
     return rc;
 }
 
+/* A prompt erase, transcript append and new prompt can arrive in separate
+ * PTY reads. Allow a short gap between reads, capped at one 60 Hz frame
+ * under continuous output. Input and audio keep their ordinary poll cadence. */
+void
+snag_web_pty_output(struct snag_web *s)
+{
+    if (!s || !s->display) return;
+    uint64_t now = snag_monotonic_ms();
+    if (!s->paint_by) s->paint_by = now + 16u;
+    s->paint_at = now + 4u;
+    if (s->paint_at > s->paint_by) s->paint_at = s->paint_by;
+}
+
+bool
+snag_web_settling(const struct snag_web *s)
+{
+    return s && s->display && s->paint_at && snag_monotonic_ms() < s->paint_at;
+}
+
 int
 snag_web_frame(struct snag_web *s, struct snag_vm_grid *grid, const struct snag_buf *panes,
     size_t row, size_t column, bool visible, bool mouse)
 {
     if (!s || !s->display) return 0;
     struct snag_buf *out = &s->display->out;
-    if (out->len) {
+    if (out->len || (s->vim && snag_web_settling(s))) {
         s->full = true;
         return 0;
     }
@@ -156,6 +176,7 @@ snag_web_frame(struct snag_web *s, struct snag_vm_grid *grid, const struct snag_
             return -1;
     }
     if (snag_buf_append(out, "]\n", 2u) < 0) return -1;
+    s->paint_at = s->paint_by = 0u;
     s->full = false;
     return 1;
 }
@@ -401,6 +422,10 @@ snag_web_poll(struct snag_web *s, struct pollfd *fds, int *timeout)
     bool done = s->terminal && snag_vm_terminal_fd(s->terminal) < 0;
     fds[0] = (struct pollfd){.fd = s->listener, .events = POLLIN};
     uint64_t now = snag_monotonic_ms();
+    if (s->paint_at && s->display && !s->display->out.len) {
+        int wait = s->paint_at > now ? (int)(s->paint_at - now) : 0;
+        if (*timeout < 0 || wait < *timeout) *timeout = wait;
+    }
     for (size_t i = 0u; i < WEB_CLIENTS; ++i) {
         struct client *c = s->slots + i;
         if (c->fd >= 0 && (c != s->display || done)) {
@@ -447,7 +472,8 @@ snag_web_step(struct snag_web *s, const struct pollfd *fds, struct snag_buf *inp
         *input = s->input;
         s->input = (struct snag_buf){.max = WEB_BODY};
     }
-    return s->display && !s->display->out.len && s->full;
+    return s->display && !s->display->out.len && (s->full || s->paint_at) &&
+        !snag_web_settling(s);
 }
 
 static int
@@ -456,7 +482,8 @@ serve(struct snag_web *s)
     while (!stopped && (!s->vim || !s->display)) {
         int pty = snag_vm_terminal_fd(s->terminal);
         bool done = s->terminal && pty < 0;
-        if (!s->vim && s->display && !s->display->out.len && s->dirty && paint(s) < 0)
+        if (!s->vim && s->display && !s->display->out.len && s->dirty &&
+            (done || !snag_web_settling(s)) && paint(s) < 0)
             return -1;
         if (done && (!s->display || !s->display->out.len)) return 0;
         struct pollfd fds[2u + WEB_FDS] = {
@@ -473,7 +500,10 @@ serve(struct snag_web *s)
         if (fds[0].revents) {
             int changed = snag_vm_terminal_step(s->terminal);
             if (changed < 0) return -1;
-            if (changed) s->dirty = true;
+            if (changed) {
+                s->dirty = true;
+                snag_web_pty_output(s);
+            }
             if (s->offset > snag_vm_terminal_history_rows(s->terminal)) s->offset = 0u;
             if (snag_vm_terminal_fd(s->terminal) < 0 && s->display)
                 s->display->deadline = snag_monotonic_ms() + 2000u;

@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Reduce browser terminal flicker during streaming replies. Group prompt
+  updates and paint changed rows once per display refresh in -w and vm -w.
+
 - Print the resume command when Ctrl-C stops a web server. Vim uses the
   same colored heading and copyable command format as single sessions.
 

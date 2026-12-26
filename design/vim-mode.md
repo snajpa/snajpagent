@@ -21,6 +21,18 @@ text nodes, never terminal-supplied markup. Its input, dimensions and scrolling
 use ordered requests. Explicit Vim Escape uses CSI 27 u to distinguish it
 from a prefix even when subsequent keys arrive in the same PTY read.
 
+The browser display has two redraw boundaries. One prompt update can span
+several PTY reads (erase, output, restore). The server groups reads up to
+4 ms apart, with a 16 ms deadline from the first read so continuous output
+still advances. The deadline participates in the existing poll loop. It does
+not sleep the input or audio paths. A mirrored workspace still draws locally.
+
+The page holds the latest update for each row and the latest cursor, mouse
+mode and pane layout. One animation callback applies them together. Keeping
+only the last packet would lose edits to other rows. A resize supersedes the
+pending grid, unchanged rows retain their text nodes, and disconnect flushes
+the last update even if the tab has paused animation callbacks.
+
 The embedded page and script are static. Only a same-origin request with the
 per-launch fragment credential can start or see the terminal. The loopback
 server issues a fresh view identifier at each attachment; subsequent input

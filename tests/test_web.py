@@ -90,7 +90,7 @@ class Terminal(unittest.TestCase):
         self.headers['X-View'] = self.stream.getheader('X-View')
         self.screen = []
 
-    def wait(self, needle, rows=None):
+    def wait(self, needle, rows=None, keep=None):
         def matched():
             return needle in '\n'.join(self.screen) and (rows is None or len(self.screen) == rows)
 
@@ -105,6 +105,8 @@ class Terminal(unittest.TestCase):
                 self.screen = [''] * height
             for row, *runs in lines:
                 self.screen[row] = ''.join(runs[4::5])
+            if keep:
+                self.assertIn(keep, '\n'.join(self.screen))
             if matched():
                 return
         self.fail(f'missing {needle}: {self.screen}')
@@ -315,6 +317,49 @@ class WebTests(Terminal):
         self.process.send_signal(signal.SIGINT)
         self.assertEqual(self.process.wait(timeout=4), 0)
         self.assertNotIn(b'You can resume', self.process.stderr.read())
+
+    def test_workspace_stream_keeps_the_input_line(self):
+        import threading
+        ready = threading.Event()
+        provider = self.provider
+
+        def stream(handler, request, sequence):
+            if not ready.wait(4):
+                return
+            parts = [f'line-{n:03} with **text** and `code`\n' for n in range(60)] + ['finished']
+            text = ''.join(parts)
+
+            def delta(value):
+                return provider.event('response.output_text.delta', {
+                    'item_id': f'msg_irc_ui_{sequence}', 'output_index': 0,
+                    'content_index': 0, 'delta': value})
+
+            start, end = provider.response_body(sequence, text).split(delta(text))
+            handler.send_response(200)
+            handler.send_header('Content-Type', 'text/event-stream')
+            handler.send_header('Connection', 'close')
+            handler.end_headers()
+            handler.wfile.write(start.encode())
+            for part in parts:
+                handler.wfile.write(delta(part).encode())
+                time.sleep(.01)
+            handler.wfile.write(end.encode())
+            handler.close_connection = True
+
+        self.provider.runtime_handler = stream
+        self.start('vm', '-w')
+        self.connect(True)
+        self.wait('New session')
+        self.request('/input', b':new\r')
+        self.wait('INSERT')
+        self.request('/input', b'question\r')
+        self.wait('question')
+        self.request('/input', b'draft-kept')
+        self.wait('draft-kept')
+        ready.set()
+        self.wait('finished', keep='draft-kept')
+        self.request('/input', b'\x1b[27u:qa!\r')
+        self.assertEqual(self.process.wait(timeout=8), 0)
 
     def test_single_session_and_prompt(self):
         self.start('-w', '-N', 'one')
