@@ -3915,6 +3915,16 @@ test_voice_tool_history(void)
                            &render, STDERR_FILENO, "assistant: ", SNAG_PRESENT_CONVERSATION) == 0);
                 assert(snag_render_rollout(&render, "working before", 14u, NULL) == 0);
             }
+            json_t *receipt = json_pack("{s:s,s:s,s:s,s:{s:s,s:s,s:s}}", "type", "voice_response",
+                "operation", "interface_reply", "queue_id", "queued-id", "reply", "stage",
+                "admission", "status", "succeeded", "text", "Coding request is queued.");
+            assert(receipt && snag_render_voice_event(&render, receipt, 0u, 0u) == 0);
+            assert(json_object_set_new(receipt, "queue_id", json_string("")) == 0);
+            assert(snag_render_voice_event(&render, receipt, 0u, 0u) == 0);
+            assert(json_object_set_new(json_object_get(receipt, "reply"), "stage",
+                       json_string("result")) == 0);
+            assert(snag_render_voice_event(&render, receipt, 0u, 0u) == 0);
+            json_decref(receipt);
             json_t *transcript = json_pack("{s:s,s:s,s:s}", "type", "voice_transcript", "speaker",
                 "user", "text", "original spoken words");
             assert(snag_render_voice_event(&render, transcript, 0u, 0u) == 0);
@@ -3949,6 +3959,9 @@ test_voice_tool_history(void)
             assert((strstr(output, "Queued request fixture-queue.") != NULL) == (level >= 2u));
             assert(!strstr(output, "ready"));
             assert(count_text(output, "submit_input") == (level ? 2u : 0u));
+            assert(count_text(output, "Voice request queued.") == 1u);
+            assert(count_text(output, "Voice follow-up accepted for the active turn.") == 1u);
+            assert(strstr(output, "Voice request queued.") < strstr(output, "You [voice, ASR]"));
             assert(count_text(output, "You [voice, ASR]: original spoken words") == 1u);
             assert(count_text(output, "Voice model [generated]: spoken reply") == 1u);
             if (streaming) {
