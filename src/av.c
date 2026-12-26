@@ -263,6 +263,21 @@ flac_packets(AVCodecContext *encoder, AVPacket *packet, AVFormatContext *format)
     return rc == AVERROR(EAGAIN) || rc == AVERROR_EOF ? 0 : rc;
 }
 
+/* Round finite input to the nearest even PCM value on ties. The oldest BSD
+ * targets have no lrintf. Clamp before conversion, including at the upper edge. */
+static int16_t
+flac_sample(float value)
+{
+    double scaled = (double)value * 32768.0;
+    if (scaled <= INT16_MIN) return INT16_MIN;
+    if (scaled >= INT16_MAX) return INT16_MAX;
+    int sample = (int)scaled;
+    double fraction = scaled - sample;
+    if (fraction > 0.5 || (fraction == 0.5 && sample % 2)) ++sample;
+    if (fraction < -0.5 || (fraction == -0.5 && sample % 2)) --sample;
+    return (int16_t)sample;
+}
+
 int
 snag_av_flac(const float *samples, size_t frames, struct snag_buf *bytes,
     int (*pump)(void *, unsigned int), void *opaque, char *error, size_t size)
@@ -341,9 +356,7 @@ snag_av_flac(const float *samples, size_t frames, struct snag_buf *bytes,
                 rc = AVERROR(EINVAL);
                 goto done;
             }
-            double sample = rint((double)value * 32768.0);
-            pcm[i] = (int16_t)(sample < INT16_MIN ? INT16_MIN :
-                               sample > INT16_MAX ? INT16_MAX : sample);
+            pcm[i] = flac_sample(value);
         }
         rc = avcodec_send_frame(encoder, frame);
         if (rc < 0 || (rc = flac_packets(encoder, packet, format)) < 0) goto done;
