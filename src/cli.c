@@ -101,10 +101,7 @@ static const char *
 optional_endpoint(int argc, char **argv, int *index, const char *attached)
 {
     if (attached && *attached) return attached;
-    if (*index + 1 < argc && strcmp(argv[*index + 1], "--") != 0 && argv[*index + 1][0] != '-') {
-        ++*index;
-        return argv[*index];
-    }
+    if (*index + 1 < argc && argv[*index + 1][0] != '-') return argv[++*index];
     return "localhost:6667";
 }
 

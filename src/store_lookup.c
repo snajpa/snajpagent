@@ -588,8 +588,7 @@ list_irc_event(void *opaque, const struct snag_session *state, uint64_t seq, con
 }
 
 static json_t *
-list_cells(
-    struct snag_session *session, const char *state, unsigned int columns)
+list_cells(struct snag_session *session, unsigned int columns)
 {
     struct list_irc irc = {.prompt = session->last_user,
         .preview = {.max = SNAG_MAX_DIRECT_PROMPT},
@@ -695,7 +694,7 @@ list_cells(
     (void)snprintf(turns, sizeof(turns), "%llu", (unsigned long long)session->turn_count);
     const char *values[] = {session->id, session->name ? session->name : "-",
         session->default_model, turns,
-        state, irc.preview.len ? (const char *)irc.preview.data : session->last_user,
+        "stored", irc.preview.len ? (const char *)irc.preview.data : session->last_user,
         irc.endpoints.len ? (const char *)irc.endpoints.data : "-"};
     cells = json_array();
     for (size_t i = 0u; cells && i < 7u; ++i) {
@@ -962,7 +961,7 @@ load_catalog_row(struct snag_store *store, struct snag_session *snapshot, const 
         summary->published = catalog_write(snapshot, NULL, &before, 0u);
         return true;
     }
-    json_t *cells = list_cells(snapshot, "stored", columns);
+    json_t *cells = list_cells(snapshot, columns);
     if (!cells) goto fail;
     summary->owner = cells;
     summary->cells = cells;
