@@ -116,6 +116,12 @@ a second agent cannot start a competing one.
 on the shared server. See
 `~/ai/docs/projects/snajpagent/reference/shared-irc-server.md`.
 
+## Single-session and Vim consistency
+
+Keep shared workflows consistent in a standalone session and a Vim session
+pane. Use one implementation wherever possible. Document and test necessary
+mode-specific differences. See the [interactive contract](design/interactive-io.md#single-session-and-vim-consistency).
+
 ## Regression tests
 
 Every bug fix must include a permanent regression test in the same change.

@@ -7,14 +7,20 @@ A **session** is one agent run, with its own owner, model context and history. A
 conversations. A **pane/window** is a view, so two panes can share one session.
 Session and workspace names, IDs, lists and detach/resume operations are separate.
 
+The [shared session contract](interactive-io.md#single-session-and-vim-consistency)
+applies inside each attached pane. Vim adds window management around that session.
+
 ## Browser terminal
 
 On POSIX, standalone `-w` runs a single-session frontend in a controlling PTY.
 Vim serves its composed grid directly from the workspace event loop. `:web on`
 adds a mirror without reacquiring the workspace or restarting its sessions.
 Browser-only Vim waits for an authenticated viewport before opening panes.
-The optional workspace `web` field stores the requested port (zero for automatic);
-its absence selects terminal mode. Each listener gets a new private link. A
+The optional workspace `web` field stores the bound port. A zero in an older
+snapshot chooses a free port once. Standalone sessions store the bound port
+in `web.resume`; both modes keep the current tab's verification data there.
+With no saved listener, plain resume selects the terminal. Each listener
+gets a new private link. A
 browser measures the viewport in character cells and consumes changed rows,
 styles and cursor position over a streaming HTTP response. The page renders
 text nodes, never terminal-supplied markup. Its input, dimensions and scrolling
@@ -33,8 +39,9 @@ only the last packet would lose edits to other rows. A resize supersedes the
 pending grid, unchanged rows retain their text nodes, and disconnect flushes
 the last update even if the tab has paused animation callbacks.
 
-The embedded page and script are static. Only a same-origin request with the
-per-launch fragment credential can start or see the terminal. The loopback
+The embedded page and script are static. A same-origin request needs either
+the fresh fragment credential or the previous display's one-use return key.
+The tab checks the saved server proof before sending that key. The loopback
 server issues a fresh view identifier at each attachment; subsequent input
 requires that identifier. One slow display holds one pending update and the
 next paint coalesces changes. A disconnected page leaves the frontend running;
@@ -536,7 +543,8 @@ FOLLOW now observes appended records without rereading an unchanged complete
 checkpoint or reprojecting an idle page. Verified descriptors remain cached for
 open buffers; HOLD retains its viewport and reports newer output. Source identity
 failure stops polling until explicit retry. Version2 workspace state accepts the
-optional follow flag, defaulting older transcript snapshots to HOLD.
+optional follow flag, defaulting older read-only transcript snapshots to HOLD.
+Live session panes always resume in FOLLOW, regardless of the saved scroll position.
 The native semantic owner backend now exposes a private, independently framed
 view endpoint. It shares the classic controller lease, publishes committed-tail
 snapshots, and admits plain rollout input through the existing engine queue.

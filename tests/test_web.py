@@ -391,6 +391,38 @@ class WebTests(Terminal):
         # The workspace already exists, even before a browser reconnects.
         self.interrupt(path.parent.name, vm=True)
 
+    def test_interrupt_before_reconnect_remembers_selected_port(self):
+        for vm in (False, True):
+            with self.subTest(vm=vm):
+                prefix = ['vm'] if vm else []
+                self.start(*prefix, '-w', '-N', 'early')
+                self.connect(vm)
+                self.wait('New session' if vm else '›')
+                target, = self.state.glob('workspaces/*/workspace.json' if vm
+                                          else 'sessions/*/view.sock')
+                sid = target.parent.name
+                self.interrupt(sid, vm=vm)
+                self.start(*prefix, '--resume', sid, '-w', '0')
+                host = self.host
+                self.interrupt(sid, vm=vm)
+                self.start(*prefix, '--resume', sid)
+                self.assertEqual(self.host, host)
+                self.interrupt(sid, vm=vm)
+
+    def test_empty_stored_session_resume_without_summary(self):
+        self.start('-w', '-N', 'stored')
+        self.connect(False)
+        self.wait('›')
+        path, = self.state.glob('sessions/*/view.sock')
+        self.request('/input', b'/exit\r')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+        self.start('--resume', path.parent.name)
+        self.connect(False)
+        self.wait('›')
+        self.assertNotIn('history: 0 shown', '\n'.join(self.screen))
+        self.request('/input', b'/history 0\r')
+        self.wait('history: 0 shown')
+
     def test_interrupt_before_session_creation(self):
         self.start('-w')
         self.process.send_signal(signal.SIGINT)

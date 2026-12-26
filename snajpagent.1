@@ -1621,8 +1621,10 @@ terminal. Opening the original link in another tab gives that tab control
 and disconnects the previous display. Closing a tab leaves the terminal
 running. Use /exit in a single session or :workspace detach in Vim to end
 the web display. Press Ctrl-C in the launching terminal to stop the server.
-If a session is attached or a workspace has been saved, the terminal prints
-its resume command. Running owners follow the usual terminal detach
+For a known session or saved workspace the terminal prints its resume
+command. If you interrupt a resume before the tab connects, the selected
+port is still remembered. A new session or workspace has no resume command
+until it exists. Running owners follow the usual terminal detach
 and quit rules.
 .PP
 The server groups terminal writes up to 4 ms apart for at most 16 ms per
@@ -6411,9 +6413,12 @@ Render supported terminal Markdown.  Default:
 .TP
 .B resume_history_turns
 Turns to show on resume.  Default: 1.  Accepts any nonnegative decimal count;
-large counts show all turns. On initial attachment an empty session shows
-only its ID, without the history hint or a zero summary. With saved turns,
-zero shows only the counts. Replay ends with
+large counts show all turns. Attaching in Vim uses the running session's
+setting, just like a standalone attachment. For older owners that do not
+supply this setting, Vim uses the workspace configuration. An empty session
+omits the history hint and zero summary on attachment and resume. With
+saved turns, zero shows only the counts. An explicit /history 0 always
+shows counts. Replay ends with
 shown, completed and total session turns.  Unfinished, failed and interrupted
 turns include their saved public output.  Completed refusals and goal turns
 are included.  History before compaction remains available.  Network chat

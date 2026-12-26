@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- Honor the running session's history setting in Vim panes. Skip the empty
+  summary on stored session resume, but still show counts for `/history 0`.
+- Keep the selected port and print the resume command when Ctrl-C interrupts
+  a browser resume before the tab connects.
+
 - Resume a session or Vim workspace on its previous browser port, including
   ports chosen by `-w`. The current tab reconnects automatically. Use `-w 0`
   for a free port or `--no-web` to switch back to the terminal.

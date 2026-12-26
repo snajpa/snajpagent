@@ -163,8 +163,8 @@ frontend_settings(struct snag_ui *ui, const json_t *message, bool initialize)
         snag_ui_send(ui, (struct snag_ui_command){.kind = SNAG_UI_MARKDOWN,
             .data.value = json_is_true(markdown)}) < 0)
         return -1;
-    return snag_ui_send(ui, (struct snag_ui_command){.kind = SNAG_UI_PAUSE,
-        .data.timing = {(uint32_t)pause, (uint32_t)delay}});
+    return snag_ui_send(ui, (struct snag_ui_command){.kind = SNAG_UI_SETTINGS,
+        .data.settings = {(uint32_t)pause, (uint32_t)delay, 0u}});
 }
 
 static int

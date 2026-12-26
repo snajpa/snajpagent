@@ -919,6 +919,31 @@ class ControlTests(unittest.TestCase):
         self.owner.status('detached')
         self.assertEqual(self.owner.identity(), self.owner.owner_identity)
 
+    def test_attach_honors_owner_history_preference(self):
+        # The owner and workspace read different config files. A pane must
+        # not reveal a turn omitted by the owner's standalone attachment.
+        config = self.owner.config
+        config.write_text(config.read_text().replace('[ui]\n', '[ui]\nresume_history_turns=0\n'))
+        terminal = self.owner.start(['--resume', self.owner.sid])
+        terminal.until(b'Attached session')
+        os.write(terminal.master, b'/configure\r')
+        terminal.until(b'configuration reloaded:')
+        os.write(terminal.master, b'owner-history-seed\r')
+        terminal.until(b'semantic-answer')
+        self.owner.finish(terminal, b'/session detach')
+        terminal = self.owner.start(['--resume', self.owner.sid])
+        terminal.until(b'0 shown')
+        self.assertNotIn(b'semantic-answer', terminal.output)
+        self.owner.finish(terminal, b'/session detach')
+        child = self.start('-N', 'respect-owner', columns=140)
+        child.command('attach ' + self.owner.sid)
+        child.attached()
+        from test_vm_mouse import current_rows
+        rows = '\n'.join(current_rows(child).values())
+        self.assertNotIn('semantic-answer', rows)
+        self.assertIn('0 shown', rows)
+        child.finish('workspace detach')
+
     def test_resume_follows_attached_session_after_scrollback(self):
         child = self.start('-N', 'live-follow', columns=140)
         child.command('attach ' + self.owner.sid)

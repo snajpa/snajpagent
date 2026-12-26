@@ -5,10 +5,37 @@
 This note defines how streamed model output and the active input composer share
 the terminal, and how users inspect and modify queued turns.
 
-The [pager-retention and Vim workspace design](vim-mode.md) specifies
-external-terminal buffering and a proposed, explicitly selected full-screen
-interface. Its history redraw and window controls apply to that optional mode;
-the streaming presentation contract here continues to apply to ordinary startup.
+## Single-session and Vim consistency
+
+A session should behave the same in a standalone terminal and in a Vim pane,
+including when the display is a browser. Use the same defaults and shared
+code for session selection, attachment, prompts, editing, command parsing,
+output, history, drafts, voice, detach and resume. Give equivalent actions
+the same result and recovery options. Fix discrepancies at the shared boundary
+rather than compensating in one renderer or copying a second implementation.
+
+Compare the same input and saved state through both frontends. For screen
+changes, compare a standalone terminal with a pane of the same content size.
+For lifecycle changes, check the selected owner, persisted state, next launch
+and failure paths. A reconnect must not replay input or take over a different
+session. Cover both paths in regression tests.
+
+Differences need a user-facing reason. A [Vim workspace](vim-mode.md) owns
+its layout, focus, modes, window commands and read-only history anchors. A
+session owns the conversation and its work. Closing a pane need not quit its
+owner. Resume attached panes at current output; preserve a deliberate history
+view. Keep permission checks, device ownership and platform constraints even
+when they prevent an operation on one display. Document the exception where
+the user encounters it.
+
+### Where to check parity
+
+| Workflow | Shared behavior and boundary | Regression coverage |
+| --- | --- | --- |
+| Attach, resume and history | `app.c` publishes the owner's settings on startup and reload. `ui.c` replays the selected history; `ui_frontend.c` reads the owner-certified prefix without taking a writer lock. Only explicit history requests show empty counts. | `test_vm_control.py`, `test_web.py` |
+| Prompt, input and output | `term.c` composes and edits the prompt. `ui.c` and `presentation_store.c` retain local command output independently of model turns. Vim reserves its status row and handles window keys outside the editor. | `test_render.c`, `test_vm_terminal.py` |
+| Drafts and commands | Both displays use session input and command dispatch. Vim checkpoints unsent pane drafts; restoring a draft is not permission to submit it. | `test_vm_control.py`, `test_vm_terminal.py` |
+| Browser and voice | `cli.c` resolves the listener choice, `web.c` binds it and verifies a returning display, and `web.js` handles input and device consent. Vim owns the grid; a single session uses a PTY. Neither can reuse an earlier microphone grant. | `test_web.py`, `test_web_browser.py` |
 
 ## Command lines
 

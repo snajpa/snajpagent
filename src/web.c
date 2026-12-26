@@ -702,7 +702,7 @@ finish(struct snag_vm_terminal *terminal)
  * committed switch on exit. Never infer the session from screen text or --last. */
 static void
 finish_session(int fd, const char *program, const struct snag_cli *cli, const struct snag_web *s,
-    bool interrupted)
+    bool interrupted, const char *selected)
 {
     struct snag_session_packet packet = {0};
     char id[SNAG_ID_HEX_LEN + 1u] = "";
@@ -710,6 +710,10 @@ finish_session(int fd, const char *program, const struct snag_cli *cli, const st
         if (!snag_session_ready_id(&packet, id)) return;
         packet.used = 0u;
     }
+    /* Before a viewport arrives there is no PTY and hence no owner report.
+     * Only an explicitly resolved existing session is a valid resume target. */
+    if (!id[0] && interrupted && !s->generation && selected)
+        memcpy(id, selected, sizeof(id));
     if (!id[0]) return;
     char *dotdir = snag_app_dotdir(cli->dotdir, NULL, 0u);
     if (!dotdir) return;
@@ -774,7 +778,7 @@ snag_web_run(const char *program, int argc, char **argv, const struct snag_cli *
     const char **command = calloc((size_t)argc + 5u, sizeof(*command));
     int pair[2] = {-1, -1}, signal_number = 0, rc = -1;
     char descriptor[32];
-    if (!path || !command || !s || snag_session_stream_pair(pair) < 0) goto out;
+    if (!path || !command || snag_session_stream_pair(pair) < 0) goto out;
     s->channel = pair[1];
     (void)snprintf(descriptor, sizeof(descriptor), "%d", s->channel);
     size_t count = 0u;
@@ -791,8 +795,8 @@ snag_web_run(const char *program, int argc, char **argv, const struct snag_cli *
 out:
     if (rc < 0) (void)fprintf(stderr, "snajpagent: web terminal: %s\n", strerror(errno));
     if (pair[1] >= 0) (void)close(pair[1]);
-    int status = s ? finish(s->terminal) : 1;
-    if (rc >= 0) finish_session(pair[0], path, cli, s, signal_number == SIGINT);
+    int status = finish(s->terminal);
+    if (rc >= 0) finish_session(pair[0], path, cli, s, signal_number == SIGINT, id);
     if (signal_number == SIGINT && status == 128 + SIGTERM) status = 0;
     snag_web_close(s);
     free(id);

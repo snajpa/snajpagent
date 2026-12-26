@@ -3681,10 +3681,14 @@ native_broker_step(struct vm *vm, struct vm_native *native)
         json_t *frame;
         if (state_changed) {
             json_t *state = snag_ui_frontend_state(c->state);
+            /* Older owners did not advertise their attachment history preference. */
+            uint64_t turns;
+            if (snag_json_integer_u64(json_object_get(state, "frontend"),
+                    "history_turns", &turns) < 0) turns = vm->config.resume_history_turns;
             frame = state ? json_pack("{s:s,s:I,s:o,s:s,s:s,s:I}", "type", "frame",
                 "serial", (json_int_t)(native->serial + 1u), "state", state,
                 "dotdir", vm->store.root_path, "session", c->session,
-                "turns", (json_int_t)vm->config.resume_history_turns) : NULL;
+                "turns", (json_int_t)turns) : NULL;
         } else {
             /* Draft-only mirrors already hold this acknowledged owner state. */
             frame = json_pack("{s:s,s:I}", "type", "frame", "serial",
@@ -7465,7 +7469,9 @@ snag_vm_main(int argc, char **argv, const char *program)
         int ready = snag_web_wait(vm.web, &signal_number);
         if (!ready) {
             stopped = signal_number;
-            rc = 0;
+            /* An existing workspace already has a resume target, even before
+             * a tab supplies its viewport. Never create an untouched picker. */
+            rc = vm.workspace->dir_fd >= 0 && save(&vm, NULL) < 0 ? 1 : 0;
             goto detached;
         }
         if (ready < 0) {

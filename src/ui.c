@@ -144,7 +144,7 @@ struct snag_ui_display {
     struct snag_ui_runtime *runtime;
     uint64_t turn_generation;
     bool suspended, frontend;
-    uint64_t editor_revision, frontend_sequence;
+    uint64_t editor_revision, frontend_sequence, resume_history_turns;
     char frontend_id[SNAG_ID_HEX_LEN + 1u];
     bool input_closed, backlog_warned, view_repainting, semantic_item;
     bool native, native_barrier, native_continuing, native_quitting;
@@ -2295,9 +2295,10 @@ view_state(struct snag_ui_display *display, const json_t *state)
             frontend_destinations(display->term.destinations)) < 0 ||
         json_object_set_new(copy, "tabs", display_tabs(display)) < 0 ||
         json_object_set_new(copy, "prompt", view_prompt(display)) < 0 ||
-        json_object_set_new(copy, "frontend", json_pack("{s:i,s:i,s:b,s:I,s:I}",
+        json_object_set_new(copy, "frontend", json_pack("{s:i,s:i,s:b,s:I,s:I,s:I}",
             "color", (int)display->color, "verbosity", (int)display->render.verbosity,
             "markdown", display->render.markdown,
+            "history_turns", (json_int_t)display->resume_history_turns,
             "typing_pause", (json_int_t)display->term.typing_pause_ms,
             "tool_delay", (json_int_t)display->term.animation.tool_delay_ms)) < 0) {
         json_decref(copy);
@@ -2534,9 +2535,10 @@ apply_message(struct snag_ui_display *display, struct snag_ui_command *command, 
     case SNAG_UI_COMMANDS:
         snag_term_set_commands(term, command->data.commands.items, command->data.commands.count);
         return 0;
-    case SNAG_UI_PAUSE:
-        snag_term_set_typing_pause(term, command->data.timing.typing_pause_ms);
-        term->animation.tool_delay_ms = command->data.timing.tool_spinner_off_delay_ms;
+    case SNAG_UI_SETTINGS:
+        display->resume_history_turns = command->data.settings.resume_history_turns;
+        snag_term_set_typing_pause(term, command->data.settings.typing_pause_ms);
+        term->animation.tool_delay_ms = command->data.settings.tool_spinner_off_delay_ms;
         if (!term->animation.tool_delay_ms) term->animation.tool_until = 0u;
         return 0;
     case SNAG_UI_OPEN:
@@ -4757,10 +4759,12 @@ history_collect(void *opaque, const struct snag_session *state, uint64_t seq, co
     return done ? SNAG_JOURNAL_STOP_AFTER : 0;
 }
 
+enum history_request { HISTORY_EXPLICIT, HISTORY_RESUME, HISTORY_ATTACH };
+
 static int
 history_show(
     struct snag_ui *ui, struct snag_session *session, uint64_t count, struct snag_render *report,
-    const struct snag_irc_conversation_target *conversation, bool attachment)
+    const struct snag_irc_conversation_target *conversation, enum history_request request)
 {
     /* One response's public text plus one separator per fragment, under the
      * response-public byte bound. */
@@ -4786,13 +4790,15 @@ history_show(
             errno = saved;
         }
     }
-    if (!rc && attachment) {
+    if (!rc && request != HISTORY_EXPLICIT) {
         /* Legacy prefixes can have records but no stored turn count. */
         bool empty = !session->turn_count && !session->pending_input && !before && !window.content;
-        char notice[256];
-        (void)snprintf(notice, sizeof(notice), "Attached session %s%s", session->id,
-            empty ? "" : "; recent history follows. Use /history N for earlier turns.");
-        rc = snag_ui_text(ui, SNAG_UI_HOST, notice);
+        if (request == HISTORY_ATTACH) {
+            char notice[256];
+            (void)snprintf(notice, sizeof(notice), "Attached session %s%s", session->id,
+                empty ? "" : "; recent history follows. Use /history N for earlier turns.");
+            rc = snag_ui_text(ui, SNAG_UI_HOST, notice);
+        }
         if (empty) {
             json_decref(window.events);
             return rc;
@@ -4847,13 +4853,19 @@ history_show(
 int
 snag_ui_history(struct snag_ui *ui, struct snag_session *session, uint64_t count)
 {
-    return history_show(ui, session, count, NULL, NULL, false);
+    return history_show(ui, session, count, NULL, NULL, HISTORY_EXPLICIT);
+}
+
+int
+snag_ui_resume_history(struct snag_ui *ui, struct snag_session *session, uint64_t turns)
+{
+    return history_show(ui, session, turns, NULL, NULL, HISTORY_RESUME);
 }
 
 int
 snag_ui_attachment_history(struct snag_ui *ui, struct snag_session *session, uint64_t turns)
 {
-    if (history_show(ui, session, turns, NULL, NULL, true) < 0) return -1;
+    if (history_show(ui, session, turns, NULL, NULL, HISTORY_ATTACH) < 0) return -1;
     return ui->frontend ? 0 : snag_ui_send(ui,
         (struct snag_ui_command){.kind = SNAG_UI_PRESENTATION_LOCAL});
 }
@@ -4872,7 +4884,7 @@ snag_ui_history_report(
     render.markdown = false;
     /* Only this engine thread renders into the report; the UI keeps its terminal. */
     snag_term_output_bind(&target);
-    int rc = history_show(ui, session, count, &render, conversation, false);
+    int rc = history_show(ui, session, count, &render, conversation, HISTORY_EXPLICIT);
     snag_term_output_bind(previous);
     snag_render_free(&render);
     return rc;

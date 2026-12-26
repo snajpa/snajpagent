@@ -3080,6 +3080,22 @@ merge_file_network(struct app_state *app, struct snag_config *candidate)
     if (file.history_lines != old->history_lines) candidate->irc.history_lines = file.history_lines;
 }
 
+/* Publish the same session settings at startup and after /configure. */
+static void
+apply_display_settings(struct app_state *app)
+{
+    snag_ui_send(&app->ui, (struct snag_ui_command){.kind = SNAG_UI_COLOR,
+                               .data.value = snag_cli_color(app->cli, app->config->color)});
+    snag_ui_send(&app->ui, (struct snag_ui_command){.kind = SNAG_UI_MARKDOWN,
+                               .data.value = snag_cli_markdown(app->cli, app->config->markdown)});
+    snag_ui_send(&app->ui, (struct snag_ui_command){.kind = SNAG_UI_COMMANDS,
+                               .data.commands = {snag_commands, snag_command_count()}});
+    snag_ui_send(&app->ui, (struct snag_ui_command){.kind = SNAG_UI_SETTINGS,
+                               .data.settings = {app->config->typing_pause_ms,
+                                   app->config->prompt_tool_spinner_off_delay_ms,
+                                   app->config->resume_history_turns}});
+}
+
 static int
 reload_config(struct app_state *app, char *error, size_t error_size)
 {
@@ -3170,15 +3186,7 @@ reload_config(struct app_state *app, char *error, size_t error_size)
         app->turn_model = app->session.default_model;
         app->turn_effort = snag_app_resolve_effort(app->session.default_effort);
     }
-    snag_ui_send(&app->ui, (struct snag_ui_command){.kind = SNAG_UI_COLOR,
-                               .data.value = snag_cli_color(app->cli, app->config->color)});
-    snag_ui_send(&app->ui, (struct snag_ui_command){.kind = SNAG_UI_MARKDOWN,
-                               .data.value = snag_cli_markdown(app->cli, app->config->markdown)});
-    snag_ui_send(&app->ui, (struct snag_ui_command){.kind = SNAG_UI_COMMANDS,
-                               .data.commands = {snag_commands, snag_command_count()}});
-    snag_ui_send(&app->ui, (struct snag_ui_command){.kind = SNAG_UI_PAUSE,
-                               .data.timing = {app->config->typing_pause_ms,
-                                   app->config->prompt_tool_spinner_off_delay_ms}});
+    apply_display_settings(app);
     snag_auth_config_close(&previous);
     snag_config_free(&previous);
     rc = 0;
@@ -8140,22 +8148,14 @@ run_owner(const struct snag_cli *cli, const char *program, struct snag_session_p
     }
     app.config_path = config_path;
     app.irc_file_config = config.irc;
-    snag_ui_send(&app.ui, (struct snag_ui_command){.kind = SNAG_UI_COLOR,
-                              .data.value = snag_cli_color(cli, config.color)});
-    snag_ui_send(&app.ui, (struct snag_ui_command){.kind = SNAG_UI_MARKDOWN,
-                              .data.value = snag_cli_markdown(cli, config.markdown)});
+    apply_display_settings(&app);
     if (!cli->list && snag_irc_apply_cli(&config, cli, error, sizeof(error)) < 0) goto invalid;
     app.networked = !cli->execute && !cli->list && snag_irc_enabled(&config);
-    snag_ui_send(&app.ui, (struct snag_ui_command){.kind = SNAG_UI_COMMANDS,
-                              .data.commands = {snag_commands, snag_command_count()}});
     if (!cli->execute && (app.networked || cli->view) &&
         snag_ui_send(&app.ui, (struct snag_ui_command){.kind = SNAG_UI_VIEW,
             .data.value = cli->view == SNAG_CLI_VIEW_ROLLOUT ? SNAG_RENDER_ROLLOUT :
                 SNAG_RENDER_CHAT}) < 0)
         goto out;
-    snag_ui_send(&app.ui,
-        (struct snag_ui_command){.kind = SNAG_UI_PAUSE,
-            .data.timing = {config.typing_pause_ms, config.prompt_tool_spinner_off_delay_ms}});
     if (snag_ui_set_verbosity(&app.ui, cli->verbosity) < 0) goto out;
     if (!direct && !cli->execute && !cli->list &&
         (snag_isatty(STDIN_FILENO) != 1 || snag_isatty(STDERR_FILENO) != 1)) {
@@ -8318,7 +8318,8 @@ run_owner(const struct snag_cli *cli, const char *program, struct snag_session_p
     (void)snag_ui_history_open(&app.ui, dotdir, app.session.dir_path);
     history_warning(&app);
     if (snag_ui_orientation(&app.ui, &app.session, cli->resume) < 0 ||
-        (cli->resume && snag_ui_history(&app.ui, &app.session, config.resume_history_turns) < 0) ||
+        (cli->resume &&
+            snag_ui_resume_history(&app.ui, &app.session, config.resume_history_turns) < 0) ||
         (cli->resume && snag_goals_status(&app.session) != SNAG_GOAL_NONE &&
             snag_app_goal_command(&app, "/goal", false) < 0) ||
         (cli->resume && app.session.pending_queue_count != 0u && !app.session.queue_armed &&

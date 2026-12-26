@@ -47,7 +47,7 @@ enum snag_ui_operation {
     SNAG_UI_ROLLOUT_END, SNAG_UI_ROLLOUT_ABORT, SNAG_UI_CLOSE,
     SNAG_UI_LEVEL, SNAG_UI_COLOR, SNAG_UI_MARKDOWN, SNAG_UI_DESTINATIONS, SNAG_UI_IRC_NAMES,
     SNAG_UI_SELECT, SNAG_UI_ROUTE, SNAG_UI_CONVERSATION, SNAG_UI_CONVERSATION_SELECT,
-    SNAG_UI_COMMANDS, SNAG_UI_PAUSE,
+    SNAG_UI_COMMANDS, SNAG_UI_SETTINGS,
     SNAG_UI_OPEN, SNAG_UI_EXTERNAL, SNAG_UI_PROMPT, SNAG_UI_HOLD, SNAG_UI_SPINNERS,
     SNAG_UI_DRAFT, SNAG_UI_INPUT_DRAFT, SNAG_UI_INSERT, SNAG_UI_AUDIO, SNAG_UI_CAPTION,
     SNAG_UI_VIEW, SNAG_UI_SUBMITTED, SNAG_UI_CHOICES, SNAG_UI_BEFORE_PROMPT,
@@ -87,7 +87,10 @@ struct snag_ui_command {
             unsigned int mode; } session_voice;
         const struct snag_session *session;
         struct snag_term_prompt prompt;
-        struct { uint32_t typing_pause_ms, tool_spinner_off_delay_ms; } timing;
+        struct {
+            uint32_t typing_pause_ms, tool_spinner_off_delay_ms;
+            uint64_t resume_history_turns;
+        } settings;
         struct { int fd; enum snag_presentation kind; } public;
         struct { uint64_t turns; size_t queued; bool resumed, queue_armed; } orientation;
         struct { const struct snag_history_turn *turn; uint64_t shown, completed, total; } replay;
@@ -192,6 +195,7 @@ int snag_ui_public_continue(struct snag_ui *ui, int fd);
 int snag_ui_orientation(struct snag_ui *ui, const struct snag_session *session,
                          bool resumed);
 int snag_ui_history(struct snag_ui *ui, struct snag_session *session, uint64_t count);
+int snag_ui_resume_history(struct snag_ui *, struct snag_session *, uint64_t turns);
 int snag_ui_attachment_history(struct snag_ui *, struct snag_session *, uint64_t turns);
 int snag_ui_history_report(struct snag_ui *, struct snag_session *, uint64_t, struct snag_buf *,
     const struct snag_irc_conversation_target *);
