@@ -1186,7 +1186,7 @@ def test_incremental_prompt_edit_and_utf8_cursor_column():
         child.send(b"\x1b[D")
         end = child.wait_quiet(0.2)
         movement = bytes(child.buf[start:end])
-        prompt_column = len("   HH:MM:SS") + len(DEFAULT_IDLE_PROMPT.decode())
+        prompt_column = len(" HH:MM:SS") + len(DEFAULT_IDLE_PROMPT.decode())
         assert f"\r\x1b[{prompt_column}C".encode() in movement, movement
         assert f"\r\x1b[{prompt_column + 1}C".encode() not in movement, movement
         assert b"\x1b[2K" not in movement, movement
