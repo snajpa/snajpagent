@@ -341,8 +341,9 @@ snag_av_flac(const float *samples, size_t frames, struct snag_buf *bytes,
                 rc = AVERROR(EINVAL);
                 goto done;
             }
-            long sample = lrintf(fmaxf(-1.0f, fminf(1.0f, value)) * 32768.0f);
-            pcm[i] = (int16_t)(sample > 32767 ? 32767 : sample);
+            double sample = rint((double)value * 32768.0);
+            pcm[i] = (int16_t)(sample < INT16_MIN ? INT16_MIN :
+                               sample > INT16_MAX ? INT16_MAX : sample);
         }
         rc = avcodec_send_frame(encoder, frame);
         if (rc < 0 || (rc = flac_packets(encoder, packet, format)) < 0) goto done;
