@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.99.10 — December 26, 2026
+
 - Change Vim quit commands. `:qa!` now detaches without a final write; earlier
   builds stopped all agents. Use `:qa` to save and detach across versions.
   `:wq` and `:wqa` now save and stop one agent or all workspace agents. Add
@@ -13,6 +15,8 @@
 
 - Send initial chat on resume to the current hosted IRC room before continuing
   a saved goal. A stale membership no longer leaves that message in the draft.
+- Restore FLAC encoding builds with older FFmpeg headers and on 32-bit Linux.
+  Keep the audio echo filter compatible with OpenBSD 3.5.
 - Select Ultrafast with `/fast ultra` or toggle it with `/ultrafast`.
   `/model list` marks supported models. Switching to an unsupported model
   temporarily uses the provider default. `/fast on` still requests priority.

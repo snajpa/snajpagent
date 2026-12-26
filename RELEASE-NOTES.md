@@ -104,6 +104,9 @@ transcription service.
   arrange them in an open POSIX Vim workspace. Each peer can have its own IRC
   nick and provider charges. Check `/names` before assigning room work. IRC has
   no authentication or TLS; use loopback, a trusted network or a secure tunnel.
+- Keep typing or interrupt the agent while it lists goals in a long session.
+  After resume, `list_goals` reconstructs missing history once and reuses it
+  for later pages.
 - On resume, an initial chat message goes to the current hosted IRC room before
   a saved goal continues.
 - Attached panes open at the latest output. Switching workspaces preserves
@@ -129,6 +132,7 @@ the new executable, stop it deliberately and then resume the saved session;
 any active goals can continue on resume. Back up session data before offline
 conversion or optimization.
 
-See the [changelog](CHANGELOG.md) for the full change list, the [manual
-source](snajpagent.1) for command details, and [qualification](QUALIFICATION.md)
+See the [changelog](https://github.com/snajpa/snajpagent/blob/0.99.10/CHANGELOG.md)
+for the full change list, the [manual](https://agent.snajpa.net/manual.html)
+for command details and the [qualification ledger](https://github.com/snajpa/snajpagent/blob/0.99.10/QUALIFICATION.md)
 for runtime coverage and limitations.

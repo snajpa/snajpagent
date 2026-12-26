@@ -37,6 +37,27 @@ the other four calls exited zero. Local timing coverage establishes the report-c
 repair, not native recognition reliability, the original two-minute hang or physical
 audio behavior.
 
+## 0.99.10 release checks
+
+The macOS fixture runs exercise the lean native build with local providers,
+including session recovery, goal inspection, hosted IRC routing and terminal
+input. The provider-transport regression covers steering during `list_goals`.
+The hosted IRC resume test checks the new channel membership and delivery
+acknowledgement before saved goal work continues. The runs combine sections
+of the check recipe with focused reruns after repairs. Linux-only process
+checks and tests gated on optional build features fall outside this scope.
+
+Separate media tests on macOS and Linux check the FLAC writer against the
+installed FFmpeg libraries. They cover the encoded sample count, exact PCM
+round trips, cancellation and output bounds. The cross-build checks include
+32-bit Linux seek limits and the OpenBSD 3.5 echo filter. Compilation does not
+establish runtime behavior on those systems or a minimum working kernel.
+
+Live-provider voice evaluations and physical audio tests were not run for
+this release. Earlier measurements below apply to the builds they describe.
+The resident voice builds require separate model assets. The release includes
+per-target dependency notices for Linux x86-64 and all three Mac downloads.
+
 ## 0.99.9 native regression scope
 
 Release preparation uses a native Linux x86_64 executable with workspace VM,
