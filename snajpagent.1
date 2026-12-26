@@ -3189,9 +3189,9 @@ Successful /msg, /notice and /me commands preserve the conversation
 window. Their command reports remain available through :reports.
 .SS "Read command output"
 Submit a slash command from the transcript composer. Supported commands include
-/help, /status, /history, /model, /fallback, /fast, /effort, /context, /state, /goal,
-/steering, /banner, /configure, /compact, /yield, /verbose, /cat, /msg,
-/notice and /session list or name.
+/help, /status, /history, /model, /fallback, /fast, /ultrafast, /effort,
+/context, /state, /goal, /steering, /banner, /configure, /compact, /yield,
+/verbose, /cat, /msg, /notice and /session list or name.
 The command echo and immediate result open a retained report when that transcript
 is still focused and its next draft is empty. Newer typing remains in the composer;
 use
@@ -3227,8 +3227,8 @@ preserving the selected window and newer typing. Reconnect to the same owner
 recovers reports created while the workspace was disconnected. Coalesced
 requests produce one completion report for the operation they share.
 .PP
-/fast reports the requested mode as OFF, ON or ULTRA. With a supporting owner,
-commands needing terminal interaction automatically open its whole terminal and execute there.
+With a supporting owner, commands needing terminal interaction automatically
+open its whole terminal and execute there.
 The pane and ordinary terminal share the session's draft. Returning to the
 workspace restores the current draft and retains output from both interfaces.
 /config, /send, /receive and /attach return automatically after their editor,
@@ -3518,9 +3518,12 @@ Request termination of all owned ordinary commands and pinned jobs, disabling
 all pinned resume hooks durably first.
 .TP
 .B /status
-Show session, model and fast-mode selections, queue, verbosity, capacity, token
-accounting, command concurrency and actual network state. Context selection,
-configured limits and advertised limits appear together, before command settings.
+Show the session, model, queue, verbosity, token usage, command concurrency
+and network state. The fast setting applies to future requests. For the last
+completed response, compare the requested and reported tiers and check time
+to first output and total time. See Choose a service tier for an example.
+Context selection, configured limits and advertised limits appear together
+before command settings.
 Each room lists channel ops first, marked with @, followed by non-ops. Its final
 line gives both counts, including members omitted from an abbreviated list.
 These privileges come from IRC channel modes, independently of the configured
@@ -3617,9 +3620,11 @@ Unload the named guidance or clear the current selection.
 .SS "Choose a model"
 .TP
 .BR /model " [list]"
-Read the local provider/model catalog.  No provider request is made.  On an
-interactive terminal the displayed catalogue pages through the configured
-.BR pager .
+List cached models and reasoning efforts without contacting a provider.
+Rows marked Ultrafast identify models whose provider advertises that tier.
+Use the row number to select a model, then choose its service tier with
+.BR /fast .
+On an interactive terminal the list opens in the configured pager.
 The catalog is loaded at startup and by
 .BR /configure ;
 ordinary requests, context meters and status
@@ -3732,7 +3737,7 @@ preserved and validated against the selected model before saving or switching.
 Use an explicit suffix, such as
 .BR :max ,
 when the inherited choice does not fit the new model.
-.SS "Fallback and speed"
+.SS "Choose a fallback model"
 .TP
 .BR /fallback " [SELECTOR|off] [save|s]"
 Configure an automatic fallback model used after a failed provider response.
@@ -3789,43 +3794,68 @@ turn retry budget intact. Resume starts on the primary with that budget.
 A separate primary API call can fall back again in the same turn. Each selected
 provider uses its configured credentials and access rules. Sessions using this
 feature require a binary with per-call fallback support for replay and resume.
+.SS "Choose a service tier"
+To request faster processing without changing the model or reasoning effort,
+use the same commands in a standalone session or a Vim pane. Availability
+and pricing depend on the provider and model.
+.PP
+For example, if row 3 in your model list is marked Ultrafast, enter:
+.PP
+.nf
+    /model list
+    /model 3
+    /fast ultra
+.fi
+.PP
+Skip the model change if you want to keep the current model.
 .TP
-.BR /fast " [on|ultra|off|status]"
-Show or set the requested service tier.
-.B on
-requests regular Fast (priority),
-.B ultra
-requests Ultrafast, and
-.B off
-requests standard processing. Use bare
-.B /fast
-or
-.B /fast status
-to inspect the selection. The model and reasoning effort stay the same.
+.BR /fast " [status]"
+Show the session's selection without contacting the provider. A new session
+uses the provider's default until you choose a tier.
+.TP
+.B /fast on
+Request regular Fast service (priority).
+.TP
+.B /fast ultra
+Request Ultrafast. Repeating the command keeps it selected. While idle,
+this checks the current provider's catalog again, even if a previous check
+found no support. During a turn or if the refresh fails, the session uses
+cached information.
+.TP
+.B /fast off
+Request standard service.
+.TP
+.B /ultrafast
+Toggle Ultrafast. From standard or priority, this selects Ultrafast.
+From Ultrafast, it selects standard service.
 .PP
-The selection applies to subsequent Responses requests, including compaction,
-and survives session resume and configuration reload. A request already in
-flight continues with its admitted tier.
-.sp
-Until this command sets a tier, requests retain the provider's default behavior.
+The selection applies to subsequent requests, including compaction. A request
+already in progress keeps its original tier. Reloading configuration or
+resuming the session preserves your selection. To resume on another machine,
+use a build that supports the saved tier.
 .PP
-Fast service availability and pricing depend on the provider and model; a
-provider can refuse or downgrade the request. An explicit Ultrafast command
-checks the selected provider's catalog when support is not cached and no turn
-is active. A model whose catalog lists other tiers but not Ultrafast cannot
-activate it. If an existing Ultrafast selection is carried over to a model
-known not to support it, requests use the provider default without clearing
-the selection or switching models. A provider with no tier metadata is
-reported as unverified. Confirmation reports the requested mode, not the tier
-served by the provider. A different tier reported by a completed response
-produces a warning without retrying the request. Use
-.B /status
-to see the requested tier and the tier reported in the last response in the current owner.
+If the catalog lists other tiers but omits Ultrafast, the command leaves
+your setting unchanged. If you already selected Ultrafast and switch to
+such a model, the session warns you and uses the provider default. Switching
+back to a supported model restores Ultrafast. If the provider supplies no
+tier information, you can still request Ultrafast. The confirmation says
+.BR "catalog unverified" .
 .PP
-The reported label is not independently verified routing or billing evidence. Sessions that have used
-this command require a reader with
-service-tier support when resumed. Sessions that have requested Ultrafast
-require a reader that supports the Ultrafast tier.
+After a reply, run
+.BR /status .
+For example:
+.PP
+.nf
+    fast: ULTRA (ultrafast requested)
+    last response tier: requested=ultrafast · reported=default
+        (routing unconfirmed)
+.fi
+.PP
+The fast field shows the current selection. The last response tier compares
+the last completed request with the provider's label. A generic default
+label leaves Fast or Ultrafast routing unconfirmed. A conflicting named
+tier produces a warning without retrying the request. Only the provider
+can confirm billing.
 .SS "MCP commands"
 .TP
 .BR /mcp " list"
@@ -5030,8 +5060,11 @@ enable a persistent broadcast mode.  A later connection does not receive it.
 An unavailable destination is reported locally; messages are not redirected.
 .SH "Models and providers"
 .SS Model selection and context
-The provider, model, and effort are session preferences.  A typed selector
-without a provider stays on the currently selected provider.  An omitted
+Choose a provider, model and reasoning effort with
+.BR /model .
+To request a different processing speed for the same model, see Choose a
+service tier. A typed selector without a provider stays on the currently
+selected provider. An omitted
 effort uses configuration.  The value
 .B default
 for the model resolves to the compiled default;
@@ -5082,9 +5115,10 @@ Select it with
 .B snajpagent \-m deepseek/deepseek-flash/high
 or
 .BR "/model deepseek/deepseek-flash/high" .
-The direct API accepts xhigh as an alias for high. Refreshing the catalog visits
-all providers in the loaded configuration, including those other than the selected
-provider. Reload edited configuration with
+The direct API accepts xhigh as an alias for high.
+.B /model cache
+visits every configured provider. Selecting Ultrafast while idle checks only
+the selected provider. Reload edited configuration with
 .B /configure
 or restart before refreshing or selecting a newly configured provider.
 .PP
@@ -5096,10 +5130,15 @@ shows the capacity source and accounting method.  Catalog refresh resets the
 count-capability probe and preserves observations only for an identical source.
 .PP
 .B /status
-also reports prompt-cache reuse and speed: input tokens split into cached and
-uncached, the same totals for the current process beside them (program totals
-restart with the process while session totals survive a resume), and tokens per
-second for the running turn and for the most recent response.
+splits input tokens into cached and uncached totals for the session and
+the current process. Session totals survive a resume. Process totals start
+again when you restart the program.
+.PP
+Compare time to first output with total time for the last response. Both
+start when the agent admits the request. First output marks the first
+nonempty text or tool argument, when observed. Total time runs through
+completion. The token rate for the running turn and the most recent
+response includes the wait for output.
 .PP
 Prompt-cache routing uses a stable session/provider/model identity. Input timing,
 steering boundaries, recovery notices, response corrections and process closure
@@ -8587,6 +8626,18 @@ replace a working cache.  For IDs containing slashes, quote the component or
 use a numbered row to avoid selector ambiguity.  A different local provider
 name can also change which configured limits and source-bound observations
 apply.
+.TP
+.B Ultrafast is unavailable for the current model.
+Run
+.B /fast ultra
+while idle to recheck the selected provider. If it still lists other tiers
+only, choose a row marked Ultrafast in
+.B /model list
+or use
+.B /fast on
+for regular Fast. Use
+.B /model cache
+to refresh the list across all configured providers.
 .TP
 .B Authentication or token counting failed.
 Use

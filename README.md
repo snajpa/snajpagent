@@ -372,7 +372,8 @@ Windows tools use `cmd.exe`; POSIX command examples need adaptation.
 
 Use OpenAI, a ChatGPT/Codex or Meta subscription, OpenRouter, or a provider
 with an OpenAI-compatible Responses API. Run `/model list` to see cached
-models and `/model cache` to refresh them.
+models and `/model cache` to refresh them. Choose a row by number, for
+example `/model 3`.
 
 - **OpenAI:** the project recommends GPT-5 or later.
 - **DeepSeek:** for V4 Pro with thinking, configure a provider named
@@ -381,8 +382,20 @@ models and `/model cache` to refresh them.
   windows and reasoning options in a development build.
 - **Anthropic:** unsupported.
 
+### Choose a service tier
+
+**Development.** To keep your model and reasoning effort but request faster
+processing, use `/fast on` for priority or `/fast ultra` for Ultrafast.
+`/model list` marks models that advertise Ultrafast. Availability and cost
+depend on the provider.
+
+Use `/fast` to check the session setting and `/status` after a reply to
+compare the requested and reported tiers. `/ultrafast` toggles between
+Ultrafast and standard service. `/fast off` always selects standard service.
+The setting survives resume.
+
 See [models and providers](https://agent.snajpa.net/manual.html#Models_and_providers)
-for context limits, model aliases, fallback and service tiers.
+for model aliases, context limits and fallback.
 
 ## Build from source
 

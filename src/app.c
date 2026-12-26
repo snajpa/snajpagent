@@ -1066,6 +1066,8 @@ int
 snag_app_context_progress(void *opaque, size_t output_bytes)
 {
     struct app_state *app = opaque;
+    if (output_bytes && !app->response_first_output_ms)
+        app->response_first_output_ms = snag_monotonic_ms();
     app->prompt_context_output_bytes = output_bytes;
     if (!app->ui.opened) return 0;
     char value[32u];
@@ -1715,13 +1717,21 @@ render_status(struct app_state *app)
                 configured->max_output_tokens) < 0)
             goto out;
     }
-    if (app->last_response_tier.seen &&
-        snag_buf_printf(&text, "\nlast response tier: requested=%s · reported=%s",
-            app->last_response_tier.requested[0] ? app->last_response_tier.requested
-                                                 : "provider default",
-            app->last_response_tier.reported[0] ? app->last_response_tier.reported
-                                              : "not reported") < 0)
-        goto out;
+    if (app->last_response_tier.seen) {
+        const char *requested = app->last_response_tier.requested;
+        const char *reported = app->last_response_tier.reported;
+        bool unconfirmed = snag_string_in(requested, "priority ultrafast") &&
+            snag_string_in(reported, "default");
+        if (snag_buf_printf(&text, "\nlast response tier: requested=%s · reported=%s%s",
+                *requested ? requested : "provider default", *reported ? reported : "not reported",
+                unconfirmed ? " (routing unconfirmed)" : "") < 0 ||
+            snag_buf_printf(&text, "\nlast response: %llu ms total",
+                (unsigned long long)app->last_response_ms) < 0)
+            goto out;
+        if (app->last_first_output_ms && snag_buf_printf(&text, " · first output %llu ms",
+                (unsigned long long)app->last_first_output_ms) < 0)
+            goto out;
+    }
     if (append_advertised_capacity(&text, advertised) < 0) goto out;
     if (snag_buf_printf(&text, "\nprovider model: %s",
             snag_config_model_upstream(provider, model)) < 0)
@@ -2043,6 +2053,7 @@ append_catalog_limits(struct snag_buf *text, const json_t *model)
 
 struct model_catalog_view {
     const struct snag_config *config;
+    const struct snag_model_cache *cache;
     struct snag_buf *text;
 };
 
@@ -2052,8 +2063,12 @@ append_model_row(void *opaque, size_t index, const char *provider, const char *m
 {
     struct model_catalog_view *view = opaque;
     struct snag_model_limit_config limits;
+    const struct snag_provider_config *source = snag_config_provider(view->config, provider);
 
     if (snag_buf_printf(view->text, "\n%zu. %s / %s / %s", index, provider, model, effort) < 0 ||
+        (json_is_true(json_object_get(metadata, "ultrafast")) &&
+            snag_model_metadata(view->cache, source, model) == metadata &&
+            snag_buf_printf(view->text, " · Ultrafast") < 0) ||
         append_catalog_limits(view->text, metadata) < 0)
         return -1;
     if (snag_config_resolve_limits(view->config, provider, model, &limits, NULL)) {
@@ -2316,7 +2331,7 @@ render_model_catalog(struct app_state *app)
     struct snag_buf text;
     char error[256] = {0};
     char timestamp[64];
-    struct model_catalog_view view = {app->config, &text};
+    struct model_catalog_view view = {app->config, &app->model_cache, &text};
     int rc = -1;
 
     if (!selected)
@@ -2405,8 +2420,7 @@ change_retry_auto(struct app_state *app, const char *argument)
 static int
 change_fast(struct app_state *app, const char *argument)
 {
-    const char *current = app->session.service_tier;
-    const char *tier = current;
+    const char *tier = app->session.service_tier;
     if (argument && strcmp(argument, "status") != 0) {
         if (!strcmp(argument, "on")) tier = "priority";
         else if (!strcmp(argument, "ultra")) tier = "ultrafast";
@@ -2418,24 +2432,28 @@ change_fast(struct app_state *app, const char *argument)
     const json_t *ultra = NULL;
     if (snag_string_in(tier, "ultrafast")) {
         char error[256] = {0};
-        (void)load_model_cache(app, false, error, sizeof(error));
+        bool refresh = provider && snag_string_in(argument, "ultra") &&
+            !app->session.active_turn && !app->applying_controls;
+        if (!refresh || refresh_model_cache(app, provider, error, sizeof(error)) < 0) {
+            if (refresh && app_warning(app,
+                    "Ultrafast catalog refresh failed; using cached information if available.") < 0)
+                return -1;
+            (void)load_model_cache(app, false, error, sizeof(error));
+        }
         ultra = json_object_get(
             snag_model_metadata(&app->model_cache, provider, model), "ultrafast");
-        if (!ultra && provider && snag_string_in(argument, "ultra") && !app->session.active_turn &&
-            refresh_model_cache(app, provider, error, sizeof(error)) == 0)
-            ultra = json_object_get(
-                snag_model_metadata(&app->model_cache, provider, model), "ultrafast");
         if (json_is_false(ultra)) {
             if (!snag_string_in(argument, "ultra"))
                 return app_textf(app, SNAG_UI_HOST,
                     "Fast mode: ULTRA requested, not available for %s/%s", provider->name, model);
             char message[SNAG_CONFIG_PROVIDER_NAME_MAX + SNAG_CONFIG_MODEL_MAX + 160u];
             (void)snprintf(message, sizeof(message), "Ultrafast is not available for %s/%s; "
-                "use /fast on for regular Fast or select an Ultrafast-capable model",
+                "use /model list for Ultrafast models or /fast on for regular Fast",
                 provider->name, model);
             return app_error(app, message);
         }
     }
+    const char *current = app->session.service_tier;
     if (tier && (!current || strcmp(current, tier))) {
         char error[256] = {0};
         if (commit_event(app, "service_tier_changed", json_pack("{s:s}", "value", tier), error,
@@ -2446,7 +2464,7 @@ change_fast(struct app_state *app, const char *argument)
         return app_textf(app, SNAG_UI_HOST, ultra ? "Fast mode: ULTRA (requested)"
                                               : "Fast mode: ULTRA requested (catalog unverified)");
     return app_textf(app, SNAG_UI_HOST, "Fast mode: %s",
-        snag_string_in(tier, "priority") ? "ON" : "OFF");
+        snag_string_in(tier, "priority") ? "ON (priority)" : "OFF");
 }
 
 static int
@@ -2569,6 +2587,11 @@ commit_model_selection(struct app_state *app, const struct snag_provider_config 
     rc = app_textf(app, SNAG_UI_HOST, "model for %s: %s / %s / %s (until changed)",
         current_turn ? "next response in this turn" : "next turn", provider->name, model, effort);
     if (rc < 0) return rc;
+    if (snag_string_in(app->session.service_tier, "ultrafast") &&
+        !snag_app_service_tier(app, provider, model) &&
+        app_warning(app, "Ultrafast unavailable on this model; using provider default. "
+            "Selection retained; see /model list for Ultrafast models.") < 0)
+        return -1;
     if (!known_in_cache &&
         app_warning(app,
             "model is not known in the model cache; the configured provider will still be used") <
@@ -4298,6 +4321,10 @@ handle_common_command(
     if (!strncmp(line, "/fallback ", 10u)) return change_fallback(app, line + 10u);
     if (strcmp(line, "/model") == 0) return change_model(app, NULL, active);
     if (strncmp(line, "/model ", 7u) == 0) return change_model(app, line + 7u, active);
+    if (!strcmp(line, "/ultrafast")) {
+        bool enabled = snag_string_in(app->session.service_tier, "ultrafast");
+        return change_fast(app, enabled ? "off" : "ultra");
+    }
     if (!strncmp(line, "/fast", 5u) && (!line[5] || isspace((unsigned char)line[5]))) {
         const char *argument = line + 5u;
         while (isspace((unsigned char)*argument)) ++argument;
@@ -4566,7 +4593,7 @@ view_single_command_native(const char *line, bool chained)
     memcpy(verb, line, length);
     verb[length] = '\0';
     if (snag_string_in(verb,
-            "/help /? /status /history /model /fallback /fast /effort /context /retry "
+            "/help /? /status /history /model /fallback /fast /ultrafast /effort /context /retry "
             "/state /goal /steering /banner /configure /compact /yield /verbose /cat "
             "/attachments /detach /skills /voice "
             "/query /msg /notice /me /chat /join /part /names /topic /connections /whois /nick"))
@@ -6340,6 +6367,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
             goto fail;
         }
         app->response_started_ms = snag_monotonic_ms();
+        app->response_first_output_ms = 0u;
         if (commit_event(app, "response_started",
                 snag_app_response_started_data(app, turn_id, response_id, cycle, &projection,
                     count_method, provider_source_hash, steering),
@@ -6589,7 +6617,8 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
         memcpy(app->last_response_tier.requested, admitted_tier, sizeof(admitted_tier));
         memcpy(app->last_response_tier.reported, graph.service_tier, sizeof(graph.service_tier));
         if (tier_changed && snag_string_in(admitted_tier, "priority ultrafast") &&
-            graph.service_tier[0] && strcmp(admitted_tier, graph.service_tier) &&
+            graph.service_tier[0] && strcmp(graph.service_tier, "default") &&
+            strcmp(admitted_tier, graph.service_tier) &&
             !(strcmp(admitted_tier, "priority") == 0 && strcmp(graph.service_tier, "fast") == 0))
             (void)app_textf(app, SNAG_UI_WARNING, "Provider reported tier %s; requested %s",
                 graph.service_tier, admitted_tier);
@@ -6603,6 +6632,9 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
             struct snag_usage_totals *totals = &app->program_usage;
             const struct snag_response_usage *u = &graph.usage;
             uint64_t now = snag_monotonic_ms();
+            app->last_response_output_tokens = u->output_known ? u->output_tokens : 0u;
+            app->last_first_output_ms = app->response_first_output_ms > app->response_started_ms
+                ? app->response_first_output_ms - app->response_started_ms : 0u;
             if (u->cached_known || u->input_known || u->output_known || u->reasoning_known ||
                 u->total_known) {
                 if (totals->responses != UINT64_MAX) ++totals->responses;
@@ -6629,7 +6661,6 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                 if (u->total_known && totals->total_tokens <= UINT64_MAX - u->total_tokens)
                     totals->total_tokens += u->total_tokens;
                 if (u->output_known) {
-                    app->last_response_output_tokens = u->output_tokens;
                     if (app->turn_output_tokens <= UINT64_MAX - u->output_tokens)
                         app->turn_output_tokens += u->output_tokens;
                 }

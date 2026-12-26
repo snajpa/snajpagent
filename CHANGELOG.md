@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+- Select Ultrafast with `/fast ultra` or toggle it with `/ultrafast`.
+  `/model list` marks supported models. Switching to an unsupported model
+  temporarily uses the provider default. `/fast on` still requests priority.
+- Include the selected model and tier in direct Codex routing hints. Use
+  `/status` to compare requested and reported tiers, time to first output
+  and total response time. A generic `default` label leaves routing unconfirmed.
+
 - Honor the running session's history setting in Vim panes. Skip the empty
   summary on stored session resume, but still show counts for `/history 0`.
 - Keep the selected port and print the resume command when Ctrl-C interrupts
@@ -113,15 +120,8 @@
   handshake on servers that require it. Set `public_client = true` for a
   registered public PKCE client when the issuer lists only confidential clients.
 
-- Show the requested tier and the provider's reported tier in `/status` and
-  flag a mismatch without treating the reported label as proof of routing.
-
 - Apply model and context changes while a turn is waiting for running commands.
   The new selection takes effect without restarting the commands.
-
-- Check model catalog support for Ultrafast instead of confirming it for a model
-  that does not advertise it. Retain the selection across model switches without
-  sending Ultrafast to a model known not to support it.
 
 - Continue from durable history when the provider rejects a fitted request
   again without establishing a tighter input limit. This also applies after
@@ -146,9 +146,6 @@
 - Keep retrying a temporary fallback failure before output with cancellable
   backoff when automatic retry is enabled. Switching to fallback leaves the
   turn retry budget intact across restart.
-
-- Request the Ultrafast service tier with `/fast ultra` without changing the model
-  or reasoning effort. `/fast on` selects regular Fast.
 
 - Resume sessions from deeply nested directories. Hosted IRC rooms shorten
   long working-directory topics without changing the working directory.

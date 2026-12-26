@@ -89,13 +89,16 @@ def check(binary):
                 if not legacy:
                     journal, = journal_paths(state)
                 sid = journal.parent.name
-                foreground = [r[3] for r in server.requests if r[0] == "POST"][-1]
+                _, _, headers, foreground = [r for r in server.requests if r[0] == "POST"][-1]
+                assert headers.get("x-codex-routing-hint") == "model=gpt-fixture"
                 server.requests.clear()
                 server.raw_requests.clear()
                 child = RemoteProcess(root, [*prefix, "--resume", sid], wrapped=None,
                                       extra_env=env, winsize=(24, 100))
                 try:
                     child.until("›".encode(), timeout=10)
+                    os.write(child.master, b"/fast ultra\r")
+                    child.until(b"Fast mode: ULTRA", timeout=10)
                     os.write(child.master, b"/compact\r")
                     child.until(b"Compacted", timeout=10)
                     assert b"compacting through Responses" not in child.output
@@ -106,6 +109,9 @@ def check(binary):
                 posts = [r for r in server.requests if r[0] == "POST"]
                 assert len(posts) == 1 and posts[0][1] == "/responses", posts
                 request = posts[0][3]
+                assert request.get("service_tier") == "ultrafast"
+                assert posts[0][2].get("x-codex-routing-hint") == (
+                    "model=gpt-fixture;tier=ultrafast")
                 assert request["input"][-1] == {"type": "compaction_trigger"}
                 assert request.get("reasoning") == foreground["reasoning"], ("compact lost reasoning effort", request.get("reasoning"), foreground["reasoning"])
                 assert request.get("tools") == foreground["tools"], "compact lost foreground tool prefix"
@@ -125,6 +131,9 @@ def check(binary):
                 server.requests.clear()
                 run("--resume", sid, "-e", "--", "Continue the fixture.")
                 request, = [r[3] for r in server.requests if r[0] == "POST"]
+                assert request.get("service_tier") == "ultrafast"
+                assert server.requests[-1][2].get("x-codex-routing-hint") == (
+                    "model=gpt-fixture;tier=ultrafast")
                 assert capsule[0] in request["input"]
                 assert not any(i.get("type") == "compaction_trigger" for i in request["input"])
             returned = {"type": "message", "role": "user", "content": [

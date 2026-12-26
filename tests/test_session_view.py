@@ -2485,6 +2485,66 @@ class ContextMeterTests(unittest.TestCase):
         os.write(self.owner.initial.master, (text + '\r').encode())
         return self.owner.initial.until(marker.encode())
 
+    def test_ultrafast_rechecks_stale_catalog_only_on_selection(self):
+        tiers = [{'id': 'priority'}]
+        self.provider.catalog_data = [{'id': 'host-model', 'metadata': {'service_tiers': tiers}}]
+        self.command('/fast on', 'Fast mode: ON')
+        self.command('/fast ultra', 'Ultrafast is not available')
+        tiers.append({'id': 'ultrafast'})
+        self.command('/fast ultra', 'Fast mode: ULTRA')
+        self.command('/fast status', 'Fast mode: ULTRA')
+        self.assertEqual(self.provider.catalog_paths(), ['/v1/models'] * 2)
+        self.assertIn(b'Ultrafast', self.command('/model list', 'cache updated:'))
+        self.provider.catalog_failure = '/v1/models'
+        self.assertIn(b'catalog refresh failed', self.command('/fast ultra', 'Fast mode: ULTRA'))
+        self.provider.catalog_failure = None
+        tiers.pop()
+        self.command('/fast ultra', 'Ultrafast is not available')
+        self.command('/fast', 'not available for fake/host-model')
+        self.assertEqual(self.provider.catalog_paths(), ['/v1/models'] * 4)
+        self.assertEqual([e['data']['value'] for e in self.owner.events()
+                          if e['type'] == 'service_tier_changed'], ['priority', 'ultrafast'])
+
+    def test_ultrafast_switch_wire_and_provider_label(self):
+        self.provider.catalog_data = [
+            {'id': 'host-model', 'service_tiers': [{'id': 'ultrafast'}]},
+            {'id': 'one-model', 'service_tiers': [{'id': 'priority'}]}]
+        seen = []
+
+        def respond(handler, request, sequence):
+            seen.append((request['model'], request.get('service_tier'),
+                         handler.headers.get('x-codex-routing-hint')))
+            time.sleep(.05)
+            body = self.provider.response_body(sequence, 'fixture-answer')
+            reported = 'priority' if len(seen) == 5 else 'default'
+            self.provider.reply(handler, body.replace('"usage":',
+                f'"service_tier":"{reported}","usage":').encode(), close_header=True)
+
+        def send():
+            self.command('test request', 'fixture-answer')
+            self.owner.initial.until_after(b'fixture-answer', '›'.encode())
+            self.assertNotIn(b'Provider reported tier default', self.owner.initial.output)
+
+        self.provider.runtime_handler = respond
+        self.command('/fast ultra', 'Fast mode: ULTRA')
+        send()
+        status = self.command('/status', 'max_parallel_commands:')
+        self.assertIn(b'requested=ultrafast', status)
+        self.assertIn(b'reported=default (routing unconfirmed)', status)
+        self.assertRegex(status, rb'first output [1-9][0-9]+ ms')
+        self.command('/model fake/one-model/high', 'Ultrafast unavailable')
+        send()
+        self.command('/model fake/host-model/high', 'model for next turn')
+        send()
+        self.command('/ultrafast', 'Fast mode: OFF')
+        send()
+        self.command('/ultrafast', 'Fast mode: ULTRA')
+        send()
+        self.assertIn(b'Provider reported tier priority', self.owner.initial.output)
+        self.assertEqual(seen, [('host-model', 'ultrafast', None), ('one-model', None, None),
+                                ('host-model', 'ultrafast', None), ('host-model', 'default', None),
+                                ('host-model', 'ultrafast', None)])
+
     def test_model_context_save_wire_and_resume(self):
         peer = self.owner.view()
         self.command('/model fake/host-model/high:60000 save', 'configuration saved:')

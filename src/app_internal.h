@@ -92,6 +92,8 @@ struct app_state {
     uint64_t turn_started_ms;
     uint64_t turn_output_tokens;
     uint64_t response_started_ms;
+    uint64_t response_first_output_ms;
+    uint64_t last_first_output_ms;
     uint64_t last_response_ms;
     uint64_t last_response_output_tokens;
     uint64_t metrics_started_ms;

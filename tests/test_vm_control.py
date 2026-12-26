@@ -328,6 +328,28 @@ class ControlTests(unittest.TestCase):
         self.escape(child)
         child.finish('workspace detach')
 
+    def test_ultrafast_toggle_follows_the_session_between_displays(self):
+        self.owner.provider.catalog_data = [
+            {'id': 'host-model', 'service_tiers': [{'id': 'ultrafast'}]}]
+        child = self.start('-N', 'tiers', columns=140)
+        child.command('attach ' + self.owner.sid)
+        child.attached()
+        child.write(b'i/ultrafast\r')
+        child.repaint_until(b'Fast mode: ULTRA (requested)')
+        self.escape(child)
+        child.finish('workspace detach')
+        terminal = self.owner.start(['--resume', self.owner.sid])
+        terminal.until(b'Attached session')
+        os.write(terminal.master, b'/fast status\r')
+        terminal.until(b'Fast mode: ULTRA (requested)')
+        os.write(terminal.master, b'/ultrafast\r')
+        terminal.until(b'Fast mode: OFF')
+        self.assertEqual(self.owner.provider.catalog_paths(), ['/v1/models'])
+        self.assertEqual([e['data']['value'] for e in self.owner.events()
+                          if e['type'] == 'service_tier_changed'], ['ultrafast', 'default'])
+        self.assertEqual(self.inputs(), [])
+        self.owner.finish(terminal, b'/session detach')
+
     def test_panes_replay_native_notices_and_exact_submission_labels(self):
         child = self.start('-N', 'native-output', rows=30)
         child.command('attach ' + self.owner.sid)

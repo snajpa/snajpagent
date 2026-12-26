@@ -361,12 +361,28 @@ acknowledgements share the same echo marker to keep one submitted line. View
 switches retain that line in the originating view before switching. A displayed
 command confirms terminal receipt; acceptance and completion remain separate.
 
-`/fast` reports the session's requested Responses service tier. `on`, `ultra`
-and `off` request priority, ultrafast and standard, respectively. It preserves model and reasoning
-effort and leaves admitted requests running. The journal owns the selection;
-configuration reload and resume preserve it. An unset selection omits the wire
-field to retain existing provider defaults. Request preparation checks for a
-changed tier after token counting before admitting a request.
+The session owns the service tier. Standalone and Vim commands use one
+handler for `/fast on` (priority), `/fast ultra` (Ultrafast), `/fast off`
+(standard) and `/ultrafast` (toggle Ultrafast or standard). The journal
+preserves the selection across reload and resume. `/fast` and `/fast status`
+inspect local state. Selecting Ultrafast while idle refreshes the current
+provider, including a cached negative result. Active turns and failed
+refreshes use the cache. `/model list` marks support only for matching
+provider metadata.
+
+Keep the session preference separate from the tier sent on each request.
+A model switch warns if the catalog rules out Ultrafast. Omit the field for
+that model or when the session has never selected a tier. Recheck the tier
+after token counting. Once admitted, the request keeps its tier. Direct
+Codex Responses calls derive `x-codex-routing-hint` from the admitted model
+and optional priority or Ultrafast tier, including native compaction and
+credential refresh. API-key providers receive no Codex routing hint.
+
+`/status` compares the last admitted tier with the provider's completion
+label. A generic `default` leaves priority and Ultrafast routing unconfirmed.
+Warn on a conflicting named tier without resending the request. Measure
+elapsed time and time to first nonempty output from admission, independently
+of whether the frontend displays that output.
 
 The command/completion table lists each accepted syntax form with a short
 explanation. `/help` groups that table by topic with a required/optional legend;

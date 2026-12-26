@@ -96,6 +96,7 @@ struct provider_ctx {
     bool (*retry_allowed)(const void *opaque);
     void *pump_opaque;
     const char *accept;
+    char routing_hint[SNAG_CONFIG_MODEL_MAX + SNAG_SERVICE_TIER_MAX + sizeof("model=;tier=")];
     bool has_body;
     bool multipart;
     bool compact;
@@ -203,6 +204,7 @@ render_request_headers(
         {(char *)accept_line.data, NULL, false},
         {has_body ? "content-type: application/json" : NULL, NULL, false},
         {"authorization: Bearer x", NULL, true},
+        {"x-codex-routing-hint", ctx->routing_hint, true},
         {"HTTP-Referer", ctx->provider->openrouter_referer, true},
         {"X-OpenRouter-Title", ctx->provider->openrouter_title, true}};
     for (size_t i = 0u; i < sizeof(headers) / sizeof(headers[0]); ++i) {
@@ -1434,6 +1436,7 @@ request_auth_headers(struct provider_ctx *ctx)
             append_header(&headers, "Content-Type: application/json") < 0) ||
         (ctx->session_id && ctx->session_id[0] &&
             append_named_header(&headers, "session_id", ctx->session_id) < 0) ||
+        append_named_header(&headers, "x-codex-routing-hint", ctx->routing_hint) < 0 ||
         append_provider_headers(&headers, ctx->provider, &ctx->credential) < 0 ||
         curl_easy_setopt(ctx->curl, CURLOPT_HTTPHEADER, headers) != CURLE_OK) {
         curl_slist_free_all(headers);
@@ -1493,6 +1496,16 @@ provider_request_setup(struct provider_ctx *ctx, const struct snag_credential *c
 
     ctx->accept = accept;
     ctx->has_body = has_body;
+    if (snag_auth_uses_codex(ctx->provider->auth) && !strcmp(path, "/v1/responses")) {
+        const char *model = snag_json_string(request, "model");
+        const char *tier = snag_json_string(request, "service_tier");
+        /* Match the admitted body, including native compaction and auth retries. */
+        if (model && !strpbrk(model, ";\r\n") && strlen(model) < SNAG_CONFIG_MODEL_MAX) {
+            bool explicit_tier = snag_string_in(tier, "priority ultrafast");
+            (void)snprintf(ctx->routing_hint, sizeof(ctx->routing_hint), "model=%s%s%s",
+                model, explicit_tier ? ";tier=" : "", explicit_tier ? tier : "");
+        }
+    }
     if (ctx->protection_in && snag_secret_set_merge(&ctx->secrets, ctx->protection_in,
             error, error_size) < 0)
         return -1;
