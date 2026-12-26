@@ -3394,7 +3394,7 @@ assert_graph_items_rejected(const void *data, size_t size)
 }
 
 static void
-test_large_graph_reference(const struct snag_binary_graph_items *items,
+test_large_graph_batch(const struct snag_binary_graph_items *items,
     const struct snag_binary_text *arguments)
 {
     struct snag_binary_event event = {.kind = SNAG_BINARY_RESPONSE_COMPLETED};
@@ -3414,13 +3414,20 @@ test_large_graph_reference(const struct snag_binary_graph_items *items,
     struct snag_binary_batch batch;
     assert(!snag_binary_batch_encode(&bytes, &anchor, &record, 1u, 0u, NULL));
     assert(!snag_binary_batch_decode(bytes.data, bytes.len, &anchor, &batch, &next));
-    struct snag_binary_ref reference;
-    assert(!snag_binary_graph_ref_create(&batch, 1u, 0u, SNAG_BINARY_ITEM_TOOL_CALL, &reference));
-    assert(reference.offset == 45u && reference.size == SNAG_MAX_TOOL_ARGUMENTS + 37u);
-    struct snag_binary_graph_source source;
-    assert(!snag_binary_graph_ref_resolve(&reference, &batch, SNAG_BINARY_ITEM_TOOL_CALL, &source));
-    assert(source.item.data.call.arguments.size == arguments->size &&
-        !memcmp(source.item.data.call.arguments.data, arguments->data, arguments->size));
+    size_t cursor = SNAG_BINARY_BATCH_HEADER_SIZE;
+    uint64_t sequence;
+    assert(!snag_binary_record_next(&batch, &cursor, &record, &sequence) && sequence == 1u);
+    struct snag_binary_event decoded;
+    assert(!snag_binary_event_decode(&record, &decoded));
+    const struct snag_binary_graph_items *graph = &decoded.data.response_completed.items;
+    assert(graph->data + 4u == record.payload + 45u && graph->count == 1u);
+    struct snag_binary_graph_item item;
+    cursor = 0u;
+    assert(!snag_binary_graph_items_next(graph, &cursor, &item));
+    assert(cursor == SNAG_MAX_TOOL_ARGUMENTS + 41u && cursor == graph->size);
+    assert(item.kind == SNAG_BINARY_ITEM_TOOL_CALL &&
+        item.data.call.arguments.size == arguments->size &&
+        !memcmp(item.data.call.arguments.data, arguments->data, arguments->size));
     snag_buf_free(&bytes);
     snag_buf_free(&payload);
 }
@@ -3443,7 +3450,7 @@ test_graph_argument_limit(struct snag_binary_graph_item item)
     assert(!snag_binary_graph_items_next(&items, &cursor, &decoded));
     assert(decoded.data.call.arguments.size == SNAG_MAX_TOOL_ARGUMENTS &&
         !memcmp(decoded.data.call.arguments.data, large, SNAG_MAX_TOOL_ARGUMENTS));
-    test_large_graph_reference(&items, &decoded.data.call.arguments);
+    test_large_graph_batch(&items, &decoded.data.call.arguments);
     assert_graph_items_rejected(payload.data, payload.len - 1u);
     size_t length_offset = (size_t)(decoded.data.call.arguments.data - payload.data) - 4u;
     size_t saved = payload.len;
@@ -3626,46 +3633,7 @@ test_binary_continuation(void)
 }
 
 static void
-assert_graph_reference_rejected(const struct snag_binary_ref *reference,
-    const struct snag_binary_batch *batch, enum snag_binary_item_kind kind)
-{
-    struct snag_binary_graph_source source;
-    memset(&source, 0x5a, sizeof(source));
-    unsigned char saved[sizeof(source)];
-    memcpy(saved, &source, sizeof(source));
-    assert(snag_binary_graph_ref_resolve(reference, batch, kind, &source) < 0);
-    assert(!memcmp(saved, &source, sizeof(source)));
-}
-
-static void
-assert_continuation_reference_rejected(const struct snag_binary_ref *reference,
-    const struct snag_binary_batch *batch)
-{
-    struct snag_binary_continuation_source source;
-    memset(&source, 0x5a, sizeof(source));
-    unsigned char saved[sizeof(source)];
-    memcpy(saved, &source, sizeof(source));
-    assert(snag_binary_continuation_ref_resolve(reference, batch, &source) < 0);
-    assert(!memcmp(saved, &source, sizeof(source)));
-}
-
-static void
-assert_complete_originals_missing(const struct snag_binary_batch *batch, uint64_t sequence)
-{
-    struct snag_binary_ref reference = {99u, 98u, 97u};
-    assert(snag_binary_graph_ref_create(batch, sequence, 0u,
-        SNAG_BINARY_ITEM_TOOL_CALL, &reference) < 0);
-    assert(reference.sequence == 99u && reference.offset == 98u && reference.size == 97u);
-    assert(snag_binary_continuation_ref_create(batch, sequence, &reference) < 0);
-    assert(reference.sequence == 99u && reference.offset == 98u && reference.size == 97u);
-    reference = (struct snag_binary_ref){sequence, 45u, 39u};
-    assert_graph_reference_rejected(&reference, batch, SNAG_BINARY_ITEM_TOOL_CALL);
-    reference = (struct snag_binary_ref){sequence, 204u, 36u};
-    assert_continuation_reference_rejected(&reference, batch);
-}
-
-static void
-test_completed_references(void)
+test_completed_graph_and_continuation(void)
 {
     struct snag_binary_graph_item values[3] = {0};
     values[0].kind = SNAG_BINARY_ITEM_TOOL_CALL;
@@ -3706,97 +3674,49 @@ test_completed_references(void)
         .payload = payload.data, .size = payload.len};
     struct snag_binary_batch batch;
     input_reference_batch(&record, &bytes, &batch);
-    struct snag_binary_ref call_ref, text_ref, continuation_ref;
-    assert(!snag_binary_graph_ref_create(&batch, 2u, 0u, SNAG_BINARY_ITEM_TOOL_CALL, &call_ref));
-    assert(call_ref.sequence == 2u && call_ref.offset == 45u && call_ref.size == 39u);
-    assert(!snag_binary_graph_ref_create(&batch, 2u, 1u, SNAG_BINARY_ITEM_ASSISTANT, &text_ref));
-    assert(text_ref.sequence == 2u && text_ref.offset == 84u && text_ref.size == 30u);
-    struct snag_binary_graph_source source;
-    assert(!snag_binary_graph_ref_resolve(&call_ref, &batch, SNAG_BINARY_ITEM_TOOL_CALL, &source));
-    assert(source.cycle == 1u && source.index == 0u && source.item.data.call.id[0] == 7u &&
-        !memcmp(source.turn, complete->turn, 16u) &&
-        !memcmp(source.response, complete->response, 16u));
-    assert(source.item.data.call.arguments.size == 2u &&
-        !memcmp(source.item.data.call.arguments.data, "{}", 2u));
-    assert(!snag_binary_graph_ref_resolve(&text_ref, &batch, SNAG_BINARY_ITEM_ASSISTANT, &source));
-    assert(source.index == 1u && source.item.data.output.item.id[0] == 8u &&
-        source.item.data.output.item.text.size == 2u &&
-        !memcmp(source.item.data.output.item.text.data, "{}", 2u));
-    assert(!snag_binary_continuation_ref_create(&batch, 2u, &continuation_ref));
-    assert(continuation_ref.sequence == 2u && continuation_ref.offset == 204u &&
-        continuation_ref.size == 36u);
-    struct snag_binary_continuation_source retained;
-    assert(!snag_binary_continuation_ref_resolve(&continuation_ref, &batch, &retained));
-    assert(retained.cycle == 1u && !memcmp(retained.turn, complete->turn, 16u) &&
-        !memcmp(retained.response, complete->response, 16u) &&
-        !memcmp(retained.scope, complete->continuation_scope, 32u) &&
-        retained.items.size == continuation.len &&
-        !memcmp(retained.items.data, continuation.data, continuation.len));
-    const struct snag_binary_ref bad[] = {
-        {2u, 0u, 39u}, {2u, 45u, 0u}, {2u, 45u, 38u}, {2u, 46u, 38u}, {2u, 44u, 40u},
-        {2u, 45u, 40u}, {2u, 82u, 2u}, {2u, 106u, 2u}, {2u, 112u, 2u}, {2u, 114u, 56u},
-        {2u, UINT32_MAX, 39u}, {2u, 45u, UINT32_MAX}, {0u, 45u, 39u}, {1u, 45u, 39u},
-        {3u, 45u, 39u}, {UINT64_MAX, 45u, 39u}, {2u, 204u, 35u}, {2u, 205u, 35u},
-        {2u, 220u, 20u}, {2u, 204u, 0u}, {2u, 204u, UINT32_MAX}
-    };
-    for (size_t i = 0u; i < sizeof(bad) / sizeof(bad[0]); ++i) {
-        assert_graph_reference_rejected(&bad[i], &batch, SNAG_BINARY_ITEM_TOOL_CALL);
-        assert_graph_reference_rejected(&bad[i], &batch, SNAG_BINARY_ITEM_ASSISTANT);
-        assert_continuation_reference_rejected(&bad[i], &batch);
-    }
-    assert_graph_reference_rejected(&text_ref, &batch, SNAG_BINARY_ITEM_TOOL_CALL);
-    assert_graph_reference_rejected(&text_ref, &batch, SNAG_BINARY_ITEM_REFUSAL);
-    assert_graph_reference_rejected(&call_ref, &batch, (enum snag_binary_item_kind)0);
-    assert_graph_reference_rejected(&continuation_ref, &batch, SNAG_BINARY_ITEM_TOOL_CALL);
-    assert_continuation_reference_rejected(&call_ref, &batch);
-    assert_continuation_reference_rejected(&text_ref, &batch);
-    assert_output_reference_rejected(&text_ref, &batch);
     assert_input_leaf_missing(&batch, 2u, SNAG_BINARY_INPUT_TEXT);
     assert_input_leaf_missing(&batch, 2u, SNAG_BINARY_INPUT_CONTENT);
-    struct snag_binary_ref kept = {99u, 98u, 97u};
-    const uint32_t indexes[] = {0u, 2u, 3u, UINT32_MAX};
-    for (size_t i = 0u; i < sizeof(indexes) / sizeof(indexes[0]); ++i) {
-        assert(snag_binary_graph_ref_create(&batch, 2u, indexes[i],
-            SNAG_BINARY_ITEM_ASSISTANT, &kept) < 0);
-        assert(kept.sequence == 99u && kept.offset == 98u && kept.size == 97u);
-    }
-    assert_graph_reference_rejected(NULL, &batch, SNAG_BINARY_ITEM_TOOL_CALL);
-    assert_continuation_reference_rejected(NULL, &batch);
-    assert(snag_binary_graph_ref_create(&batch, 2u, 0u, SNAG_BINARY_ITEM_TOOL_CALL, NULL) < 0);
-    assert(snag_binary_graph_ref_resolve(&call_ref, &batch, SNAG_BINARY_ITEM_TOOL_CALL, NULL) < 0);
-    assert(snag_binary_continuation_ref_create(&batch, 2u, NULL) < 0);
-    assert(snag_binary_continuation_ref_resolve(&continuation_ref, &batch, NULL) < 0);
-    assert_complete_originals_missing(NULL, 2u);
-    assert_complete_originals_missing(&batch, 0u);
-    assert_complete_originals_missing(&batch, 1u);
-    assert_complete_originals_missing(&batch, 3u);
-    assert_complete_originals_missing(&batch, UINT64_MAX);
-    for (size_t i = 0u; i < payload.len; ++i) {
-        record.size = i;
-        input_reference_batch(&record, &bytes, &batch);
-        assert_complete_originals_missing(&batch, 2u);
-    }
-    record.size = payload.len;
+    struct snag_binary_ref text_ref = {2u, 84u, 30u};
+    assert_output_reference_rejected(&text_ref, &batch);
+    roundtrip(&event);
+
+    struct snag_binary_event decoded;
+    assert(!snag_binary_event_decode(&record, &decoded));
+    const struct snag_binary_response_complete *source = &decoded.data.response_completed;
+    assert(source->cycle == 1u && !memcmp(source->turn, complete->turn, 16u) &&
+        !memcmp(source->response, complete->response, 16u));
+    assert(source->items.count == 3u && source->items.data + 4u == record.payload + 45u);
+    size_t cursor = 0u;
+    struct snag_binary_graph_item item;
+    assert(!snag_binary_graph_items_next(&source->items, &cursor, &item));
+    assert(item.kind == SNAG_BINARY_ITEM_TOOL_CALL && item.data.call.id[0] == 7u &&
+        item.data.call.arguments.size == 2u && !memcmp(item.data.call.arguments.data, "{}", 2u));
+    assert(source->items.data + cursor == record.payload + 84u);
+    assert(!snag_binary_graph_items_next(&source->items, &cursor, &item));
+    assert(item.kind == SNAG_BINARY_ITEM_ASSISTANT && item.data.output.item.id[0] == 8u &&
+        item.data.output.item.text.size == 2u &&
+        !memcmp(item.data.output.item.text.data, "{}", 2u));
+    assert(source->items.data + cursor == record.payload + 114u);
+    assert(!snag_binary_graph_items_next(&source->items, &cursor, &item));
+    assert(item.kind == SNAG_BINARY_ITEM_ASSISTANT && item.data.output.item.id[0] == 9u &&
+        item.data.output.source.first.sequence == 1u && !item.data.output.item.text.data);
+    assert(snag_binary_graph_items_next(&source->items, &cursor, &item) == 1);
+    assert(source->continuation_form == SNAG_BINARY_CONTINUATION_ITEMS &&
+        !memcmp(source->continuation_scope, complete->continuation_scope, 32u) &&
+        source->continuation.data == record.payload + 204u && source->continuation.size == 36u &&
+        source->continuation.size == continuation.len &&
+        !memcmp(source->continuation.data, continuation.data, continuation.len));
+
     const size_t positions[] = {32u, 40u, 45u, 66u, 82u, 170u, 208u, 239u};
     const unsigned char corrupt[] = {0u, '\n', 0u, '\n', '[', 64u, 4u, 'x'};
     for (size_t i = 0u; i < sizeof(positions) / sizeof(positions[0]); ++i) {
         unsigned char saved = payload.data[positions[i]];
         payload.data[positions[i]] = corrupt[i];
-        input_reference_batch(&record, &bytes, &batch);
-        assert_complete_originals_missing(&batch, 2u);
+        assert_rejected(record);
         payload.data[positions[i]] = saved;
     }
-    record.version = 2u;
-    input_reference_batch(&record, &bytes, &batch);
-    assert_complete_originals_missing(&batch, 2u);
-    record.version = 1u;
-    record.flags = SNAG_BINARY_RECORD_OPTIONAL;
-    input_reference_batch(&record, &bytes, &batch);
-    assert_complete_originals_missing(&batch, 2u);
-    record.flags = 0u;
     record.kind = SNAG_BINARY_RESPONSE_OUTPUT;
-    input_reference_batch(&record, &bytes, &batch);
-    assert_complete_originals_missing(&batch, 2u);
+    assert_rejected(record);
     record.kind = (uint16_t)event.kind;
     for (unsigned i = 0u; i < 2u; ++i) {
         complete->continuation_form = (enum snag_binary_continuation_form)i;
@@ -3804,12 +3724,12 @@ test_completed_references(void)
         assert(!snag_binary_event_encode(&payload, &event));
         record.payload = payload.data;
         record.size = payload.len;
-        input_reference_batch(&record, &bytes, &batch);
-        assert(snag_binary_continuation_ref_create(&batch, 2u, &kept) < 0);
-        assert(kept.sequence == 99u && kept.offset == 98u && kept.size == 97u);
-        assert_continuation_reference_rejected(&continuation_ref, &batch);
-        assert(!snag_binary_graph_ref_resolve(&call_ref, &batch,
-            SNAG_BINARY_ITEM_TOOL_CALL, &source));
+        assert(!snag_binary_event_decode(&record, &decoded));
+        assert(source->continuation_form == complete->continuation_form &&
+            !source->continuation.data && !source->continuation.size);
+        cursor = 0u;
+        assert(!snag_binary_graph_items_next(&source->items, &cursor, &item));
+        assert(item.kind == SNAG_BINARY_ITEM_TOOL_CALL && item.data.call.id[0] == 7u);
     }
     unsigned char empty[4] = {0};
     complete->continuation_form = SNAG_BINARY_CONTINUATION_ITEMS;
@@ -3818,21 +3738,17 @@ test_completed_references(void)
     assert(!snag_binary_event_encode(&payload, &event));
     record.payload = payload.data;
     record.size = payload.len;
-    input_reference_batch(&record, &bytes, &batch);
-    assert(!snag_binary_continuation_ref_create(&batch, 2u, &continuation_ref));
-    assert(continuation_ref.offset == 204u && continuation_ref.size == 4u);
-    assert(!snag_binary_continuation_ref_resolve(&continuation_ref, &batch, &retained));
-    assert(retained.items.size == 4u && !memcmp(retained.items.data, empty, 4u));
-    continuation_ref.offset = 180u;
-    assert_continuation_reference_rejected(&continuation_ref, &batch);
+    assert(!snag_binary_event_decode(&record, &decoded));
+    assert(source->continuation.data == record.payload + 204u && source->continuation.size == 4u &&
+        !memcmp(source->continuation.data, empty, 4u));
     payload.data[84u] = SNAG_BINARY_ITEM_REFUSAL;
     payload.data[85u] = SNAG_BINARY_PHASE_FINAL_ANSWER;
-    input_reference_batch(&record, &bytes, &batch);
-    assert(!snag_binary_graph_ref_create(&batch, 2u, 1u, SNAG_BINARY_ITEM_REFUSAL, &text_ref));
-    assert(!snag_binary_graph_ref_resolve(&text_ref, &batch, SNAG_BINARY_ITEM_REFUSAL, &source));
-    assert(source.index == 1u &&
-        source.item.data.output.item.phase == SNAG_BINARY_PHASE_FINAL_ANSWER);
-    assert_graph_reference_rejected(&text_ref, &batch, SNAG_BINARY_ITEM_ASSISTANT);
+    assert(!snag_binary_event_decode(&record, &decoded));
+    cursor = 0u;
+    assert(!snag_binary_graph_items_next(&source->items, &cursor, &item));
+    assert(!snag_binary_graph_items_next(&source->items, &cursor, &item));
+    assert(item.kind == SNAG_BINARY_ITEM_REFUSAL &&
+        item.data.output.item.phase == SNAG_BINARY_PHASE_FINAL_ANSWER);
     snag_buf_free(&bytes);
     snag_buf_free(&payload);
     snag_buf_free(&continuation);
@@ -5480,29 +5396,7 @@ test_process_output(void)
 }
 
 static void
-assert_process_reference_rejected(const struct snag_binary_ref *reference,
-    const struct snag_binary_batch *batch)
-{
-    struct snag_binary_process_output source;
-    memset(&source, 0x5a, sizeof(source));
-    unsigned char saved[sizeof(source)];
-    memcpy(saved, &source, sizeof(source));
-    assert(snag_binary_process_ref_resolve(reference, batch, &source) < 0);
-    assert(!memcmp(saved, &source, sizeof(source)));
-}
-
-static void
-assert_process_original_missing(const struct snag_binary_batch *batch, uint64_t sequence)
-{
-    struct snag_binary_ref reference = {99u, 98u, 97u};
-    assert(snag_binary_process_ref_create(batch, sequence, &reference) < 0);
-    assert(reference.sequence == 99u && reference.offset == 98u && reference.size == 97u);
-    reference = (struct snag_binary_ref){sequence, 46u, 4u};
-    assert_process_reference_rejected(&reference, batch);
-}
-
-static void
-test_process_references(void)
+test_process_output_bytes(void)
 {
     static const unsigned char data[] = {'a', 0u, 0xffu, 'b'};
     struct snag_binary_event event = {.kind = SNAG_BINARY_PROCESS_OUTPUT};
@@ -5521,62 +5415,29 @@ test_process_references(void)
         .payload = payload.data, .size = payload.len};
     struct snag_binary_batch batch;
     input_reference_batch(&record, &bytes, &batch);
-    struct snag_binary_ref reference;
-    assert(!snag_binary_process_ref_create(&batch, 2u, &reference));
-    assert(reference.sequence == 2u && reference.offset == 46u && reference.size == 4u);
-    struct snag_binary_process_output source;
-    assert(!snag_binary_process_ref_resolve(&reference, &batch, &source));
-    assert(!memcmp(source.turn, output->turn, 16u) &&
-        !memcmp(source.handle, output->handle, 16u) && source.offset == output->offset &&
-        source.stream == 1u && source.encoding == SNAG_BINARY_BYTES_BASE64 &&
-        source.size == sizeof(data) && !memcmp(source.data, data, sizeof(data)));
-    const struct snag_binary_ref bad[] = {
-        {2u, 0u, 4u}, {2u, 46u, 0u}, {2u, 46u, 3u}, {2u, 47u, 3u}, {2u, 45u, 5u},
-        {2u, 46u, 5u}, {2u, UINT32_MAX, 4u}, {2u, 46u, UINT32_MAX},
-        {0u, 46u, 4u}, {1u, 46u, 4u}, {3u, 46u, 4u}, {UINT64_MAX, 46u, 4u}
-    };
-    for (size_t i = 0u; i < sizeof(bad) / sizeof(bad[0]); ++i) {
-        assert_process_reference_rejected(&bad[i], &batch);
-    }
+    struct snag_binary_ref reference = {2u, 46u, 4u};
     assert_input_leaf_missing(&batch, 2u, SNAG_BINARY_INPUT_TEXT);
     assert_output_reference_rejected(&reference, &batch);
-    assert_graph_reference_rejected(&reference, &batch, SNAG_BINARY_ITEM_ASSISTANT);
-    assert_continuation_reference_rejected(&reference, &batch);
-    assert_process_reference_rejected(NULL, &batch);
-    assert_process_reference_rejected(&reference, NULL);
-    assert(snag_binary_process_ref_create(&batch, 2u, NULL) < 0);
-    assert(snag_binary_process_ref_resolve(&reference, &batch, NULL) < 0);
-    assert_process_original_missing(NULL, 2u);
-    assert_process_original_missing(&batch, 0u);
-    assert_process_original_missing(&batch, 1u);
-    assert_process_original_missing(&batch, 3u);
-    assert_process_original_missing(&batch, UINT64_MAX);
-    for (size_t i = 0u; i < payload.len; ++i) {
-        record.size = i;
-        input_reference_batch(&record, &bytes, &batch);
-        assert_process_original_missing(&batch, 2u);
-    }
-    record.size = payload.len;
+    roundtrip(&event);
+
+    struct snag_binary_event decoded;
+    assert(!snag_binary_event_decode(&record, &decoded));
+    const struct snag_binary_process_output *source = &decoded.data.process_output;
+    assert(!memcmp(source->turn, output->turn, 16u) &&
+        !memcmp(source->handle, output->handle, 16u) && source->offset == output->offset &&
+        source->stream == 1u && source->encoding == SNAG_BINARY_BYTES_BASE64 &&
+        source->data == record.payload + 46u && source->size == sizeof(data) &&
+        !memcmp(source->data, data, sizeof(data)));
     const size_t positions[] = {39u, 40u, 41u, 42u};
     const unsigned char corrupt[] = {0x80u, 2u, 1u, 0u};
     for (size_t i = 0u; i < sizeof(positions) / sizeof(positions[0]); ++i) {
         unsigned char saved = payload.data[positions[i]];
         payload.data[positions[i]] = corrupt[i];
-        input_reference_batch(&record, &bytes, &batch);
-        assert_process_original_missing(&batch, 2u);
+        assert_rejected(record);
         payload.data[positions[i]] = saved;
     }
-    record.version = 2u;
-    input_reference_batch(&record, &bytes, &batch);
-    assert_process_original_missing(&batch, 2u);
-    record.version = 1u;
-    record.flags = SNAG_BINARY_RECORD_OPTIONAL;
-    input_reference_batch(&record, &bytes, &batch);
-    assert_process_original_missing(&batch, 2u);
-    record.flags = 0u;
     record.kind = SNAG_BINARY_RESPONSE_OUTPUT;
-    input_reference_batch(&record, &bytes, &batch);
-    assert_process_original_missing(&batch, 2u);
+    assert_rejected(record);
     record.kind = (uint16_t)event.kind;
     unsigned char large[SNAG_BINARY_PROCESS_CHUNK_MAX];
     memset(large, 'x', sizeof(large));
@@ -5587,42 +5448,15 @@ test_process_references(void)
     assert(!snag_binary_event_encode(&payload, &event));
     record.payload = payload.data;
     record.size = payload.len;
-    input_reference_batch(&record, &bytes, &batch);
-    assert(!snag_binary_process_ref_create(&batch, 2u, &reference));
-    assert(reference.size == SNAG_BINARY_PROCESS_CHUNK_MAX);
-    assert(!snag_binary_process_ref_resolve(&reference, &batch, &source));
-    assert(source.encoding == SNAG_BINARY_BYTES_UTF8 && source.size == sizeof(large) &&
-        !memcmp(source.data, large, sizeof(large)));
+    assert(!snag_binary_event_decode(&record, &decoded));
+    assert(source->encoding == SNAG_BINARY_BYTES_UTF8 && source->size == sizeof(large) &&
+        !memcmp(source->data, large, sizeof(large)));
     snag_buf_free(&bytes);
     snag_buf_free(&payload);
 }
 
 static void
-assert_result_reference_rejected(const struct snag_binary_ref *reference,
-    const struct snag_binary_batch *batch, enum snag_binary_kind kind)
-{
-    struct snag_binary_result_source source;
-    memset(&source, 0x5a, sizeof(source));
-    unsigned char saved[sizeof(source)];
-    memcpy(saved, &source, sizeof(source));
-    assert(snag_binary_result_ref_resolve(reference, batch, kind, &source) < 0);
-    assert(!memcmp(saved, &source, sizeof(source)));
-}
-
-static void
-assert_result_original_missing(const struct snag_binary_batch *batch, uint64_t sequence,
-    enum snag_binary_kind kind)
-{
-    struct snag_binary_ref reference = {99u, 98u, 97u};
-    assert(snag_binary_result_ref_create(batch, sequence, kind, &reference) < 0);
-    assert(reference.sequence == 99u && reference.offset == 98u && reference.size == 97u);
-    reference = (struct snag_binary_ref){sequence,
-        kind == SNAG_BINARY_TOOL_FINISHED ? 32u : 33u, 77u};
-    assert_result_reference_rejected(&reference, batch, kind);
-}
-
-static void
-test_result_references(void)
+test_literal_result_payloads(void)
 {
     const enum snag_binary_kind kinds[] = {SNAG_BINARY_TOOL_FINISHED, SNAG_BINARY_PROCESS_CLOSED};
     for (size_t k = 0u; k < 2u; ++k) {
@@ -5644,64 +5478,43 @@ test_result_references(void)
             .payload = payload.data, .size = payload.len};
         struct snag_binary_batch batch;
         input_reference_batch(&record, &bytes, &batch);
-        struct snag_binary_ref reference;
-        assert(!snag_binary_result_ref_create(&batch, 2u, kinds[k], &reference));
         uint32_t offset = k ? 33u : 32u;
-        assert(reference.sequence == 2u && reference.offset == offset && reference.size == 77u);
-        struct snag_binary_result_source source;
-        assert(!snag_binary_result_ref_resolve(&reference, &batch, kinds[k], &source));
-        assert(source.kind == kinds[k] && source.turn[0] == 1u && source.owner[0] == 128u &&
-            source.cause == (k ? SNAG_BINARY_PROCESS_OUTPUT_FAILURE : 0));
-        assert(source.result.status == SNAG_BINARY_TOOL_SUCCEEDED &&
-            source.result.exit_code.kind == SNAG_BINARY_RESULT_INTEGER &&
-            source.result.exit_code.integer == 0 && source.result.model_text.size == 2u &&
-            !memcmp(source.result.model_text.data, "ok", 2u));
-        const struct snag_binary_ref bad[] = {
-            {2u, offset, 76u}, {2u, offset + 1u, 76u}, {2u, offset, 78u}, {2u, offset, 0u},
-            {2u, 0u, 77u}, {2u, 16u, 1u}, {2u, offset + 11u, 1u},
-            {2u, UINT32_MAX, 77u}, {2u, offset, UINT32_MAX},
-            {0u, offset, 77u}, {1u, offset, 77u}, {3u, offset, 77u},
-            {UINT64_MAX, offset, 77u}
-        };
-        for (size_t i = 0u; i < sizeof(bad) / sizeof(bad[0]); ++i) {
-            assert_result_reference_rejected(&bad[i], &batch, kinds[k]);
-        }
+        struct snag_binary_ref reference = {2u, offset, 77u};
         assert_input_leaf_missing(&batch, 2u, SNAG_BINARY_INPUT_TEXT);
         assert_output_reference_rejected(&reference, &batch);
-        assert_graph_reference_rejected(&reference, &batch, SNAG_BINARY_ITEM_ASSISTANT);
-        assert_continuation_reference_rejected(&reference, &batch);
-        assert_process_reference_rejected(&reference, &batch);
-        assert_result_original_missing(&batch, 2u, kinds[1u - k]);
-        assert_result_original_missing(&batch, 2u, SNAG_BINARY_TOOL_STARTED);
-        assert_result_original_missing(NULL, 2u, kinds[k]);
-        assert_result_original_missing(&batch, 0u, kinds[k]);
-        assert_result_original_missing(&batch, 1u, kinds[k]);
-        assert_result_original_missing(&batch, 3u, kinds[k]);
-        assert_result_original_missing(&batch, UINT64_MAX, kinds[k]);
-        assert_result_reference_rejected(NULL, &batch, kinds[k]);
-        assert(snag_binary_result_ref_create(&batch, 2u, kinds[k], NULL) < 0);
-        assert(snag_binary_result_ref_resolve(&reference, &batch, kinds[k], NULL) < 0);
+        assert(record.size == offset + 77u);
+        struct snag_binary_event decoded;
+        assert(!snag_binary_event_decode(&record, &decoded) && decoded.kind == kinds[k]);
+        if (k) {
+            assert(decoded.data.process_closed.turn[0] == 1u &&
+                decoded.data.process_closed.handle[0] == 128u &&
+                decoded.data.process_closed.cause == SNAG_BINARY_PROCESS_OUTPUT_FAILURE);
+        } else {
+            assert(decoded.data.tool_finished.turn[0] == 1u &&
+                decoded.data.tool_finished.call[0] == 128u);
+        }
+        const struct snag_binary_tool_result *source = k ? &decoded.data.process_closed.result :
+            &decoded.data.tool_finished.result;
+        assert(source->status == SNAG_BINARY_TOOL_SUCCEEDED &&
+            source->exit_code.kind == SNAG_BINARY_RESULT_INTEGER &&
+            source->exit_code.integer == 0 && source->model_text.size == 2u &&
+            !memcmp(source->model_text.data, "ok", 2u));
         for (size_t i = 0u; i < payload.len; ++i) {
             record.size = i;
-            input_reference_batch(&record, &bytes, &batch);
-            assert_result_original_missing(&batch, 2u, kinds[k]);
+            assert_rejected(record);
         }
         record.size = payload.len;
         payload.data[payload.len - 1u] = 128u;
-        input_reference_batch(&record, &bytes, &batch);
-        assert_result_original_missing(&batch, 2u, kinds[k]);
+        assert_rejected(record);
         payload.data[payload.len - 1u] = 0u;
         record.version = snag_binary_event_version(kinds[k]) + 1u;
-        input_reference_batch(&record, &bytes, &batch);
-        assert_result_original_missing(&batch, 2u, kinds[k]);
+        assert_rejected(record);
         record.version = 1u;
         record.flags = SNAG_BINARY_RECORD_OPTIONAL;
-        input_reference_batch(&record, &bytes, &batch);
-        assert_result_original_missing(&batch, 2u, kinds[k]);
+        assert_rejected(record);
         record.flags = 0u;
         record.kind = SNAG_BINARY_PROCESS_OUTPUT;
-        input_reference_batch(&record, &bytes, &batch);
-        assert_result_original_missing(&batch, 2u, kinds[k]);
+        assert_rejected(record);
         struct snag_binary_tool_result *rich = k ? &event.data.process_closed.result :
             &event.data.tool_finished.result;
         rich->output_limit_bytes = SNAG_CONFIG_TOKEN_LIMIT_MAX;
@@ -5717,19 +5530,17 @@ test_result_references(void)
         record.kind = (uint16_t)event.kind;
         record.payload = payload.data;
         record.size = payload.len;
-        input_reference_batch(&record, &bytes, &batch);
-        assert(!snag_binary_result_ref_create(&batch, 2u, kinds[k], &reference));
-        assert(reference.offset == offset && reference.size == 187u);
-        assert(!snag_binary_result_ref_resolve(&reference, &batch, kinds[k], &source));
-        assert(source.result.output_limit_bytes == SNAG_CONFIG_TOKEN_LIMIT_MAX &&
-            source.result.has_output_ref && source.result.output_ref.handle[0] == 3u &&
-            source.result.output_ref.stdin_open && source.result.content.size == content.len &&
-            !memcmp(source.result.content.data, content.data, content.len));
-        reference.size -= (uint32_t)content.len;
-        assert_result_reference_rejected(&reference, &batch, kinds[k]);
+        assert(record.size == offset + 187u);
+        assert(!snag_binary_event_decode(&record, &decoded));
+        assert(source->output_limit_bytes == SNAG_CONFIG_TOKEN_LIMIT_MAX &&
+            source->has_output_ref && source->output_ref.handle[0] == 3u &&
+            source->output_ref.stdin_open && source->content.size == content.len &&
+            !memcmp(source->content.data, content.data, content.len));
+        record.size -= content.len;
+        assert_rejected(record);
+        record.size = payload.len;
         payload.data[payload.len - 1u] = 0u;
-        input_reference_batch(&record, &bytes, &batch);
-        assert_result_original_missing(&batch, 2u, kinds[k]);
+        assert_rejected(record);
         snag_buf_free(&content);
         snag_buf_free(&bytes);
         snag_buf_free(&payload);
@@ -6032,10 +5843,6 @@ test_compact_references(void)
         }
         assert_input_leaf_missing(&batch, 2u, SNAG_BINARY_INPUT_TEXT);
         assert_output_reference_rejected(&reference, &batch);
-        assert_graph_reference_rejected(&reference, &batch, SNAG_BINARY_ITEM_ASSISTANT);
-        assert_continuation_reference_rejected(&reference, &batch);
-        assert_process_reference_rejected(&reference, &batch);
-        assert_result_original_missing(&batch, 2u, SNAG_BINARY_TOOL_FINISHED);
         assert_compact_original_missing(NULL, 2u);
         assert_compact_original_missing(&batch, 0u);
         assert_compact_original_missing(&batch, 1u);
@@ -7372,11 +7179,11 @@ test_store_binary_event(void)
     test_graph_items();
     test_binary_continuation();
     test_response_complete();
-    test_completed_references();
+    test_completed_graph_and_continuation();
     test_tool_start();
     test_process_output();
-    test_process_references();
-    test_result_references();
+    test_process_output_bytes();
+    test_literal_result_payloads();
     test_binary_controls();
     test_compact_start_and_interrupt();
     test_compact_complete();
