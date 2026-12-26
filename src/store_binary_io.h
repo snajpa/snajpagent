@@ -71,11 +71,9 @@ snag_wake_fd snag_binary_io_wake(const struct snag_binary_io *io);
 /* Return 1 while pending, 0 only for a durable acknowledgement, -1 for error.
  * A completed error fills out and sets errno; incomplete/invalid calls preserve
  * out. Consume each completion once. Written and durable anchors stay distinct
- * after sync failure. Such a failure retains the exact batch and bars new work. */
-int snag_binary_io_take(struct snag_binary_io *io, struct snag_binary_io_result *out);
-
-/* The same acknowledgement, additionally transferring ownership of its exact
- * decoded batch on durable success. batch is an initialized owning buffer;
+ * after sync failure. Such a failure retains the exact batch and bars new work.
+ * A durable acknowledgement transfers the exact decoded batch. The caller
+ * supplies an initialized owning buffer;
  * success frees/replaces its old storage without allocation or re-encoding.
  * Pending, invalid and failed calls preserve it. Caller releases it separately;
  * subsequent submissions, retries and close cannot invalidate transferred bytes.
@@ -105,11 +103,9 @@ int snag_binary_io_checkpoint_submit(struct snag_binary_io *, struct snag_binary
 /* 1 pending, 0 durably published, -1 error. Only completed calls fill the result.
  * Unsupported directory sync is an error, not a durable-publication claim.
  * Consumed failures retain phase/bytes for a caller-paced retry, without blocking
- * journal acknowledgements. The caller enforces the recovery-suffix budget. */
-int snag_binary_io_checkpoint_take(struct snag_binary_io *,
-    struct snag_binary_publication_result *);
-/* Same result stream, additionally transferring owning access bytes on success.
- * Pending/failed calls preserve access. Publication does not establish usable
+ * journal acknowledgements. The caller enforces the recovery-suffix budget.
+ * Success transfers access bytes into the initialized owning buffer. Pending
+ * and failed calls preserve access. Publication does not establish usable
  * checkpoint custody: retain these provisionally until canonical receipt ACK. */
 int snag_binary_io_checkpoint_take_access(struct snag_binary_io *,
     struct snag_binary_publication_result *, struct snag_buf *access);

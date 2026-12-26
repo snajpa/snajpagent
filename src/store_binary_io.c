@@ -526,11 +526,11 @@ snag_binary_io_wake(const struct snag_binary_io *io)
     return io ? io->wake[0] : SNAG_WAKE_INVALID;
 }
 
-static int
-take_result(struct snag_binary_io *io, struct snag_binary_io_result *out,
+int
+snag_binary_io_take_batch(struct snag_binary_io *io, struct snag_binary_io_result *out,
     struct snag_buf *batch)
 {
-    if (!io || !out) return snag_errno(EINVAL);
+    if (!io || !out || !batch) return snag_errno(EINVAL);
     pthread_mutex_lock(&io->mutex);
     if (io->phase != IO_DONE) {
         bool pending = io->phase == IO_QUEUED || io->phase == IO_RUNNING;
@@ -538,7 +538,7 @@ take_result(struct snag_binary_io *io, struct snag_binary_io_result *out,
         return pending ? 1 : snag_errno(ENOENT);
     }
     *out = io->result;
-    if (!out->error && batch) {
+    if (!out->error) {
         snag_buf_free(batch);
         *batch = io->request->decoded;
         io->request->decoded = (struct snag_buf){0};
@@ -553,20 +553,6 @@ take_result(struct snag_binary_io *io, struct snag_binary_io_result *out,
     refresh_wake(io);
     pthread_mutex_unlock(&io->mutex);
     return out->error ? snag_errno(out->error) : 0;
-}
-
-int
-snag_binary_io_take(struct snag_binary_io *io, struct snag_binary_io_result *out)
-{
-    return take_result(io, out, NULL);
-}
-
-int
-snag_binary_io_take_batch(struct snag_binary_io *io, struct snag_binary_io_result *out,
-    struct snag_buf *batch)
-{
-    if (!batch) return snag_errno(EINVAL);
-    return take_result(io, out, batch);
 }
 
 int
@@ -645,11 +631,11 @@ snag_binary_io_checkpoint_submit(struct snag_binary_io *io,
     return 0;
 }
 
-static int
-take_checkpoint_result(struct snag_binary_io *io,
+int
+snag_binary_io_checkpoint_take_access(struct snag_binary_io *io,
     struct snag_binary_publication_result *out, struct snag_buf *access)
 {
-    if (!io || !out) return snag_errno(EINVAL);
+    if (!io || !out || !access) return snag_errno(EINVAL);
     pthread_mutex_lock(&io->mutex);
     if (io->checkpoint_phase != IO_DONE) {
         bool pending = io->checkpoint_phase == IO_QUEUED || io->checkpoint_phase == IO_RUNNING;
@@ -662,7 +648,7 @@ take_checkpoint_result(struct snag_binary_io *io,
     } else {
         io->published = *out;
         io->awaiting_receipt = true;
-        if (access) snag_binary_publication_access_move(io->checkpoint, access);
+        snag_binary_publication_access_move(io->checkpoint, access);
         snag_binary_publication_free(io->checkpoint);
         io->checkpoint = NULL;
         io->checkpoint_phase = IO_IDLE;
@@ -670,21 +656,6 @@ take_checkpoint_result(struct snag_binary_io *io,
     refresh_wake(io);
     pthread_mutex_unlock(&io->mutex);
     return out->error ? snag_errno(out->error) : 0;
-}
-
-int
-snag_binary_io_checkpoint_take(struct snag_binary_io *io,
-    struct snag_binary_publication_result *out)
-{
-    return take_checkpoint_result(io, out, NULL);
-}
-
-int
-snag_binary_io_checkpoint_take_access(struct snag_binary_io *io,
-    struct snag_binary_publication_result *out, struct snag_buf *access)
-{
-    if (!access) return snag_errno(EINVAL);
-    return take_checkpoint_result(io, out, access);
 }
 
 int
