@@ -91,6 +91,13 @@ roundtrip(const float *samples, size_t count, struct snag_buf *encoded, struct s
     if (!file) { close(fd); unlink(path); return -1; }
     int rc = snag_av_flac(samples, count, encoded, NULL, NULL, error, sizeof(error));
     if (!rc && (encoded->len < 5u || memcmp(encoded->data, "!fLaC", 5u))) rc = -1;
+    /* The AVIO writer must also patch STREAMINFO after seeking back over audio. */
+    if (!rc && (encoded->len < 27u || (encoded->data[5] & 0x7fu))) rc = -1;
+    if (!rc) {
+        uint64_t total = encoded->data[22] & 0x0fu;
+        for (size_t i = 23u; i < 27u; ++i) total = (total << 8u) | encoded->data[i];
+        if (total != count) rc = -1;
+    }
     if (!rc && fwrite(encoded->data + 1u, 1u, encoded->len - 1u, file) != encoded->len - 1u)
         rc = -1;
     if (fclose(file)) rc = -1;
