@@ -35,7 +35,7 @@ snag_ui_verbosity(const struct snag_ui *ui)
 enum snag_render_view
 snag_ui_view(const struct snag_ui *ui)
 {
-    return ui->view;
+    return ui->input_view;
 }
 
 int
@@ -73,7 +73,7 @@ test_resume_preferences(struct snag_store *store, const char *cwd)
     app.cli = &cli;
     app.config = &config;
     app.resume_options_ready = true;
-    app.ui.view = SNAG_RENDER_ROLLOUT;
+    app.ui.input_view = SNAG_RENDER_ROLLOUT;
     snag_session_init(&app.session);
     assert(!snag_session_create(store, &app.session, cwd, "default", "fixture", "default",
         error, sizeof(error)));
@@ -104,7 +104,7 @@ test_resume_preferences(struct snag_store *store, const char *cwd)
     assert_view(saved_args(&app), "rollout");
     sequence = app.session.next_seq;
     json_t *before = json_incref(saved_args(&app));
-    app.ui.view = SNAG_RENDER_CHAT;
+    app.ui.input_view = SNAG_RENDER_CHAT;
     counting = fail_allocation = true;
     assert(snag_app_save_resume_options(&app, error, sizeof(error)) < 0);
     counting = fail_allocation = false;
@@ -128,7 +128,7 @@ test_resume_preferences(struct snag_store *store, const char *cwd)
     assert(effective.view == SNAG_CLI_VIEW_CHAT);
     effective.execute = true;
     app.cli = &effective;
-    app.ui.view = SNAG_RENDER_ROLLOUT;
+    app.ui.input_view = SNAG_RENDER_ROLLOUT;
     assert(!snag_app_save_resume_options(&app, error, sizeof(error)));
     assert_view(saved_args(&app), "chat");
     json_decref(retained);
