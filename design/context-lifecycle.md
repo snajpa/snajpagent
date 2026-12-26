@@ -489,19 +489,11 @@ have left the ring while later messages and MODE/NICK transitions still depend
 on its recorded operator status. A quiet endpoint's watermark can also outlive
 every one of its visible messages.
 
-Serialize those parts as typed data, separate from the human-readable room
-snapshot. Validate a restored image into detached storage and replace the old
-image only after every entry succeeds. Importing a shorter history ring keeps
-the newest fitting records without reducing membership or deduplication state.
-Sockets, connection attempts and uncommitted owner-thread events are outside
-this serialized replay state.
-
-The session checkpoint integration must capture committed IRC state at its
-journal boundary, together with pending admissions and current reply obligations,
-then apply only the uncovered suffix. The native replay codec is a prerequisite,
-not by itself a replacement for the current application-level restore scan.
-Legacy checkpoints without this state need explicit initialization; malformed
-present state must fail rather than silently turn into an empty room.
+Session restore rebuilds this state by decoding committed IRC event records and
+applying them in journal order. The human-readable room snapshot is separate.
+When IRC preferences replace the replay core, the new core copies the stream
+watermarks and membership from the admitted state. A shorter history ring keeps
+the newest fitting records without reducing membership or duplicate suppression.
 
 Unconsumed IRC messages and notices remain journal-backed pending input even
 when a plain IRC server supplies no catch-up stream identity. Stream watermarks
