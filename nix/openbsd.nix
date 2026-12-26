@@ -565,11 +565,13 @@ in {
         # Keep application/Unicode libraries static with native OS runtimes.
         makeFlagsArray+=(
           'DEBUG=${if debug then "1" else "0"}'
+          'WITH_VM=1' 'WITH_AV=1' 'WITH_PDF=1'
           'WITH_AUDIO_DEVICE=1'
           ${pkgs.lib.optionalString (updateBase != "") "'UPDATE_BASE_URL=${updateBase}' 'UPDATE_TARGET=${updateTarget}'"}
           'TARGET_OS=OpenBSD'
           'WITH_OFFICE=0' 'WITH_OFFICE_COMMANDS=1'
           'HAVE_POPPLER_NEW_API=0'
+          'HAVE_POPPLER_SUBSTREAM_UNIQUE_PTR=1'
           'CC=${compiler} --target=${target} --sysroot=${sdk}'
           'STRIP=${tools}/llvm-strip' 'OBJCOPY=${tools}/llvm-objcopy'
           'GIT_HEAD=${revision}' 'BUILD_VERSION=${version}'

@@ -292,6 +292,7 @@ in {
         sed -E 's/([0-9]+)/\1,/g' > build/ca_bundle.inc
       makeFlagsArray+=(
         'DEBUG=${if debug then "1" else "0"}'
+        'WITH_VM=1' 'WITH_AV=1' 'WITH_PDF=1'
         'WITH_AUDIO_DEVICE=1'
         ${pkgs.lib.optionalString (updateBase != "") "'UPDATE_BASE_URL=${updateBase}' 'UPDATE_TARGET=${updateTarget}'"}
         'TARGET_OS=Windows' 'BIN=${packageName}.exe'
@@ -301,6 +302,7 @@ in {
         # at run time and reported clearly when absent.
         'WITH_OFFICE=0' 'WITH_OFFICE_COMMANDS=1'
         'HAVE_POPPLER_NEW_API=0'
+        'HAVE_POPPLER_SUBSTREAM_UNIQUE_PTR=1'
         "CC=$CC" "CXX=$CXX" "STRIP=$STRIP" "OBJCOPY=$OBJCOPY"
         'GIT_HEAD=${revision}' 'BUILD_VERSION=${version}'
         'CPPFLAGS=-D_WIN32_WINNT=${winver} -DWINVER=${winver} -Ibuild -DSNAJPAGENT_CA_BUNDLE=\"ca_bundle.inc\"${pkgs.lib.optionalString (pty != null) " -DSNAG_LEGACY_PTY -nostdinc++ -isystem ${pkgs.lib.getDev pty.cxx}/include/c++/v1"}'
