@@ -602,22 +602,6 @@ struct snag_binary_response_complete {
     struct snag_binary_continuation continuation;
 };
 
-struct snag_binary_graph_source {
-    unsigned char turn[16];
-    unsigned char response[16];
-    uint32_t cycle;
-    uint32_t index;
-    struct snag_binary_graph_item item;
-};
-
-struct snag_binary_continuation_source {
-    unsigned char turn[16];
-    unsigned char response[16];
-    unsigned char scope[32];
-    uint32_t cycle;
-    struct snag_binary_continuation items;
-};
-
 struct snag_binary_rule_log {
     struct snag_binary_result_value chain, message, rule;
 };
@@ -807,13 +791,6 @@ enum snag_binary_process_cause {
 struct snag_binary_process_close {
     unsigned char turn[16], handle[16];
     enum snag_binary_process_cause cause;
-    struct snag_binary_tool_result result;
-};
-
-struct snag_binary_result_source {
-    enum snag_binary_kind kind;
-    unsigned char turn[16], owner[16]; /* Call ID or process ID, according to kind. */
-    enum snag_binary_process_cause cause; /* Zero for tool_finished. */
     struct snag_binary_tool_result result;
 };
 
@@ -1118,32 +1095,6 @@ int snag_binary_output_ref_create(const struct snag_binary_batch *batch, uint64_
 int snag_binary_output_ref_resolve(const struct snag_binary_ref *reference,
     const struct snag_binary_batch *batch, struct snag_binary_response_output *out);
 
-/* Whole original graph items and continuation lists from completed responses.
- * Graph references include typed metadata and require the expected item kind.
- * A public item backed by a span cannot supply a new original; reuse its span.
- * Continuation references include count/placement wrappers and permit an empty
- * list, but not an absent/null continuation. Resolve validates the entire source
- * record, returns its owner metadata and borrows immutable batch storage.
- * Caller checks same-journal/causal/state authority. Failures preserve outputs. */
-int snag_binary_graph_ref_create(const struct snag_binary_batch *batch, uint64_t sequence,
-    uint32_t index, enum snag_binary_item_kind kind, struct snag_binary_ref *out);
-int snag_binary_graph_ref_resolve(const struct snag_binary_ref *reference,
-    const struct snag_binary_batch *batch, enum snag_binary_item_kind kind,
-    struct snag_binary_graph_source *out);
-int snag_binary_continuation_ref_create(const struct snag_binary_batch *batch, uint64_t sequence,
-    struct snag_binary_ref *out);
-int snag_binary_continuation_ref_resolve(const struct snag_binary_ref *reference,
-    const struct snag_binary_batch *batch, struct snag_binary_continuation_source *out);
-
-/* Exact original process-output bytes. Resolve validates the whole record and
- * returns turn/process/stream/offset/encoding metadata with the borrowed bytes.
- * Same-journal, causal and process-range checks remain with the caller. Inputs
- * are verified immutable batches; failures leave outputs unchanged. */
-int snag_binary_process_ref_create(const struct snag_binary_batch *batch, uint64_t sequence,
-    struct snag_binary_ref *out);
-int snag_binary_process_ref_resolve(const struct snag_binary_ref *reference,
-    const struct snag_binary_batch *batch, struct snag_binary_process_output *out);
-
 /* Select the complete original provider-output array in a compaction completion.
  * Validate its whole source record and hash before returning borrowed fields.
  * The caller owns journal/causal/compaction-state checks on the immutable batch. */
@@ -1151,17 +1102,6 @@ int snag_binary_compact_ref_create(const struct snag_binary_batch *batch, uint64
     struct snag_binary_ref *out);
 int snag_binary_compact_ref_resolve(const struct snag_binary_ref *reference,
     const struct snag_binary_batch *batch, struct snag_binary_compact_complete *out);
-
-/* Complete original result fields only, from the required tool-finished or
- * process-closed source kind. Validate the entire selected record and return
- * borrowed fields plus owner metadata. Caller checks journal/causal/owner state
- * and maps historical log coordinates. Inputs are verified immutable batches;
- * failures preserve outputs. These references do not select nested result leaves. */
-int snag_binary_result_ref_create(const struct snag_binary_batch *batch, uint64_t sequence,
-    enum snag_binary_kind kind, struct snag_binary_ref *out);
-int snag_binary_result_ref_resolve(const struct snag_binary_ref *reference,
-    const struct snag_binary_batch *batch, enum snag_binary_kind kind,
-    struct snag_binary_result_source *out);
 
 int snag_binary_output_span_encode(unsigned char out[SNAG_BINARY_OUTPUT_SPAN_SIZE],
     const struct snag_binary_output_span *span);

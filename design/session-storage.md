@@ -28,9 +28,9 @@ exercise the header, commit-batch codec and bounded positional reader.
 Typed payloads and data adapters cover all 77 assigned semantic kinds. Archive
 profiles also preserve public checkpoint views and explicitly unassigned source
 names as inert observations.
-Public snapshots preserve literal or span-backed text. Canonical input, output,
-graph-item, continuation and process-byte references resolve exact originals;
-fixed-size output spans assemble contiguous item text across verified batches.
+Public snapshots preserve literal or span-backed text. Canonical input references
+select exact original fields. Fixed-size output spans assemble contiguous item
+text across verified batches.
 Native readers resolve input and public-snapshot references before projection
 through the strict core-state reducer. Legacy journal staging builds matching
 receipt-backed turn fields and streamed-output spans, then verifies semantic
@@ -1521,16 +1521,10 @@ uses the existing 8MiB canonical-JSON bound in the reducer. Semantic decoding,
 including provider-object validation, can fail without granting truncation
 authority; framing repair is a separate operation.
 
-Completed-response graph references cover one whole typed item, retaining its
-identity and argument/output fields. They require the expected assistant,
-refusal or tool-call kind and reject a public value backed by a span; that value
-reuses its original span directly. Continuation references cover the whole typed
-list, including placement indexes and an empty list's count. An absent or null
-continuation supplies no list reference. Resolution validates the whole record
-and returns turn/response/cycle plus graph index or continuation scope. Equal
-metadata bytes, field substrings, cross-kind slices and reference chains cannot
-substitute for these originals. Journal identity, causal ordering and state
-admission remain caller obligations.
+Pending calls identify the completed response by sequence. Recovery decodes the
+record, checks the active turn, response and cycle, then iterates its typed graph
+in order. Public items can reuse original output spans. Continuation placement
+and scope belong to the same completed response.
 
 ### Historical tool-result field values
 
@@ -1631,14 +1625,6 @@ every public result field exactly; provider requests and warm checkpoint views
 retain the same values. Runtime output reading and new native-result emission
 remain part of application integration.
 
-Canonical result references select the complete result after its owner prefix,
-including all optional fields. Creation and resolution require the expected
-tool-finished or process-closed kind and validate the whole record. Resolution
-returns the source kind, turn, call/process owner, closure cause when applicable
-and borrowed result fields. Metadata, nested leaves, partial results and other
-payload roles supply no result reference. Journal identity, causal ordering,
-owner state and historical-coordinate mapping remain caller responsibilities.
-
 ### Tool starts and process output
 
 Draft kind 176/version 1 (`tool_started`) carries turn and call IDs (16 bytes each),
@@ -1654,12 +1640,6 @@ UTF-8-tagged bytes retain the existing UTF-8/NUL rules; base64-tagged bytes may
 contain arbitrary octets. The existing replay limit is 1–16,384 bytes per chunk,
 with offset plus size at most INT64_MAX. Process existence, source-turn ownership
 and contiguous stream offsets remain state checks.
-
-Canonical process-output references select the complete raw byte field and
-return its turn/process/stream/offset/encoding metadata. They validate the whole
-source record, reject metadata and partial slices, and preserve arbitrary bytes.
-Input, assistant-output, graph and continuation reference roles remain separate.
-Journal identity, causal sequence and process-range admission stay with callers.
 
 ### IRC observations and snapshots
 
