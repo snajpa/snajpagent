@@ -668,49 +668,6 @@ check_guarded_cursors(int fd, const struct snag_binary_anchor anchors[4],
     struct snag_binary_checkpoint_index full;
     assert(!snag_binary_checkpoint_index_decode(bytes.data, bytes.len,
         identity, &anchors[2], hash, &full));
-    for (uint64_t first = 1u; first <= 10u; ++first) {
-        for (uint64_t end = first; end <= 10u; ++end) {
-            cursor = cuts[first - 1u];
-            visit = (struct cursor_visit){.first = first};
-            assert(!snag_binary_checkpoint_cursor_read(fd, &anchors[3], &full, end,
-                &cursor, collect_cursor, cursor_cancelled, &visit));
-            assert(visit.count == end - first && same_cursor(&cursor, &cuts[end - 1u]));
-        }
-    }
-    cursor = initial;
-    visit = (struct cursor_visit){.first = 1u};
-    assert(!snag_binary_checkpoint_cursor_read(fd, &anchors[3], &full, 10u,
-        &cursor, collect_cursor, cursor_cancelled, &visit));
-    size_t calls = visit.calls;
-    for (size_t cancelled = 1u; cancelled <= calls; ++cancelled) {
-        cursor = initial;
-        visit = (struct cursor_visit){.first = 1u, .cancel_at = cancelled};
-        assert(snag_binary_checkpoint_cursor_read(fd, &anchors[3], &full, 10u,
-            &cursor, collect_cursor, cursor_cancelled, &visit) < 0 && errno == ECANCELED);
-        assert(!memcmp(&cursor, &initial, sizeof(cursor)));
-    }
-    cursor = initial;
-    visit = (struct cursor_visit){.first = 1u};
-    assert(snag_binary_checkpoint_cursor_read(fd, &anchors[3], NULL, 10u,
-        &cursor, collect_cursor, NULL, &visit) < 0 && errno == EINVAL && !visit.count);
-    assert(snag_binary_checkpoint_cursor_read(fd, &anchors[3], sparse, 10u,
-        &cursor, collect_cursor, NULL, &visit) < 0 && errno == ENOENT && !visit.count);
-    assert(!memcmp(&cursor, &initial, sizeof(cursor)));
-    cursor = cuts[1];
-    struct snag_binary_cursor saved = cursor;
-    visit = (struct cursor_visit){.first = 2u};
-    assert(snag_binary_checkpoint_cursor_read(fd, &anchors[3], sparse, 10u,
-        &cursor, collect_cursor, NULL, &visit) < 0 && errno == ENOENT && visit.count == 2u);
-    assert(!memcmp(&cursor, &saved, sizeof(cursor)));
-    visit = (struct cursor_visit){.first = 2u};
-    assert(!snag_binary_checkpoint_cursor_read(fd, &anchors[3], sparse, 4u,
-        &cursor, collect_cursor, NULL, &visit));
-    assert(visit.count == 2u && same_cursor(&cursor, &cuts[3]));
-    cursor = cuts[6];
-    visit = (struct cursor_visit){.first = 7u};
-    assert(!snag_binary_checkpoint_cursor_read(fd, &anchors[3], sparse, 10u,
-        &cursor, collect_cursor, NULL, &visit));
-    assert(visit.count == 3u && same_cursor(&cursor, &cuts[9]));
     /* Independent small fixture forest; the cache never supplies its expected
      * root. Empty old custody forces every old row to retain its own proof. */
     char *path = snag_path_join(getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp",
@@ -735,6 +692,49 @@ check_guarded_cursors(int fd, const struct snag_binary_anchor anchors[4],
         assert(!snag_write_full(index_fd, cache.data, cache.len));
     }
     assert(frontier.count == anchors[3].next_seq - 1u);
+    for (uint64_t first = 1u; first <= 10u; ++first) {
+        for (uint64_t end = first; end <= 10u; ++end) {
+            cursor = cuts[first - 1u];
+            visit = (struct cursor_visit){.first = first};
+            assert(!snag_binary_checkpoint_query_cursor_read(fd, -1, &anchors[3],
+                &full, &frontier, end, &cursor, collect_cursor, cursor_cancelled, &visit));
+            assert(visit.count == end - first && same_cursor(&cursor, &cuts[end - 1u]));
+        }
+    }
+    cursor = initial;
+    visit = (struct cursor_visit){.first = 1u};
+    assert(!snag_binary_checkpoint_query_cursor_read(fd, -1, &anchors[3], &full, &frontier, 10u,
+        &cursor, collect_cursor, cursor_cancelled, &visit));
+    size_t calls = visit.calls;
+    for (size_t cancelled = 1u; cancelled <= calls; ++cancelled) {
+        cursor = initial;
+        visit = (struct cursor_visit){.first = 1u, .cancel_at = cancelled};
+        assert(snag_binary_checkpoint_query_cursor_read(fd, -1, &anchors[3], &full, &frontier, 10u,
+            &cursor, collect_cursor, cursor_cancelled, &visit) < 0 && errno == ECANCELED);
+        assert(!memcmp(&cursor, &initial, sizeof(cursor)));
+    }
+    cursor = initial;
+    visit = (struct cursor_visit){.first = 1u};
+    assert(snag_binary_checkpoint_query_cursor_read(fd, -1, &anchors[3], NULL, &frontier, 10u,
+        &cursor, collect_cursor, NULL, &visit) < 0 && errno == EINVAL && !visit.count);
+    assert(snag_binary_checkpoint_query_cursor_read(fd, -1, &anchors[3], sparse, &frontier, 10u,
+        &cursor, collect_cursor, NULL, &visit) < 0 && errno == ENOENT && !visit.count);
+    assert(!memcmp(&cursor, &initial, sizeof(cursor)));
+    cursor = cuts[1];
+    struct snag_binary_cursor saved = cursor;
+    visit = (struct cursor_visit){.first = 2u};
+    assert(snag_binary_checkpoint_query_cursor_read(fd, -1, &anchors[3], sparse, &frontier, 10u,
+        &cursor, collect_cursor, NULL, &visit) < 0 && errno == ENOENT && visit.count == 2u);
+    assert(!memcmp(&cursor, &saved, sizeof(cursor)));
+    visit = (struct cursor_visit){.first = 2u};
+    assert(!snag_binary_checkpoint_query_cursor_read(fd, -1, &anchors[3], sparse, &frontier, 4u,
+        &cursor, collect_cursor, NULL, &visit));
+    assert(visit.count == 2u && same_cursor(&cursor, &cuts[3]));
+    cursor = cuts[6];
+    visit = (struct cursor_visit){.first = 7u};
+    assert(!snag_binary_checkpoint_query_cursor_read(fd, -1, &anchors[3], sparse, &frontier, 10u,
+        &cursor, collect_cursor, NULL, &visit));
+    assert(visit.count == 3u && same_cursor(&cursor, &cuts[9]));
     struct snag_buf query = {.max = SIZE_MAX};
     assert(!snag_binary_checkpoint_index_encode(&query, identity, &anchors[2],
         &sparse->tree, NULL, 0u));
