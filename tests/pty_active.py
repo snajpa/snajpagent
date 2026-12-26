@@ -6582,10 +6582,17 @@ def test_goal_orderly_quit_resume(modes=("eof", "five-ctrl-c", "sigterm", "sighu
                     ("goal_paused", "goal_resumed", "goal_reworded", "goal_replaced")]
         if mode == "host-chat-initial":
             tail = restored_log[len(stopped):]
-            message, = [e for e in tail if e["type"] == "irc_event_v2" and
+            route, = [e["data"]["routing"] for e in tail if e["type"] == "irc_event_v2" and
+                      e["data"]["kind"] == "connected" and e["data"]["room"] == "#lab" and
+                      e["data"]["routing"]["identity"] == "operator" and
+                      e["data"]["routing"]["conversation_kind"] == "channel"]
+            messages = [e for e in tail if e["type"] == "irc_event_v2" and
                         e["data"].get("local") and
                         e["data"].get("text") == "fixture unmentioned chat"]
+            message, = [e for e in messages if e["data"]["routing"]["state"] == "acknowledged"]
             assert message["data"]["room"] == "#lab"
+            for key in ("connection_id", "generation", "conversation_id", "membership"):
+                assert message["data"]["routing"][key] == route[key]
             assert message["seq"] < next(e["seq"] for e in tail
                                         if e["type"] == "response_started")
         print(f"goal orderly quit/resume {mode}: ok", flush=True)
