@@ -276,9 +276,10 @@ snag_av_flac(const float *samples, size_t frames, struct snag_buf *bytes,
     AVPacket *packet = NULL;
     struct flac_output out = {.bytes = bytes, .base = bytes->len, .position = bytes->len};
     int rc = AVERROR(EINVAL), control = 0;
-    if (!samples || !frames || (uint64_t)frames > INT64_MAX ||
-        (uint64_t)bytes->max > INT64_MAX)
-        goto done;
+    if (!samples || !frames) goto done;
+#if SIZE_MAX > INT64_MAX
+    if (frames > INT64_MAX || bytes->max > INT64_MAX) goto done;
+#endif
     pthread_once(&log_once, quiet_log);
     const AVCodec *codec = avcodec_find_encoder(AV_CODEC_ID_FLAC);
     rc = AVERROR_ENCODER_NOT_FOUND;
