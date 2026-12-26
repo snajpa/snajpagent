@@ -60,19 +60,23 @@ def check_derivations() -> None:
     print(f"nixcheck: ok ({sites} application derivations keep dontConfigure)")
 
 
-def check_device_audio() -> None:
-    """Production platform recipes enable the linked device and voice backends."""
+def check_production_features() -> None:
+    """Production recipes opt into every required feature despite lean native defaults."""
     for name in ("linux", "macos", "windows", "freebsd", "netbsd", "openbsd"):
         path = ROOT / "nix" / f"{name}.nix"
         text = path.read_text(encoding="utf-8")
         application = re.search(r"application\s*=\s*\{", text)
         require(application is not None, f"{path.name} has no application")
         body = derivation_body(text, application.end())
-        require(body is not None and "'WITH_AUDIO_DEVICE=1'" in body,
-                f"{path.name} does not enable production device audio")
+        require(body is not None, f"{path.name} has no application derivation")
+        for feature in ("VM", "AV", "PDF", "AUDIO_DEVICE", "OFFICE_COMMANDS"):
+            require(f"'WITH_{feature}=1'" in body,
+                    f"{path.name} does not enable production WITH_{feature}")
+        require("'HAVE_POPPLER_SUBSTREAM_UNIQUE_PTR=1'" in body,
+                f"{path.name} does not select the pinned Poppler substream API")
         require("RTC_LIBS=" in body and "MINIAUDIO_CFLAGS=" in body,
                 f"{path.name} lacks production voice/device dependencies")
-    print("nixcheck: ok (production platform recipes enable device audio)")
+    print("nixcheck: ok (production platform recipes enable Vim, AV, PDF, device audio and Office commands)")
 
 
 def check_speex_cross_build() -> None:
@@ -169,7 +173,7 @@ def check_miniaudio_source() -> None:
 
 def main() -> int:
     check_derivations()
-    check_device_audio()
+    check_production_features()
     check_miniaudio_source()
     check_speex_cross_build()
     check_riscv64_matrix()
