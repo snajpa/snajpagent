@@ -762,7 +762,6 @@ take_snapshot(struct snag_ui_display *display, struct ui_snapshot *snapshot, con
 static void
 adopt_snapshot(struct snag_ui *ui, const struct ui_snapshot *snapshot)
 {
-    ui->view = snapshot->view;
     ui->opened = snapshot->opened;
     ui->prompt_wanted = snapshot->prompt_wanted;
     ui->active = snapshot->active;
@@ -3899,7 +3898,6 @@ snag_ui_init(struct snag_ui *ui)
         goto actions;
     }
     ui->runtime = runtime;
-    ui->view = SNAG_RENDER_ROLLOUT;
     return 0;
 actions:
     snag_wakeup_close(runtime->actions.wake);

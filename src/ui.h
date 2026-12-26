@@ -10,7 +10,6 @@
 struct snag_ui {
     struct snag_ui_runtime *runtime;
     struct snag_history history;
-    enum snag_render_view view;
     bool opened;
     bool native, native_continuing, direct, frontend;
     struct snag_terminal_profile profile;
