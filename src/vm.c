@@ -1402,7 +1402,7 @@ restore_workspace(struct vm *vm, const char *selector)
     struct snag_vm_workspace *next = calloc(1u, sizeof(*next));
     if (!next) return -1;
     snag_vm_workspace_init(next);
-    char error[256];
+    char error[256] = "cannot restore workspace";
     struct vm checked = {0};
     int rc = snag_vm_workspace_open(next, &vm->store, selector, error, sizeof(error));
     if (!rc) rc = state_restore(&checked, json_object_get(next->snapshot, "state"),
@@ -7392,6 +7392,10 @@ snag_vm_main(int argc, char **argv, const char *program)
     }
     if ((unsigned int)(name != NULL) + (resume != NULL) + last + list > 1u ||
         (web && no_web) || (list && (vm.start_session || web || no_web))) goto invalid;
+    bool terminal = snag_isatty(STDIN_FILENO) && snag_isatty(STDOUT_FILENO) &&
+        snag_term_host_capable();
+    /* Only a restore can select a saved browser display without -w. */
+    if (!terminal && !list && !web && (no_web || (!resume && !last))) goto need_terminal;
     char *dotdir = snag_app_dotdir(dotdir_option, error, sizeof(error));
     if (!dotdir) goto failed;
     int opened = snag_store_open(&vm.store, dotdir, error, sizeof(error));
@@ -7447,11 +7451,7 @@ snag_vm_main(int argc, char **argv, const char *program)
         (void)snprintf(error, sizeof(error), "Web mode requires POSIX; use --no-web");
         goto failed;
 #endif
-    } else if (!snag_isatty(STDIN_FILENO) || !snag_isatty(STDOUT_FILENO) ||
-        !snag_term_host_capable()) {
-        (void)snprintf(error, sizeof(error), "vm requires an interactive terminal");
-        goto failed;
-    }
+    } else if (!terminal) goto need_terminal;
     if (name && save(&vm, name) < 0) {
         (void)snprintf(error, sizeof(error), "%s", vm.message);
         goto failed;
@@ -7468,6 +7468,9 @@ snag_vm_main(int argc, char **argv, const char *program)
         free(command);
     }
     goto out;
+need_terminal:
+    (void)snprintf(error, sizeof(error), "vm requires an interactive terminal");
+    goto failed;
 invalid:
     usage();
 failed:

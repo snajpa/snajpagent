@@ -2517,7 +2517,9 @@ or
 .B vm \-\-version
 for usage or the build identity.  These commands and the list view leave
 terminal modes unchanged and do not start a provider.  Interactive use
-requires a capable terminal on stdin and stdout.
+requires a capable terminal on stdin and stdout.  A terminal-only launch
+checks this before opening the state directory.  Without --no-web, a
+restore first reads the saved layout to determine its display mode.
 .PP
 Use j/k or arrows to select, gg/G for the first/last row, Ctrl-D/U to move half
 a window and / to filter picker metadata. R refreshes the lists; selection

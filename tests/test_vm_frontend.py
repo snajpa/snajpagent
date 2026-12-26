@@ -852,6 +852,23 @@ class WorkspaceTests(unittest.TestCase):
         child.finish()
         self.assertEqual(journal.stat().st_size, original)
 
+    def test_missing_workspace_reports_a_plain_error(self):
+        for args in (('--last',), ('--resume', 'old')):
+            with self.subTest(args=args):
+                result = self.cli(*args)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(b'workspace was not found', result.stderr)
+                self.assertEqual(result.stdout, b'')
+
+    def test_terminal_only_launch_rejects_pipes_before_opening_state(self):
+        for args in ((), ('--no-web', '--last'), ('--no-web', '--resume', 'old'),
+                     ('--session', 'unavailable')):
+            with self.subTest(args=args):
+                result = self.cli(*args)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(b'interactive terminal', result.stderr)
+                self.assertFalse((self.root / 'state').exists())
+
     def test_help_list_and_nonterminal_do_not_start_agents(self):
         result = self.cli('--help')
         self.assertEqual(result.returncode, 0)

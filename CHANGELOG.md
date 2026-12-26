@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Reject terminal-only Vim launches without a usable terminal before creating
+  session state. Report a missing workspace when no layouts have been saved.
+
 - Add short guides for sessions, Vim and web workspaces, IRC and voice.
   Expand the manual index and correct the help for `vm --session` and
   `skills` list options. Remove the obsolete `--all-skills` help entry.

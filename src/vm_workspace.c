@@ -423,7 +423,10 @@ snag_vm_workspace_open(struct snag_vm_workspace *workspace, struct snag_store *s
         return snag_fail(error, size, EINVAL, "invalid workspace selector");
     workspace->store = store;
     workspace->root_fd = private_directory(store->root_fd, "workspaces", false, error, size);
-    if (workspace->root_fd < 0) return -1;
+    if (workspace->root_fd < 0) {
+        if (errno == ENOENT) return snag_fail(error, size, ENOENT, "workspace was not found");
+        return -1;
+    }
     struct snag_directory_lock names = {.fd = -1};
     if (snag_directory_lock_acquire(workspace->root_fd, &names) < 0) {
         snag_vm_workspace_close(workspace);
