@@ -807,6 +807,9 @@ Native partial and final transcripts carry audio-clock timestamps. The owner
 tracks those timestamps within its existing bounded caption preview. A final
 retires covered text independently of ASR spelling corrections and preserves
 later utterances. Late mirrored partials cannot resurrect a completed preview.
+The terminal shows the committed queue or steering receipt at conversation
+verbosity without waiting for final ASR or the working result. The receipt is
+local display output, not a request for the voice service to speak.
 Work admission leaves identified input captions open while final ASR is pending.
 These later updates feed the bounded preview; the admitted source snapshot stays
 unchanged, and the final transcript retains its own completion boundary.

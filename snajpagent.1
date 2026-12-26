@@ -4367,9 +4367,10 @@ terminal width, with an ellipsis when earlier text is outside the visible row.
 The complete transcript remains in session history. Finalized transcripts retain
 their utterance identities; partial captions do not submit coding work.
 .PP
-Native voice records work admission in the session without sending a separate
-admission message into the conversation. The completed result still returns to
-voice under the original call identity.
+The terminal confirms when a voice request is queued or a follow-up is accepted
+for the active turn, even while the final transcript is pending. The confirmation
+is separate from spoken replies. The completed result returns to voice under the
+original call identity.
 Identified native caption updates continue after work is accepted, until the
 provider finalizes the input transcript.
 Conversation continues while accepted coding requests are queued or running.

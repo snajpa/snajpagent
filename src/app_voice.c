@@ -4121,10 +4121,15 @@ service_interface:
         if (occupied && deliver) continue;
         if (handoff->reply) {
             const char *text = snag_json_string(handoff->reply, "text");
-            int rc = handoff_record(app, v, handoff,
-                json_pack("{s:s,s:s,s:s,s:s,s:O}", "type", "voice_response", "operation",
-                    "interface_reply", "call_id", handoff->call, "queue_id", handoff->queue,
-                    "reply", handoff->reply));
+            json_t *receipt = json_pack("{s:s,s:s,s:s,s:s,s:O}", "type", "voice_response",
+                "operation", "interface_reply", "call_id", handoff->call, "queue_id",
+                handoff->queue, "reply", handoff->reply);
+            int rc = handoff_record(app, v, handoff, json_incref(receipt));
+            if (!rc && (handoff->queue[0] || handoff->steering)) {
+                rc = snag_ui_send(&app->ui, (struct snag_ui_command){.kind = SNAG_UI_VOICE_EVENT,
+                                                .data.voice = receipt});
+            }
+            json_decref(receipt);
             if (!rc && deliver) {
                 rc = deliver_result(
                     v, handoff->call, text, !handoff->queue[0] && !handoff->steering);

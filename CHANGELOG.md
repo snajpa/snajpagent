@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Show queued voice requests and accepted follow-ups before the final transcript.
+
 ## 0.99.10 — December 26, 2026
 
 - Change Vim quit commands. `:qa!` now detaches without a final write; earlier

@@ -4368,8 +4368,17 @@ snag_render_voice_event(
         snag_buf_free(&line);
         return rc;
     }
-    if (!snag_render_enabled(render, SNAG_PRESENT_TOOL)) return 0;
     const char *operation = snag_json_string(event, "operation");
+    if (snag_string_in(operation, "interface_reply")) {
+        const json_t *reply = json_object_get(event, "reply");
+        if (!snag_string_in(snag_json_string(reply, "stage"), "admission") ||
+            !snag_string_in(snag_json_string(reply, "status"), "succeeded")) return 0;
+        const char *queue = snag_json_string(event, "queue_id");
+        if (pause_rollout(render) < 0) return -1;
+        return snag_render_host(render, queue && *queue ? "Voice request queued."
+            : "Voice follow-up accepted for the active turn.");
+    }
+    if (!snag_render_enabled(render, SNAG_PRESENT_TOOL)) return 0;
     if (!operation || !snag_string_in(operation, "interface_tool_started interface_tool")) {
         return 0;
     }
@@ -4408,8 +4417,8 @@ render_voice_record(struct snag_render *render, struct snag_render_record *recor
     json_t *entry = record_event(render, record, false);
     if (!entry) return -1;
     const json_t *event = json_object_get(json_object_get(entry, "data"), "event");
-    /* Final transcripts are emitted immediately, including while the working
-     * model has an open stream. Durable rows here are interface actions. */
+    /* Transcripts and admission receipts have their own live presentation,
+     * including while the working model has an open stream. */
     const char *operation = snag_json_string(event, "operation");
     int rc =
         snag_string_in(operation, "interface_tool_started interface_tool")
