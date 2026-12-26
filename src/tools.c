@@ -1324,13 +1324,11 @@ snag_tools_pinned_flush(const char *id, char *error, size_t size)
     return 0;
 }
 
-int
+void
 snag_tools_signal(const char *id)
 {
     struct managed_process *proc = find_process(id);
-    if (!proc) return 0;
-    begin_close(proc, false);
-    return 0;
+    if (proc) begin_close(proc, false);
 }
 
 int

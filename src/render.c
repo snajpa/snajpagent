@@ -842,13 +842,13 @@ backfill_stop(struct snag_render *render)
     render->backfill = NULL;
 }
 
-int
+void
 snag_render_backfill_collect(struct snag_render *render)
 {
     struct render_backfill *backfill = render ? render->backfill : NULL;
     struct render_backfill_job *jobs;
 
-    if (!backfill) return 0;
+    if (!backfill) return;
     pthread_mutex_lock(&backfill->mutex);
     jobs = backfill->done_head;
     backfill->done_head = backfill->done_tail = NULL;
@@ -868,7 +868,6 @@ snag_render_backfill_collect(struct snag_render *render)
         } else {
             snag_buf_free(data);
             *data = job->data;
-            memset(&job->data, 0, sizeof(job->data));
             *state = BACKFILL_READY;
         }
         pthread_mutex_lock(&backfill->mutex);
@@ -876,7 +875,6 @@ snag_render_backfill_collect(struct snag_render *render)
         pthread_mutex_unlock(&backfill->mutex);
         free(job);
     }
-    return 0;
 }
 
 static int

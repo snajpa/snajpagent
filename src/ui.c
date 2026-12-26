@@ -3354,8 +3354,7 @@ presentation_main(void *opaque)
     for (;;) {
         struct ui_message *message;
         snag_wakeup_drain(runtime->commands[0]);
-        if (snag_render_backfill_collect(&display->render) < 0)
-            atomic_store(&runtime->fatal, errno ? errno : EIO);
+        snag_render_backfill_collect(&display->render);
         message = atomic_exchange_explicit(&runtime->request, NULL, memory_order_acquire);
         const char *banner = display->suspended ? NULL : snag_update_take(display->update);
         bool runnable = !display->direct && !snag_view_server_attached(display->view) &&
