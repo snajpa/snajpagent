@@ -7733,8 +7733,8 @@ interactive_loop(struct app_state *app, const char *initial)
     const char *restore_submission = NULL;
 
     if (set_input_prompt(app, false) < 0 ||
-        (initial &&
-            (snag_app_sync_destinations(app) < 0 || snag_ui_capture_route(&app->ui, initial) < 0)))
+        (initial && (snag_irc_prime_host(app->irc) < 0 || snag_app_sync_destinations(app) < 0 ||
+                        snag_ui_capture_route(&app->ui, initial) < 0)))
         goto operation_failed;
     if (apply_controls(app) < 0) goto operation_failed;
     if (app->input_closed) return 0;

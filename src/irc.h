@@ -275,6 +275,7 @@ uint64_t snag_irc_routing_revision(const struct snag_irc *irc);
 uint64_t snag_irc_destinations_generation(const struct snag_irc *irc);
 int snag_irc_state(
     const struct snag_irc *irc, struct snag_buf *out, char *error, size_t error_size);
+int snag_irc_prime_host(struct snag_irc *irc);
 int snag_irc_tick(struct snag_irc *irc, int timeout_ms, char *error, size_t error_size);
 int snag_irc_snapshot(
     const struct snag_irc *irc, struct snag_buf *out, char *error, size_t error_size);

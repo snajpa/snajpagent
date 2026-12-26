@@ -11,6 +11,8 @@
   `:w` saves one session, `:wa` the layout and all drafts. Add `:only`, `ZZ`
   and `ZQ`. `:close` keeps the last pane open.
 
+- Send initial chat on resume to the current hosted IRC room before continuing
+  a saved goal. A stale membership no longer leaves that message in the draft.
 - Select Ultrafast with `/fast ultra` or toggle it with `/ultrafast`.
   `/model list` marks supported models. Switching to an unsupported model
   temporarily uses the provider default. `/fast on` still requests priority.

@@ -32,6 +32,7 @@ struct irc_request {
     struct snag_buf *report;
     bool action;
     bool retire;
+    bool prime_host;
     int result, saved_errno;
     char error[256u];
     bool done;
@@ -230,6 +231,7 @@ execute(struct irc_owner *owner, struct irc_request *request)
 
     if (request->revision && request->revision != owner->sent.revision)
         return snag_fail(error, size, ESTALE, "destination room changed; not performed");
+    if (request->prime_host) return snag_irc_core_tick(core, 0, owner->wake[0], error, size);
     if (request->event) return snag_irc_core_restore_event(core, request->event);
     if (request->retire) return snag_irc_core_retire(core);
     if (request->connection_target)
@@ -950,6 +952,18 @@ snag_irc_close(struct snag_irc *irc)
     pthread_cond_destroy(&irc->changed);
     pthread_mutex_destroy(&irc->mutex);
     free(irc);
+}
+
+/* The initial prompt can precede the first poll. Admit the hosted room's
+ * current membership before the UI freezes that prompt's recipient. */
+int
+snag_irc_prime_host(struct snag_irc *irc)
+{
+    struct irc_owner *host = irc ? host_owner(irc) : NULL;
+    struct irc_request request = {.prime_host = true};
+    if (!host) return 0;
+    if (start_owners(irc) < 0) return -1;
+    return request_owner(host, &request);
 }
 
 int
