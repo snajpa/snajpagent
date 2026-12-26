@@ -7,6 +7,26 @@ A **session** is one agent run, with its own owner, model context and history. A
 conversations. A **pane/window** is a view, so two panes can share one session.
 Session and workspace names, IDs, lists and detach/resume operations are separate.
 
+## Browser terminal
+
+On POSIX, `-w` runs the chosen interactive command in one controlling PTY.
+The command retains its ordinary owner and workspace protocols. The native
+terminal emulator retains the screen and scrollback across page reloads. A
+browser measures the viewport in character cells and consumes changed rows,
+styles and cursor position over a streaming HTTP response. The page renders
+text nodes, never terminal-supplied markup. Its input, dimensions and scrolling
+use ordered requests. Explicit Vim Escape uses CSI 27 u to distinguish it
+from a prefix even when subsequent keys arrive in the same PTY read.
+
+The embedded page and script are static. Only a same-origin request with the
+per-launch fragment credential can start or see the terminal. The loopback
+server issues a fresh view identifier at each attachment; subsequent input
+requires that identifier. One slow display holds one pending update and the
+next paint coalesces changes. A disconnected page leaves the PTY running;
+exiting the command closes the listener. `tests/test_web.py` exercises these
+boundaries. With Playwright and its Chromium browser installed, run
+`python3 tests/test_web_browser.py ./snajpagent` for the page and real keys.
+
 ## Live layout control
 
 An open, saved POSIX workspace exposes `view.sock` under its private directory
@@ -415,7 +435,12 @@ into existing draft lines, expand intersected tabs, pad short lines, extend the
 draft and form one undo group. Mouse hit testing shares the renderer's grapheme,
 tab and source mappings. Attached writable pane clicks enter INSERT; read-only
 history/report clicks place source cursors;
-transcript/report drags select within their original window. The wheel scrolls
+transcript/report drags select within their original window. Release sends the
+selection through the configured clipboard policy, retaining the register and
+selection until the user explicitly yanks or changes them. In a browser the
+mouse release copies painted cells through the browser clipboard instead.
+The workspace supplies pane rectangles, focus and clipboard policy along with
+its display so the browser uses the actual split boundaries. The wheel scrolls
 its hovered window while retaining keyboard focus. Separator drags use the same
 geometry as layout placement and save proportional sizes; stale drags cannot
 retain pointers to edited trees. SGR button-motion reporting is runtime-toggleable

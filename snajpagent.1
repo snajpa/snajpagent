@@ -58,6 +58,7 @@ snajpagent \- terminal coding agent with built-in IRC
 .RI [ COMMAND " ARG ...]"
 .br
 .B snajpagent vm
+.RI [ \-w ]
 .RI [ --dotdir " PATH]"
 .RI [ -N " NAME | --resume WORKSPACE | --last | -l [N]]"
 .br
@@ -1120,6 +1121,10 @@ Redirected output renders once and ends, which permits simple collection of the
 same file-backed data without a network endpoint.
 .SH "Options"
 .TP
+.BR \-w , " \-\-web"
+Serve one interactive session or Vim workspace in a local browser. Specify
+this flag separately. See Browser terminal for the private link and keys.
+.TP
 .BR \-s " [" endpoint "]", " \-\-listen" [= endpoint ]
 Host the built-in IRC server in this foreground process and select its
 listener.  This does not detach.  A missing endpoint means
@@ -1475,6 +1480,44 @@ or
 .IR [IPv6]:port .
 The default port is 6667.  In networked mode initial chat text must follow
 .BR \-\- .
+.SH "Browser terminal"
+On POSIX builds with Vim support, run one of these commands and open the
+complete link printed by the command in your browser:
+.PP
+.nf
+    snajpagent -w
+    snajpagent -w --attach -N lead
+    snajpagent vm -w
+    snajpagent vm -w --resume work
+.fi
+.PP
+The first connection starts the interactive terminal at the size of the
+browser page. Keep the command running. Reload to reconnect to the same
+terminal. Opening the original link in another tab gives that tab control
+and disconnects the previous display. Closing a tab leaves the terminal
+running. Use /exit in a single session or :workspace detach in Vim to end
+the web display. Ctrl-C in the launching terminal stops the server. Running
+owners follow the usual terminal detach and quit rules.
+.PP
+The link grants terminal control. Keep it private, including the fragment
+after the # sign. The server uses HTTP on 127.0.0.1 and chooses a free port.
+The page removes the fragment from the address bar; use the link from the
+launching terminal to open a new tab. A missing fragment or an expired link
+requires the current complete link. For remote use, forward the same loopback
+port through SSH and open the printed URL locally. Keep the listener private.
+.PP
+The terminal fills the page. Press Escape or Ctrl-[ for NORMAL in Vim and
+use : for commands. If the browser reserves Ctrl-W, press F2 followed by a
+window command such as h or l. Click the page to return keyboard focus from
+browser controls. A blue outline marks the focused pane. The wheel scrolls
+the pane under the pointer while typing stays in the focused pane.
+.PP
+Drag over text and release to copy it to the browser's clipboard. In Vim,
+the drag stays within its starting pane; clipboard=off disables automatic
+copy there. If clipboard access is blocked, allow it for the page or hold
+Shift while dragging and use the browser's Copy command. The browser's
+paste command sends a bracketed text paste of up to 1 MiB. The page uses
+the terminal host's settings and local files.
 .SH "Terminal"
 .SS Editing keys
 The prompt word-wraps while typing, moving fitting words intact to the next row
@@ -1969,7 +2012,8 @@ macOS plain-text pasteboard access, wl-copy in a Wayland session or xclip in an
 X11 session. osc52 explicitly sends a terminal clipboard sequence and reports
 its acceptance as unconfirmed. off disables clipboard requests at this wrapper.
 Only the outer wrapper publishes when remote wrappers are nested; its policy
-is authoritative. Each clipboard operation requires an explicit Vim yank.
+is authoritative. Vim requests a copy on an explicit yank or a completed
+mouse selection.
 The remote host remains trusted to originate these requests; the protocol
 has no clipboard-read operation.
 .PP
@@ -2505,10 +2549,12 @@ Clicking preserves FOLLOW or HOLD. Scrolling and dragging text select HOLD.
 Dragging transcript text enters VISUAL selection. Read-only history and report
 clicks place the source cursor. Hits on a wide character,
 combining sequence, escaped control or tab retain the whole source unit.
-Drag transcript/report text to select it, then press y to copy. The drag stays
-in its original window; release leaves the selection available for keyboard
-adjustment. A single click ends the previous selection and cancels unfinished
+Drag transcript/report text to select it. Release copies the text according
+to [terminal] clipboard and preserves the workspace register. The drag stays
+in its original window. Adjust the selection with the keyboard and press y
+to update the register and clipboard. A single click ends the previous selection and cancels unfinished
 colon/search input. Empty and loading panes receive focus immediately.
+Arrows on the split separators point to the focused pane in a terminal.
 The wheel scrolls the hovered window without changing keyboard focus.
 Drag a split separator to resize it; proportions survive workspace resume.
 Resize, focus loss or keyboard input ends an in-progress drag.
@@ -2712,8 +2758,8 @@ Escape cancels pending navigation; pane switching and composer entry remain avai
 Drafts wrap within the window and survive split changes, detach and workspace resume.
 .PP
 Live frontend panes support i/I/a/A, shared undo/redo and p/P at the ordinary
-editor cursor. Drag across painted terminal cells to select text; y copies the
-selection to the workspace register and clipboard. h/j/k/l or arrows adjust its
+editor cursor. Drag across painted cells and release to copy to the clipboard.
+Press y to copy the selection to the workspace register and clipboard. h/j/k/l or arrows adjust its
 endpoint; 0/$ move to the displayed row's first/last cell. Escape cancels it.
 Copy preserves whole Unicode graphemes and joins terminal soft wraps. Explicit
 line breaks and indentation from the standalone renderer remain in the copy.
@@ -8361,7 +8407,7 @@ can re-enable individual features. Use
 to omit linked FFmpeg and probe the other features as usual.
 .TP
 .B make WITH_VM=0
-Omit the optional Vim workspace components. Standalone IRC conversations,
+Omit the Vim workspace and browser terminal. Standalone IRC conversations,
 command history and shared Unicode editing remain available.
 The default is WITH_VM=1. Configure accepts
 .B --with-vm

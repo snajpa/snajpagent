@@ -440,6 +440,12 @@ updater-free. The manual covers channels, publisher URLs and recovery.
 `./configure` probes the toolchain and the four optional modalities and tunes the
 tracked `config.mk`; `make WITH_*=…` stays an explicit override.
 
+For a full-page browser terminal, run `snajpagent -w` for one session or
+`snajpagent vm -w` for a workspace. Open the private loopback link and keep
+the command running. Escape returns to NORMAL in Vim. F2 sends Ctrl-W if
+the browser reserves it. Drag to copy text and scroll the pane under the pointer.
+Both commands require a POSIX build with Vim support.
+
 `snajpagent vm` saves split-pane workspaces with sessions and conversations.
 Click or press `i` for terminal input; Escape returns to NORMAL, where `:` opens
 commands. The picker's **New session** entry or `:new [NAME]` creates a session;

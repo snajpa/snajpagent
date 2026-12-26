@@ -2,6 +2,7 @@
 #include "vm_terminal.h"
 #include "process_host.h"
 #include "screen_wire.h"
+#include "web.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -227,12 +228,11 @@ terminal_property(VTermProp property, VTermValue *value, void *opaque)
 
 static const VTermScreenCallbacks screen_callbacks = {.settermprop = terminal_property};
 
-struct snag_vm_terminal *
-snag_vm_terminal_frontend(const char *program, int channel, unsigned int rows,
-    unsigned int columns, int (*emit)(void *, const void *, size_t), void *opaque)
+static struct snag_vm_terminal *
+terminal_spawn(const char *const *argv, int channel, unsigned int rows, unsigned int columns,
+    int (*emit)(void *, const void *, size_t), void *opaque)
 {
-    if (channel <= STDERR_FILENO || !rows || !columns ||
-        rows > USHRT_MAX || columns > USHRT_MAX) {
+    if (!rows || !columns || rows > USHRT_MAX || columns > USHRT_MAX) {
         errno = EINVAL;
         return NULL;
     }
@@ -247,7 +247,7 @@ snag_vm_terminal_frontend(const char *program, int channel, unsigned int rows,
     terminal->terminal = vterm_new((int)rows, (int)columns);
     if (!terminal->terminal) goto fail;
     vterm_set_utf8(terminal->terminal, 1);
-    vterm_parser_set_filter(terminal->terminal, &parser_filter, terminal);
+    if (channel >= 0 || emit) vterm_parser_set_filter(terminal->terminal, &parser_filter, terminal);
     vterm_output_set_callback(terminal->terminal, terminal_output, terminal);
     terminal->screen = vterm_obtain_screen(terminal->terminal);
     if (!terminal->screen) goto fail;
@@ -258,23 +258,29 @@ snag_vm_terminal_frontend(const char *program, int channel, unsigned int rows,
     vterm_screen_reset(terminal->screen, 1);
     int error = vterm_get_error(terminal->terminal);
     if (error) { errno = error; goto fail; }
-    char descriptor[32];
-    (void)snprintf(descriptor, sizeof(descriptor), "%d", channel);
-    const char *frontend[] = {program, "--internal-ui-frontend", descriptor, NULL};
     /* The pane is the immediate terminal. Do not let inherited backend IDs
      * route clipboard or screen transactions around it into an outer pane. */
     size_t count = 0u;
     while (environ[count]) ++count;
-    char **environment = calloc(count + 1u, sizeof(*environment));
+    char **environment = calloc(count + 3u, sizeof(*environment));
     if (!environment) goto fail;
     size_t used = 0u;
     for (size_t i = 0u; i < count; ++i) {
         if (!strncmp(environ[i], "TMUX=", 5u) || !strncmp(environ[i], "TMUX_PANE=", 10u) ||
             !strncmp(environ[i], "STY=", 4u)) continue;
+        if (channel < 0 && (!strncmp(environ[i], "TERM=", 5u) ||
+            !strncmp(environ[i], "TERM_PROGRAM=", 13u))) continue;
         environment[used++] = environ[i];
     }
-    int spawned = snag_child_spawn_terminal_channel(&terminal->child, program,
-        frontend, environment, (unsigned short)rows, (unsigned short)columns, channel);
+    if (channel < 0) {
+        environment[used++] = "TERM=xterm-256color";
+        environment[used++] = "TERM_PROGRAM=" SNAG_WEB_HOST;
+    }
+    int spawned = channel < 0 ?
+        snag_child_spawn_terminal(&terminal->child, argv[0], argv, environment,
+            (unsigned short)rows, (unsigned short)columns) :
+        snag_child_spawn_terminal_channel(&terminal->child, argv[0], argv, environment,
+            (unsigned short)rows, (unsigned short)columns, channel);
     free(environment);
     if (spawned < 0) goto fail;
     terminal->fd = terminal->child.fd[0];
@@ -285,6 +291,41 @@ fail:
     snag_vm_terminal_free(terminal);
     errno = error;
     return NULL;
+}
+
+struct snag_vm_terminal *
+snag_vm_terminal_frontend(const char *program, int channel, unsigned int rows,
+    unsigned int columns, int (*emit)(void *, const void *, size_t), void *opaque)
+{
+    if (channel <= STDERR_FILENO) {
+        errno = EINVAL;
+        return NULL;
+    }
+    char descriptor[32];
+    (void)snprintf(descriptor, sizeof(descriptor), "%d", channel);
+    const char *frontend[] = {program, "--internal-ui-frontend", descriptor, NULL};
+    return terminal_spawn(frontend, channel, rows, columns, emit, opaque);
+}
+
+struct snag_vm_terminal *
+snag_vm_terminal_command(const char *const *argv, unsigned int rows, unsigned int columns,
+    int (*emit)(void *, const void *, size_t), void *opaque)
+{
+    return terminal_spawn(argv, -1, rows, columns, emit, opaque);
+}
+
+void
+snag_vm_terminal_stop(struct snag_vm_terminal *terminal)
+{
+    if (!terminal->child.reaped) snag_child_signal(&terminal->child, SNAG_CHILD_TERMINATE);
+}
+
+int
+snag_vm_terminal_status(const struct snag_vm_terminal *terminal)
+{
+    if (!terminal->child.reaped) return -1;
+    return terminal->child.signal_number > 0 ? 128 + terminal->child.signal_number :
+        (int)terminal->child.exit_code;
 }
 
 int

@@ -50,6 +50,9 @@ int snag_vm_grid_text_column(struct snag_vm_grid *, size_t row, size_t column, s
 int snag_vm_grid_terminal_cell(struct snag_vm_grid *, size_t row, size_t column,
     const uint32_t *, size_t count, unsigned int width, unsigned int style,
     uint32_t foreground, uint32_t background);
+/* Row-oriented displays commit after queuing a complete update. */
+bool snag_vm_grid_row_changed(const struct snag_vm_grid *, size_t row);
+void snag_vm_grid_commit(struct snag_vm_grid *, size_t row, size_t column, bool visible);
 /* A failed emit invalidates the physical frame; the next flush repaints fully.
  * An unchanged frame and cursor emit nothing. Cursor coordinates are zero-based. */
 int snag_vm_grid_flush(struct snag_vm_grid *, size_t cursor_row, size_t cursor_column,

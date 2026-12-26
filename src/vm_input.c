@@ -190,6 +190,9 @@ sequence(struct snag_vm_input *input, snag_vm_input_emit emit, void *opaque)
         (count == 2u && (!values[1] || values[1] > 8u)))
         return key(emit, opaque, SNAG_VM_KEY_UNKNOWN, 0u);
     unsigned int modifiers = count == 2u ? values[1] - 1u : 0u;
+    /* CSI u distinguishes an explicit Escape from an Alt/CSI prefix. */
+    if (final == 'u' && count == 1u && values[0] == 27u)
+        return key(emit, opaque, SNAG_VM_KEY_ESCAPE, 0u);
     if (final == '~') {
         unsigned int code = SNAG_VM_KEY_UNKNOWN;
         if (count == 1u && values[0] == 200u) {

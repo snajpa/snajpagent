@@ -15,6 +15,7 @@
 #include "top.h"
 #include "vm.h"
 #include "ui.h"
+#include "web.h"
 #ifdef _WIN32
 #include "process_host.h"
 #endif
@@ -67,7 +68,9 @@ run(int argc, char **argv)
         snag_cli_free(&cli);
         return 0;
     }
-    {
+    if (cli.web) {
+        rc = snag_web_run(argv[0], false, argc - 1, argv + 1, cli.web);
+    } else {
         bool handled = false;
         rc = cli.mcp ? snag_mcp_cli(&cli) : snag_login_dispatch(&cli, &handled);
         if (cli.mcp) handled = true;

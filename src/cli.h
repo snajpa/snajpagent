@@ -44,6 +44,7 @@ struct snag_cli {
     const char *color, *markdown; /* NULL means use configuration. */
     struct snag_instruction_set doc_instructions;
     const char *dotdir;
+    const char *web; /* Standalone option to omit from the terminal child. */
     const char *model;
     const char *provider;
     const char *effort;

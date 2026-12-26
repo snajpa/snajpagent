@@ -25,6 +25,7 @@
 #include "vm_text.h"
 #include "vm_terminal.h"
 #include "vm_workspace.h"
+#include "web.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -58,7 +59,7 @@ static const char *const help_rows[] = {
     "History: h/l w/b/e 0/^/$, j/k logical lines, gj/gk wrapped rows; counted gg/G: line",
     "v/V/Ctrl-V: character/line/block selection    y: yank    p/P: paste into composer",
     "yy or y + motion: copy    Esc: cancel selection    Ctrl-C: cancel copy",
-    "Mouse: click an attached pane to INSERT; drag text to select; wheel hovered window",
+    "Mouse: click an attached pane to INSERT; drag to select and copy; wheel hovered pane",
     "Drag separators to resize. Read-only history/report clicks place the source cursor.",
     ":set mouse/nomouse: enable/disable terminal mouse reporting",
     ":split [BUFFER] or :sp    :vsplit [BUFFER] or :vsp    :close    :q    :qa",
@@ -184,9 +185,12 @@ struct vm_read {
     struct snag_vm_reader *reader;
     uint64_t generation, window;
     enum history_load load;
+    bool automatic;
 };
 
 struct vm {
+    bool browser;
+    struct snag_buf panes;
     struct snag_store store;
     struct snag_config config;
     struct snag_secret_set secrets;
@@ -1186,6 +1190,7 @@ reader_request(struct vm *vm, struct vm_read *read, struct snag_vm_read_request 
     if (read == &vm->scan) {
         if (vm->page.window == vm->windows[vm->focus].id) cancel_read(&vm->page);
         cancel_read(read);
+        read->automatic = false;
         vm->searching = vm->copying = vm->navigating = false;
     } else if (read->generation && read->window) {
         /* Replacing the shared page worker must not abandon another pane's
@@ -3743,21 +3748,21 @@ clipboard_cancel(struct vm *vm)
 }
 
 static void
-clipboard_yank(struct vm *vm)
+clipboard_copy(struct vm *vm, const struct snag_vm_register *reg)
 {
     struct vm_clipboard *copy = &vm->clipboard;
-    if (!vm->reg.length || vm->config.terminal_clipboard == SNAG_CLIP_OFF) return;
+    if (!reg->length || vm->config.terminal_clipboard == SNAG_CLIP_OFF) return;
     (void)clipboard_cancel(vm);
-    if (vm->reg.file) {
-        if (fflush(vm->reg.file) != 0) goto failed;
-        copy->pending_fd = dup(fileno(vm->reg.file));
+    if (reg->file) {
+        if (fflush(reg->file) != 0) goto failed;
+        copy->pending_fd = dup(fileno(reg->file));
         if (copy->pending_fd < 0 || snag_fd_cloexec(copy->pending_fd) < 0) goto failed;
     } else {
         copy->pending_text.max = SIZE_MAX;
-        if (snag_buf_append(&copy->pending_text, vm->reg.text.data, vm->reg.text.len) < 0)
+        if (snag_buf_append(&copy->pending_text, reg->text.data, reg->text.len) < 0)
             goto failed;
     }
-    copy->pending_length = vm->reg.length;
+    copy->pending_length = reg->length;
     copy->pending = true;
     return;
 failed:
@@ -3794,7 +3799,7 @@ composer_key(struct vm *vm, const struct snag_vm_input_event *event)
     if (result == SNAG_VM_EDIT_UNUSED) return false;
     if (event->kind == SNAG_VM_KEY && (event->modifiers & SNAG_VM_CTRL) && event->key == 'l')
         resized = 1;
-    if (result == SNAG_VM_EDIT_YANK) clipboard_yank(vm);
+    if (result == SNAG_VM_EDIT_YANK) clipboard_copy(vm, &vm->reg);
     else if (result == SNAG_VM_EDIT_ERROR) {
         notice(vm, errno == ENOTSUP ? "Unsupported composer command" :
             "Cannot edit draft: invalid text, count or input limit reached");
@@ -4346,6 +4351,8 @@ mouse_cancel_operator(struct vm_window *window)
     window->navigation.column_valid = false;
 }
 
+static int native_yank(struct vm *, struct snag_vm_terminal *, bool);
+
 static int
 mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
 {
@@ -4392,6 +4399,7 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
             if (wheel && !snag_vm_terminal_mouse(terminal)) {
                 size_t count = snag_vm_terminal_history_rows(terminal);
                 if (window->native_offset > count) window->native_offset = count;
+                window->native_select = false;
                 if (button == 64u) window->native_offset +=
                     count - window->native_offset < 3u ? count - window->native_offset : 3u;
                 else window->native_offset -= window->native_offset < 3u ?
@@ -4429,7 +4437,12 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
                     window->native_select = true;
                     window->follow = false;
                     vm->insert = vm->composer = false;
-                    if (event->release) vm->mouse_down = false;
+                    if (event->release) {
+                        vm->mouse_down = false;
+                        if (!vm->browser && vm->config.terminal_clipboard != SNAG_CLIP_OFF &&
+                            native_yank(vm, terminal, true) < 0)
+                            notice(vm, "Could not copy selection");
+                    }
                     changed(vm);
                     return 0;
                 } else if (event->release) vm->mouse_down = false;
@@ -4523,6 +4536,11 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
             if (column >= r->columns) column = r->columns - 1u;
             size_t at = mouse_byte(text, row.begin, row.end, row.column, column, false);
             history_cursor(vm, &row, at);
+            if (event->release && vm->mouse_select && !vm->browser &&
+                vm->config.terminal_clipboard != SNAG_CLIP_OFF) {
+                yank(vm);
+                vm->scan.automatic = vm->copying;
+            }
         } else selection(vm, index);
         if (event->release) vm->mouse_down = false;
         changed(vm);
@@ -4533,7 +4551,7 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
 }
 
 static int
-native_yank(struct vm *vm, struct snag_vm_terminal *terminal)
+native_yank(struct vm *vm, struct snag_vm_terminal *terminal, bool automatic)
 {
     struct vm_window *window = &vm->windows[vm->focus];
     const struct snag_vm_rectangle *r = &window->rectangle;
@@ -4566,10 +4584,15 @@ native_yank(struct vm *vm, struct snag_vm_terminal *terminal)
         if (row < last / r->columns && !continued &&
             snag_vm_register_append(&next, vm->store.root_fd, "\n", 1u) < 0) goto failed;
     }
+    if (automatic) {
+        clipboard_copy(vm, &next);
+        snag_vm_register_free(&next);
+        return 0;
+    }
     snag_vm_register_free(&vm->reg);
     vm->reg = next;
     window->native_select = false;
-    clipboard_yank(vm);
+    clipboard_copy(vm, &vm->reg);
     notice(vm, "Yanked terminal selection");
     changed(vm);
     return 0;
@@ -4672,7 +4695,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
     }
     if (terminal && !vm->mode && !vm->prefix && !vm->insert &&
         event->kind == SNAG_VM_TEXT && event->length == 1u && event->text[0] == 'y') {
-        if (vm->windows[vm->focus].native_select) return native_yank(vm, terminal);
+        if (vm->windows[vm->focus].native_select) return native_yank(vm, terminal, false);
         notice(vm, "Select terminal text before copying; register retained");
         return 0;
     }
@@ -6292,6 +6315,49 @@ painted_read(struct vm *vm)
     return 0;
 }
 
+/* Keep the active border outside the editable cells. In the browser the
+ * same rectangles constrain a drag to the pane in which it started. */
+static int
+pane_focus(struct vm *vm)
+{
+    const struct snag_vm_rectangle *r = &vm->windows[vm->focus].rectangle;
+    if (vm->browser) {
+        struct snag_buf *out = &vm->panes;
+        out->max = SIZE_MAX;
+        snag_buf_reset(out);
+        if (snag_buf_printf(out, SNAG_WEB_PANES "%u", vm->config.terminal_clipboard !=
+            SNAG_CLIP_OFF ? 1u : 0u) < 0) return -1;
+        for (size_t i = 0u; i < vm->count; ++i) {
+            const struct snag_vm_rectangle *area = &vm->windows[i].rectangle;
+            if (area->visible && snag_buf_printf(out, ";%u,%u,%u,%u,%d", area->column,
+                area->row, area->columns, area->rows, i == vm->focus) < 0) return -1;
+        }
+        if (snag_buf_append(out, "\033\\", 2u) < 0) return -1;
+        return emit(vm, out->data, out->len);
+    }
+    if (!r->visible || vm->count < 2u) return 0;
+    unsigned int style = SNAG_VM_CYAN | SNAG_VM_BOLD;
+    for (unsigned int side = 0u; side < 2u; ++side) {
+        if ((side && r->column + r->columns < vm->grid.columns) || (!side && r->column)) {
+            size_t column = side ? r->column + r->columns : r->column - 1u;
+            for (size_t i = 0u; i < r->rows; ++i) {
+                const char *bar = i != r->rows / 2u ? "│" : side ? "◀" : "▶";
+                if (snag_vm_grid_text(&vm->grid, r->row + i, column, 1u, bar,
+                    strlen(bar), style) < 0) return -1;
+            }
+        }
+        if ((side && r->row + r->rows + 1u < vm->grid.rows) || (!side && r->row)) {
+            size_t row = side ? r->row + r->rows : r->row - 1u;
+            for (size_t i = 0u; i < r->columns; ++i) {
+                const char *bar = i != r->columns / 2u ? "─" : side ? "▲" : "▼";
+                if (snag_vm_grid_text(&vm->grid, row, r->column + i, 1u, bar,
+                    strlen(bar), style) < 0) return -1;
+            }
+        }
+    }
+    return 0;
+}
+
 static int
 draw(struct vm *vm)
 {
@@ -6308,6 +6374,7 @@ draw(struct vm *vm)
     if (snag_vm_layout_place(vm->layout, vm->windows[vm->focus].id,
         rows > 1u ? (unsigned int)rows - 1u : 1u, (unsigned int)columns, draw_window, vm) < 0)
         return -1;
+    if (pane_focus(vm) < 0) return -1;
     size_t cursor = 0u;
     if (vm->mode) {
         const char *prefix = vm->search_command && vm->mode == '/' ? "command › /search " : NULL;
@@ -6403,6 +6470,7 @@ collect(struct vm *vm, struct vm_read *read)
     if (result->request.selection.kind) {
         if (result->error_number) notice(vm, result->error);
         else if (!result->copied.length) notice(vm, "Empty motion; register preserved");
+        else if (read->automatic) clipboard_copy(vm, &result->copied);
         else {
             snag_vm_register_free(&vm->reg);
             vm->reg = result->copied;
@@ -6410,9 +6478,9 @@ collect(struct vm *vm, struct vm_read *read)
             (void)snprintf(vm->message, sizeof(vm->message), "Yanked %llu bytes%s",
                 (unsigned long long)vm->reg.length, vm->reg.file ? " (file-backed register)" : "");
             vm->dirty = true;
-            clipboard_yank(vm);
+            clipboard_copy(vm, &vm->reg);
         }
-        for (size_t i = 0u; !result->error_number && i < vm->count; ++i) {
+        for (size_t i = 0u; !result->error_number && !read->automatic && i < vm->count; ++i) {
             if (vm->windows[i].id == target)
                 vm->windows[i].visual.kind = SNAG_VM_SELECT_NONE;
         }
@@ -7135,11 +7203,12 @@ list_workspaces(struct vm *vm, char *error, size_t size)
 static void
 usage(void)
 {
-    (void)puts("Usage: snajpagent vm [--dotdir DIR] [-N NAME | --resume WORKSPACE | --last]\n"
+    (void)puts("Usage: snajpagent vm [-w] [--dotdir DIR] [-N NAME | --resume WORKSPACE | --last]\n"
         "                         [--session SESSION_ID]\n"
         "       snajpagent vm [--dotdir DIR] -l [STORED_COUNT]\n"
         "       snajpagent vm --help | --version\n\n"
         "Open a Vim workspace with the session picker; :help lists available controls.\n"
+        "-w, --web serves this workspace in a local browser.\n"
         "-l lists saved workspaces, with all open rows and ten stored rows by default.");
 }
 
@@ -7148,6 +7217,7 @@ snag_vm_main(int argc, char **argv, const char *program)
 {
     if (!snag_text_locale_init()) return 1;
     const char *dotdir_option = NULL, *name = NULL, *resume = NULL;
+    const char *web = NULL;
     bool list = false, last = false;
     struct vm vm = {.peer.fd = -1, .listener = {.fd = -1, .dir_fd = -1},
         .output = -1, .stored_limit = 10u, .next_window = 2u, .mouse = true,
@@ -7175,6 +7245,7 @@ snag_vm_main(int argc, char **argv, const char *program)
             goto out;
         }
         if (!strcmp(arg, "--dotdir") && !dotdir_option && i + 1 < argc) dotdir_option = argv[++i];
+        else if ((!strcmp(arg, "-w") || !strcmp(arg, "--web")) && !web) web = arg;
         else if (!strcmp(arg, "-N") && !name && i + 1 < argc) name = argv[++i];
         else if (!strcmp(arg, "--resume") && !resume && i + 1 < argc) resume = argv[++i];
         else if (!strcmp(arg, "--session") && !vm.start_session && i + 1 < argc)
@@ -7187,7 +7258,11 @@ snag_vm_main(int argc, char **argv, const char *program)
         } else goto invalid;
     }
     if ((unsigned int)(name != NULL) + (resume != NULL) + last + list > 1u ||
-        (list && vm.start_session)) goto invalid;
+        (list && (vm.start_session || web))) goto invalid;
+    if (web) {
+        rc = snag_web_run(program, true, argc, argv, web);
+        goto out;
+    }
     if (!list && (!snag_isatty(STDIN_FILENO) || !snag_isatty(STDOUT_FILENO) ||
         !snag_term_host_capable())) {
         (void)snprintf(error, sizeof(error), "vm requires an interactive terminal");
@@ -7212,6 +7287,8 @@ snag_vm_main(int argc, char **argv, const char *program)
     vm.windows[0].id = 1u;
     if (snag_config_load(&vm.config, NULL, vm.store.root_path, error, sizeof(error)) < 0 ||
         snag_secret_set_build(&vm.secrets, &vm.config, NULL, error, sizeof(error)) < 0) goto failed;
+    const char *host = getenv("TERM_PROGRAM");
+    vm.browser = host && !strcmp(host, SNAG_WEB_HOST);
     vm.grid.color = vm.config.color == SNAG_COLOR_ALWAYS ||
         (vm.config.color == SNAG_COLOR_AUTO && !getenv("NO_COLOR"));
     vm.page.reader = snag_vm_reader_open(&vm.store, &vm.secrets.wire, error, sizeof(error));
@@ -7279,6 +7356,7 @@ out:
     free(vm.workspace);
     snag_vm_layout_free(vm.layout);
     windows_free(vm.windows, vm.count);
+    snag_buf_free(&vm.panes);
     snag_vm_grid_free(&vm.grid);
     snag_buf_free(&vm.command);
     snag_buf_free(&vm.paste);

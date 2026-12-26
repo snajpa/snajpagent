@@ -8,6 +8,16 @@
 
 struct snag_vm_terminal;
 
+#ifndef _WIN32
+/* Outer terminal for an interactive command with its own controlling PTY. */
+struct snag_vm_terminal *snag_vm_terminal_command(const char *const *argv,
+    unsigned int rows, unsigned int columns, int (*emit)(void *, const void *, size_t),
+    void *opaque);
+void snag_vm_terminal_stop(struct snag_vm_terminal *);
+/* -1 until reaped. Keep draining the PTY to EOF for the last screen. */
+int snag_vm_terminal_status(const struct snag_vm_terminal *);
+#endif
+
 /* Borrow the private channel; the child frontend takes no session-owner lease. */
 struct snag_vm_terminal *snag_vm_terminal_frontend(const char *program, int channel,
     unsigned int rows, unsigned int columns,

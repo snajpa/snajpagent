@@ -192,6 +192,29 @@ cell_equal(const struct snag_vm_frame *a, const struct snag_vm_frame *b, size_t 
     return !x->length || !memcmp(a->text.data + x->offset, b->text.data + y->offset, x->length);
 }
 
+bool
+snag_vm_grid_row_changed(const struct snag_vm_grid *grid, size_t row)
+{
+    if (!grid->valid) return true;
+    size_t start = row * grid->columns;
+    for (size_t i = start; i < start + grid->columns; ++i)
+        if (!cell_equal(&grid->front, &grid->back, i)) return true;
+    return false;
+}
+
+void
+snag_vm_grid_commit(struct snag_vm_grid *grid, size_t cursor_row, size_t cursor_column,
+    bool cursor_visible)
+{
+    struct snag_vm_frame previous = grid->front;
+    grid->front = grid->back;
+    grid->back = previous;
+    grid->valid = true;
+    grid->cursor_row = cursor_row;
+    grid->cursor_column = cursor_column;
+    grid->cursor_visible = cursor_visible;
+}
+
 static int
 set_color(struct snag_buf *out, uint32_t color, bool background)
 {
@@ -298,13 +321,7 @@ snag_vm_grid_flush(struct snag_vm_grid *grid, size_t cursor_row, size_t cursor_c
             goto out;
         }
     }
-    struct snag_vm_frame previous = grid->front;
-    grid->front = grid->back;
-    grid->back = previous;
-    grid->valid = true;
-    grid->cursor_row = cursor_row;
-    grid->cursor_column = cursor_column;
-    grid->cursor_visible = cursor_visible;
+    snag_vm_grid_commit(grid, cursor_row, cursor_column, cursor_visible);
     rc = 0;
 out:
     snag_buf_free(&out);

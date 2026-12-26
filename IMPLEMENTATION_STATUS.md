@@ -86,6 +86,9 @@ session/conversation buffers, split panes, retained-history navigation/search,
 retrospective verbosity, visual selection, mouse controls and clipboard copy.
 POSIX workspaces control existing native owners; Windows runs one workspace-owned
 engine and keeps it alive when its panes close. Explicit quit ends that engine.
+On POSIX, the same terminal emulator powers the full-page loopback web
+terminal for both individual sessions and Vim workspaces. Releasing a mouse
+selection copies text in the browser and in the native Vim workspace.
 Classic Tab/Shift-Tab cycles opened channels, direct queries and connection views
 with independent drafts. Vim Tab changes pane focus; :bn/:bp changes buffers.
 Runtime activation remains explicit and WITH_VM=0 omits the module. See the

@@ -209,6 +209,7 @@ parse_options(
         {"--config", 0, true, &cli->config_path, NULL},
         {"--view", 0, true, NULL, NULL},
         {"--effort", 0, true, &cli->effort, NULL},
+        {"--web", 'w', false, NULL, NULL},
         {"--listen", 's', true, &cli->irc_listen, NULL},
         {"--client", 'c', true, NULL, NULL},
         {"--last", 0, false, NULL, &cli->last},
@@ -266,6 +267,12 @@ parse_options(
         }
         const char *name = long_option ? option->name : short_name;
         char flag = option->short_name;
+        if (flag == 'w') {
+            if (cli->web || (!long_option && strcmp(arg, "-w")))
+                return snag_errorf(error, error_size, "specify -w once as a separate option");
+            cli->web = arg;
+            return 0;
+        }
         if (option->toggle) {
             if (*option->toggle && flag != 'h' && flag != 'V')
                 return snag_errorf(error, error_size, "duplicate %s option", name);
@@ -391,6 +398,8 @@ snag_cli_parse(struct snag_cli *cli, int argc, char **argv, char *error, size_t 
                           strcmp(argv[1], "-V") != 0)))
         return snag_errorf(error, error_size, "-h, --help and -V must stand alone");
     if (cli->help || cli->version) return 0;
+    if (cli->web && (cli->list || cli->execute || cli->update_model_cache))
+        return snag_errorf(error, error_size, "--web requires an interactive session");
     if (cli->session_name) {
         if (!snag_session_name_valid(cli->session_name)) {
             return snag_errorf(error, error_size,
@@ -410,7 +419,7 @@ snag_cli_parse(struct snag_cli *cli, int argc, char **argv, char *error, size_t 
             cli->irc_no_listen || cli->irc_no_client || cli->irc_client_count ||
             cli->irc_model_nick || cli->irc_operator_nick || cli->irc_room_name)
             return snag_errorf(error, error_size,
-                "--attach accepts only --dotdir and a live session id or -N NAME");
+                "--attach accepts only --web, --dotdir and a live session id or -N NAME");
         return 0;
     }
     if (cli->execute && cli->view)
@@ -421,14 +430,17 @@ snag_cli_parse(struct snag_cli *cli, int argc, char **argv, char *error, size_t 
         return snag_errorf(error, error_size, "-l accepts one optional stored-session count");
     if (!cli->execute && !cli->resume && !dashdash && positional >= 0 &&
         !strcmp(argv[positional], "mcp")) {
+        if (cli->web) return snag_errorf(error, error_size, "--web cannot run mcp commands");
         cli->mcp = true;
         cli->mcp_argc = argc - positional - 1;
         cli->mcp_argv = argv + positional + 1;
         return 0;
     }
     if (!cli->execute && !cli->resume && !dashdash && positional >= 0 &&
-        (strcmp(argv[positional], "login") == 0 || strcmp(argv[positional], "logout") == 0))
+        (strcmp(argv[positional], "login") == 0 || strcmp(argv[positional], "logout") == 0)) {
+        if (cli->web) return snag_errorf(error, error_size, "--web cannot run login or logout");
         return parse_auth_command(cli, argc, argv, positional, error, error_size);
+    }
     if (cli->list && (cli->resume || cli->execute || cli->last || cli->session_name ||
                          cli->doc_instructions.count || cli->model || cli->provider ||
                          cli->effort || cli->verbosity || cli->irc_listen || cli->irc_no_listen ||
@@ -494,11 +506,12 @@ snag_cli_usage(int fd)
         "usage: " SNAJPAGENT_NAME " [OPTIONS] [--] [INITIAL PROMPT...]\n"
         "       " SNAJPAGENT_NAME
         " --resume [OPTIONS] [SESSION_ID|-N NAME|--last] [-- FOLLOW-UP...]\n"
-        "       " SNAJPAGENT_NAME " --attach [--dotdir DIR] [SESSION_ID|-N NAME] (alias -A)\n"
+        "       " SNAJPAGENT_NAME " --attach [-w] [--dotdir DIR] [SESSION_ID|-N NAME] (alias -A)\n"
         "       " SNAJPAGENT_NAME " -e [OPTIONS] [-- PROMPT...]\n"
         "       " SNAJPAGENT_NAME " send [--dotdir DIR] SESSION_ID [-- PROMPT...]\n"
         "       " SNAJPAGENT_NAME " -l [N] [OPTIONS]\n"
-        "       " SNAJPAGENT_NAME " vm [--dotdir DIR] [-N NAME|--resume WORKSPACE|--last|-l [N]]\n"
+        "       " SNAJPAGENT_NAME " vm [-w] [--dotdir DIR] [-N NAME|--resume WORKSPACE|--last]\n"
+        "       " SNAJPAGENT_NAME " vm [--dotdir DIR] -l [N]\n"
         "       " SNAJPAGENT_NAME " skills [--dotdir DIR] COMMAND [ARGS] (see skills --help)\n"
         "       " SNAJPAGENT_NAME " convert [--dotdir DIR] [--jobs N]\n"
         "       " SNAJPAGENT_NAME " optimize [--dotdir DIR]\n"
@@ -510,6 +523,7 @@ snag_cli_usage(int fd)
         "       " SNAJPAGENT_NAME " [OPTIONS] login status [PROVIDER]\n"
         "       " SNAJPAGENT_NAME " [OPTIONS] mcp list|status|tools|reload|login|logout [SERVER]\n"
         "       " SNAJPAGENT_NAME " [OPTIONS] logout [PROVIDER]\n"
+        "  -w, --web                    serve the session or vm in a local browser\n"
         "  -s, --listen[=ENDPOINT]      host the IRC server on ENDPOINT\n"
         "  -c, --client[=ENDPOINT]      connect to IRC; repeatable\n"
         "      --all-skills  Include unapproved/banned packages in operator skill inspection\n"

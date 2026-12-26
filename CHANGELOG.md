@@ -8,6 +8,13 @@
   Sessions sharing a state directory take turns using the microphone, even
   when the voice conversation is muted.
 
+- Open a full-page local browser terminal with `snajpagent -w` or
+  `snajpagent vm -w` on POSIX builds with Vim support. Reload to reconnect
+  to the same terminal. Use F2 for Ctrl-W when the browser reserves it.
+- Drag to copy text in the browser or a terminal Vim workspace. Release keeps
+  the Vim register intact. A border in the browser and separator arrows in
+  the terminal show which split has keyboard focus.
+
 - Start local peers with individual IRC nicks and let them wait while others
   join. Show the joined nick in the default rollout prompt. Report pane
   positions and attachment problems when arranging running sessions in Vim.

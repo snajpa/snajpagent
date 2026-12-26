@@ -112,7 +112,7 @@ COMMON_SRC += src/ui_frontend.c
 COMMON_SRC += src/store_convert.c src/send.c
 COMMON_SRC += src/mcp.c src/mcp_http.c src/mcp_catalog.c src/mcp_snapshot.c src/mcp_auth.c src/mcp_cli.c
 COMMON_SRC += src/irc_address.c src/app_irc.c src/edit_history.c
-COMMON_SRC += src/vm.c
+COMMON_SRC += src/vm.c src/web.c
 ifeq ($(WITH_VM),1)
 COMMON_SRC += src/app_sessions.c src/session_view.c src/vm_connection.c src/vm_report.c
 COMMON_SRC += src/vm_editor.c src/vm_selection.c src/vm_navigation.c
@@ -160,7 +160,7 @@ HEADERS += src/vm_layout.h
 HEADERS += src/vm_input.h
 HEADERS += src/vm_text.h
 HEADERS += src/vm_public.h
-HEADERS += src/vm.h
+HEADERS += src/vm.h src/web.h
 HEADERS += src/vm_transcript.h src/vm_document.h src/vm_terminal.h
 HEADERS += src/irc_address.h src/commands.h
 HEADERS += src/skills.h src/work_context.h
@@ -193,6 +193,17 @@ all: $(BIN)
 
 .c.o:
 	$(CC) $(OBJECT_CPPFLAGS) $(JANSSON_CFLAGS) $(CURL_CFLAGS) $(CFLAGS) $(DEPFLAGS) -Isrc -c $< -o $@
+
+# Embed first-party assets in the binary; the server never reads from the cwd.
+src/web.o tests/.fixture-obj/src/web.o tests/.transport-obj/src/web.o: \
+        build/web.html.inc build/web.js.inc
+
+build/web.%.inc: src/web.%
+	@mkdir -p build
+	@set -e; temp=$@.$$$$; trap 'rm -f "$$temp" "$$temp.out"' 0 1 2 3 15; \
+		od -An -v -tu1 $< > "$$temp"; \
+		awk '{ for (i=1; i<=NF; i++) printf "%s,", $$i; print "" }' "$$temp" > "$$temp.out"; \
+		mv "$$temp.out" $@
 
 src/pdf.o: src/pdf.cpp src/pdf.h src/base.h src/fs.h $(BUILD_INPUTS)
 	$(CXX) $(CPPFLAGS) $(PDF_CFLAGS) $(CXXFLAGS) $(DEPFLAGS) -Isrc -c $< -o $@
@@ -597,6 +608,7 @@ ifeq ($(WITH_VM),1)
 	./tests/test_session_direct
 	python3 tests/test_vm_direct.py ./tests/snajpagent-direct ./$(BIN)
 	python3 tests/test_vm_windows.py ./$(BIN)
+	python3 tests/test_web.py ./$(BIN)
 	python3 tests/test_vm_frontend.py ./$(BIN)
 	python3 tests/test_vm_control.py ./$(BIN)
 	python3 tests/test_vm_terminal.py ./$(BIN)

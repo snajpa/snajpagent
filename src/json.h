@@ -23,6 +23,8 @@ int snag_json_canonical(const json_t *value, struct snag_buf *out);
 int snag_json_diagnostic(const json_t *value, struct snag_buf *out);
 /* Append compact JSON in insertion order, retaining real types and the buffer bound. */
 int snag_json_append(const json_t *value, struct snag_buf *out);
+/* Append a quoted string of validated UTF-8 bytes. */
+int snag_json_append_string(struct snag_buf *out, const char *text, size_t length);
 /* Terminal-control payloads retain ASCII-only JSON escaping. */
 int snag_json_append_ascii(const json_t *value, struct snag_buf *out);
 json_t *snag_json_load_strict(

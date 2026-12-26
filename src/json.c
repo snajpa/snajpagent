@@ -94,6 +94,12 @@ encode_string(struct snag_buf *out, const char *s, size_t len, bool ascii)
     return snag_buf_putc(out, '"');
 }
 
+int
+snag_json_append_string(struct snag_buf *out, const char *text, size_t length)
+{
+    return encode_string(out, text, length, false);
+}
+
 enum json_encoding { ENCODE_CANONICAL, ENCODE_DIAGNOSTIC, ENCODE_MESSAGE, ENCODE_ASCII };
 
 static int encode_value(
