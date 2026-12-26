@@ -102,6 +102,13 @@ Start the surviving owner before creating worker threads, not by forking a
 multithreaded process at `/session detach`. Noninteractive execution, listing,
 help and version do not silently create surviving background work.
 
+Goal inspection shares the active input loop. The owner tracks creation and
+last-change sequences alongside committed goal states so paging through goals
+costs work proportional to the goal count. After checkpoint restore, the first
+lookup can rebuild those coordinates from the verified journal. Poll active
+input during this read. Steering or cancellation discards the unfinished page
+and any incomplete index, leaving the same cursor valid for a retry.
+
 One terminal may control a session at a time. Authenticate the local endpoint
 using the existing private-store ownership boundary and native peer identity;
 never treat a stale socket/PID file as proof of ownership. The session lock is

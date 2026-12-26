@@ -7902,10 +7902,14 @@ per event (128..2048). Use the returned next_before_seq to page older events.
 Secret filtering applies to structured records before creating those excerpts.
 .PP
 .B list_goals
-lists bounded durable goal identities, current/final statuses and parent/replacement
-lineage. Optional before_seq selects an exclusive goal-creation event sequence;
-limit defaults to 20 (1..50). Use next_before_seq to continue. Neither inspection
-tool changes goal state.
+shows goals newest first, with their current or final status and links between
+each original and its replacement. Editing a goal keeps its place in the list.
+The default page holds 20 goals (limit 1..50). To read older goals, pass
+next_before_seq as before_seq. The next page starts before that creation event.
+.PP
+You can steer the turn while the agent looks up goals, including on the first
+lookup after resume. If your message interrupts the lookup, the agent can retry
+the same page. Both inspection tools leave goal state unchanged.
 .SS Model goal controls
 .B create_goal
 accepts objective text and is declared in every request. It succeeds only when

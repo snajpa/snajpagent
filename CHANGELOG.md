@@ -18,6 +18,10 @@
   `/status` to compare requested and reported tiers, time to first output
   and total response time. A generic `default` label leaves routing unconfirmed.
 
+- Keep follow-up messages and interrupts responsive while the agent lists
+  goals in long sessions. Later pages reuse the goal history collected on
+  the first lookup after resume.
+
 - Honor the running session's history setting in Vim panes. Skip the empty
   summary on stored session resume, but still show counts for `/history 0`.
 - Keep the selected port and print the resume command when Ctrl-C interrupts

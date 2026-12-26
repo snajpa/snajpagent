@@ -5066,6 +5066,89 @@ test_query_history_privacy(void)
     snag_store_close(&app.store);
 }
 
+static bool
+cancel_goal_read(void *opaque)
+{
+    unsigned int *polls = opaque;
+    return ++*polls == 4u;
+}
+
+/* A tool can run while an operator is steering a busy turn. Never finish a
+ * history replay in front of that input, or repeat it for another page. */
+static void
+test_goal_list_responsiveness(void)
+{
+    const char *id = "61000000000000000000000000000000";
+    struct app_state app = {0};
+    struct snag_response_item call = {.kind = SNAG_ITEM_TOOL_CALL, .name = "list_goals",
+        .arguments = json_object()};
+    const char *tmp = getenv("TMPDIR");
+    char path[4096], error[256] = {0};
+    assert(snprintf(path, sizeof(path), "%s/snajpagent-goal-page-XXXXXX", tmp ? tmp : "/tmp") > 0);
+    assert(mkdtemp(path));
+    snag_store_init(&app.store);
+    snag_session_init(&app.session);
+    assert(!snag_store_open(&app.store, path, error, sizeof(error)));
+    assert(!snag_session_create(&app.store, &app.session, path, "default", "fixture", "medium",
+        error, sizeof(error)));
+    app.session.tool_output_bytes = 2048u;
+    uint64_t created, changed;
+    assert(!snag_session_commit(&app.session, "goal_started",
+        json_pack("{s:s,s:s}", "goal_id", id, "prompt", "original"), &created, error,
+        sizeof(error)));
+    assert(!snag_session_commit(&app.session, "goal_reworded",
+        json_pack("{s:s,s:s,s:s}", "actor", "user", "goal_id", id, "prompt", "revised"),
+        &changed, error, sizeof(error)));
+    json_t *result = NULL;
+    app.interrupt_requested = true;
+    assert(snag_app_tool_run(&app, &call, NULL, &result, error, sizeof(error)) < 0);
+    assert(errno == ECANCELED && !result);
+    app.interrupt_requested = false;
+    app.steering_requested = true;
+    assert(snag_app_tool_run(&app, &call, NULL, &result, error, sizeof(error)) < 0);
+    assert(errno == ECANCELED && !result);
+    app.steering_requested = false;
+
+    /* A live session already knows both coordinates, including after rewrites. */
+    int fd = app.session.log_fd;
+    app.session.log_fd = -1;
+    assert(!snag_app_tool_run(&app, &call, NULL, &result, error, sizeof(error)));
+    app.session.log_fd = fd;
+    char sequence[96];
+    assert(snprintf(sequence, sizeof(sequence), "created=%llu last=%llu ",
+        (unsigned long long)created, (unsigned long long)changed) > 0);
+    const char *text = snag_json_string(result, "model_text");
+    assert(text && strstr(text, sequence) && strstr(text, "prompt: revised"));
+    json_decref(result);
+
+    /* Checkpoints omit positions. Stop a cold walk mid-read, then retry it. */
+    json_decref(app.session.goal_positions);
+    app.session.goal_positions = NULL;
+    unsigned int polls = 0u;
+    json_t *goals = NULL, *positions = NULL;
+    assert(snag_goal_history(&app.session, &goals, &positions, cancel_goal_read, &polls,
+               error, sizeof(error)) < 0);
+    assert(errno == ECANCELED && !goals && !positions && !app.session.goal_positions);
+    assert(!snag_app_tool_run(&app, &call, NULL, &result, error, sizeof(error)));
+    text = snag_json_string(result, "model_text");
+    assert(text && strstr(text, sequence) && strstr(text, "prompt: revised"));
+    json_decref(result);
+
+    /* Unrelated commits must not force another read of the old journal. */
+    assert(!snag_session_commit(&app.session, "effort_changed",
+        json_pack("{s:s,s:s}", "old_effort", "medium", "new_effort", "high"), NULL,
+        error, sizeof(error)));
+    app.session.log_fd = -1;
+    assert(!snag_app_tool_run(&app, &call, NULL, &result, error, sizeof(error)));
+    text = snag_json_string(result, "model_text");
+    assert(text && strstr(text, sequence) && strstr(text, "prompt: revised"));
+    app.session.log_fd = fd;
+    json_decref(result);
+    json_decref(call.arguments);
+    snag_session_close(&app.session);
+    snag_store_close(&app.store);
+}
+
 static void
 test_history_and_goal_list_tools(void)
 {
@@ -13288,7 +13371,9 @@ main(int argc, char **argv)
         return 0;
     }
     test_query_history_privacy();
+    test_goal_list_responsiveness();
     test_history_and_goal_list_tools();
+    if (argc == 2 && !strcmp(argv[1], "--history-tools")) return 0;
     test_native_voice_caption_mirrors();
     test_native_voice_caption_timing();
     test_native_voice_transcript_events();

@@ -1552,119 +1552,24 @@ out:
     return rc;
 }
 
-struct app_goal_record {
-    uint64_t created_seq, last_seq;
-    char id[SNAG_ID_HEX_LEN + 1u];
-    char parent[SNAG_ID_HEX_LEN + 1u];
-    char replaced_by[SNAG_ID_HEX_LEN + 1u];
-    char status[16];
-    char *prompt;
-    char *wait_for;
-    bool locked;
+struct goal_listing {
+    struct app_state *app;
+    uint64_t pump_at;
+    int interrupted;
 };
 
-struct app_goal_scan {
-    struct app_goal_record records[APP_HISTORY_LIMIT_MAX];
-    uint64_t before_seq;
-    size_t limit, count, total;
-};
-
-static struct app_goal_record *
-goal_record_find(struct app_goal_scan *scan, const char *id)
+static bool
+goal_listing_cancelled(void *opaque)
 {
-    if (!id) return NULL;
-    for (size_t i = 0u; i < scan->count; ++i)
-        if (!strcmp(scan->records[i].id, id)) return &scan->records[i];
-    return NULL;
-}
-
-static int
-goal_record_add(struct app_goal_scan *scan, uint64_t seq, const char *id, const char *parent,
-    const char *prompt, const char *status, bool locked, const char *wait_for)
-{
-    char *copy = history_excerpt(prompt, 512u);
-    if (!copy) return -1;
-    ++scan->total;
-    if (scan->count == scan->limit) {
-        free(scan->records[0].prompt);
-        free(scan->records[0].wait_for);
-        memmove(scan->records, scan->records + 1u, (scan->limit - 1u) * sizeof(scan->records[0]));
-        --scan->count;
-    }
-    struct app_goal_record *record = &scan->records[scan->count++];
-    memset(record, 0, sizeof(*record));
-    record->created_seq = record->last_seq = seq;
-    record->locked = locked;
-    if (!snag_strcpy(record->id, sizeof(record->id), id) ||
-        (parent && !snag_strcpy(record->parent, sizeof(record->parent), parent)) ||
-        !snag_strcpy(record->status, sizeof(record->status), status)) {
-        free(copy);
-        --scan->count;
-        return -1;
-    }
-    record->prompt = copy;
-    if (wait_for && !(record->wait_for = history_excerpt(wait_for, 512u))) {
-        free(record->prompt);
-        --scan->count;
-        return -1;
-    }
-    return 0;
-}
-
-static int
-goal_list_event(void *opaque, const struct snag_session *state, uint64_t seq, const char *type,
-    const json_t *data, char *error, size_t error_size)
-{
-    struct app_goal_scan *scan = opaque;
-    const char *id = snag_json_string(data, "goal_id");
-    struct app_goal_record *record;
-    (void)error;
-    (void)error_size;
-
-    if (!strcmp(type, "goal_started")) {
-        if (!scan->before_seq || seq < scan->before_seq)
-            return goal_record_add(
-                scan, seq, id, NULL, snag_json_string(data, "prompt"), "active", false, NULL);
-        return 0;
-    }
-    if (!strcmp(type, "goal_replaced")) {
-        const char *new_id = snag_json_string(data, "new_goal_id");
-        record = goal_record_find(scan, id);
-        if (record) {
-            (void)snag_strcpy(record->status, sizeof(record->status), "replaced");
-            (void)snag_strcpy(record->replaced_by, sizeof(record->replaced_by), new_id);
-            record->last_seq = seq;
-        }
-        if (!scan->before_seq || seq < scan->before_seq)
-            return goal_record_add(scan, seq, new_id, id, snag_json_string(data, "prompt"),
-                snag_goal_status_name(state->goal_status), state->goal_locked,
-                state->goal_status == SNAG_GOAL_BLOCKED ? snag_goal_wait_for(state) : NULL);
-        return 0;
-    }
-    if (strncmp(type, "goal_", 5u) || !(record = goal_record_find(scan, id))) return 0;
-    record->last_seq = seq;
-    if (!strcmp(type, "goal_reworded")) {
-        char *copy = history_excerpt(snag_json_string(data, "prompt"), 512u);
-        if (!copy) return -1;
-        free(record->prompt);
-        record->prompt = copy;
-    } else if (!strcmp(type, "goal_lock_changed")) {
-        record->locked = json_is_true(json_object_get(data, "locked"));
-    } else if (!strcmp(type, "goal_paused")) {
-        (void)snag_strcpy(record->status, sizeof(record->status), "paused");
-    } else if (!strcmp(type, "goal_blocked")) {
-        (void)snag_strcpy(record->status, sizeof(record->status), "blocked");
-        free(record->wait_for);
-        record->wait_for = history_excerpt(snag_goal_wait_for(state), 512u);
-        if (!record->wait_for) return -1;
-    } else if (!strcmp(type, "goal_resumed")) {
-        (void)snag_strcpy(record->status, sizeof(record->status), "active");
-    } else if (!strcmp(type, "goal_completed")) {
-        (void)snag_strcpy(record->status, sizeof(record->status), "completed");
-    } else if (!strcmp(type, "goal_cancelled")) {
-        (void)snag_strcpy(record->status, sizeof(record->status), "cancelled");
-    }
-    return 0;
+    struct goal_listing *listing = opaque;
+    struct app_state *app = listing->app;
+    if (snag_app_context_cancelled(app) || app->steering_requested) return true;
+    if (!app->ui.opened) return false;
+    uint64_t now = snag_monotonic_ms();
+    if (now < listing->pump_at) return false;
+    listing->pump_at = now + 25u;
+    listing->interrupted = snag_app_active_input_pump(app, 0u);
+    return listing->interrupted != 0;
 }
 
 int
@@ -1672,7 +1577,10 @@ snag_app_goal_list(struct app_state *app, const struct snag_response_item *call,
     char *error, size_t error_size)
 {
     uint64_t before = 0u, limit = 20u;
-    struct app_goal_scan scan = {0};
+    struct goal_listing listing = {.app = app, .pump_at = snag_monotonic_ms() + 25u};
+    json_t *goals = NULL, *positions = NULL;
+    const char *page[APP_HISTORY_LIMIT_MAX];
+    size_t total = 0u;
     struct snag_buf text = {.max = app->session.tool_output_bytes + 1u};
     struct snag_buf body = {.max = app->session.tool_output_bytes};
     int rc = -1;
@@ -1684,26 +1592,55 @@ snag_app_goal_list(struct app_state *app, const struct snag_response_item *call,
         !snag_json_arg_uint(
             call->arguments, "limit", 20u, 1u, APP_HISTORY_LIMIT_MAX, &limit, error, error_size))
         goto invalid;
-    scan.before_seq = before;
-    scan.limit = (size_t)limit;
-    if (snag_session_each_event(&app->session, goal_list_event, &scan, error, error_size) < 0)
+    if (goal_listing_cancelled(&listing)) goto interrupted;
+    if (snag_goal_history(&app->session, &goals, &positions, goal_listing_cancelled, &listing,
+            error, error_size) < 0) {
+        if (listing.interrupted || errno == ECANCELED) goto interrupted;
         goto out;
+    }
+    /* Creation order survives rewrites. Keep only the newest matching IDs
+     * and render excerpts once, after selecting the requested page. */
+    const char *id;
+    const json_t *position;
+    json_object_foreach(positions, id, position) {
+        uint64_t created = (uint64_t)json_integer_value(json_array_get(position, 0u));
+        if (before && created >= before) break;
+        if (goal_listing_cancelled(&listing)) goto interrupted;
+        page[total++ % limit] = id;
+    }
     size_t returned = 0u;
     uint64_t oldest_returned = 0u;
-    for (size_t i = scan.count; i > 0u; --i) {
-        struct app_goal_record *record = &scan.records[i - 1u];
-        struct snag_buf entry = {.max = (record->prompt ? strlen(record->prompt) : 0u) +
-                                        (record->wait_for ? strlen(record->wait_for) : 0u) + 416u};
+    while (returned < total && returned < limit) {
+        id = page[(total - returned - 1u) % limit];
+        position = json_object_get(positions, id);
+        uint64_t created = (uint64_t)json_integer_value(json_array_get(position, 0u));
+        uint64_t last = (uint64_t)json_integer_value(json_array_get(position, 1u));
+        const json_t *goal = json_object_get(goals, id);
+        if (!goal) {
+            snag_fail(error, error_size, EINVAL, "Missing goal state for %s.", id);
+            goto out;
+        }
+        const char *parent = snag_json_string(goal, "parent");
+        const char *replacement = snag_json_string(goal, "replaced_by");
+        enum snag_goal_status status = (enum snag_goal_status)json_integer_value(
+            json_object_get(goal, "status"));
+        char *prompt = history_excerpt(snag_json_string(goal, "prompt"), 512u);
+        if (!prompt) goto out;
+        /* Measure the bounded entry before applying the caller's page budget. */
+        struct snag_buf entry = {.max = SIZE_MAX};
         int entry_rc = snag_buf_printf(&entry,
             "created=%llu last=%llu id=%s status=%s locked=%s%s%s%s%s\nprompt: %s\n",
-            (unsigned long long)record->created_seq, (unsigned long long)record->last_seq,
-            record->id, record->status, record->locked ? "true" : "false",
-            record->parent[0] ? " parent=" : "", record->parent,
-            record->replaced_by[0] ? " replaced_by=" : "", record->replaced_by,
-            record->prompt ? record->prompt : "");
-        if (entry_rc == 0 && !strcmp(record->status, "blocked"))
-            entry_rc = snag_buf_printf(&entry, "wait channel: %s\n",
-                record->wait_for ? record->wait_for : "unspecified (older goal record)");
+            (unsigned long long)created, (unsigned long long)last, id,
+            replacement ? "replaced" : snag_goal_status_name(status),
+            json_is_true(json_object_get(goal, "locked")) ? "true" : "false",
+            parent && *parent ? " parent=" : "", parent ? parent : "",
+            replacement ? " replaced_by=" : "", replacement ? replacement : "", prompt);
+        free(prompt);
+        if (entry_rc == 0 && status == SNAG_GOAL_BLOCKED) {
+            char *wait = history_excerpt(snag_json_string(goal, "wait_for"), 512u);
+            entry_rc = wait ? snag_buf_printf(&entry, "wait channel: %s\n", wait) : -1;
+            free(wait);
+        }
         if (entry_rc < 0) {
             snag_buf_free(&entry);
             goto out;
@@ -1720,21 +1657,21 @@ snag_app_goal_list(struct app_state *app, const struct snag_response_item *call,
         }
         snag_buf_free(&entry);
         ++returned;
-        oldest_returned = record->created_seq;
+        oldest_returned = created;
     }
-    if (scan.count && !returned) {
+    if (total && !returned) {
         snag_errorf(error, error_size,
             "Goal output budget cannot fit one entry. "
             "Increase the configured tool output budget.");
         goto invalid;
     }
-    uint64_t next_before = scan.total > returned ? oldest_returned : 0u;
+    uint64_t next_before = total > returned ? oldest_returned : 0u;
     if (snag_buf_printf(&text,
             "[goals session=%s last_changed=%s status=%s matched=%zu returned=%zu "
             "order=newest-first "
             "next_before_seq=%llu]\n",
             app->session.id, app->session.goal_id[0] ? app->session.goal_id : "none",
-            snag_goal_status_name(snag_goals_status(&app->session)), scan.total, returned,
+            snag_goal_status_name(snag_goals_status(&app->session)), total, returned,
             (unsigned long long)next_before) < 0 ||
         snag_buf_append(&text, body.data, body.len) < 0)
         goto out;
@@ -1742,14 +1679,18 @@ snag_app_goal_list(struct app_state *app, const struct snag_response_item *call,
     *result = snag_tool_result_terminal(true, (const char *)text.data);
     rc = *result ? 0 : -1;
     goto out;
+interrupted:
+    if (listing.interrupted < 0)
+        snag_errorf(error, error_size, "Active input processing failed during goal listing.");
+    else
+        snag_fail(error, error_size, ECANCELED, "Goal listing interrupted.");
+    goto out;
 invalid:
     *result = snag_tool_result_terminal(false, error[0] ? error : "Invalid list_goals arguments.");
     rc = *result ? 0 : -1;
 out:
-    for (size_t i = 0u; i < scan.count; ++i) {
-        free(scan.records[i].prompt);
-        free(scan.records[i].wait_for);
-    }
+    json_decref(goals);
+    json_decref(positions);
     snag_buf_free(&body);
     snag_buf_free(&text);
     return rc;

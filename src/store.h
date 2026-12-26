@@ -235,6 +235,9 @@ struct snag_session {
     json_t *cwd_recovery; /* Automatic switch receipt, retained until explicit navigation. */
     /* Scalar goal fields retain the legacy last-event view. */
     json_t *goals; /* Immutable ID-keyed goal states. */
+    /* Derived ID -> [creation, last change] in creation order. Checkpoints
+     * omit these coordinates; rebuild on the first listing after restore. */
+    json_t *goal_positions;
     json_t *timers; /* Immutable ID-keyed armed timers. */
     json_t *active_skills; /* Exact journal-owned snapshots, including task/goal bindings. */
     json_t *download_queue;    /* Pending workstation downloads, durable in the journal. */
@@ -343,6 +346,10 @@ enum snag_goal_status snag_goals_status(const struct snag_session *);
 const json_t *snag_goal_find(const struct snag_session *, const char *);
 const json_t *snag_goal_select(const struct snag_session *, const char *);
 int snag_goals_restore(struct snag_session *, uint64_t, uint64_t, uint64_t);
+/* Return owned snapshots (both NULL when empty). Poll during cold recovery;
+ * cancellation or failure publishes neither a partial page nor its index. */
+int snag_goal_history(struct snag_session *, json_t **goals, json_t **positions,
+    bool (*cancelled)(void *), void *, char *, size_t);
 int snag_timers_restore(struct snag_session *, uint64_t, uint64_t);
 int snag_timers_refresh(struct snag_session *);
 bool snag_goal_wait_valid(const char *wait_for);

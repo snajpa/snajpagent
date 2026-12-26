@@ -270,6 +270,7 @@ free_session_state(struct snag_session *session)
     json_decref(session->work_context);
     json_decref(session->cwd_recovery);
     json_decref(session->goals);
+    json_decref(session->goal_positions);
     json_decref(session->timers);
     json_decref(session->active_skills);
     json_decref(session->download_queue);
@@ -3558,6 +3559,23 @@ invalid: {
 }
 }
 
+/* Keep list_goals cursors independent of prompt revisions and turn counts.
+ * Replacement closes one identity and creates another at the same sequence. */
+static int
+goal_position(json_t *positions, const json_t *data, uint64_t seq)
+{
+    const char *id = snag_json_string(data, "goal_id");
+    const char *replacement = snag_json_string(data, "new_goal_id");
+    json_t *previous = json_object_get(positions, id);
+    json_int_t created = previous ? json_integer_value(json_array_get(previous, 0u))
+                                  : (json_int_t)seq;
+    if (json_object_set_new(positions, id, json_pack("[I,I]", created, (json_int_t)seq)) < 0)
+        return -1;
+    if (!replacement) return 0;
+    return json_object_set_new(positions, replacement,
+        json_pack("[I,I]", (json_int_t)seq, (json_int_t)seq));
+}
+
 static int
 apply_event(struct snag_session *s, const char *type, const json_t *data, uint64_t seq,
     bool live, bool importing, char *error, size_t error_size)
@@ -3644,6 +3662,16 @@ apply_event(struct snag_session *s, const char *type, const json_t *data, uint64
     if (!goal || json_object_set_new(goals, s->goal_id, goal) < 0) {
         json_decref(goals);
         return -1;
+    }
+    if (!s->goals || s->goal_positions) {
+        json_t *positions = s->goal_positions ? json_copy(s->goal_positions) : json_object();
+        if (!positions || goal_position(positions, data, seq) < 0) {
+            json_decref(positions);
+            json_decref(goals);
+            return -1;
+        }
+        json_decref(s->goal_positions);
+        s->goal_positions = positions;
     }
     json_decref(s->goals);
     s->goals = goals;
@@ -4919,6 +4947,7 @@ clone_session_state(const struct snag_session *source, struct snag_session *stag
     staged->work_context = json_incref(source->work_context);
     staged->cwd_recovery = json_incref(source->cwd_recovery);
     staged->goals = json_incref(source->goals);
+    staged->goal_positions = json_incref(source->goal_positions);
     staged->timers = json_incref(source->timers);
     staged->active_skills = json_deep_copy(source->active_skills);
     staged->download_queue = json_deep_copy(source->download_queue);
@@ -5789,6 +5818,115 @@ native_history_each(struct snag_session *session, snag_session_event_fn visit, v
     snag_session_close(&verifier);
     errno = saved;
     return rc;
+}
+
+struct goal_history_scan {
+    json_t *goals, *positions;
+    bool (*cancelled)(void *);
+    void *opaque;
+};
+
+static bool
+goal_history_cancelled(void *opaque)
+{
+    struct goal_history_scan *scan = opaque;
+    return scan->cancelled && scan->cancelled(scan->opaque);
+}
+
+static int
+goal_history_record(void *opaque, const struct snag_binary_record *record, uint64_t seq,
+    const struct snag_binary_cursor *after)
+{
+    struct goal_history_scan *scan = opaque;
+    (void)after;
+    if (record->kind < SNAG_BINARY_GOAL_STARTED || record->kind > SNAG_BINARY_GOAL_BLOCKED_WAIT_FOR)
+        return 0;
+    const char *type;
+    json_t *data = NULL;
+    if (snag_binary_legacy_decode(record, &type, &data) < 0) return -1;
+    int rc = goal_position(scan->positions, data, seq);
+    json_decref(data);
+    return rc;
+}
+
+static int
+goal_history_replay(void *opaque, const struct snag_session *state, uint64_t seq,
+    const char *type, const json_t *data, char *error, size_t error_size)
+{
+    struct goal_history_scan *scan = opaque;
+    (void)seq;
+    (void)data;
+    if (goal_history_cancelled(scan))
+        return snag_fail(error, error_size, ECANCELED, "goal listing interrupted");
+    if (strncmp(type, "goal_", 5u)) return 0;
+    json_decref(scan->goals);
+    json_decref(scan->positions);
+    scan->goals = json_incref(state->goals);
+    scan->positions = json_incref(state->goal_positions);
+    return 0;
+}
+
+int
+snag_goal_history(struct snag_session *s, json_t **goals, json_t **positions,
+    bool (*cancelled)(void *), void *opaque, char *error, size_t error_size)
+{
+    if (s->binary && s->binary->faulted)
+        return snag_fail(error, error_size, ESTALE, "native writer is faulted");
+    if (!json_object_size(s->goals) || s->goal_positions) {
+        *goals = json_incref(s->goals);
+        *positions = json_incref(s->goal_positions);
+        return 0;
+    }
+    struct goal_history_scan scan = {.cancelled = cancelled, .opaque = opaque};
+    /* Input polling can append unrelated records during a read. Only a
+     * change to goal state can invalidate the captured coordinates. */
+    json_t *initial = json_incref(s->goals);
+    if (s->binary) {
+        /* Check the chain through the captured boundary, decoding only goal
+         * records. The owner already holds their acknowledged final states. */
+        struct snag_binary_anchor through = s->binary->boundary;
+        struct snag_binary_cursor cursor = {.next_seq = 1u,
+            .record_offset = SNAG_BINARY_BATCH_HEADER_SIZE};
+        struct snag_binary_identity identity;
+        unsigned char header[SNAG_BINARY_HEADER_SIZE];
+        if (snag_pread(s->log_fd, header, sizeof(header), 0) != (ssize_t)sizeof(header) ||
+            snag_binary_header_decode(header, sizeof(header), &identity, &cursor.before) < 0 ||
+            identity.created_ms != s->binary->identity.created_ms ||
+            memcmp(identity.id, s->binary->identity.id, sizeof(identity.id))) {
+            snag_fail(error, error_size, EINVAL, "invalid goal history header");
+            goto fail;
+        }
+        scan.positions = json_object();
+        if (!scan.positions) goto fail;
+        if (snag_binary_cursor_read(s->log_fd, &through, through.next_seq, &cursor,
+                goal_history_record, goal_history_cancelled, &scan) < 0) {
+            snag_fail(error, error_size, errno, "cannot read goal history: %s", strerror(errno));
+            goto fail;
+        }
+        if (json_object_size(scan.positions) == json_object_size(s->goals))
+            scan.goals = json_incref(s->goals);
+    }
+    /* Legacy checkpoints and early native cores retained only the last
+     * identity. Recover older final states from the original reducer. */
+    if (!scan.goals &&
+        snag_session_each_event(s, goal_history_replay, &scan, error, error_size) < 0)
+        goto fail;
+    if (initial != s->goals || !scan.goals ||
+        json_object_size(scan.positions) != json_object_size(scan.goals)) {
+        snag_fail(error, error_size, ESTALE, "goal state changed during lookup");
+        goto fail;
+    }
+    if (json_object_size(scan.positions) == json_object_size(s->goals))
+        s->goal_positions = json_incref(scan.positions);
+    *goals = scan.goals;
+    *positions = scan.positions;
+    json_decref(initial);
+    return 0;
+fail:
+    json_decref(initial);
+    json_decref(scan.positions);
+    json_decref(scan.goals);
+    return -1;
 }
 
 static int
