@@ -217,7 +217,11 @@ struct flac_output {
 };
 
 static int
+#if LIBAVFORMAT_VERSION_MAJOR < 61
+flac_write(void *opaque, uint8_t *data, int count)
+#else
 flac_write(void *opaque, const uint8_t *data, int count)
+#endif
 {
     struct flac_output *out = opaque;
     if (count <= 0) return count ? AVERROR(EINVAL) : 0;

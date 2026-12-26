@@ -42,7 +42,7 @@ VTERM_LIBS ?= $(shell $(PKG_CONFIG) --libs snajpagent-vterm)
 WITH_AV ?= 0
 ifeq ($(WITH_AV),1)
 AV_CFLAGS ?= $(shell pkg-config --cflags libavformat libavcodec libavutil libswresample libswscale)
-AV_LIBS ?= $(shell pkg-config --libs libavformat libavcodec libavutil libswresample libswscale)
+AV_LIBS ?= $(shell pkg-config --libs libavformat libavcodec libavutil libswresample libswscale) -lm
 else ifeq ($(WITH_AV),0)
 AV_CFLAGS =
 AV_LIBS =
