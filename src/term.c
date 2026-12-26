@@ -688,7 +688,6 @@ clear_prompt_frame(struct snag_term *term)
     term->rendered_cursor_row = 0u;
     term->rendered_cursor_col = 0u;
     term->rendered_end_at_margin = false;
-    term->rendered_cursor_pending_wrap = false;
 }
 
 static void
@@ -749,10 +748,9 @@ snag_term_hide(struct snag_term *term)
         !snag_size_add(term->rendered_rows * 16u + 256u, term->output_cell.len, &max))
         return snag_errno(EOVERFLOW);
     struct snag_buf out = {.max = max};
-    if ((term->rendered_cursor_pending_wrap && snag_buf_append(&out, " \b", 2u) < 0) ||
-        (term->rendered_cursor_row + 1u < term->rendered_rows &&
-            snag_buf_printf(
-                &out, "\033[%zuB", term->rendered_rows - term->rendered_cursor_row - 1u) < 0))
+    if (term->rendered_cursor_row + 1u < term->rendered_rows &&
+        snag_buf_printf(
+            &out, "\033[%zuB", term->rendered_rows - term->rendered_cursor_row - 1u) < 0)
         goto out;
     for (size_t row = term->rendered_rows; row != 0u; --row)
         if (snag_buf_append(&out, "\r\033[2K", 5u) < 0 ||
@@ -1068,7 +1066,6 @@ sync_prompt_layout_after_resize(struct snag_term *term)
     term->rendered_cursor_row = cursor_row;
     term->rendered_cursor_col = cursor_col;
     term->rendered_end_at_margin = end_row != 0u && end_col == 0u;
-    term->rendered_cursor_pending_wrap = false;
     return 0;
 }
 
@@ -1389,7 +1386,6 @@ paint_prompt(struct snag_term *term, struct snag_buf *frame, size_t label, size_
         !snag_size_add(frame->max * 16u + 256u, old_rows * 32u, &max))
         return snag_errno(EOVERFLOW);
     struct snag_buf out = {.max = max};
-    if (term->rendered_cursor_pending_wrap && snag_buf_append(&out, " \b", 2u) < 0) goto out;
     if (stable) {
         size_t a = 0u, b = 0u, y = 0u;
         while (b <= frame->len) {
@@ -1520,7 +1516,6 @@ paint_prompt(struct snag_term *term, struct snag_buf *frame, size_t label, size_
     term->rendered_cursor_row = cursor_row;
     term->rendered_cursor_col = cursor_col;
     term->rendered_end_at_margin = end_row != 0u && end_col == 0u;
-    term->rendered_cursor_pending_wrap = false;
     term->prompt_visible = true;
     rc = 0;
 out:
@@ -1560,13 +1555,13 @@ snag_term_trace(const struct snag_term *term, const char *event, const char *sou
     }
     n = snprintf(line, sizeof(line),
         "t=%llu ev=%s src=%s want=%u vis=%u depth=%u nl=%u gap=%u detour=%u defer=%u rows=%u "
-        "cur=%u,%u margin=%u pw=%u\n",
+        "cur=%u,%u margin=%u pw=0\n",
         (unsigned long long)snag_monotonic_ms(), event, source ? source : "-",
         term->prompt_wanted ? 1u : 0u, term->prompt_visible ? 1u : 0u, (unsigned)term->output_depth,
         (unsigned)term->output_newlines, (unsigned)term->output_gap, (unsigned)term->output_detour,
         term->defer_redraw ? 1u : 0u, (unsigned)term->rendered_rows,
         (unsigned)term->rendered_cursor_row, (unsigned)term->rendered_cursor_col,
-        term->rendered_end_at_margin ? 1u : 0u, term->rendered_cursor_pending_wrap ? 1u : 0u);
+        term->rendered_end_at_margin ? 1u : 0u);
     if (n <= 0) return;
     if ((size_t)n > sizeof(line) - 1u) n = (int)sizeof(line) - 1u;
     /* One write per event: these fire per frame, never per byte, and the line is ~160 bytes, so

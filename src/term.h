@@ -193,7 +193,6 @@ struct snag_term {
     bool color;
     bool chat;
     bool rendered_end_at_margin;
-    bool rendered_cursor_pending_wrap;
     bool searching;
     bool search_failed;
     bool history_refresh_requested;
