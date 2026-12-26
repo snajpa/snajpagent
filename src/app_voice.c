@@ -116,6 +116,7 @@ struct voice_handoff {
     bool steering;
     json_t *source;
     json_t *reply;
+    json_t *answer;
     char submitted[SNAG_MAX_PROVIDER_ID + 1u];
 };
 struct app_voice {
@@ -2429,6 +2430,7 @@ snag_app_voice_close(struct app_state *app)
     for (size_t i = 0; i < SNAG_VOICE_HANDOFFS; ++i) {
         json_decref(v->handoffs[i].source);
         json_decref(v->handoffs[i].reply);
+        json_decref(v->handoffs[i].answer);
     }
     json_decref(v->observation);
     json_decref(v->observation_record);
@@ -3193,6 +3195,20 @@ snag_app_voice_event(struct app_state *app, const char *type, const json_t *data
         !strcmp(type, "turn_model_changed") || !strcmp(type, "effort_changed")) {
         v->context_dirty = true;
     }
+    const char *turn = snag_json_string(data, "turn_id");
+    json_t *answer = NULL;
+    if (voice_native(v) && !strcmp(type, "response_completed") &&
+        app->session.response_outcome == SNAG_GRAPH_FINAL) {
+        const json_t *items = json_object_get(data, "items");
+        for (size_t i = 0u; i < json_array_size(items); ++i) {
+            json_t *item = json_array_get(items, i);
+            const char *id = snag_json_string(item, "local_item_id");
+            if (id && !strcmp(id, app->session.final_item_id)) {
+                answer = json_object_get(item, "text");
+                break;
+            }
+        }
+    }
     for (size_t at = 0; at < SNAG_VOICE_HANDOFFS; ++at) {
         struct voice_handoff *handoff = &v->handoffs[at];
         if ((!handoff->queue[0] && !handoff->steering) || handoff->result_needed) continue;
@@ -3217,7 +3233,7 @@ snag_app_voice_event(struct app_state *app, const char *type, const json_t *data
                 const char *id = json_string_value(json_array_get(ids, i));
                 if (id && !strcmp(id, handoff->queue)) handoff->result_needed = true;
             }
-        } else if (snag_string_in(type,
+        } else if (answer || snag_string_in(type,
                        "turn_completed turn_completed_silent turn_failed turn_interrupted")) {
             bool pending = false;
             for (size_t i = 0u; handoff->steering && i < app->session.pending_steering_count; ++i) {
@@ -3227,9 +3243,16 @@ snag_app_voice_event(struct app_state *app, const char *type, const json_t *data
             /* Normal completion carries unadmitted steering into the next
              * turn. Failure/cancellation clears it, even before a new request. */
             if (pending) continue;
-            const char *turn = snag_json_string(data, "turn_id");
-            if ((turn && handoff->turn[0] && !strcmp(turn, handoff->turn)) ||
-                (handoff->steering && snag_string_in(type, "turn_failed turn_interrupted"))) {
+            bool same_turn = turn && handoff->turn[0] && !strcmp(turn, handoff->turn);
+            if (answer) {
+                /* A native follow-up has its answer even if an earlier command
+                 * keeps the working turn open. Queued work still owns its outcome. */
+                if (same_turn && handoff->steering) {
+                    handoff->answer = json_incref(answer);
+                    handoff->result_needed = true;
+                }
+            } else if (same_turn || (handoff->steering &&
+                           snag_string_in(type, "turn_failed turn_interrupted"))) {
                 handoff->result_needed = true;
             }
         }
@@ -3281,6 +3304,7 @@ handoff_clear(struct app_voice *v, struct voice_handoff *handoff)
 {
     json_decref(handoff->source);
     json_decref(handoff->reply);
+    json_decref(handoff->answer);
     memset(handoff, 0, sizeof(*handoff));
     atomic_fetch_sub(&v->pending_handoffs, 1u);
 }
@@ -4142,16 +4166,18 @@ service_interface:
         }
         if (!handoff->admitted) continue;
         json_t *result = NULL;
-        if (snag_session_voice_status(
+        if (!handoff->answer && snag_session_voice_status(
                 &app->session, handoff->submitted, &result, error, sizeof(error)) < 0)
             goto failed;
-        const char *text = snag_json_string(result, "text");
+        const char *text = handoff->answer ? json_string_value(handoff->answer)
+                                          : snag_json_string(result, "text");
+        const char *turn = handoff->answer ? handoff->turn : snag_json_string(result, "turn_id");
+        const char *status = handoff->answer ? "answered" : snag_json_string(result, "status");
         int rc = handoff_record(app, v, handoff,
             json_pack("{s:s,s:s,s:s,s:s,s:s,s:s,s:s}", "type", "voice_result", "call_id",
                 handoff->call, "queue_id", handoff->queue, "steering_id",
                 handoff->steering ? handoff->submitted : "",
-                "turn_id", snag_json_string(result, "turn_id"),
-                "status", snag_json_string(result, "status"), "text", text));
+                "turn_id", turn, "status", status, "text", text));
         if (!rc && deliver) {
             rc = deliver_result(v, handoff->call, text, true);
         }

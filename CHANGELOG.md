@@ -5,6 +5,7 @@
 ## Unreleased
 
 - Show queued voice requests and accepted follow-ups before the final transcript.
+- Return native voice follow-up answers while unrelated commands are still running.
 
 ## 0.99.10 — December 26, 2026
 

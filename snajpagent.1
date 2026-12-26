@@ -4371,6 +4371,9 @@ The terminal confirms when a voice request is queued or a follow-up is accepted
 for the active turn, even while the final transcript is pending. The confirmation
 is separate from spoken replies. The completed result returns to voice under the
 original call identity.
+A final answer to an admitted voice follow-up can return while the working turn
+is still settling its commands. A queued task reports its outcome when the task
+ends.
 Identified native caption updates continue after work is accepted, until the
 provider finalizes the input transcript.
 Conversation continues while accepted coding requests are queued or running.
