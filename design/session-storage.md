@@ -2585,9 +2585,7 @@ originating tool/turn ID remains separate because old processes may produce
 output during later turns. The index header binds format, session UUID and
 journal identity. Index entries have independent corruption checks.
 
-Sequence lookup is a checked offset calculation. Turn lookup is a binary search
-on the monotone ordinal, followed by verification of the referenced turn-start
-record. This avoids a second turn-index file. Sequential/reverse history pages
+Sequence lookup is a checked offset calculation. Sequential/reverse history pages
 read bounded index windows and bounded canonical batches. Filters report scan
 progress, skipped ranges, returned counts and next cursors honestly.
 
@@ -2639,10 +2637,8 @@ turn ID remains separate from the current surrounding ordinal.
 One builder call appends a batch's entries atomically using at most 3 MiB of
 intermediate index data, derived from the 1 MiB batch target and 32-byte minimum
 record header. It retains no lifetime table. Positional sequence reads preserve
-caller outputs and descriptor positions on failure. Binary search returns a
-turn-start hint over a caller-bounded prefix. Missing or torn index bytes mean
-unavailable indexing; a negative search never proves that canonical history is
-absent. The positive result still requires canonical resolution.
+caller outputs and descriptor positions on failure. Missing or torn index bytes
+mean unavailable indexing. A returned location still requires canonical resolution.
 
 ### Native record cursor traversal
 
@@ -2806,9 +2802,8 @@ The frontier root folds occupied slots from right to left using the same parent
 hash. A positional membership query reads its target entry, the sibling roots
 on that path and the remaining frontier. A complete sibling subtree requires
 one stored root read. Recursion depth and proof storage follow the sequence width;
-lookup never scans the session's entries. Turn lookup combines this check with
-the ordinal's binary search. Frontier restoration reads only occupied peaks and
-compares their combined root before adopting the frontier. Atomic single-entry
+lookup never scans the session's entries. Frontier restoration reads only
+occupied peaks and compares their combined root before adopting it. Atomic single-entry
 and batch builders preserve both caller bytes and frontier on failure. A batch
 needs at most 4 MiB plus 2 KiB of staged tree bytes, derived from its record count
 and a possible carry through existing peaks, in addition to the flat-entry builder.

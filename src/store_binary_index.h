@@ -187,8 +187,6 @@ int snag_binary_index_tree_load(int fd, const struct snag_binary_identity *, uin
  * The resulting location still requires canonical batch/record decoding. */
 int snag_binary_index_read_verified(int fd, const struct snag_binary_identity *, uint64_t count,
     const unsigned char root[32], uint64_t sequence, struct snag_binary_index_entry *out);
-int snag_binary_index_turn_verified(int fd, const struct snag_binary_identity *, uint64_t count,
-    const unsigned char root[32], uint64_t turn, struct snag_binary_index_entry *out);
 
 /* Build one bounded batch's entries, appended atomically. Both anchors must be
  * independently authenticated in this immutable journal. No lifetime map, index
@@ -217,10 +215,5 @@ int snag_binary_index_load_record(int fd, const struct snag_binary_anchor *throu
  * canonical resolution. The index may be incomplete without losing history. */
 int snag_binary_index_read_hint(int fd, const struct snag_binary_identity *identity,
     uint64_t sequence, struct snag_binary_index_entry *out);
-/* Binary search over a caller-bounded prefix of index slots. 1 is unavailable,
- * never proof that a turn does not exist. Resolve the returned turn-start hint
- * canonically before use; no lifetime index scan or rebuild is done here. */
-int snag_binary_index_turn_hint(int fd, const struct snag_binary_identity *identity,
-    uint64_t indexed_count, uint64_t turn, struct snag_binary_index_entry *out);
 
 #endif

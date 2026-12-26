@@ -391,32 +391,3 @@ snag_binary_index_read_hint(int fd, const struct snag_binary_identity *identity,
     rc = read_exact(fd, bytes, sizeof(bytes), offset);
     return rc ? rc : snag_binary_index_entry_decode(bytes, sizeof(bytes), identity, sequence, out);
 }
-
-int
-snag_binary_index_turn_hint(int fd, const struct snag_binary_identity *identity,
-    uint64_t indexed_count, uint64_t turn, struct snag_binary_index_entry *out)
-{
-    if (fd < 0 || !identity || !out || !turn || indexed_count >= INT64_MAX) {
-        return snag_errno(EINVAL);
-    }
-    int64_t end;
-    if (snag_binary_index_end(indexed_count, &end) < 0) return -1;
-    uint64_t low = 1u;
-    uint64_t high = indexed_count + 1u;
-    while (low < high) {
-        uint64_t middle = low + (high - low) / 2u;
-        struct snag_binary_index_entry entry;
-        int rc = snag_binary_index_read_hint(fd, identity, middle, &entry);
-        if (rc) return rc;
-        if (entry.turn < turn) low = middle + 1u;
-        else high = middle;
-    }
-    if (low > indexed_count) return 1;
-    struct snag_binary_index_entry entry;
-    int rc = snag_binary_index_read_hint(fd, identity, low, &entry);
-    if (rc) return rc;
-    if (entry.turn != turn) return 1;
-    if (entry.kind != SNAG_BINARY_TURN_STARTED) return snag_errno(EINVAL);
-    *out = entry;
-    return 0;
-}

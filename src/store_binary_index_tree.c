@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "store_binary_index.h"
 #include "fs.h"
-#include "store_binary_event.h"
 
 #include <errno.h>
 #include <string.h>
@@ -208,36 +207,6 @@ snag_binary_index_read_verified(int fd, const struct snag_binary_identity *ident
     rc = range_hash(fd, identity, 0u, count, sequence - 1u, leaf, actual);
     if (rc) return rc;
     if (memcmp(root, actual, sizeof(actual))) return snag_errno(EINVAL);
-    *out = entry;
-    return 0;
-}
-
-int
-snag_binary_index_turn_verified(int fd, const struct snag_binary_identity *identity,
-    uint64_t count, const unsigned char root[32], uint64_t turn,
-    struct snag_binary_index_entry *out)
-{
-    if (fd < 0 || !identity || !root || !turn || !out) {
-        return snag_errno(EINVAL);
-    }
-    int64_t end;
-    if (snag_binary_index_end(count, &end) < 0) return -1;
-    uint64_t low = 1u;
-    uint64_t high = count + 1u;
-    while (low < high) {
-        uint64_t middle = low + (high - low) / 2u;
-        struct snag_binary_index_entry entry;
-        int rc = snag_binary_index_read_verified(fd, identity, count, root, middle, &entry);
-        if (rc) return rc;
-        if (entry.turn < turn) low = middle + 1u;
-        else high = middle;
-    }
-    if (low > count) return 1;
-    struct snag_binary_index_entry entry;
-    int rc = snag_binary_index_read_verified(fd, identity, count, root, low, &entry);
-    if (rc) return rc;
-    if (entry.turn != turn) return 1;
-    if (entry.kind != SNAG_BINARY_TURN_STARTED) return snag_errno(EINVAL);
     *out = entry;
     return 0;
 }
