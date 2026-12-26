@@ -80,8 +80,10 @@ complete wide glyph. Typing and clicking preserve HOLD; i/I/a/A resume FOLLOW.
 
 Unrouted chat drafts stay in their original frontend across Escape. Window
 commands refuse to replace that frontend until its draft is cleared or its
-session is explicitly discarded. Recovery follows the originating window's
-retained submission and restores its frozen recipient after a nickname change.
+session is explicitly discarded. Workspace snapshots keep the text as private
+unsent input for `:recover` after resume. For retained submissions, recovery
+uses the originating window and restores the original recipient even after
+a nickname change.
 
 Editor checkpoints wait for captured frontend feedback independently of owner
 receipts. The controller connection retains ordered feedback through detach.
@@ -105,8 +107,8 @@ The editor maps it through its actual wrapping and Unicode source boundaries.
 Whole-terminal handoffs retain each pane's frontend and output position while
 the parent releases its controller. On return, the frontend reads retained
 terminal output and adopts the current owner draft. Explicit detach checkpoints
-the editor before removing its frontend. Final shutdown checkpoints controlled
-editors before releasing their owners.
+the editor before removing its frontend. Workspace saves use the editor updates
+already held in memory. They never reconnect or poll a session.
 
 Attached POSIX sessions use one lease-free standalone UI subprocess per window.
 The workspace holds one exclusive controller connection per session. Frontends
@@ -559,8 +561,8 @@ The frontend now reconciles saved and owner drafts against a shared text digest
 and owner instance. Workspace state v4 retains that baseline and conflicting
 owner text while accepting v1/v2/v3. One in-flight revision check coalesces newer
 edits. Acknowledgements never replace newer local typing; conflicts offer
-`:draft local` and `:draft owner`. Clean detach, window close, workspace switch
-and suspend flush the final edit asynchronously before releasing the lease.
+`:draft local` and `:draft owner`. Session detach, workspace switch and suspend
+flush the final edit asynchronously before releasing the lease.
 An unknown submission receipt blocks automatic draft replacement until recovery.
 Revision-aware submission waits for its captured text to be acknowledged, and
 the admission receipt's exact clear revision advances the baseline before a
@@ -901,14 +903,15 @@ agent, `:buffer ADDRESS` selects a buffer and `:help` shows the
 supported controls. Session names, endpoint names and peer nicks in examples are
 ordinary user-selected identifiers, never special roles.
 
-On native POSIX backends, `:workspace detach` (or `:workspace d`) saves the complete
-workspace and releases all controllers after their draft/detach acknowledgements.
-The owners continue, including owners shared by several splits. Direct in-process
+On POSIX, `:workspace detach` (or `:workspace d`) gives all controllers one shared
+500 ms interval to finish pending edits and release their leases. The final save
+and exit proceed even if a controller never replies. Owners continue running,
+including owners shared by several splits. Direct in-process
 backends keep their existing lifetime restriction and explain why the workspace
 must stay open. Tab/Shift-Tab cycle matching colon commands and fixed options;
 editing resets the completion prefix and only Enter executes the result.
 
-Normal workspace exit prints a shell-quoted `vm --resume` command after
+Successful workspace exit prints a shell-quoted `vm --resume` command after
 terminal restoration, using the active workspace's full ID and any nondefault
 dotdir. An untouched picker has no saved workspace or return command. Within
 the workspace, `:session detach` (also `:session d` or `:detach`) releases only
@@ -927,7 +930,8 @@ state are not copied into this file.
 Write snapshots atomically through a private temporary file, file sync, rename
 and directory sync using existing platform helpers. Debounce editing/layout
 updates to avoid syncing every key; explicit save, detach, switch and clean exit
-flush them. Report save failure without discarding the working state. Recovery
+flush them. An explicit write failure leaves the workspace open for retry. A
+failed final write reports the error and exits with nonzero status. Recovery
 may lose the edit suffix since the last successful save after a hard process or
 machine failure. A live owner's newer acknowledged draft takes precedence over
 an old workspace snapshot; retain conflicting unacknowledged local edits as a
@@ -1758,7 +1762,7 @@ Workspace commands have the same scope in every pane, report and picker:
 
 | Command | Effect |
 | --- | --- |
-| `:w` / `:workspace save` | Save layout, buffers and drafts. |
+| `:w` / `:workspace save` | Save layout, buffers and drafts independently of session health. |
 | `:qa` / `:x` / `:wq` / `:workspace detach` | Save and detach the workspace; native owners continue. |
 | `:qa!` | Save the workspace, request normal shutdown of all controlled sessions, and exit after acknowledgement. Preserve workspace drafts. |
 | `:q` / `:q!` / `:close` / `Ctrl-W q` | Close the focused window and preserve drafts, releasing control when its last view closes. Closing the last workspace window detaches, or hides the live in-process agent on Windows. |

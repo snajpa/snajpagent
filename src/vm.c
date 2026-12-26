@@ -141,7 +141,7 @@ struct vm_native {
     struct vm_native *next;
     struct snag_vm_terminal *terminal;
     struct snag_buf pending_input;
-    json_t *selection, *pending_actions;
+    json_t *selection, *pending_actions, *unrouted_text;
     bool recover_input, pending_paste, authoritative, ready, unrouted;
     uint64_t window, serial, acknowledged, revision, state_revision, feedback_sequence;
     uint64_t audio_sent, audio_ready, audio_forwarded, audio_generation;
@@ -236,12 +236,12 @@ struct vm {
     char message[512];
     int output;
     bool dirty, save_dirty, buffers_dirty, meaningful, quit, suspend, entering, paste_failed;
-    bool composer, insert, quit_all, detach_exit, detach_suspend, command_failed;
+    bool composer, insert, quit_all, detach_suspend, command_failed;
     bool classic_pending, classic_ready, classic_uncertain;
     bool mouse, mouse_reported, mouse_down, mouse_select, mouse_follow, unfocused;
     uint64_t mouse_window;
     struct snag_vm_separator mouse_separator;
-    uint64_t quit_window;
+    uint64_t quit_window, detach_deadline;
     size_t cursor_row, cursor_column;
 };
 
@@ -279,6 +279,7 @@ static void
 native_free(struct vm_native *native)
 {
     json_decref(native->selection);
+    json_decref(native->unrouted_text);
     json_decref(native->pending_actions);
     snag_view_channel_close(&native->channel);
     snag_vm_terminal_free(native->terminal);
@@ -659,13 +660,20 @@ state_snapshot(const struct vm *vm)
     json_t *input = json_array();
     if (!input) { json_decref(result); return NULL; }
     for (const struct vm_native *native = vm->native; native; native = native->next) {
-        if (!native->pending_input.len && !json_array_size(native->pending_actions)) continue;
+        if (!native->pending_input.len && !native->pending_actions && !native->unrouted_text)
+            continue;
         struct snag_buf encoded = {.max = SIZE_MAX};
         struct snag_buf held = {.max = SIZE_MAX};
         const struct snag_buf *bytes = &native->pending_input;
         int rc = 0;
-        if (json_array_size(native->pending_actions)) {
+        if (native->pending_actions || native->unrouted_text) {
             rc = native_pending_text(native, &held);
+            for (size_t i = 0u; !rc && i < json_array_size(native->unrouted_text); ++i) {
+                json_t *draft = json_array_get(native->unrouted_text, i);
+                if (held.len) rc = snag_buf_putc(&held, '\n');
+                if (!rc) rc = snag_buf_append(&held, json_string_value(draft),
+                    json_string_length(draft));
+            }
             bytes = &held;
         }
         if (!rc && !bytes->len) {
@@ -1009,12 +1017,19 @@ native_drafts(struct vm *vm, struct vm_native *native,
             }
         }
     }
+    json_t *held = json_object_get(snapshot, "unrouted_text");
+    if (held && !json_is_array(held)) return snag_errno(EINVAL);
+    for (size_t i = 0u; i < json_array_size(held); ++i)
+        if (!snag_json_bounded_string(json_array_get(held, i), SNAG_MAX_DIRECT_PROMPT))
+            return snag_errno(EINVAL);
+    json_decref(native->unrouted_text);
+    native->unrouted_text = json_incref(held);
     native->unrouted = json_is_true(json_object_get(snapshot, "unrouted"));
     return native->unrouted ? 1 : 0;
 }
 
 static int
-native_checkpoint(struct vm *vm, struct vm_native *native, bool wait)
+native_checkpoint_until(struct vm *vm, struct vm_native *native, uint64_t deadline)
 {
 #ifndef _WIN32
     /* Reopening an observer cannot retrieve a dead editor's draft. */
@@ -1024,12 +1039,10 @@ native_checkpoint(struct vm *vm, struct vm_native *native, bool wait)
     if (!c) return -1;
     if (!snag_view_channel_opened(&c->channel) &&
         snag_vm_connection_open(c, &vm->store, false) < 0) return -1;
-    uint64_t deadline = snag_monotonic_ms() + 5000u;
     /* Escape may arrive with the first keystrokes, before the outer loop has
      * created this frontend. Preserve the editor before a view can replace it. */
     while (!native->terminal) {
-        if (!wait) return snag_errno(EAGAIN);
-        if ((stopped && !vm->quit) || snag_monotonic_ms() >= deadline)
+        if (stopped || snag_monotonic_ms() >= deadline)
             return snag_errno(stopped ? EINTR : ETIMEDOUT);
         snag_vm_connection_step(c);
         native_reconcile_step(vm);
@@ -1040,9 +1053,8 @@ native_checkpoint(struct vm *vm, struct vm_native *native, bool wait)
             (c->channel.output ? POLLOUT : 0)};
         if (poll(&fd, 1u, 10) < 0 && errno != EINTR) return -1;
     }
-    while (!c->hello && snag_view_channel_opened(&c->channel) && (!stopped || vm->quit) &&
+    while (!c->hello && snag_view_channel_opened(&c->channel) && !stopped &&
         snag_monotonic_ms() < deadline) {
-        if (!wait) return snag_errno(EAGAIN);
         snag_vm_connection_step(c);
         if (native_step(vm, native) < 0) return -1;
         struct pollfd fd = {.fd = c->channel.fd, .events = POLLIN |
@@ -1052,8 +1064,7 @@ native_checkpoint(struct vm *vm, struct vm_native *native, bool wait)
     /* Finish an in-flight frame and its retained input before ordering the
      * checkpoint. Unknown private input must not reach an older editor. */
     while (!native->ready || native->pending_input.len) {
-        if (!wait) return snag_errno(EAGAIN);
-        if ((stopped && !vm->quit) || snag_monotonic_ms() >= deadline)
+        if (stopped || snag_monotonic_ms() >= deadline)
             return snag_errno(stopped ? EINTR : ETIMEDOUT);
         if (!c->bound || !snag_view_channel_opened(&native->channel))
             return snag_errno(EPIPE);
@@ -1070,16 +1081,15 @@ native_checkpoint(struct vm *vm, struct vm_native *native, bool wait)
             (snag_vm_terminal_writing(native->terminal) ? POLLOUT : 0), 0}};
         if (poll(fd, 3u, 10) < 0 && errno != EINTR) return -1;
     }
-    if (snag_vm_terminal_checkpoint(native->terminal, wait) < 0) return -1;
+    if (snag_vm_terminal_checkpoint(native->terminal) < 0) return -1;
     json_t *snapshot = NULL;
-    while ((!stopped || vm->quit) && snag_monotonic_ms() < deadline) {
+    while (!stopped && snag_monotonic_ms() < deadline) {
         snag_vm_connection_step(c);
         if (native_broker_step(vm, native) < 0) return -1;
         int progress = native_step(vm, native);
         if (progress < 0) return -1;
         snapshot = snag_vm_terminal_checkpoint_snapshot(native->terminal);
         if (snapshot) break;
-        if (!wait) return snag_errno(EAGAIN);
         if (progress) continue;
         struct pollfd fd[] = {{c->channel.fd, POLLIN |
             (c->channel.output ? POLLOUT : 0), 0}, {native->channel.fd, POLLIN |
@@ -1101,8 +1111,7 @@ native_checkpoint(struct vm *vm, struct vm_native *native, bool wait)
      * receipt. The connection keeps its ordered feedback through detach. */
     while (rc >= 0 && native->feedback_sequence < event) {
         if (!c->bound || !snag_view_channel_opened(&native->channel)) { rc = -1; break; }
-        if (!wait) { rc = snag_errno(EAGAIN); break; }
-        if ((stopped && !vm->quit) || snag_monotonic_ms() >= deadline) {
+        if (stopped || snag_monotonic_ms() >= deadline) {
             rc = snag_errno(stopped ? EINTR : ETIMEDOUT); break;
         }
         snag_vm_connection_step(c);
@@ -1118,14 +1127,23 @@ native_checkpoint(struct vm *vm, struct vm_native *native, bool wait)
     json_decref(snapshot);
     return rc > 0 ? snag_errno(ENOTSUP) : rc;
 #else
-    (void)vm; (void)native; (void)wait;
+    (void)vm; (void)native; (void)deadline;
     return snag_errno(ENOTSUP);
 #endif
 }
 
 static int
-save_snapshot(struct vm *vm, const char *name)
+native_checkpoint(struct vm *vm, struct vm_native *native)
 {
+    return native_checkpoint_until(vm, native, snag_monotonic_ms() + 5000u);
+}
+
+/* Editors stream drafts into workspace buffers. Saving this state must never
+ * request a fresh editor snapshot, reconnect a session or wait for a reply. */
+static int
+save(struct vm *vm, const char *name)
+{
+    if (!vm->meaningful && !name) return 0;
     json_t *state = state_snapshot(vm);
     char error[256] = "cannot save workspace";
     int rc = -1;
@@ -1145,43 +1163,6 @@ save_snapshot(struct vm *vm, const char *name)
     /* Failed storage stays visible; retry on another edit or explicit save. */
     vm->save_at = 0u;
     return rc;
-}
-
-static int
-save_checkpoint(struct vm *vm, const char *name, bool wait)
-{
-    if (!vm->meaningful && !name) return 0;
-    for (struct vm_native *native = vm->native; native; native = native->next) {
-        if (native->pending_input.len || !native->terminal || !native->authoritative) continue;
-        struct snag_vm_connection *connection = connection_for(vm, native->session, false);
-        /* Shutdown already checkpointed every editor before stopping any owner.
-         * Its final snapshot cannot reopen the endpoint of an exited owner. */
-        if (connection && connection->exited) continue;
-        if (native_checkpoint(vm, native, wait) < 0) {
-            if (errno == EAGAIN && !wait) {
-                vm->save_at = snag_monotonic_ms() + 20u;
-                return -1;
-            }
-            char message[256];
-            if (errno == ENOTSUP)
-                (void)snag_strcpy(message, sizeof(message),
-                    "Unsent draft without an exact chat route; workspace was not saved");
-            else
-                (void)snprintf(message, sizeof(message),
-                    "Frontend draft checkpoint unavailable (%s); workspace was not saved",
-                    strerror(errno));
-            command_error(vm, message);
-            vm->save_at = 0u;
-            return -1;
-        }
-    }
-    return save_snapshot(vm, name);
-}
-
-static int
-save(struct vm *vm, const char *name)
-{
-    return save_checkpoint(vm, name, true);
 }
 
 static uint64_t
@@ -1266,7 +1247,7 @@ search(struct vm *vm, const char *query, bool reverse, bool command_input)
         for (struct vm_native *native = vm->native; native; native = native->next) {
             if (native->window != window->id ||
                 strcmp(native->session, window->session_id)) continue;
-            if (native_checkpoint(vm, native, true) < 0) {
+            if (native_checkpoint(vm, native) < 0) {
                 notice(vm, "Cannot inspect editor before searching retained history");
                 return;
             }
@@ -1427,7 +1408,7 @@ split(struct vm *vm, enum snag_vm_split axis)
     cancel_search(vm);
     for (struct vm_native *n = vm->native; n; n = n->next) {
         if (n->window == vm->windows[vm->focus].id && n->authoritative &&
-            native_checkpoint(vm, n, true) < 0) {
+            native_checkpoint(vm, n) < 0) {
             if (errno == EPIPE || errno == ECONNRESET)
                 command_error(vm, "Editor disconnected; use :attach before splitting");
             else if (errno == ENOTSUP)
@@ -1492,57 +1473,15 @@ detach_workspace(struct vm *vm)
         return;
     }
     cancel_search(vm);
-    if (save(vm, NULL) < 0) return;
-#ifndef _WIN32
-    /* Feedback can display a local command before its owner admission. Drain
-     * captured actions before releasing that controller; retain any remainder
-     * if the owner is unavailable, just as on a failed connection. */
-    uint64_t deadline = snag_monotonic_ms() + 5000u;
-    for (struct vm_native *native = vm->native; native; native = native->next) {
-        if (!native->terminal || !snag_view_channel_opened(&native->channel)) continue;
-        struct snag_vm_connection *c = connection_for(vm, native->session, false);
-        while (c && c->bound && snag_view_channel_opened(&c->channel) &&
-            snag_monotonic_ms() < deadline) {
-            bool admitting = json_array_size(native->pending_actions) || c->inflight;
-            for (const struct snag_vm_buffer *b = c->buffers; b; b = b->next)
-                admitting |= b->send_pending;
-            /* An unresolved retained receipt is not an active admission. */
-            if (!admitting) break;
-            snag_vm_connection_step(c);
-            if (native_step(vm, native) < 0 || native_broker_step(vm, native) < 0) break;
-            struct pollfd fd[] = {{c->channel.fd, POLLIN |
-                (c->channel.output ? POLLOUT : 0), 0}, {native->channel.fd, POLLIN |
-                (native->channel.output ? POLLOUT : 0), 0}};
-            if (poll(fd, 2u, 10) < 0 && errno != EINTR) break;
-        }
-    }
-#endif
-    /* The checkpoint is ordered after final editor input. Stop the frontend
-     * before closing observers so the exit save cannot request another reply. */
-    for (struct vm_native *native = vm->native; native; native = native->next) {
-        snag_vm_terminal_free(native->terminal);
-        native->terminal = NULL;
-        snag_view_channel_close(&native->channel);
-    }
-    /* Keep undelivered input through the final save. */
-    vm->detach_exit = true;
-    for (struct snag_vm_connection *c = vm->connections; c; c = c->next)
-        snag_vm_connection_detach(c);
+    /* Give healthy controllers a shared grace period for in-flight edits.
+     * A stalled session cannot extend exit or delay another controller. */
+    vm->detach_deadline = snag_monotonic_ms() + 500u;
     notice(vm, "Saving drafts and detaching workspace; owners continue");
 }
 
 static void
 close_window(struct vm *vm)
 {
-    for (struct vm_native *n = vm->native; n; n = n->next) {
-        if (n->window != vm->windows[vm->focus].id || !n->authoritative || !n->terminal)
-            continue;
-        if (native_checkpoint(vm, n, true) < 0) {
-            command_error(vm, "Cannot close before preserving the frontend editor");
-            return;
-        }
-    }
-    cancel_search(vm);
     if (vm->count == 1u) {
         if (direct_session(vm)) {
             view(vm, VIEW_SESSIONS);
@@ -1553,6 +1492,7 @@ close_window(struct vm *vm)
         detach_workspace(vm);
         return;
     }
+    cancel_search(vm);
     if (snag_vm_layout_close(vm->layout, vm->windows[vm->focus].id) < 0) {
         command_error(vm, "Cannot close this window");
         return;
@@ -2354,7 +2294,7 @@ classic_request(struct vm *vm, const char *selector)
     }
     for (struct vm_native *native = vm->native; native; native = native->next)
         if (native->terminal && native->authoritative &&
-            native_checkpoint(vm, native, true) < 0) {
+            native_checkpoint(vm, native) < 0) {
             command_error(vm, "Cannot checkpoint frontend before classic attachment");
             return;
         }
@@ -2527,7 +2467,7 @@ quit_sessions(struct vm *vm, bool all, bool force)
         for (struct vm_native *native = vm->native; native; native = native->next) {
             if (!native->terminal || !native->authoritative ||
                 (!all && (!focused || strcmp(native->session, focused->session)))) continue;
-            if (native_checkpoint(vm, native, true) < 0) {
+            if (native_checkpoint(vm, native) < 0) {
                 command_error(vm, errno == ENOTSUP ?
                     "Unsent draft without an exact chat route; :session quit! discards it" :
                     "Cannot inspect frontend draft or exact chat route; "
@@ -2588,7 +2528,14 @@ quit_sessions(struct vm *vm, bool all, bool force)
     if (all && save(vm, NULL) < 0) return;
     for (struct snag_vm_connection *c = vm->connections; c; c = c->next) {
         if (!c->bound || (!all && c != focused)) continue;
-        if (force && !all) snag_vm_connection_discard(c);
+        if (force && !all) {
+            snag_vm_connection_discard(c);
+            for (struct vm_native *n = vm->native; n; n = n->next) {
+                if (strcmp(n->session, c->session)) continue;
+                json_decref(n->unrouted_text);
+                n->unrouted_text = NULL;
+            }
+        }
         if (snag_vm_connection_control(c, "quit") < 0) {
             command_error(vm, "Cannot request session shutdown");
             return;
@@ -2606,7 +2553,7 @@ quit_sessions(struct vm *vm, bool all, bool force)
             "Waiting for session shutdown; :detach stops waiting");
         changed(vm);
     } else if (all) {
-        if (save(vm, NULL) == 0) vm->quit = true;
+        vm->quit = true;
     } else close_window(vm);
 }
 
@@ -2713,7 +2660,7 @@ detach_session(struct vm *vm)
     for (struct vm_native *native = vm->native; native; native = native->next)
         if (native->terminal && native->authoritative &&
             !strcmp(native->session, connection->session) &&
-            native_checkpoint(vm, native, true) < 0) {
+            native_checkpoint(vm, native) < 0) {
             command_error(vm, "Cannot preserve frontend draft before detach");
             return;
         }
@@ -2794,9 +2741,11 @@ command_single(struct vm *vm, const char *text, bool remote)
     }
     for (struct vm_native *native = vm->native; native; native = native->next) {
         if (native->window != vm->windows[vm->focus].id || !native->unrouted) continue;
-        /* An unrouted draft can only stay in its original frontend. Leave it
-         * alive until its editor clears it or the user discards the session. */
-        if (!strcmp(word, "session") && snag_string_in(rest, "quit quit!")) break;
+        /* Navigation must keep this editor alive. Workspace writes and exit
+         * already retain its text for explicit recovery without routing it. */
+        if (snag_string_in(word, "workspace w qa x wq") ||
+            (vm->count == 1u && snag_string_in(word, "close q q!")) ||
+            (!strcmp(word, "session") && snag_string_in(rest, "quit quit!"))) break;
         command_error(vm, "Unsent draft without an exact chat route; "
             "i to edit it, :session quit! discards it");
         free(word);
@@ -3019,7 +2968,7 @@ command(struct vm *vm, const char *text, bool remote)
         offset += strlen(part) + 1u;
         vm->command_failed = false;
         command_single(vm, part, remote);
-        if (vm->command_failed || vm->quit || vm->quit_all || vm->detach_exit ||
+        if (vm->command_failed || vm->quit || vm->quit_all || vm->detach_deadline ||
             vm->quit_window || vm->classic_pending || vm->switch_workspace || stopped) break;
         if (!strcmp(part, "session d") || !strcmp(part, "session detach") ||
             !strcmp(part, "detach")) {
@@ -3385,7 +3334,7 @@ static int
 native_broker_step(struct vm *vm, struct vm_native *native)
 {
     struct snag_vm_connection *c = connection_for(vm, native->session, false);
-    if (!c || !c->bound || !c->state) return 0;
+    if (!c || !c->bound || !c->state || (vm->detach_deadline && c->detaching)) return 0;
     struct snag_view_channel *channel = &native->channel;
     uint64_t now = snag_monotonic_ms();
     if ((channel->read_deadline && now >= channel->read_deadline) ||
@@ -3564,9 +3513,7 @@ native_broker_step(struct vm *vm, struct vm_native *native)
                             return snag_errno(ENOTSUP);
                         }
                         changed(vm);
-                        /* This exact input is already captured. Do not wait for another
-                         * editor checkpoint while servicing its bounded duplex channel. */
-                        if (save_snapshot(vm, NULL) < 0 || snag_vm_buffer_send(target) < 0)
+                        if (save(vm, NULL) < 0 || snag_vm_buffer_send(target) < 0)
                             rc = -1;
                     }
                 }
@@ -3575,8 +3522,7 @@ native_broker_step(struct vm *vm, struct vm_native *native)
                 rc = snag_vm_buffer_upload(buffer, native->window, !strcmp(text, "trz -d"));
                 if (!rc) {
                     changed(vm);
-                    /* The editor checkpoint precedes this action on the same channel. */
-                    if (save_snapshot(vm, NULL) < 0 || snag_vm_buffer_send(buffer) < 0) rc = -1;
+                    if (save(vm, NULL) < 0 || snag_vm_buffer_send(buffer) < 0) rc = -1;
                 }
             } else if (action == SNAG_TERM_CANCEL) {
                 /* The ordinary editor cleared its draft. Only an empty active
@@ -3697,7 +3643,7 @@ native_broker_step(struct vm *vm, struct vm_native *native)
         if (rc < 0) return -1;
         native->revision = c->revision;
     }
-    if (native->ready && native->pending_input.len &&
+    if (!vm->detach_deadline && native->ready && native->pending_input.len &&
         (!c->frontend_audio || native->audio_forwarded)) {
         /* A new split can retain input before its frontend exists. Transfer
          * editor ownership here too, before that first input changes a draft. */
@@ -3705,7 +3651,7 @@ native_broker_step(struct vm *vm, struct vm_native *native)
         for (struct vm_native *other = vm->native; other; other = other->next) {
             if (other == native || !other->authoritative ||
                 strcmp(other->session, native->session)) continue;
-            if (native_checkpoint(vm, other, true) < 0) return -1;
+            if (native_checkpoint(vm, other) < 0) return -1;
             other->authoritative = false;
             transfer = true;
         }
@@ -4619,7 +4565,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
         }
         return 0;
     }
-    if (vm->clipboard.settling || vm->quit || vm->detach_exit || vm->detach_suspend ||
+    if (vm->clipboard.settling || vm->quit || vm->detach_deadline || vm->detach_suspend ||
         vm->switch_workspace || vm->classic_pending) return 0;
     if (event->kind == SNAG_VM_FOCUS) {
         vm->unfocused = !event->focused;
@@ -4717,7 +4663,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
             selected = selected->next;
         /* A following Ex command can save immediately. Complete the local
          * frontend operation before that command snapshots the shared draft. */
-        if (!selected || native_checkpoint(vm, selected, true) < 0) {
+        if (!selected || native_checkpoint(vm, selected) < 0) {
             notice(vm, "Cannot confirm frontend undo; inspect the draft before continuing");
             return 0;
         }
@@ -4751,15 +4697,9 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
             for (struct vm_native *native = vm->native; native; native = native->next) {
                 if (native->window != vm->windows[vm->focus].id ||
                     vm->windows[vm->focus].launch || !native->pending_input.len) continue;
-                if (native_checkpoint(vm, native, true) < 0) {
-                    if (!native->pending_input.len) {
-                        notice(vm, "Cannot leave editor before preserving its draft");
-                        return 0;
-                    }
-                    /* Unsent bytes remain workspace-owned when the owner is
-                     * unavailable. Allow commands to save them for :recover. */
+                if (native_checkpoint_until(vm, native, snag_monotonic_ms() + 500u) < 0 &&
+                    native->pending_input.len)
                     notice(vm, "Retained frontend input; use :recover before :attach");
-                }
                 break;
             }
             vm->insert = vm->composer = false;
@@ -4804,21 +4744,19 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
                 connection_for(vm, vm->windows[vm->focus].session_id, false);
             const json_t *audio = connection && connection->state ?
                 json_object_get(connection->state, "audio") : NULL;
-            if (json_is_true(json_object_get(audio, "dictating")))
-                return snag_vm_terminal_input(terminal, event);
+            if (vm->insert && json_is_true(json_object_get(audio, "dictating")))
+                (void)snag_vm_terminal_input(terminal, event);
             if (vm->insert) {
                 for (struct vm_native *native = vm->native; native; native = native->next) {
                     if (native->terminal != terminal) continue;
-                    if (native_checkpoint(vm, native, true) < 0 && errno != ENOTSUP) {
-                        notice(vm, "Cannot leave editor before preserving its draft");
-                        return 0;
-                    }
+                    /* Order the last input batch when possible. Escape always belongs
+                     * to the workspace, even if its editor has gone away. */
+                    if (connection && connection->bound)
+                        (void)native_checkpoint_until(vm, native, snag_monotonic_ms() + 500u);
                     changed(vm);
                     break;
                 }
             }
-            /* This Esc belongs to the window manager. Sending it to the owner
-             * would leave an incomplete escape sequence across detach. */
             vm->insert = vm->composer = false;
             vm->windows[vm->focus].native_select = false;
             vm->dirty = true;
@@ -4835,7 +4773,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
             for (struct vm_native *n = vm->native; n; n = n->next) {
                 if (n == selected || !n->authoritative ||
                     strcmp(n->session, selected->session)) continue;
-                if (native_checkpoint(vm, n, true) < 0) {
+                if (native_checkpoint(vm, n) < 0) {
                     notice(vm, "Cannot transfer frontend editor; draft retained");
                     return 0;
                 }
@@ -5193,6 +5131,10 @@ input_ready(struct vm *vm, int timeout)
     uint64_t now = snag_monotonic_ms();
     for (struct snag_vm_connection *c = vm->connections; c; c = c->next)
         timeout = snag_vm_connection_wait(c, now, timeout);
+    if (vm->detach_deadline) {
+        int remaining = vm->detach_deadline > now ? (int)(vm->detach_deadline - now) : 0;
+        if (timeout < 0 || timeout > remaining) timeout = remaining;
+    }
     if (direct_session(vm) && (timeout < 0 || timeout > 16)) timeout = 16;
     bool buffered = vm->clipboard.packet_at < vm->clipboard.packet_length;
     int copy_wait = buffered ? -1 :
@@ -5472,6 +5414,17 @@ connections_step(struct vm *vm)
     for (size_t i = 0u; i < vm->count; ++i)
         if (vm->windows[i].kind == VIEW_BUFFERS) catalog = true;
     for (struct snag_vm_connection *c = vm->connections; c; c = c->next) {
+        if (vm->detach_deadline && !c->detaching && snag_view_channel_opened(&c->channel)) {
+            /* Finish already captured actions before releasing this controller.
+             * Anything left at exit is saved as unsent input or a pending receipt. */
+            bool pending = c->inflight != NULL;
+            for (struct snag_vm_buffer *b = c->buffers; b; b = b->next)
+                pending |= b->send_pending;
+            for (struct vm_native *n = vm->native; n; n = n->next)
+                if (!strcmp(n->session, c->session) && json_array_size(n->pending_actions))
+                    pending = true;
+            if (!pending) snag_vm_connection_detach(c);
+        }
         connection_step(vm, c);
         for (struct snag_vm_buffer *b = c->buffers; b; b = b->next) {
             int edited = snag_vm_editor_poll(b);
@@ -5483,7 +5436,7 @@ connections_step(struct vm *vm)
                 (!b->request_window || b->request_window == window->id) &&
                 window->kind == VIEW_TRANSCRIPT && !window->visual.kind &&
                 !vm->copying && !vm->navigating && !vm->mode &&
-                !vm->classic_pending && !vm->detach_exit && !vm->switch_workspace &&
+                !vm->classic_pending && !vm->detach_deadline && !vm->switch_workspace &&
                 !vm->detach_suspend && !vm->quit_all && !vm->quit_window;
             if (b->level_ready) {
                 for (size_t j = 0u; j < vm->count; ++j) {
@@ -5514,7 +5467,7 @@ connections_step(struct vm *vm)
                     for (struct vm_native *native = vm->native; native; native = native->next) {
                         if (native->window != window->id ||
                             strcmp(native->session, window->session_id)) continue;
-                        checkpointed = native_checkpoint(vm, native, true) == 0;
+                        checkpointed = native_checkpoint(vm, native) == 0;
                         break;
                     }
                     if (!checkpointed)
@@ -5562,9 +5515,9 @@ connections_step(struct vm *vm)
     }
     if (catalog && vm->buffers_dirty && buffer_catalog(vm) < 0)
         notice(vm, "Cannot update buffer list");
-    if (vm->detach_exit && !connected) {
-        vm->detach_exit = false;
-        if (save(vm, NULL) == 0) vm->quit = true;
+    if (vm->detach_deadline) {
+        if (!connected || snag_monotonic_ms() >= vm->detach_deadline) vm->quit = true;
+        return;
     }
     if (vm->switch_workspace && !connected) {
         struct snag_vm_workspace *next = vm->switch_workspace;
@@ -5579,7 +5532,7 @@ connections_step(struct vm *vm)
     if (waiting || (direct_session(vm) && (vm->quit_all || vm->quit_window))) return;
     if (vm->quit_all) {
         vm->quit_all = false;
-        if (save(vm, NULL) == 0) vm->quit = true;
+        vm->quit = true;
     } else if (vm->quit_window) {
         uint64_t id = vm->quit_window;
         vm->quit_window = 0u;
@@ -6001,15 +5954,16 @@ workspace_request(struct vm *vm, const json_t *request)
                 "message", "Expected a single-line Ex command without control characters");
         }
         if (vm->mode || vm->prefix || vm->input.paste || vm->mouse_down || vm->pending_input ||
-            vm->classic_pending || vm->switch_workspace || vm->detach_exit || vm->detach_suspend ||
-            vm->quit_window || vm->quit_all || vm->quit || stopped || vm->searching ||
+            vm->classic_pending || vm->switch_workspace || vm->detach_deadline ||
+            vm->detach_suspend || vm->quit_window || vm->quit_all || vm->quit ||
+            stopped || vm->searching ||
             vm->windows[vm->focus].visual.kind || vm->input.sequence_length ||
             vm->input.utf8_length || vm->windows[vm->focus].launch)
             return json_pack("{s:s,s:s}", "type", "error", "message", "Workspace busy");
         /* As on Escape, preserve any input not yet checkpointed by the editor. */
         for (struct vm_native *n = vm->native; n; n = n->next) {
             if (n->window == vm->windows[vm->focus].id && n->pending_input.len &&
-                native_checkpoint(vm, n, true) < 0)
+                native_checkpoint(vm, n) < 0)
                 return json_pack("{s:s,s:s}", "type", "error", "message",
                     native_disconnected(n) ?
                     "Editor disconnected; operator must :recover before :attach" :
@@ -7028,7 +6982,7 @@ interactive(struct vm *vm)
     while (!vm->quit && !stopped) {
         native_unused(vm);
         for (size_t i = 0u; i < vm->count; ++i) {
-            if (vm->classic_pending || vm->detach_exit ||
+            if (vm->classic_pending || vm->detach_deadline ||
                 !vm->windows[i].native || native_for(vm, &vm->windows[i])) continue;
             struct vm_native *native = vm->native;
             while (native && (native->window != vm->windows[i].id ||
@@ -7055,6 +7009,7 @@ interactive(struct vm *vm)
         }
         launches_step(vm);
         connections_step(vm);
+        if (vm->quit || stopped) break;
         for (struct vm_native *native = vm->native; native; native = native->next) {
             if (!native->terminal || !snag_view_channel_opened(&native->channel)) continue;
             if (native_broker_step(vm, native) < 0) {
@@ -7071,7 +7026,6 @@ interactive(struct vm *vm)
                 if (connection) snag_vm_connection_close(connection);
             }
         }
-        if (vm->quit || stopped) break;
         stage = "classic handoff";
         if (vm->classic_ready && classic_run(vm) < 0) goto out;
         if (stopped) break;
@@ -7109,7 +7063,7 @@ interactive(struct vm *vm)
             }
         }
         if (vm->save_dirty && vm->save_at && snag_monotonic_ms() >= vm->save_at)
-            (void)save_checkpoint(vm, NULL, false);
+            (void)save(vm, NULL);
         uint64_t now = snag_monotonic_ms();
         for (size_t i = 0u; i < vm->count; ++i) {
             struct vm_window *window = &vm->windows[i];
@@ -7159,8 +7113,8 @@ interactive(struct vm *vm)
         stage = "input";
         if (input_ready(vm, timeout) < 0) goto out;
     }
-    /* A graceful signal stops admission, then gives the existing editors one
-     * bounded final checkpoint before their processes are joined. */
+    /* Save once on the way out. A write failure sets the exit status rather
+     * than sending the operator back into a detached workspace. */
     vm->quit = true;
     rc = save(vm, NULL) < 0 ? 1 : 0;
 out:

@@ -236,18 +236,20 @@ class ControlTests(unittest.TestCase):
             fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
             return (int(fields[11]) + int(fields[12])) / os.sysconf('SC_CLK_TCK')
 
-        # Stop only this fixture owner after its draft receipt. The workspace
-        # must wait for detach acknowledgement after joining both frontends.
+        # The grace period for in-flight edits should sleep, even with no reply.
         os.kill(self.owner.owner, signal.SIGSTOP)
         try:
-            child.command('workspace detach')
-            child.repaint_until(b'Saving drafts and detaching workspace')
             before = cpu_seconds()
-            until = time.monotonic() + 1
-            while time.monotonic() < until:
+            used = 0
+            child.command('workspace detach')
+            until = time.monotonic() + 2
+            while child.process.poll() is None and time.monotonic() < until:
                 child.read(.05)
-            used = cpu_seconds() - before
-            self.assertIsNone(child.process.poll())
+                try:
+                    used = cpu_seconds() - before
+                except FileNotFoundError:
+                    break
+            child.wait_exit()
         finally:
             os.kill(self.owner.owner, signal.SIGCONT)
         child.process.wait(5)
@@ -256,7 +258,7 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(self.owner.identity(), self.owner.owner_identity)
         self.assertEqual(self.owner_draft()['text'], 'keep this draft')
         self.assertEqual(self.inputs(), [])
-        self.assertLess(used, .25, 'closed frontend channels spin while detaching')
+        self.assertLess(used, .12, 'workspace spins while detaching')
 
     def close_split_with_quit(self, command):
         child = self.start('-N', 'quit-pane')
@@ -623,7 +625,7 @@ class ControlTests(unittest.TestCase):
             child.write(b'/verbose 2\r/verbose 3\r\x1b')
             child.repaint_until(b'NORMAL', timeout=7)
             child.command('qa')
-            self.wait_for(lambda: child.process.poll() is not None, timeout=12)
+            self.wait_for(lambda: child.process.poll() is not None, timeout=2)
             child.finish()
             saved = next(iter(self.snapshots().values()))['state']
             self.assertEqual(len(saved['native_input']), 1)
@@ -2154,7 +2156,7 @@ class ControlTests(unittest.TestCase):
         resumed.repaint_until(b'durable-unsent')
         resumed.finish('close')
 
-    def test_workspace_detach_waits_for_owner_and_preserves_splits(self):
+    def test_workspace_detach_preserves_splits_with_a_frozen_owner(self):
         child = self.start('-N', 'detach-workspace', columns=180)
         child.command('attach ' + self.owner.sid)
         child.attached()
@@ -2174,19 +2176,18 @@ class ControlTests(unittest.TestCase):
             child.write(b'ipreserve workspace draft')
             self.escape(child)
             child.write(b':workspace d\t\r')
-            child.read(.25)
-            self.assertIsNone(child.process.poll())
-            self.assertNotIn(b'You can resume this workspace', child.output)
+            self.wait_for(lambda: child.process.poll() is not None, timeout=2)
+            child.wait_exit()
+            self.assertEqual(child.process.returncode, 0)
         finally:
             os.kill(self.owner.owner, signal.SIGCONT)
-        child.wait_exit()
-        self.assertEqual(child.process.returncode, 0)
         self.owner.status('detached')
-        self.assertEqual(self.owner_draft()['text'], 'preserve workspace draft')
         rows = self.snapshots()
         sid, = rows
         frontend.WorkspaceTests.resume_hint(self, child, sid)
         self.assertEqual(len(rows[sid]['state']['windows']), 3)
+        self.assertEqual(rollout(rows[sid]['state']['buffers'][0])['draft'],
+                         'preserve workspace draft')
         resumed = self.start('--resume', sid, expect=b'Workspace restored')
         resumed.attached()
         resumed.repaint_until(b'preserve workspace draft')

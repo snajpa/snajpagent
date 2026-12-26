@@ -451,6 +451,7 @@ Click or press `i` for terminal input; Escape returns to NORMAL, where `:` opens
 commands. The picker's **New session** entry or `:new [NAME]` creates a session;
 `:session ID` resumes one. POSIX panes share ordinary terminal controls and
 transfer the session's draft and undo history on focus changes.
+`:w` saves the workspace even if a session has stopped responding.
 `:workspace detach` saves the layout, leaves agents running and prints its resume
 command. Restoring leaves stopped owners stopped. `:q` and `:q!` close the pane
 and preserve drafts; closing the last detaches. `:qa` detaches all panes;

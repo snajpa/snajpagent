@@ -30,9 +30,9 @@ struct snag_vm_terminal {
     size_t written;
     struct snag_child child;
     int fd;
-    bool visible, mouse, paste, checkpoint_current;
+    bool visible, mouse, paste;
     int error;
-    uint64_t checkpoint, checkpoint_deadline, frame;
+    uint64_t checkpoint, frame;
     json_t *checkpoint_snapshot;
     char probe_reply[32], copy_reply[96];
     int (*emit)(void *, const void *, size_t);
@@ -159,16 +159,9 @@ terminal_dcs(const char *command, size_t command_length,
 }
 
 int
-snag_vm_terminal_checkpoint(struct snag_vm_terminal *terminal, bool force)
+snag_vm_terminal_checkpoint(struct snag_vm_terminal *terminal)
 {
     if (terminal->paste) return snag_errno(EAGAIN);
-    if (!force && terminal->checkpoint_current) {
-        if (!terminal->checkpoint_snapshot && snag_monotonic_ms() >= terminal->checkpoint_deadline)
-            return snag_errno(ETIMEDOUT);
-        return 0;
-    }
-    terminal->checkpoint_deadline = snag_monotonic_ms() + 5000u;
-    terminal->checkpoint_current = true;
     json_decref(terminal->checkpoint_snapshot);
     terminal->checkpoint_snapshot = NULL;
     if (terminal->checkpoint == INT64_MAX) return snag_errno(EOVERFLOW);
@@ -180,10 +173,7 @@ json_t *
 snag_vm_terminal_checkpoint_snapshot(struct snag_vm_terminal *terminal)
 {
     json_t *snapshot = terminal->checkpoint_snapshot;
-    if (snapshot) {
-        terminal->checkpoint_snapshot = NULL;
-        terminal->checkpoint_current = false;
-    }
+    terminal->checkpoint_snapshot = NULL;
     return snapshot;
 }
 
@@ -412,7 +402,6 @@ int
 snag_vm_terminal_input(struct snag_vm_terminal *terminal, const struct snag_vm_input_event *event)
 {
     if (terminal->fd < 0) return snag_errno(EPIPE);
-    terminal->checkpoint_current = false;
     if (event->kind == SNAG_VM_PASTE_BEGIN) terminal->paste = true;
     if (event->kind == SNAG_VM_PASTE_END ||
         (event->kind == SNAG_VM_KEY && event->key == 'c' &&
@@ -552,8 +541,8 @@ uint64_t snag_vm_terminal_frame(const struct snag_vm_terminal *terminal)
 bool snag_vm_terminal_writing(const struct snag_vm_terminal *terminal)
 { (void)terminal; return false; }
 int snag_vm_terminal_step(struct snag_vm_terminal *terminal) { (void)terminal; return 0; }
-int snag_vm_terminal_checkpoint(struct snag_vm_terminal *terminal, bool force)
-{ (void)terminal; (void)force; return snag_errno(ENOTSUP); }
+int snag_vm_terminal_checkpoint(struct snag_vm_terminal *terminal)
+{ (void)terminal; return snag_errno(ENOTSUP); }
 json_t *snag_vm_terminal_checkpoint_snapshot(struct snag_vm_terminal *terminal)
 { (void)terminal; return NULL; }
 int snag_vm_terminal_resize(struct snag_vm_terminal *terminal,

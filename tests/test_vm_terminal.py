@@ -971,6 +971,28 @@ class NativePaneTests(unittest.TestCase):
         self.owner.status('stored')
         self.assertEqual(self.owner.provider.requests, [])
 
+    def test_unrouted_chat_draft_allows_workspace_save_exit_and_recovery(self):
+        pane = self.start(True)
+        pane.send_key('Tab')
+        pane.wait('EXACT-host-model-C>')
+        pane.send_text('without-recipient\x1b:w\r')
+        pane.wait('Workspace saved', timeout=3)
+        snapshot, = (self.root / 'state' / 'workspaces').glob('*/workspace.json')
+        pane.submit(':x')
+        pane.wait_dead()
+        self.owner.status('detached')
+        saved = json.loads(snapshot.read_text())['state']
+        held, = saved['native_input']
+        self.assertEqual(base64.b64decode(held['input'], validate=True), b'without-recipient')
+        resumed = self.resume_pane(snapshot)
+        resumed.wait('Retained frontend input')
+        resumed.submit(':recover')
+        resumed.wait('without-recipient')
+        resumed.send_key('Escape')
+        resumed.submit(':qa')
+        resumed.wait_dead()
+        self.assertEqual(self.owner.provider.requests, [])
+
     def test_unrouted_chat_draft_survives_navigation_refusal(self):
         pane = self.start(True)
         pane.send_key('Tab')
@@ -1104,6 +1126,29 @@ class NativePaneTests(unittest.TestCase):
         self.owner.status('detached')
 
 
+
+    def test_frozen_frontend_cannot_trap_insert_or_prevent_last_window_exit(self):
+        pane = self.start(True)
+        pane.send_text('saved before freeze')
+        pane.wait_until(lambda screen: self.checkpointed_draft('saved before freeze'),
+                        'autosave while still in insert')
+        frontend = self.pane_process(pane, '--internal-ui-frontend ')
+        snapshot, = (self.root / 'state' / 'workspaces').glob('*/workspace.json')
+        os.kill(frontend, signal.SIGSTOP)
+        try:
+            pane.send_text('\x1b:workspace name frozen\r')
+            deadline = time.monotonic() + 2
+            while json.loads(snapshot.read_text())['name'] != 'frozen':
+                if time.monotonic() >= deadline:
+                    self.fail(pane.capture())
+                time.sleep(.02)
+            pane.submit(':q')
+            pane.wait_dead()
+        finally:
+            if not pane.dead():
+                os.kill(frontend, signal.SIGCONT)
+        self.owner.status('detached')
+        self.assertTrue(self.checkpointed_draft('saved before freeze'))
 
     def test_dead_editor_typeahead_needs_recovery_before_reconnect(self):
         pane = self.start(True)
@@ -1308,43 +1353,26 @@ class NativePaneTests(unittest.TestCase):
         self.owner.status('detached')
         self.assertEqual(self.owner.provider.requests, [])
 
-    def test_failed_checkpoint_preserves_the_previous_workspace_file(self):
+    def test_failed_frontend_does_not_block_workspace_writes(self):
         pane = self.start(True)
         pane.send_text('before-checkpoint-failure\x1b:w\r')
         pane.wait('Workspace saved')
         snapshot = next((self.root / 'state' / 'workspaces').glob('*/workspace.json'))
-        shell = int(pane.run('display-message', '-p', '-t', pane.target,
-                             '#{pane_pid}').strip())
-        processes = subprocess.check_output(['ps', '-axo', 'pid=,ppid=,command='], text=True)
-        managers = [int(fields[0]) for line in processes.splitlines()
-                    if len(fields := line.split(None, 2)) == 3 and
-                    int(fields[1]) == shell and ' vm ' in fields[2]]
-        if not managers:
-            command = subprocess.check_output(['ps', '-o', 'command=', '-p', str(shell)],
-                                              text=True)
-            self.assertIn(' vm ', command)
-            managers = [shell]
-        self.assertEqual(len(managers), 1, managers)
-        children = [int(pid) for pid in subprocess.check_output(
-                    ['pgrep', '-P', str(managers[0])], text=True).split()]
-        self.assertEqual(len(children), 1, children)
-        frontend = children[0]
+        frontend = self.pane_process(pane, '--internal-ui-frontend ')
         pane.send_text('i-after')
         pane.wait('EXACT-host-model-PROMPT> before-checkpoint-failure-after')
         pane.send_key('Escape')
         time.sleep(.08)
-        # Autosave can advance the initial checkpoint during process discovery.
-        # Compare the failed write with the latest acknowledged successful save.
         pane.submit(':w')
         pane.wait_until(lambda screen: self.checkpointed_draft('before-checkpoint-failure-after'),
                         'updated checkpoint before frontend failure')
-        before = snapshot.read_bytes()
         os.kill(frontend, signal.SIGKILL)
-        pane.submit(':w')
-        pane.wait('checkpoint unavailable')
-        self.assertEqual(snapshot.read_bytes(), before)
         self.owner.status('detached')
         self.assertEqual(self.owner.identity(), self.owner.owner_identity)
+        pane.submit(':workspace name offline-editor')
+        pane.wait('Workspace named and saved')
+        self.assertEqual(json.loads(snapshot.read_text())['name'], 'offline-editor')
+        self.assertTrue(self.checkpointed_draft('before-checkpoint-failure-after'))
         pane.submit(':attach')
         pane.wait('EXACT-host-model-PROMPT> before-checkpoint-failure-after')
         pane.send_key('Escape')

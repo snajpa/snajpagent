@@ -78,7 +78,9 @@
       <p>On POSIX builds with Vim support, ask the model to start a second
         session in a split, arrange running sessions, or start peers on a
         local IRC server and have them wait for work. Use verbosity 1 to
-        see actions and outcomes or 2 for message and result previews.</p>
+        see actions and outcomes or 2 for message and result previews.
+        In NORMAL mode, <code>:w</code> saves the workspace and <code>:wq</code>
+        saves and exits, even if a session has stopped responding.</p>
       <p>Resume continues unfinished work without a new prompt. For scripts, use
         <code>snajpagent -e --resume SESSION_ID &lt;/dev/null</code>. Calls with
         uncertain outcomes retain their original commands for inspection.</p>

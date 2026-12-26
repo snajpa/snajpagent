@@ -2291,7 +2291,7 @@ been acknowledged. Enter finishes dictation; Escape cancels it before returning
 to workspace navigation. A missing presentation acknowledgement refuses capture.
 A failed frontend releases its controller attachment so capture stops; its session
 owner continues running. Use :attach to open a replacement frontend.
-Cancelled drafts are retained by the owner before a pane detaches. Repeated
+Owners retain cancelled drafts as they receive them. Repeated
 cancellations remain separate history entries. If a feedback receipt is missing
 for five seconds, the connection closes with \[lq]Feedback receipt unknown\[rq].
 Inspect history before deciding whether to repeat an action, then use :attach
@@ -2318,11 +2318,11 @@ On supported POSIX hosts,
 .B :workspace detach
 or
 .B :workspace d
-saves the workspace layout and drafts, releases all agent controllers and
-returns to the shell. Running agents continue. Each terminal frontend flushes its
-queued input before detaching. If it fails to acknowledge within five seconds,
-the workspace reports that final input may be incomplete and closes that
-frontend. The shell displays a copyable workspace resume command.
+saves the workspace layout and drafts and returns to the shell. Running agents
+continue. A stopped or unresponsive session cannot block saving or exit.
+After a successful save, the shell displays a copyable workspace resume command.
+If the final write fails, the workspace reports the error and exits with
+nonzero status. The previous save remains available.
 Use :session detach, :session d or :detach to release only the focused session
 and keep the workspace open. Earlier development builds used :session detach
 for the whole workspace; that operation is now :workspace detach.
@@ -2537,9 +2537,8 @@ there first with :detach in Vim or /s d in the ordinary terminal. Its work
 continues during the move. Use :cancel to interrupt the focused
 session under this workspace's control.
 Terminal shrink temporarily hides windows while preserving their layout.
-Escape checkpoints the frontend editor and returns to window navigation.
-Local command feedback can remain queued while its session owner is paused;
-the workspace retains that feedback until the owner acknowledges it.
+Escape returns to window navigation even when the editor stops responding.
+While the workspace is open, it queues local command feedback for a paused owner.
 .PP
 Mouse reporting is enabled inside the workspace. Click an attached, writable
 session pane to focus it and enter INSERT. A click on its prompt also positions
@@ -2569,8 +2568,8 @@ Exit, suspension and classic terminal handoff restore mouse modes; returning
 to the workspace reapplies the current setting.
 .PP
 .B :w
-saves the workspace. :qa, :x and :wq save and detach the workspace, preserving
-its sessions, panes and drafts.
+or :workspace save writes the current layout and drafts. :qa, :x and :wq save
+and detach the workspace, leaving running sessions active.
 .B :qa!
 saves the layout and drafts, requests normal shutdown of all sessions
 controlled by the workspace, and exits after their acknowledgements. A live
@@ -2584,10 +2583,10 @@ normal shutdown. :sessions quit and :sessions quit! apply to all controlled
 sessions and exit; the latter preserves workspace drafts for later restoration.
 These commands do not send SIGKILL.
 .PP
-An unsent chat draft without an exact recipient stays in its original frontend.
-Escape returns to window management; commands that would replace that frontend
-are refused. Press i to edit or clear the draft, or use :session quit! to discard
-it and stop its owner.
+An unsent chat draft without an exact recipient stays in its editor. Press i to
+edit or clear it before replacing that pane. You can still save and exit the
+workspace. After reopening it, use :recover to review the text before choosing
+a recipient. Use :session quit! to discard the draft and stop its owner.
 .PP
 The session picker's first entry, "New session", creates a session when Enter
 is pressed. This entry remains available when filtering or while the list loads.
@@ -2795,15 +2794,10 @@ saved draft text remains available through workspace resume.
 Unsupported composer commands report a message and leave text unchanged.
 Mouse focus changes cancel pending counts and operators.
 .PP
-Live POSIX panes checkpoint the ordinary editor through its frontend. Workspace
-writes and autosave include text and cursor positions after preceding input.
-Autosave waits for an unfinished bracketed paste to end. If the frontend cannot
-acknowledge a checkpoint, the previous workspace file remains in place and a
-message reports the failure; reconnect with
-.B :attach
-and retry
-.BR :w .
-Older owners without checkpoint support require detaching the pane before saving.
+Live POSIX panes send draft text and cursor positions to the workspace as you
+edit. Explicit saves and autosave use the latest copy the workspace has received.
+If an editor fails, keystrokes it never reported may be missing. An unfinished
+bracketed paste stays out of the editor draft until the paste ends.
 .PP
 Input typed while a frontend is starting stays with that session until attachment
 completes. Workspace saves also retain undelivered input. After a workspace resume,
@@ -2825,12 +2819,11 @@ even if another controller changes the owner draft again.
 The choice also works while detached; the next attachment checks the live owner again.
 Recover any retained submission before resolving its
 draft conflict. Owners without this capability use the workspace's saved copy.
-Clean detach, last-window close, workspace switch and suspend flush the final
-edit before releasing control. A connection failure leaves unacknowledged text
-in the workspace snapshot; unresolved conflicts remain saved there too.
-The saving notice remains until the owner acknowledges detach; the completed
-detach notice means another client can claim the controller.
-It includes :attach SESSION_ID to reconnect from the workspace.
+Workspace exit gives all sessions a brief shared interval to finish pending
+edits. The workspace saves unacknowledged drafts and unresolved conflicts even
+if the owner never replies. To release just the focused session, use :detach.
+Its completion notice confirms another client can claim the controller and
+includes :attach SESSION_ID to reconnect from the workspace.
 Draft synchronization does not submit text or add it to model history.
 .PP
 Before transmitting, the workspace saves the request ID, text and owner identity.

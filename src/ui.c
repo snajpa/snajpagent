@@ -1230,8 +1230,9 @@ display_save_draft(struct snag_ui_display *display, json_t *rows, const json_t *
 }
 
 static int
-view_sync_drafts(struct snag_ui_display *display, bool terminal_checkpoint, json_t *rows)
+view_sync_drafts(struct snag_ui_display *display, bool terminal_checkpoint, json_t *snapshot)
 {
+    json_t *rows = json_object_get(snapshot, "drafts");
     bool unrouted = false;
     if (terminal_checkpoint || !display->term.input_only) {
         /* Terminal and semantic controllers have separate editors. Move the
@@ -1247,7 +1248,16 @@ view_sync_drafts(struct snag_ui_display *display, bool terminal_checkpoint, json
         for (struct ui_channel_draft *draft = display->channel_drafts; draft;
             draft = draft->next) {
             bool selected = !display->conversation && display->main_draft == draft;
-            unrouted |= selected ? term->draft.len != 0u : draft->text.len != 0u;
+            const struct snag_buf *text = selected ? &term->draft : &draft->text;
+            if (!text->len) continue;
+            unrouted = true;
+            /* Private workspace recovery only. Never assign a guessed recipient
+             * or publish this text to the owner's draft directory. */
+            if (!snapshot) continue;
+            if (!json_object_get(snapshot, "unrouted_text") &&
+                json_object_set_new(snapshot, "unrouted_text", json_array()) < 0) return -1;
+            if (json_array_append_new(json_object_get(snapshot, "unrouted_text"),
+                json_stringn((const char *)text->data, text->len)) < 0) return -1;
         }
         for (struct ui_conversation_tab *tab = display->conversations; tab; tab = tab->next) {
             if (tab->target.identity != SNAG_IRC_OPERATOR) continue;
@@ -1275,7 +1285,7 @@ display_drafts(struct snag_ui_display *display, bool history)
         json_decref(snapshot);
         return NULL;
     }
-    int rc = view_sync_drafts(display, true, json_object_get(snapshot, "drafts"));
+    int rc = view_sync_drafts(display, true, snapshot);
     if (rc < 0 || json_object_set_new(snapshot, "unrouted", json_boolean(rc > 0)) < 0 ||
         json_object_set_new(snapshot, "feedback", json_pack("{s:s,s:I}",
             "frontend", display->frontend_id,

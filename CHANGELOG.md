@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Save and exit Vim workspaces even when a session has ended or a pane stops
+  responding. Use `:recover` after reopening to review chat drafts that had
+  no recipient.
+
 - Use `/voice` in Vim panes. Voice stays with its session across focus changes.
   Sessions sharing a state directory take turns using the microphone, even
   when the voice conversation is muted.

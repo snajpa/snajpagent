@@ -28,7 +28,7 @@ int snag_vm_terminal_step(struct snag_vm_terminal *);
 /* Last frontend frame marker consumed from its ordered terminal byte stream. */
 uint64_t snag_vm_terminal_frame(const struct snag_vm_terminal *);
 /* Request follows queued input. Take returns only its matching owner checkpoint. */
-int snag_vm_terminal_checkpoint(struct snag_vm_terminal *, bool force);
+int snag_vm_terminal_checkpoint(struct snag_vm_terminal *);
 json_t *snag_vm_terminal_checkpoint_snapshot(struct snag_vm_terminal *);
 int snag_vm_terminal_resize(struct snag_vm_terminal *, unsigned int rows, unsigned int columns);
 int snag_vm_terminal_input(struct snag_vm_terminal *, const struct snag_vm_input_event *);

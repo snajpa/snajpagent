@@ -874,6 +874,23 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(list((self.root / 'state' / 'sessions').iterdir()), [])
         self.assertNotIn(b'You can resume', child.output)
 
+    def test_workspace_write_failure_reports_the_error_and_still_exits(self):
+        child = self.start('-N', 'blocked-write')
+        path, = (self.root / 'state' / 'workspaces').glob('*/workspace.json')
+        previous = path.with_suffix('.previous')
+        path.rename(previous)
+        path.mkdir()  # Even root cannot rename a regular file over a directory.
+        child.command('w')
+        child.repaint_until(b'cannot save workspace')
+        child.output.clear()
+        child.command('qa')
+        child.wait_exit()
+        self.assertEqual(child.process.returncode, 1)
+        self.assertIn(b'cannot save workspace', child.output)
+        self.assertNotIn(b'You can resume this workspace', child.output)
+        self.assertEqual(normalized_modes(child.state()['modes']), child.original)
+        self.assertEqual(json.loads(previous.read_text())['name'], 'blocked-write')
+
     def test_detach_prints_quoted_command_for_saved_workspace(self):
         self.root = self.root / "operator's workspace"
         self.root.mkdir()

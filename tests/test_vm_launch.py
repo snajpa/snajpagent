@@ -272,6 +272,59 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         self.assertEqual(len(self.owner_pids()), 1)
         child.finish('qa!')
 
+    def test_workspace_save_and_exit_after_an_owner_dies(self):
+        child = self.start('-N', 'one-stopped', columns=180)
+        child.command('new first')
+        first = self.ready(child).parent.name
+        pid, = self.owner_pids()
+        child.write(b'ifirst draft\x1b:w\r')
+        child.repaint_until(b'Workspace saved')
+        child.command('vsp')
+        child.command('new second')
+        self.wait_snapshot(lambda rows: len(next(iter(rows.values()))['state']['buffers']) == 2)
+        self.ready(child, 2)
+        second, = [j.parent.name for j in self.journals() if j.parent.name != first]
+        self.assertIn(pid, self.owner_pids())
+        os.kill(pid, signal.SIGKILL)
+        self.status(first, 'stored')
+        child.write(b'isecond draft\x1b:w\r')
+        child.repaint_until(b'Workspace saved', timeout=2)
+        saved = next(iter(self.snapshots().values()))['state']
+        self.assertEqual({b['session']: rollout(b)['draft'] for b in saved['buffers']},
+                         {first: 'first draft', second: 'second draft'})
+        child.command('sp')
+        child.finish('wq')
+        self.status(second, 'detached')
+        state = next(iter(self.snapshots().values()))['state']
+        self.assertEqual(len(state['windows']), 3)
+        resumed = self.start('--resume', 'one-stopped', columns=180, expect=b'\x1b[?1049h')
+        self.status(second, 'attached')
+        resumed.repaint_until(b'second draft')
+        self.status(first, 'stored')
+        resumed.finish('qa')
+
+    def test_workspace_save_and_exit_after_session_quit(self):
+        child = self.start('-N', 'stop-one', columns=180)
+        child.command('new survivor')
+        first = self.ready(child).parent.name
+        child.command('vsp')
+        child.command('new disposable')
+        self.wait_snapshot(lambda rows: len(next(iter(rows.values()))['state']['buffers']) == 2)
+        self.ready(child, 2)
+        second, = [j.parent.name for j in self.journals() if j.parent.name != first]
+        child.command('session quit')
+        self.status(second, 'stored')
+        self.wait_snapshot(lambda rows: len(next(iter(rows.values()))['state']['windows']) == 1)
+        child.write(b'ikept after quit\x1b:workspace save\r')
+        child.repaint_until(b'Workspace saved')
+        child.finish('q')
+        self.status(first, 'detached')
+        state = next(iter(self.snapshots().values()))['state']
+        self.assertEqual(len(state['windows']), 1)
+        self.assertEqual(state['windows'][0]['history']['session'], first)
+        self.assertEqual(rollout(next(b for b in state['buffers'] if b['session'] == first))['draft'],
+                         'kept after quit')
+
     def test_workspace_detach_preserves_all_owners_and_drafts(self):
         child = self.start('-N', 'multi-detach', columns=180)
         child.command('new alpha')
