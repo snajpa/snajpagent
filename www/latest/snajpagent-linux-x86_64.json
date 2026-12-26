@@ -1,9 +1,9 @@
 {
   "name": "snajpagent",
   "target": "linux-x86_64",
-  "version": "0.99.9",
-  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.9/snajpagent-0.99.9-linux-x86_64",
-  "sha256": "cd6b2bb0d2bdec1a8a944374b596069e7d2bc7482bcddd29e0e15a0cd148cdf4",
-  "size": 44066632,
+  "version": "0.99.10",
+  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.10/snajpagent-0.99.10-linux-x86_64",
+  "sha256": "f0042bc7c57d907b44d1df7f1adf081ea00b2dcf97c59abd7286127fe2696a95",
+  "size": 48683424,
   "changelog": "https://agent.snajpa.net/downloads.html#changelog"
 }

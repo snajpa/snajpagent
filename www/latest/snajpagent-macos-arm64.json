@@ -1,9 +1,9 @@
 {
   "name": "snajpagent",
   "target": "macos-arm64",
-  "version": "0.99.9",
-  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.9/snajpagent-0.99.9-macos-arm64",
-  "sha256": "eabda17b5a6587d6721954a44c3ba2cad443b80a88f1ec2b41b9fecc28a53139",
-  "size": 26870720,
+  "version": "0.99.10",
+  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.10/snajpagent-0.99.10-macos-arm64",
+  "sha256": "10b5cc3a1c3680e28223ed427acff715063fc29c23884a01044ee526ce61227d",
+  "size": 30392224,
   "changelog": "https://agent.snajpa.net/downloads.html#changelog"
 }

@@ -1,9 +1,9 @@
 {
   "name": "snajpagent",
   "target": "netbsd-amd64-legacy",
-  "version": "0.99.9",
-  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.9/snajpagent-0.99.9-netbsd-amd64-legacy",
-  "sha256": "8036a7be8da1da4138516f22c175d7ba805f9488d5b9ece49449455c99d26677",
-  "size": 33085104,
+  "version": "0.99.10",
+  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.10/snajpagent-0.99.10-netbsd-amd64-legacy",
+  "sha256": "38f82119896029aafda4d957e20c29f329d36a043e4ec3a31167abf1a574183a",
+  "size": 33316048,
   "changelog": "https://agent.snajpa.net/downloads.html#changelog"
 }

@@ -1,9 +1,9 @@
 {
   "name": "snajpagent",
   "target": "linux-ppc64le",
-  "version": "0.99.9",
-  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.9/snajpagent-0.99.9-linux-ppc64le",
-  "sha256": "36bc1c22f3e0a8d7e6b3c5ecab0245216ad320123850870c1d52d37a99abb6f3",
-  "size": 44669376,
+  "version": "0.99.10",
+  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.10/snajpagent-0.99.10-linux-ppc64le",
+  "sha256": "388d54f8ed43e895de568b8ee080f820aa4a81902eb7c079befe55b758fb23e3",
+  "size": 44800704,
   "changelog": "https://agent.snajpa.net/downloads.html#changelog"
 }

@@ -1,9 +1,9 @@
 {
   "name": "snajpagent",
   "target": "freebsd-amd64-legacy",
-  "version": "0.99.9",
-  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.9/snajpagent-0.99.9-freebsd-amd64-legacy",
-  "sha256": "a346f933ceb64e9ddc82ad02cefa482fdb67450d6ea2edb58fc72f370361d6b0",
-  "size": 33358344,
+  "version": "0.99.10",
+  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.10/snajpagent-0.99.10-freebsd-amd64-legacy",
+  "sha256": "95ba1447a20935bdbdfa36f0889ee6ee8653f82336b12e1f9e21a9344fb81154",
+  "size": 33588400,
   "changelog": "https://agent.snajpa.net/downloads.html#changelog"
 }

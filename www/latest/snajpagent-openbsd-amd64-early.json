@@ -1,9 +1,9 @@
 {
   "name": "snajpagent",
   "target": "openbsd-amd64-early",
-  "version": "0.99.9",
-  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.9/snajpagent-0.99.9-openbsd-amd64-early",
-  "sha256": "273570baa097acc3ea76681d115c06144df50e1dd960463b070a222c777f6258",
-  "size": 33164568,
+  "version": "0.99.10",
+  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.10/snajpagent-0.99.10-openbsd-amd64-early",
+  "sha256": "5259684cfe536c6025752a9a605988cc1b3ba44e7a14e1a788f83b9a8aed96c8",
+  "size": 33392616,
   "changelog": "https://agent.snajpa.net/downloads.html#changelog"
 }

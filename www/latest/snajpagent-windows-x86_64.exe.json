@@ -1,9 +1,9 @@
 {
   "name": "snajpagent",
   "target": "windows-x86_64",
-  "version": "0.99.9",
-  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.9/snajpagent-0.99.9-windows-x86_64.exe",
-  "sha256": "414c6cc352bf9938b4d02aec0daf2a9d3bd68a10fcd66c717c25dd2ef79d1c0f",
-  "size": 33809920,
+  "version": "0.99.10",
+  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.10/snajpagent-0.99.10-windows-x86_64.exe",
+  "sha256": "b4afa366cf21f35e91c7e3a08643747106bb72f10699ce52bf841cea0b1db3d3",
+  "size": 33987072,
   "changelog": "https://agent.snajpa.net/downloads.html#changelog"
 }
