@@ -347,8 +347,11 @@ closure_core_checks(int fd, const struct snag_binary_anchor *through,
     struct snag_buf selected = {.max = SIZE_MAX};
     struct closure_cancel cancel = {0};
     int64_t position = snag_seek(fd, 0, SEEK_CUR);
-    int rc = snag_binary_checkpoint_access_capture(fd, through, available, &available->tree,
-        sources, state, provider.data, provider.len, cancel_closure, &cancel, &selected);
+    struct snag_binary_checkpoint_access_plan plan = {0};
+    assert(!snag_binary_checkpoint_access_plan_build(&plan, through, sources, state,
+        provider.data, provider.len, cancel_closure, &cancel));
+    int rc = snag_binary_checkpoint_access_plan_read(fd, -1, &plan, available,
+        &available->tree, cancel_closure, &cancel, &selected);
     if (rc < 0) fprintf(stderr, "core closure sequence %llu: %d\n",
         (unsigned long long)through->next_seq, errno);
     assert(!rc && selected.len <= SNAG_BINARY_CHECKPOINT_INDEX_HEADER_SIZE +
@@ -359,8 +362,8 @@ closure_core_checks(int fd, const struct snag_binary_anchor *through,
     assert(!snag_binary_checkpoint_index_decode(selected.data, selected.len,
         &available->identity, through, root, &access));
     struct snag_buf repeated = {.max = SIZE_MAX};
-    assert(!snag_binary_checkpoint_access_capture(fd, through, &access, &access.tree,
-        sources, state, provider.data, provider.len, NULL, NULL, &repeated));
+    assert(!snag_binary_checkpoint_access_plan_read(fd, -1, &plan, &access, &access.tree,
+        NULL, NULL, &repeated));
     assert(selected.len == repeated.len && !memcmp(selected.data, repeated.data, selected.len));
     struct snag_session restored;
     snag_session_init(&restored);
@@ -384,9 +387,6 @@ closure_core_checks(int fd, const struct snag_binary_anchor *through,
         checked[class_mode] = true;
         struct snag_buf output = {.max = SIZE_MAX};
         assert(!snag_buf_append(&output, "keep", 4u));
-        struct snag_binary_checkpoint_access_plan plan = {0};
-        assert(!snag_binary_checkpoint_access_plan_build(&plan, through, sources, state,
-            provider.data, provider.len, NULL, NULL));
         struct snag_binary_checkpoint_access_plan saved = plan;
         struct snag_binary_anchor bad_boundary = *through;
         ++bad_boundary.next_seq;
@@ -403,44 +403,44 @@ closure_core_checks(int fd, const struct snag_binary_anchor *through,
         assert(snag_binary_checkpoint_access_plan_read(-1, -1, &plan, available, &available->tree,
             NULL, NULL, &output) < 0 && errno == EINVAL);
         uint64_t invalid_range[3] = {1u, through->next_seq, UINT64_MAX};
+        size_t ranges_size = plan.ranges.len;
         assert(!snag_buf_append(&plan.ranges, invalid_range, sizeof(invalid_range)));
         assert(snag_binary_checkpoint_access_plan_read(fd, -1, &plan, available, &available->tree,
             NULL, NULL, &output) < 0 && errno == EINVAL);
         assert(output.len == 4u && !memcmp(output.data, "keep", 4u));
         assert(snag_seek(fd, 0, SEEK_CUR) == position);
-        snag_binary_checkpoint_access_plan_free(&plan);
+        plan.ranges.len = ranges_size;
         for (size_t i = 1u; i <= cancel.calls; ++i) {
             struct closure_cancel stopped = {.fail_at = i};
-            assert(snag_binary_checkpoint_access_capture(fd, through, available, &available->tree,
-                sources, state, provider.data, provider.len, cancel_closure, &stopped,
-                &output) < 0 && errno == ECANCELED);
+            struct snag_binary_checkpoint_access_plan interrupted = {0};
+            rc = snag_binary_checkpoint_access_plan_build(&interrupted, through, sources, state,
+                provider.data, provider.len, cancel_closure, &stopped);
+            if (!rc) rc = snag_binary_checkpoint_access_plan_read(fd, -1, &interrupted,
+                available, &available->tree, cancel_closure, &stopped, &output);
+            assert(rc < 0 && errno == ECANCELED);
             assert(stopped.calls == i && output.len == 4u && !memcmp(output.data, "keep", 4u));
+            snag_binary_checkpoint_access_plan_free(&interrupted);
         }
         struct snag_buf omitted = {.max = SIZE_MAX};
         struct snag_binary_checkpoint_index missing;
         binary_fixture_access_omit(available, 1u, &omitted, &missing);
-        assert(snag_binary_checkpoint_access_capture(fd, through, &missing, &missing.tree,
-            sources, state, provider.data, provider.len, NULL, NULL, &output) < 0 &&
-            errno == ENOENT);
+        assert(snag_binary_checkpoint_access_plan_read(fd, -1, &plan, &missing, &missing.tree,
+            NULL, NULL, &output) < 0 && errno == ENOENT);
         assert(output.len == 4u && !memcmp(output.data, "keep", 4u));
         snag_buf_free(&omitted);
         struct snag_binary_index_tree bad = available->tree;
         --bad.count;
-        assert(snag_binary_checkpoint_access_capture(fd, through, available, &bad,
-            sources, state, provider.data, provider.len, NULL, NULL, &output) < 0 &&
-            errno == EINVAL);
+        assert(snag_binary_checkpoint_access_plan_read(fd, -1, &plan, available, &bad,
+            NULL, NULL, &output) < 0 && errno == EINVAL);
         struct snag_binary_checkpoint_index wrong = *available;
         wrong.identity.id[0] ^= 1u;
-        assert(snag_binary_checkpoint_access_capture(fd, through, &wrong, &available->tree,
-            sources, state, provider.data, provider.len, NULL, NULL, &output) < 0 &&
-            errno == EINVAL);
-        assert(snag_binary_checkpoint_access_capture(-1, through, available, &available->tree,
-            sources, state, provider.data, provider.len, NULL, NULL, &output) < 0 &&
-            errno == EINVAL);
+        assert(snag_binary_checkpoint_access_plan_read(fd, -1, &plan, &wrong, &available->tree,
+            NULL, NULL, &output) < 0 && errno == EINVAL);
         assert(output.len == 4u && !memcmp(output.data, "keep", 4u));
         snag_buf_free(&output);
     }
     assert(snag_seek(fd, 0, SEEK_CUR) == position);
+    snag_binary_checkpoint_access_plan_free(&plan);
     snag_buf_free(&repeated);
     snag_buf_free(&provider);
     json_decref(recent);

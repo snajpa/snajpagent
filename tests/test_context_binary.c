@@ -184,11 +184,8 @@ provider_source_checks(int fd, const struct snag_binary_anchor *through,
     struct snag_binary_checkpoint_index access;
     binary_fixture_access(fd, through, &access_bytes, &access);
     struct snag_buf selected = {.max = SIZE_MAX};
-    assert(!snag_binary_checkpoint_access_capture(fd, through, &access, &access.tree,
-        origins, state, provider->data, provider->len, NULL, NULL, &selected));
-    /* Freeze before source I/O, then release the borrowed provider bytes. The
-     * separate reader must reproduce the complete paired core/provider closure. */
-    struct snag_buf copy = {.max = SIZE_MAX}, split = {.max = SIZE_MAX};
+    /* Freeze the recipe before source I/O, then release its borrowed bytes. */
+    struct snag_buf copy = {.max = SIZE_MAX};
     assert(!snag_buf_append(&copy, provider->data, provider->len));
     struct snag_binary_checkpoint_access_plan plan = {0};
     off_t plan_position = lseek(fd, 0, SEEK_CUR);
@@ -197,10 +194,8 @@ provider_source_checks(int fd, const struct snag_binary_anchor *through,
     assert(lseek(fd, 0, SEEK_CUR) == plan_position);
     snag_buf_free(&copy);
     assert(!snag_binary_checkpoint_access_plan_read(fd, -1, &plan, &access, &access.tree,
-        NULL, NULL, &split));
-    assert(split.len == selected.len && !memcmp(split.data, selected.data, split.len));
+        NULL, NULL, &selected));
     assert(lseek(fd, 0, SEEK_CUR) == plan_position);
-    snag_buf_free(&split);
     snag_binary_checkpoint_access_plan_free(&plan);
     unsigned char root[32];
     assert(!snag_binary_index_tree_root(&access.tree, root));
@@ -985,9 +980,12 @@ joint_materialization_checks(struct snag_session *source, struct snag_session *e
     struct snag_binary_checkpoint_index available;
     binary_fixture_access(source->log_fd, &base->boundary, &available_bytes, &available);
     struct snag_buf selected = {.max = SIZE_MAX};
-    assert(!snag_binary_checkpoint_access_capture(source->log_fd, &base->boundary,
-        &available, &available.tree, origins, expected, base->provider.data, base->provider.size,
-        NULL, NULL, &selected));
+    struct snag_binary_checkpoint_access_plan plan = {0};
+    assert(!snag_binary_checkpoint_access_plan_build(&plan, &base->boundary, origins,
+        expected, base->provider.data, base->provider.size, NULL, NULL));
+    assert(!snag_binary_checkpoint_access_plan_read(source->log_fd, -1, &plan,
+        &available, &available.tree, NULL, NULL, &selected));
+    snag_binary_checkpoint_access_plan_free(&plan);
     unsigned char root[32];
     assert(!snag_binary_index_tree_root(&available.tree, root));
     struct snag_binary_checkpoint_index access;
