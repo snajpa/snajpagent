@@ -1351,6 +1351,10 @@ install_workspace(struct vm *vm, struct snag_vm_workspace *next)
 {
     cancel_search(vm);
     char error[256];
+    /* Switching releases the old controllers. Native panes can request a
+     * fresh attachment on restore; an idle buffer must not take control. */
+    for (struct snag_vm_connection *c = vm->connections; c; c = c->next)
+        c->control = false;
     int rc = save(vm, NULL);
     if (!rc) {
         cancel_read(&vm->page);

@@ -1969,7 +1969,7 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(self.owner_draft()['text'], 'final source draft')
         source = next(x for x in self.snapshots().values() if x['name'] == 'source')
         self.assertEqual(rollout(source['state']['buffers'][0])['draft'], 'final source draft')
-        self.assertFalse(source['state']['buffers'][0]['control'])
+        self.assertFalse(any(c['control'] for c in source['state']['buffers']))
         self.assertTrue(any(window['native'] for window in source['state']['windows']))
         child.finish()
         resumed = self.start('--resume', 'source', expect=b'Workspace restored',

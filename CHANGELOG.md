@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Clear stale session control flags when switching Vim workspaces. Keep
+  saved drafts and reattach native panes on restore.
+
 - Leave one cell clear at the bottom left of the browser terminal on macOS
   and iOS so rounded corners do not clip the mode label.
 

@@ -2724,7 +2724,8 @@ checks the listener. The default action is status. See Browser terminal.
 .B :sessions
 opens the agent picker;
 .B :workspaces
-opens the workspace picker;
+opens the workspace picker. Switching workspaces releases the old session
+controllers. Restoring a native pane requests a fresh attachment.
 .B :help
 shows the current controls.
 .B :split
