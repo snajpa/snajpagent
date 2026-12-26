@@ -84,6 +84,11 @@ def check_speex_cross_build() -> None:
     require("postConfigure" in speex and "substituteInPlace libtool" in speex
             and "--replace-quiet 'RANLIB -t' 'RANLIB'" in speex,
             "cross Speex must remove LLVM's unsupported ranlib -t after configure")
+    fit = (ROOT / "nix/speexdsp-path-fit.patch").read_text(encoding="utf-8")
+    if "isfinite(" in fit:
+        require("defined(__OpenBSD__) && defined(__clang__) && !defined(isfinite)" in fit
+                and "#define isfinite(value) __builtin_isfinite(value)" in fit,
+                "OpenBSD 3.5 math.h lacks isfinite for the Speex echo path estimator")
     print("nixcheck: ok (cross Speex regeneration and LLVM archive installation)")
 
 
