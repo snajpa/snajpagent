@@ -16,7 +16,7 @@
 #include <unistd.h>
 
 struct output_fragment {
-    uint64_t seq, begin, end;
+    uint64_t seq, end;
     uint64_t display_begin, display_end;
     size_t stream, at, length;
     struct snag_buf text;
@@ -111,7 +111,7 @@ collect_output(struct transcript *view, const json_t *event)
     struct output_fragment *grown = realloc(view->fragments, (count + 1u) * sizeof(*grown));
     if (!grown) goto out;
     view->fragments = grown;
-    view->fragments[count] = (struct output_fragment){.seq = seq, .begin = offset,
+    view->fragments[count] = (struct output_fragment){.seq = seq,
         .end = offset + decoded.len, .stream = index, .at = output->raw.len,
         .length = decoded.len, .text = {.max = 17u * 16384u + 4u}};
     ++view->fragment_count;

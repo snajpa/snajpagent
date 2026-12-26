@@ -289,10 +289,6 @@ done:
     return result;
 }
 
-struct snag_rule_position {
-    size_t chain, next;
-};
-
 int
 snag_rules_eval(const struct snag_rules *rules, struct snag_rule_frame *frame,
     snag_rule_effect_fn effect, void *opaque, struct snag_rule_verdict *verdict, char *error,
