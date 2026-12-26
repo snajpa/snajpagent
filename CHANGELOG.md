@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Resume Vim session panes at live output on POSIX. Reattach running agents
+  and restart stopped ones once per session, including after `:wqa`. Saved
+  keystrokes remain available through `:recover` while the editor accepts new input.
 - Open Vim `:help` in its own split. Press `q` or use `:q` to return to the
   original pane with its session and draft intact.
 - Show queued voice requests and accepted follow-ups before the final transcript.

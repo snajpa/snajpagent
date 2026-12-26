@@ -2429,8 +2429,10 @@ of :new tests.  Each agent can incur provider charges.
 .PP
 Press Ctrl-W followed by h or l to move left or right. Use :help to list
 keys and press q to return to your pane. On POSIX, use :workspace detach
-to leave the agents running. Restore the layout with
+to leave the agents running. To stop them after saving, use :wqa instead.
+Return to both agents with
 .BR "snajpagent vm --resume review" .
+Each pane follows live output. Press i to continue editing its draft.
 .SS "Sessions and layouts"
 A session is one agent run, with its own identity, model context and history.
 A workspace is a saved layout of panes that display sessions and conversations.
@@ -2439,8 +2441,8 @@ Session names and IDs belong to runs; workspace names and IDs belong to layouts.
 .PP
 The workspace provides separate session and workspace pickers, transcript browsing, prompt
 editing, owner creation/resumption and persistent split layouts.
-Workspace browsing does not start model turns or IRC connections.
-Runtime activation is explicit; ordinary startup retains its terminal interface.
+Listing workspaces and browsing read-only history leave agents stopped.
+Resuming a workspace activates its session panes on POSIX.
 .PP
 On POSIX hosts, an attached session runs the ordinary terminal frontend in a
 pseudoterminal sized to its pane. The frontend renders its configured prompt,
@@ -2509,6 +2511,14 @@ creates a named workspace.
 restores an exact workspace name or a unique ID prefix;
 .B vm --last
 restores the most recently active workspace.
+On POSIX, both commands and Enter in the workspace picker restore the splits,
+focus, conversations and drafts. Each session pane follows live output.
+The workspace reattaches running agents and resumes stopped agents, including
+after :wqa. Splits of one session share a single agent. Active goals and queued
+work can continue under the usual session resume rules and incur provider charges.
+Saved drafts stay unsent. Read-only history and hidden buffers alone leave
+stopped agents stopped.
+.PP
 An open workspace remains exclusively owned by its frontend. A second resume
 reports that ownership without stealing or stopping it.
 .PP
@@ -2522,7 +2532,9 @@ After a successful save, the shell displays a copyable workspace resume command.
 If the final write fails, the workspace reports the error and exits with
 nonzero status. The previous save remains available.
 Use :session detach, :session d or :detach to release only the focused session
-and keep the workspace open. Use :workspace detach to leave the workspace.
+and keep the workspace open. When you resume the workspace, a pane with a
+previously synchronized draft reconnects too. Close the pane before saving to
+leave it out of the layout. Use :workspace detach to leave the workspace.
 .PP
 In the colon command line, Tab completes command names and fixed options;
 repeated Tab cycles matches and Shift-Tab cycles backwards. Enter executes the
@@ -2891,12 +2903,14 @@ Pending frontend input retains its originating window as well as its session.
 Captured commands waiting for owner receipts stay ordered while editor feedback
 and workspace navigation continue. A saved workspace also retains those commands.
 .PP
-Use :recover in the originating window to restore retained input as unsent text;
-restoring a workspace does not replay an Enter key or send a message. Return keys
-become newlines in the recovered draft. Review that draft before submitting it.
+The editor accepts new input while saved keystrokes wait for review.
+Use :recover in the originating window to append the retained input to the
+session draft as text. Return keys become newlines. Review the draft before
+submitting it.
 Unsent classic-attachment input retains its destination session too.
-Restoring a native pane reconciles its saved drafts with the existing owner before
-opening the standalone frontend. A busy or unavailable owner leaves the draft intact.
+Each pane reconciles its saved drafts with the agent before opening its editor.
+If another terminal controls the agent, detach there and use :attach in the pane.
+If startup fails, correct the reported problem and retry with :session.
 .PP
 If both copies changed, use :draft local or :draft owner, then :attach to reopen
 the frontend with the selected text. If an older owner cannot supply the frontend
@@ -2904,8 +2918,8 @@ state, :attach reports the missing support and preserves the owner and saved
 text. Use :classic to interact with that owner's terminal. A normal session quit
 also requires owner support for inspecting its terminal drafts; quit! discards them.
 .PP
-Other controlled views attempt to reattach their existing owner. Read-only
-transcript views read history without taking control; FOLLOW restores at the current tail.
+Read-only history retains its source position in HOLD and opens at the latest
+output in FOLLOW.
 Corrupt or newer unsupported
 state is reported and preserved. Bracketed paste inserts literal text in command
 or filter input; it cannot execute a command by itself. Escape returns to normal
@@ -2925,8 +2939,8 @@ With no operand, it selects the current transcript or highlighted agent row.
 .B vm --session SESSION_ID
 performs the same explicit action at workspace startup, optionally alongside
 -N, --resume or --last. An active goal or queued work can continue according to
-the normal agent resume rules. Browsing history and restoring a workspace alone
-leave stopped owners stopped.
+the normal agent resume rules. Workspace resume applies these rules to each
+saved session pane on POSIX.
 .PP
 On supported POSIX hosts, startup runs asynchronously. Other windows, commands
 and drafts remain usable. Concurrent session creation waits up to five seconds

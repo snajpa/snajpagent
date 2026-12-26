@@ -52,9 +52,11 @@
       <code>:qa!</code> detaches without a final save. Use <code>:qa</code>
       to save and detach on either version.</p>
     <pre><code>snajpagent vm --resume review</code></pre>
-    <p>Restoring the layout leaves stopped sessions stopped. Use
-      <code>:session ID</code> to resume one. Use <code>:recover</code> to review
-      chat drafts that had no recipient.</p>
+    <p>On Linux and macOS, resume restores the splits, focus and drafts. Each
+      session pane follows live output. Running agents reattach and stopped
+      agents resume, including after <code>:wqa</code>. Splits of the same session
+      share one agent. Queued work can continue. Drafts stay unsent.</p>
+    <p>Use <code>:recover</code> to review retained input as draft text.</p>
 
     <h2 id="web">Use a browser</h2>
     <p>Choose one command. Open the complete link printed in the terminal

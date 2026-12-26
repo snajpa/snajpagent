@@ -782,17 +782,22 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(self.owner.identity(), self.owner.owner_identity)
         resumed = self.start('--resume', 'captured-recovery', expect=b'Retained frontend input')
         resumed.repaint_until(b'Retained frontend input')
+        resumed.attached()
+        resumed.write(b'inew draft \x1b')
+        self.wait_synced('new draft ')
         resumed.command('w')
         resumed.repaint_until(b'Workspace saved')
         saved = next(iter(self.snapshots().values()))['state']
+        self.assertTrue(saved['windows'][0]['native'])
         self.assertEqual(base64.b64decode(saved['native_input'][0]['input'], validate=True),
                          pending)
         resumed.command('recover')
         resumed.repaint_until(b'Frontend input recovered as unsent text')
-        saved = self.wait_snapshot(lambda rows: 'native_input' not in
-                                   next(iter(rows.values()))['state'])
-        self.assertEqual(rollout(next(iter(saved.values()))['state']['buffers'][0])['draft'],
-                         pending.decode().replace('\r', '\n'))
+        expected = 'new draft ' + pending.decode().replace('\r', '\n')
+        self.wait_synced(expected)
+        saved = next(iter(self.snapshots().values()))['state']
+        self.assertNotIn('native_input', saved)
+        self.assertEqual(rollout(saved['buffers'][0])['draft'], expected)
         self.assertEqual(self.inputs(), [])
         self.assertEqual(self.owner.provider.requests, [])
         resumed.finish('workspace detach')

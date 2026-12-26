@@ -123,9 +123,10 @@ Frontend frame acknowledgements and editor snapshots remain readable while an
 older submission waits for reconciliation. Captured input actions wait in FIFO
 order while the same channel continues carrying feedback and editor snapshots.
 Workspace snapshots retain unforwarded action text with each pane's private input.
-After restart, :recover returns it as unsent text for review, without replaying
-commands or control keys. Queued actions retain a closed pane until recovery and
-prevent classic handoff or owner shutdown from discarding them.
+After restart, the editor accepts new input while the saved bytes stay separate
+from the live input queue. :recover appends them as unsent text for review.
+Queued actions retain a closed pane until recovery and prevent classic handoff
+or owner shutdown from discarding them.
 A renamed conversation's pending result follows its originating window.
 Editor checkpoints carry the frontend's actual verbosity into its saved window
 state. Local /verbose changes affect future output in that frontend; existing
@@ -912,12 +913,15 @@ candidates. `-N` names a new workspace and rejects an existing workspace name.
 launch creates a workspace only when there is state worth saving; leaving an
 untouched initial picker does not accumulate empty records.
 
-`vm --session ID` explicitly uses the normal agent resume behavior: attach a live
-owner or start a stopped one. Restoring a saved workspace is more conservative:
-reconnect its live owners, show stopped sessions as stored history and offer
-explicit resume for those sessions. Restore never replays prompts, sends saved
-chat text, reconnects an explicitly removed IRC endpoint or automatically starts
-all previously open model engines. Existing ordinary `snajpagent -l`, `--resume`,
+On POSIX, `vm --resume`, `vm --last` and the workspace picker use the same
+session lifecycle as `vm --session ID` for each displayed session. Native panes
+and writable transcripts with saved control intent or a synchronized draft
+baseline reopen the editor in FOLLOW. A history-only view has no such baseline.
+After display setup, the workspace reattaches running owners and starts each
+stopped session once, sharing the launch across its splits. Read-only history,
+reports and hidden buffers alone never start an owner. A controller refusal
+leaves the existing owner in place. Normal resume can continue goals and queued
+work. Saved drafts and keystrokes remain unsent. Ordinary `snajpagent -l`, `--resume`,
 `--attach` and `-N` retain their agent-session meanings. `vm --attach` is not
 introduced: `vm --resume` restores workspace state and `--session` selects an
 agent. This supersedes the initial design's `vm --resume AGENT_SESSION` examples;
@@ -2074,7 +2078,7 @@ data-structure shape.
 | Input | Slow/fragmented Escape, UTF-8 and bracketed paste; a paste ending exactly at a read boundary appears without an extra key. Pasted Vim commands never execute. Composer edits, undo and queue handling preserve text. |
 | Grid | PTY screen assertions cover partial writes, blocked output, resize, wide/combining text, external return and force-redraw. No protocol frame or raw model escape reaches the visible terminal. |
 | Windows and lifecycle | Same-conversation splits share one draft; different queries/channels have distinct drafts and frozen routes. Session buffers share one controller. Verify pane-local `:q`/`:q!` and workspace-wide `:qa`/`:qa!` scope in transcripts and queries, `:wq`/`:wqa`, busy refusals, failed writes, `:close`, `:only`, `:detach`, unsent drafts, failed attach, stale generation and lost acknowledgement without duplicate input or owner kill. |
-| Saved workspaces | `vm -N`, `-l N`, `--resume`, `--last`, rename and atomic save use a separate namespace from agent CLI flags. Restore split proportions, buffer addresses and anchors across exit/crash; detect live locks and corrupt/newer snapshots. Retain conflicting newer drafts. Never send saved text or restart stopped agents implicitly. |
+| Saved workspaces | `vm -N`, `-l N`, `--resume`, `--last`, rename and atomic save use a separate namespace from agent CLI flags. Restore split proportions, buffer addresses and anchors across exit/crash; detect live locks and corrupt/newer snapshots. Retain conflicting newer drafts. Reattach running agents and resume stopped session panes once per owner on POSIX. Keep saved text unsent. |
 | IRC direct routing | Operator and agent DMs work with the built-in and an external IRC fixture, including peers without common channels. Verify exact recipient/identity, same nick on different endpoints/sessions, nick changes/reuse, reconnect, line splitting, errors, NOTICE/actions and mid-send focus changes. Public `/all` never includes queries. |
 | IRC privacy and history | Uninvolved clients, channel history and hosting-agent context never receive peer DMs. Operator DMs stay out of model admission/default history and IRC summaries. Agent DMs wake the right admission path. Resume and read-only history retain recipient/provenance; older readers reject the new schema before mutation. |
 | Session list | Observers leave status unchanged; VM controllers show attached; disconnect shows detached only after verified release. Newest activity ordering and selected-row identity survive refresh. |

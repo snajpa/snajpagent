@@ -300,8 +300,10 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         resumed = self.start('--resume', 'one-stopped', columns=180, expect=b'\x1b[?1049h')
         self.status(second, 'attached')
         resumed.repaint_until(b'second draft')
-        self.status(first, 'stored')
-        resumed.finish('qa')
+        self.status(first, 'attached')
+        resumed.repaint_until(b'first draft')
+        self.assertEqual(len(self.owner_pids()), 2)
+        resumed.finish('wqa!')
 
     def test_workspace_save_and_exit_after_session_quit(self):
         child = self.start('-N', 'stop-one', columns=180)
@@ -380,20 +382,97 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         resumed.finish('wqa!')
         self.status(journal.parent.name, 'stored')
 
-    def test_explicit_resume_and_saved_workspace_never_restart_stopped_owner(self):
+    def test_resume_restarts_shared_session_once_and_preserves_input(self):
         journal = self.seed()
-        child = self.start('-N', 'saved', '--session', journal.parent.name, expect=b'\x1b[?1049h')
+        sid = journal.parent.name
+        child = self.start('-N', 'saved', '--session', sid, columns=180, expect=b'\x1b[?1049h')
         self.ready(child)
+        child.write(b'iunsent on shutdown\x1b:vsp; focus 1\r')
+        child.repaint_until(b'unsent on shutdown')
         child.finish('wqa!')
-        self.status(journal.parent.name, 'stored')
+        self.status(sid, 'stored')
+        state = next(iter(self.snapshots().values()))['state']
+        self.assertEqual(len(state['windows']), 2)
+        self.assertEqual(state['focus'], 1)
         count = len([e for e in self.events(journal) if e['type'] == 'input_received'])
-        restored = self.start('--resume', 'saved', expect=b'\x1b[?1049h')
-        restored.repaint_until(b'stored; :session')
-        self.status(journal.parent.name, 'stored')
-        self.assertEqual(self.owner_pids(), [])
-        restored.command('session')
-        self.ready(restored)
+        restored = self.start('--last', columns=180, expect=b'\x1b[?1049h')
+        self.status(sid, 'attached')
+        restored.repaint_until(b'unsent on shutdown')
+        self.assertEqual(len(self.owner_pids()), 1)
+        self.assertEqual(self.journals(), [journal])
         self.assertEqual(len([e for e in self.events(journal) if e['type'] == 'input_received']), count)
+        restored.command('wa')
+        restored.repaint_until(b'Workspace saved')
+        after = next(iter(self.snapshots().values()))['state']
+        self.assertEqual(after['layout'], state['layout'])
+        self.assertEqual(after['focus'], state['focus'])
+        self.assertTrue(all(w['native'] and w['history']['follow'] for w in after['windows']))
+        restored.write(b'A continued\r')
+        restored.repaint_until(b'unsent on shutdown continued')
+        deadline = time.monotonic() + 5
+        while len(self.provider.requests) < 2 and time.monotonic() < deadline:
+            restored.read(.02)
+        self.assertEqual(len(self.provider.requests), 2)
+        restored.finish('wqa!')
+        inputs = [e['data']['text'] for e in self.events(journal) if e['type'] == 'input_received']
+        self.assertEqual(inputs[count:], ['unsent on shutdown continued'])
+
+    def test_resume_reattaches_a_released_session_but_leaves_browsing_alone(self):
+        history = self.seed()
+        original = history.read_bytes()
+        child = self.start('-N', 'released', columns=200)
+        child.command('new working')
+        journal = self.ready(child, 2)
+        sid = journal.parent.name
+        child.write(b'iunsent-work\x1b:detach\r')
+        self.status(sid, 'detached')
+        child.command('vsp')
+        child.command('history ' + history.parent.name)
+        child.repaint_until(b'launch-answer-marker')
+        child.finish('qa')
+        owners = self.owner_pids()
+        restored = self.start('--resume', 'released', columns=200, expect=b'Workspace restored')
+        self.status(sid, 'attached')
+        restored.repaint_until(b'unsent-work')
+        restored.command('focus 1')
+        restored.write(b'A-resumed\x1b:wa\r')
+        restored.repaint_until(b'Workspace saved')
+        state = next(iter(self.snapshots().values()))['state']
+        self.assertEqual([w['native'] for w in state['windows']], [True, False])
+        working = next(b for b in state['buffers'] if b['session'] == sid)
+        self.assertEqual(rollout(working)['draft'], 'unsent-work-resumed')
+        self.assertEqual(self.owner_pids(), owners)
+        self.status(history.parent.name, 'stored')
+        self.assertEqual(history.read_bytes(), original)
+        restored.finish('wqa!')
+
+    def test_resume_recovers_controlled_history_as_live_panes(self):
+        child = self.start('-N', 'controlled', columns=180)
+        child.command('new alpha')
+        journal = self.ready(child)
+        child.write(b'iheld draft\x1b:vsp\r')
+        child.repaint_until(b'held draft')
+        child.finish('qa')
+        sid = journal.parent.name
+        self.status(sid, 'detached')
+        owners = self.owner_pids()
+        # A previous failed restore saved the control request but lost the
+        # native editor flag. Both FOLLOW and HOLD variants occur in the wild.
+        path, = self.state.glob('workspaces/*/workspace.json')
+        saved = json.loads(path.read_text())
+        self.assertTrue(saved['state']['buffers'][0]['control'])
+        for i, window in enumerate(saved['state']['windows']):
+            window['native'] = False
+            window['history']['follow'] = bool(i)
+        path.write_text(json.dumps(saved))
+        restored = self.start('--resume', 'controlled', columns=180, expect=b'Workspace restored')
+        self.status(sid, 'attached')
+        restored.repaint_until(b'held draft')
+        restored.command('wa')
+        restored.repaint_until(b'Workspace saved')
+        state = next(iter(self.snapshots().values()))['state']
+        self.assertTrue(all(w['native'] and w['history']['follow'] for w in state['windows']))
+        self.assertEqual(self.owner_pids(), owners)
         restored.finish('wqa!')
 
     def test_picker_enter_resumes_and_live_selection_keeps_same_owner(self):

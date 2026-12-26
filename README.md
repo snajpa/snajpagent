@@ -129,9 +129,11 @@ Add `!` to `:wq` or `:wqa` to interrupt busy agents after saving.
 workspace agents. In 0.99.10, `:qa!` skips the final save and detaches.
 Use `:qa` to save and detach on either version.
 
-Run `snajpagent vm --resume review` to restore the layout. Stopped sessions
-stay stopped until you resume them. The experimental Windows workspace
-supports one live agent and lacks persistent detach.
+Run `snajpagent vm --resume review` to restore the splits, focus and drafts.
+On Linux and macOS, each session pane returns to live output. Running agents
+reattach and stopped agents resume, including after `:wqa`. Splits of the same
+session share one agent. Saved drafts stay unsent. The experimental Windows
+workspace supports one live agent; use `:session` to start it again.
 
 ### Browser terminal
 
