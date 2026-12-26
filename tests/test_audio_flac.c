@@ -127,6 +127,18 @@ main(int argc, char **argv)
         if (decoded.data[2u * i] != (unsigned char)i ||
             decoded.data[2u * i + 1u] != (unsigned char)((uint16_t)i >> 8u)) goto done;
     encoded.len = 1u;
+    encoded.max = SIZE_MAX;
+#if SIZE_MAX > INT64_MAX
+    if (!snag_av_flac(samples, 1u, &encoded, NULL, NULL, error, sizeof(error)) ||
+        encoded.len != 1u) goto done;
+    encoded.max = SNAG_MEDIA_REQUEST_MAX;
+    if (!snag_av_flac(samples, SIZE_MAX, &encoded, NULL, NULL, error, sizeof(error)) ||
+        encoded.len != 1u) goto done;
+#else
+    if (snag_av_flac(samples, 1u, &encoded, NULL, NULL, error, sizeof(error)) ||
+        encoded.len <= 1u) goto done;
+    encoded.len = 1u;
+#endif
     encoded.max = 32u;
     if (!snag_av_flac(samples, 65549u, &encoded, NULL, NULL, error, sizeof(error)) ||
         encoded.len != 1u || encoded.data[0] != '!') goto done;
