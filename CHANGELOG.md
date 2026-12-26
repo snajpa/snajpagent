@@ -15,6 +15,8 @@
 
 - Send initial chat on resume to the current hosted IRC room before continuing
   a saved goal. A stale membership no longer leaves that message in the draft.
+- Keep Vim workspaces, audio and video processing and PDF support in Windows
+  and BSD downloads when building from the new minimal source defaults.
 - Restore FLAC encoding builds with older FFmpeg headers and on 32-bit Linux.
   Keep the audio echo filter compatible with OpenBSD 3.5.
 - Select Ultrafast with `/fast ultra` or toggle it with `/ultrafast`.

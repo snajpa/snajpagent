@@ -349,9 +349,9 @@ too, and a linked profile whose libraries sit outside the default search path
 also needs a runpath on the test binaries, which the build recipe passes through
 `LDFLAGS`. No Nix derivation invokes it, and the app derivations set
 `dontConfigure` so stdenv's default phase cannot either: a sandbox probe would
-find no dependency and turn the modalities off. The Nix builds take their
-modality values from the tracked `config.mk` and override only what a target
-needs, such as `WITH_OFFICE=0` in the Linux and Windows targets.
+find no dependency and turn the modalities off. The production platform recipes enable Vim workspaces, audio and video
+processing, PDF support, device audio and Office commands explicitly. Native
+builds start with these optional features off until configured.
 
 Custom lean builds may set `WITH_AV=0`, `WITH_OFFICE=0`, or
 `WITH_AUDIO_DEVICE=0`; `WITH_PDF=0` also requires `WITH_OFFICE=0` because Office
@@ -359,8 +359,7 @@ page validation/rendering uses Poppler. Official desktop releases never bundle a
 runtime: they take the commanded engine (`WITH_OFFICE=0` with
 `WITH_OFFICE_COMMANDS=1`), which links no Office library and resolves an engine
 installed on the target, verified before use and reported when absent.
-The branch's portable recipes have not yet been reconciled with these inputs;
-the historical closure descriptions below do not qualify multimodal artifacts.
+Historical closure descriptions below apply to the builds they describe.
 
 
 This repository intentionally does **not** vendor third-party implementation
@@ -437,8 +436,8 @@ model and preset notices accompany the separately prepared assets.
 ## Multimodal development adapters
 
 Audio/video decoding links FFmpeg libraries through `pkg-config` (libavformat,
-libavcodec, libavutil, libswresample and libswscale). `WITH_AV=1` is the default;
-`WITH_AV=0` omits file decoding for custom lean builds. `AV_CFLAGS`/`AV_LIBS`
+libavcodec, libavutil, libswresample and libswscale). `WITH_AV=1` enables file decoding;
+`WITH_AV=0` omits it for lean builds. `AV_CFLAGS`/`AV_LIBS`
 accept cross-toolchain flags. PDF text and page rendering link Poppler's core
 and libpng through a narrow C++20 adapter, using the existing retained-file
 reader. `WITH_PDF=1` is the default; `WITH_PDF=0` omits PDF support without a
