@@ -185,11 +185,6 @@ test_all_prefixes(void)
         memcpy(&saved, &absent, sizeof(saved));
         assert(snag_binary_index_read_verified(fd, &identity, n, roots[n], n + 1u, &absent) == 1);
         assert(!memcmp(&absent, &saved, sizeof(saved)));
-        for (uint64_t turn = 1u; turn <= (n + 1u) / 3u; ++turn) {
-            struct snag_binary_index_entry entry;
-            assert(!snag_binary_index_turn_verified(fd, &identity, n, roots[n], turn, &entry));
-            assert(entry.sequence == turn * 3u - 1u && entry.kind == SNAG_BINARY_TURN_STARTED);
-        }
         if (n < 257u) {
             struct snag_buf appended = {.max = 4096u};
             struct snag_binary_index_entry next = entry_at(n + 1u);
@@ -426,9 +421,6 @@ test_failures(void)
     assert(snag_binary_index_read_verified(fd, &identity, 0u, root, 0u, &entry) < 0);
     assert(snag_binary_index_read_verified(fd, &identity, 0u, root, 1u, NULL) < 0);
     assert(snag_binary_index_read_verified(fd, &identity, UINT64_MAX, root, 1u, &entry) < 0);
-    assert(snag_binary_index_turn_verified(fd, &identity, 0u, root, 1u, &entry) == 1);
-    assert(snag_binary_index_turn_verified(fd, &identity, 0u, root, 0u, &entry) < 0);
-    assert(snag_binary_index_turn_verified(fd, &identity, UINT64_MAX, root, 1u, &entry) < 0);
     assert(!close(fd));
     snag_buf_free(&out);
 }

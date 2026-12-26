@@ -254,6 +254,7 @@ test_batches(void)
         assert(!snag_binary_index_read_hint(fd, &identity, sequence, &entry));
         assert(!snag_binary_index_read_verified(fd, &identity, 7u, root, sequence, &entry));
         assert(entry.sequence == sequence && entry.turn == ordinal[sequence - 1u]);
+        if (sequence % 2u == 0u) assert(entry.kind == SNAG_BINARY_TURN_STARTED);
         size_t which = sequence <= 4u ? 0u : 1u;
         struct snag_binary_record record = {0};
         assert(!snag_binary_index_resolve(&entry, &anchors[which], &anchors[which + 1u],
@@ -316,20 +317,9 @@ test_batches(void)
     assert(snag_seek(journal, 0, SEEK_CUR) == 9);
     assert(!close(journal));
     snag_buf_free(&scratch);
-    for (uint64_t turn = 1u; turn <= 3u; ++turn) {
-        assert(!snag_binary_index_turn_hint(fd, &identity, 7u, turn, &entry));
-        assert(!snag_binary_index_turn_verified(fd, &identity, 7u, root, turn, &entry));
-        assert(entry.turn == turn && entry.sequence == turn * 2u &&
-            entry.kind == SNAG_BINARY_TURN_STARTED);
-    }
     struct snag_binary_index_entry saved;
+    memset(&entry, 0x5a, sizeof(entry));
     memcpy(&saved, &entry, sizeof(saved));
-    assert(snag_binary_index_turn_hint(-1, &identity, 0u, 1u, &entry) < 0);
-    assert(!memcmp(&saved, &entry, sizeof(saved)));
-    assert(snag_binary_index_turn_hint(fd, &identity, 0u, 1u, &entry) == 1);
-    assert(snag_binary_index_turn_hint(fd, &identity, UINT64_MAX, 1u, &entry) < 0);
-    assert(snag_binary_index_turn_hint(fd, &identity, 7u, 4u, &entry) == 1);
-    assert(!memcmp(&saved, &entry, sizeof(saved)));
     assert(snag_binary_index_read_hint(fd, &identity, 8u, &entry) == 1);
     assert(!memcmp(&saved, &entry, sizeof(saved)));
     assert(snag_seek(fd, 0, SEEK_CUR) == 7);
@@ -343,8 +333,7 @@ test_batches(void)
     assert(snag_seek(fd, wrong_offset, SEEK_SET) == wrong_offset);
     assert(!snag_write_full(fd, wrong_entry, sizeof(wrong_entry)));
     assert(snag_seek(fd, 7, SEEK_SET) == 7);
-    assert(snag_binary_index_turn_hint(fd, &identity, 7u, 2u, &entry) < 0 && errno == EINVAL);
-    assert(snag_binary_index_turn_verified(fd, &identity, 7u, root, 2u, &entry) < 0);
+    assert(snag_binary_index_read_verified(fd, &identity, 7u, root, 4u, &entry) < 0);
     assert(!memcmp(&saved, &entry, sizeof(saved)) && snag_seek(fd, 0, SEEK_CUR) == 7);
     assert(snag_seek(fd, wrong_offset, SEEK_SET) == wrong_offset);
     assert(!snag_write_full(fd, index.data + (size_t)wrong_offset, sizeof(wrong_entry)));
