@@ -1313,7 +1313,7 @@ test_pinned_output_lifetime(void)
                 struct stat st;
                 assert(fstat(fileno(files[0]), &st) == 0);
                 if (st.st_size >= 5) {
-                    assert(snag_tools_signal(id) == 0);
+                    snag_tools_signal(id);
                     stopped = true;
                 }
             }

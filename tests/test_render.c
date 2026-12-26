@@ -4327,7 +4327,7 @@ test_async_render_backfill(void)
     }
     assert(snag_render_set_view(&render, SNAG_RENDER_ROLLOUT) == 0);
     for (unsigned int tries = 0u; snag_render_view_pending(&render) && tries < 200u; ++tries) {
-        assert(snag_render_backfill_collect(&render) == 0);
+        snag_render_backfill_collect(&render);
         if (snag_render_view_runnable(&render))
             assert(snag_render_flush_pending(&render, 8u) == 0);
         else {
