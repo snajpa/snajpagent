@@ -1949,11 +1949,6 @@ snag_app_help(struct app_state *app, const char *command)
     return rc;
 }
 static int
-show_setting(struct app_state *app, const char *name, const char *value)
-{
-    return app_reportf(app, "%s for next turn: %s (until changed)", name, value);
-}
-static int
 refresh_model_cache(struct app_state *app, const struct snag_provider_config *only,
     char *error, size_t error_size)
 {
@@ -3313,7 +3308,10 @@ change_effort(struct app_state *app, const char *value, bool active)
     char error[256] = {0};
     char *copy = NULL;
     char *effort = NULL;
-    if (!value) return show_setting(app, "effort", app->session.default_effort);
+    if (!value) {
+        return app_reportf(app, "effort for next turn: %s (until changed)",
+            app->session.default_effort);
+    }
     copy = snag_strdup_checked(value, SNAG_CONFIG_EFFORT_MAX - 1u);
     if (copy) effort = trim_selector_part(copy);
     if (!effort || !snag_app_resolve_effort(effort)) {
@@ -5213,13 +5211,14 @@ snag_app_finish_policy_stop(struct app_state *app, const char *turn_id,
 }
 
 static int
-interrupt_turn(struct app_state *app, const char *turn_id, const char *cause, bool user_interrupt,
-    const char *origin, const char *reason, char *error, size_t error_size)
+interrupt_turn(struct app_state *app, const char *turn_id, bool user_interrupt,
+    char *error, size_t error_size)
 {
     char id[SNAG_ID_HEX_LEN + 1u];
     snag_app_irc_summary_close(app);
     memcpy(id, turn_id, sizeof(id));
-    if (snag_app_close_active_processes(app, id, cause, user_interrupt, error, error_size) < 0)
+    if (snag_app_close_active_processes(app, id, "user_interrupt", user_interrupt, error,
+            error_size) < 0)
         return -1;
     if (app->input_closed && !app->session.cancel_requested)
         return commit_event(app, "turn_recovery",
@@ -5227,8 +5226,8 @@ interrupt_turn(struct app_state *app, const char *turn_id, const char *cause, bo
                 id, "internal", "Session closed; unfinished turn retained for resume."),
             error, error_size);
     return commit_event(app, "turn_interrupted",
-        json_pack("{s:s,s:s,s:s}", "origin", origin, "reason", reason, "turn_id", id), error,
-        error_size);
+        json_pack("{s:s,s:s,s:s}", "origin", "user", "reason", "cancelled", "turn_id", id),
+        error, error_size);
 }
 
 static int
@@ -5252,8 +5251,7 @@ recover_session(struct app_state *app, char *error, size_t error_size)
         return -1;
     if (session->cancel_requested) {
         if (terminalize_pending(app, turn_id, "turn_cancelled", error, error_size) < 0 ||
-            interrupt_turn(app, turn_id, "user_interrupt", false, "user", "cancelled", error,
-                error_size) < 0 ||
+            interrupt_turn(app, turn_id, false, error, error_size) < 0 ||
             snag_app_goal_pause(app, "user", error, error_size) < 0)
             return -1;
         return app_warning(app, "recovered deliberate turn cancellation");
@@ -5677,9 +5675,7 @@ handoff:
     }
     if (!strcmp(handoff, "turn_cancelled")) {
         app->interrupt_requested = true;
-        if (interrupt_turn(
-                app, turn_id, "user_interrupt", true, "user", "cancelled", error, error_size) < 0)
-            return -1;
+        if (interrupt_turn(app, turn_id, true, error, error_size) < 0) return -1;
         return 2;
     }
     return 0;
@@ -5723,8 +5719,7 @@ execute_calls(struct app_state *app, const char *turn_id, const struct snag_resp
 static int
 finish_user_interrupt(struct app_state *app, const char *turn_id, char *error, size_t error_size)
 {
-    if (interrupt_turn(
-            app, turn_id, "user_interrupt", true, "user", "cancelled", error, error_size) < 0) {
+    if (interrupt_turn(app, turn_id, true, error, error_size) < 0) {
         (void)app_error(app, error[0] ? error : "interruption could not be persisted");
         return 3;
     }
@@ -7136,8 +7131,8 @@ run_tracked_turn(struct app_state *app, const char *prompt, const struct snag_qu
         if (wait_rc) {
             if (app->session.active_turn) {
                 char error[256] = {0};
-                if (interrupt_turn(app, app->session.active_turn_id, "user_interrupt", true, "user",
-                        "cancelled", error, sizeof(error)) < 0)
+                if (interrupt_turn(app, app->session.active_turn_id, true, error,
+                        sizeof(error)) < 0)
                     (void)app_error(app, error);
             }
             if (wait_rc == 2) (void)app_warning(app, "turn interrupted");
@@ -7203,8 +7198,7 @@ run_tracked_turn(struct app_state *app, const char *prompt, const struct snag_qu
         (app->session.response_open || app->session.response_complete ||
             app->session.process_count || app->session.pending_call_count || !app->input_closed)) {
         char error[256] = {0};
-        if (interrupt_turn(app, app->session.active_turn_id, "user_interrupt", true, "user",
-                "cancelled", error, sizeof(error)) < 0)
+        if (interrupt_turn(app, app->session.active_turn_id, true, error, sizeof(error)) < 0)
             (void)app_error(app, error);
     }
     app->recovery_delay_ms = 0u;
@@ -7273,15 +7267,6 @@ append_command_literal(struct snag_buf *command, const char *word)
     return snag_buf_append(command, word, strlen(word));
 }
 
-static int
-append_command_option(struct snag_buf *command, const char *option, const char *argument)
-{
-    return append_command_literal(command, option) < 0 ||
-                   snag_command_argument(command, argument) < 0
-               ? -1
-               : 0;
-}
-
 static char *
 resume_command(const char *program, const char *dotdir, const char *id, bool workspace)
 {
@@ -7300,7 +7285,8 @@ resume_command(const char *program, const char *dotdir, const char *id, bool wor
     if (!resolved) return NULL;
     if (snag_command_argument(&command, resolved) < 0 ||
         (workspace && append_command_literal(&command, "vm") < 0) ||
-        (!is_default && append_command_option(&command, "--dotdir", dotdir) < 0) ||
+        (!is_default && (append_command_literal(&command, "--dotdir") < 0 ||
+            snag_command_argument(&command, dotdir) < 0)) ||
         append_command_literal(&command, "--resume") < 0 ||
         snag_command_argument(&command, id) < 0 || snag_command_finish(&command) < 0 ||
         snag_buf_terminate(&command) < 0)
@@ -7914,8 +7900,7 @@ interactive_loop(struct app_state *app, const char *initial)
                             json_pack("{s:s}", "turn_id", turn_id), error, sizeof(error)) < 0 ||
                         terminalize_pending(app, turn_id, "turn_cancelled", error, sizeof(error)) <
                             0 ||
-                        interrupt_turn(app, turn_id, "user_interrupt", true, "user", "cancelled",
-                            error, sizeof(error)) < 0 ||
+                        interrupt_turn(app, turn_id, true, error, sizeof(error)) < 0 ||
                         snag_app_goal_pause(app, "user", error, sizeof(error)) < 0)
                         goto ui_failed;
                 }

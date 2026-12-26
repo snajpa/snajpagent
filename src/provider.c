@@ -136,11 +136,11 @@ ctx_error(struct provider_ctx *ctx, const char *message)
 }
 
 static const char *
-stream_or_sse_error(struct provider_ctx *ctx, const char *sse_error, const char *fallback)
+stream_or_sse_error(struct provider_ctx *ctx, const char *sse_error)
 {
     if (ctx->stream.failed) return snag_responses_stream_error(&ctx->stream);
     if (sse_error && sse_error[0]) return sse_error;
-    return fallback;
+    return "invalid provider SSE stream";
 }
 
 static bool
@@ -329,7 +329,7 @@ write_cb(char *ptr, size_t size, size_t nmemb, void *opaque)
         ctx->semantic_body_seen = true;
         if (snag_sse_feed(&ctx->sse, ptr, len, error, sizeof(error)) < 0) {
             (void)snprintf(ctx->error, sizeof(ctx->error), "%s",
-                stream_or_sse_error(ctx, error, "invalid provider SSE stream"));
+                stream_or_sse_error(ctx, error));
             return 0;
         }
     } else

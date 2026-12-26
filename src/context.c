@@ -931,14 +931,13 @@ append_messagef(
 }
 
 static int
-append_user_content(
-    struct context_builder *builder, const char *role, const char *text, const json_t *content)
+append_user_content(struct context_builder *builder, const char *text, const json_t *content)
 {
     if (json_is_null(content)) content = NULL;
     json_t *parts = snag_media_message_content(builder->session->dir_fd, text, content);
     if (!parts) return -1;
     return json_array_append_new(
-        builder->request_input, json_pack("{s:s,s:o}", "role", role, "content", parts));
+        builder->request_input, json_pack("{s:s,s:o}", "role", "user", "content", parts));
 }
 
 static char *
@@ -1178,7 +1177,7 @@ static int
 append_input(struct context_builder *builder, const char *text, const char *kind, const char *id,
     uint64_t received, uint64_t first, const json_t *content)
 {
-    if (!builder->input_timed && !first) return append_user_content(builder, "user", text, content);
+    if (!builder->input_timed && !first) return append_user_content(builder, text, content);
     json_t *message = json_pack("{s:s,s:s}", "role", "user", "content", "");
     json_t *entry = json_pack("{s:s,s:s,s:I,s:I,s:O}", "id", id, "kind", kind, "received",
         (json_int_t)received, "first", (json_int_t)first, "message", message);
@@ -1186,7 +1185,7 @@ append_input(struct context_builder *builder, const char *text, const char *kind
     if (message && entry && render_input_time(entry) == 0 &&
         json_array_append(builder->request_input, message) == 0 &&
         (first || json_array_append(builder->input_timing, entry) == 0))
-        rc = append_user_content(builder, "user", text, content);
+        rc = append_user_content(builder, text, content);
     json_decref(entry);
     json_decref(message);
     return rc;

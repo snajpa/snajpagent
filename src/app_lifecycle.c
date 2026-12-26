@@ -8,15 +8,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int
-render_event_seq(struct app_state *app, uint64_t seq, const char *type)
-{
-    return snag_ui_send(&app->ui,
-               (struct snag_ui_command){.kind = SNAG_UI_EVENT, .text = type, .data.seq = seq}) < 0
-               ? -1
-               : 0;
-}
-
 static bool
 span_equals(const char *text, size_t len, const char *word)
 {
@@ -183,7 +174,8 @@ snag_app_lifecycle_command(struct app_state *app, const char *line, bool *handle
             (void)snag_ui_text(&app->ui, SNAG_UI_ERROR, error);
             return -1;
         }
-        if (render_event_seq(app, seq, "session_delete_requested") < 0 ||
+        if (snag_ui_send(&app->ui, (struct snag_ui_command){.kind = SNAG_UI_EVENT,
+                .text = "session_delete_requested", .data.seq = seq}) < 0 ||
             snag_ui_text(&app->ui, SNAG_UI_HOST, "session deleted") < 0)
             return -1;
         *exit_now = true;

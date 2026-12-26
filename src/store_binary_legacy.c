@@ -2856,7 +2856,7 @@ put_public_item(json_t *data, const struct snag_binary_public_item *item)
 }
 
 static int
-put_public_items(json_t *data, const char *key, const struct snag_binary_public_items *items)
+put_partial_public(json_t *data, const struct snag_binary_public_items *items)
 {
     size_t offset = 0u;
     struct snag_binary_public_value value;
@@ -2878,7 +2878,7 @@ put_public_items(json_t *data, const char *key, const struct snag_binary_public_
         if (json_array_append_new(array, item) < 0) goto fail;
     }
     if (rc < 0 || snag_partial_public_validate(array, NULL, 0u) < 0) goto fail;
-    return snag_json_set_new(data, key, array);
+    return snag_json_set_new(data, "partial_public", array);
 fail:
     json_decref(array);
     return -1;
@@ -2909,7 +2909,7 @@ put_response_failure(json_t *data, const struct snag_binary_response_failure *va
         snag_json_set_new(data, "class", json_string(failure_classes[value->class_name])) < 0 ||
         snag_json_set_new(data, "retry_count", json_integer(value->retry_count)) < 0 ||
         put_text(data, "message", value->message) < 0 ||
-        put_public_items(data, "partial_public", &value->partial) < 0) {
+        put_partial_public(data, &value->partial) < 0) {
         return -1;
     }
     if (((value->present & SNAG_BINARY_FAILURE_POLICY_STOPPED) &&
@@ -2948,7 +2948,7 @@ put_response_end(json_t *data, const struct snag_binary_event *event)
             snag_json_set_new(data, "reason", json_string(interrupt_reasons[value->reason])) < 0) {
             return -1;
         }
-        return put_public_items(data, "partial_public", &value->partial);
+        return put_partial_public(data, &value->partial);
     }
     const struct snag_binary_response_correction *value = &event->data.response_correction;
     if (put_response_ids(data, value->turn, value->response, value->cycle) < 0 ||
@@ -2956,7 +2956,7 @@ put_response_end(json_t *data, const struct snag_binary_event *event)
         put_text(data, "text", value->text) < 0) {
         return -1;
     }
-    return put_public_items(data, "partial_public", &value->partial);
+    return put_partial_public(data, &value->partial);
 }
 
 static int
