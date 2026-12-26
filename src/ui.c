@@ -38,7 +38,6 @@ struct ui_message {
     struct snag_ui_command command;
     const json_t *prompt_frame;
     struct ui_snapshot snapshot;
-    struct snag_buf delivered;
     char error[256];
     int result, saved_errno;
     bool prompt_changed, public_continuation;
@@ -3316,7 +3315,7 @@ apply_display(struct snag_ui_display *display, struct ui_message *message)
         if (raw ? snag_term_write(
                       (int)message->command.data.value, message->command.text + offset, amount) < 0
                 : snag_render_rollout(&display->render, message->command.text + offset, amount,
-                      &message->delivered) < 0)
+                      NULL) < 0)
             return -1;
         offset += amount;
     }
@@ -3377,8 +3376,6 @@ presentation_main(void *opaque)
                 atomic_store(&runtime->fatal, errno ? errno : EIO);
         }
         if (message) {
-            /* A short delivery may release a citation held by the renderer. */
-            snag_buf_init(&message->delivered, message->command.len + 4u + SNAG_CITE_BLOCK_MAX);
             message->result = apply_display(display, message);
             message->saved_errno = errno;
             if (message->result < 0 && message->command.kind != SNAG_UI_VALIDATE &&
@@ -3480,8 +3477,7 @@ presentation_main(void *opaque)
 }
 
 static int
-request(struct snag_ui *ui, struct ui_message *message, struct snag_buf *delivered, char *error,
-    size_t error_size)
+request(struct snag_ui *ui, struct ui_message *message, char *error, size_t error_size)
 {
     int rc = -1, saved;
     struct snag_ui_runtime *runtime = ui->runtime;
@@ -3502,9 +3498,6 @@ request(struct snag_ui *ui, struct ui_message *message, struct snag_buf *deliver
     rc = message->result;
     adopt_snapshot(ui, &message->snapshot);
     if (error && error_size) (void)snprintf(error, error_size, "%s", message->error);
-    if (delivered && message->delivered.len &&
-        snag_buf_append(delivered, message->delivered.data, message->delivered.len) < 0)
-        rc = -1;
     if (rc == 0 && ui->observe && !message->command.retain_only) {
         const char *kind = NULL;
         switch (message->command.kind) {
@@ -3529,7 +3522,6 @@ request(struct snag_ui *ui, struct ui_message *message, struct snag_buf *deliver
             ui->observe(ui->observe_opaque, ui->prompt_wanted ? "prompt" : "prompt_closed",
                 ui->label, NULL);
     }
-    snag_buf_free(&message->delivered);
     if (rc < 0 && message->saved_errno) errno = message->saved_errno;
 out:
     saved = errno;
@@ -3543,7 +3535,7 @@ send_message(struct snag_ui *ui, struct ui_message *message, const char *text)
 {
     message->command.text = text;
     message->command.len = text ? strlen(text) : 0u;
-    return request(ui, message, NULL, NULL, 0u);
+    return request(ui, message, NULL, 0u);
 }
 
 static int
@@ -3575,7 +3567,7 @@ snag_ui_send(struct snag_ui *ui, struct snag_ui_command command)
     case SNAG_UI_DURABLE:
         return send_message(ui, &message, command.text);
     default:
-        return request(ui, &message, NULL, NULL, 0u);
+        return request(ui, &message, NULL, 0u);
     }
 }
 
@@ -4038,14 +4030,14 @@ snag_ui_open(struct snag_ui *ui, char *error, size_t error_size)
 {
     struct ui_message message = {.command = {.kind = SNAG_UI_OPEN}};
     if (ui->opened) return 0;
-    return request(ui, &message, NULL, error, error_size);
+    return request(ui, &message, error, error_size);
 }
 
 int
 snag_ui_external(struct snag_ui *ui, bool begin, char *error, size_t error_size)
 {
     struct ui_message message = {.command = {.kind = SNAG_UI_EXTERNAL, .data.value = begin}};
-    return request(ui, &message, NULL, error, error_size);
+    return request(ui, &message, error, error_size);
 }
 
 int
@@ -4056,7 +4048,7 @@ snag_ui_external_replay(
                                      .data.value = false,
                                      .text = (const char *)tail,
                                      .len = length}};
-    return request(ui, &message, NULL, error, error_size);
+    return request(ui, &message, error, error_size);
 }
 
 int
@@ -4415,19 +4407,12 @@ snag_ui_submitted(struct snag_ui *ui, const char *label, const char *text, bool 
 }
 
 int
-snag_ui_public(struct snag_ui *ui, const char *text, size_t len, struct snag_buf *delivered)
-{
-    struct ui_message message = {.command = {.kind = SNAG_UI_PUBLIC, .text = text, .len = len}};
-    return request(ui, &message, delivered, NULL, 0u);
-}
-
-int
 snag_ui_public_continue(struct snag_ui *ui, int fd)
 {
     struct ui_message message = {.public_continuation = true,
         .command = {.kind = SNAG_UI_PUBLIC_BEGIN,
             .data.public = {fd, SNAG_PRESENT_CONVERSATION}}};
-    return request(ui, &message, NULL, NULL, 0u);
+    return request(ui, &message, NULL, 0u);
 }
 
 int

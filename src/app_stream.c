@@ -126,8 +126,10 @@ snag_app_flush_public(struct app_state *app, bool force)
         size_t begin = item->committed;
         item->committed = end;
         app->public_flush_ms = now;
-        if (!app->stream_item_hidden)
-            rc = snag_ui_public(&app->ui, (char *)item->text.data + begin, end - begin, NULL);
+        if (!app->stream_item_hidden) {
+            rc = snag_ui_send(&app->ui, (struct snag_ui_command){.kind = SNAG_UI_PUBLIC,
+                .text = (char *)item->text.data + begin, .len = end - begin});
+        }
     }
     app->public_flushing = false;
     return rc < 0 ? stream_fail(app, errno, error[0] ? error : "public output delivery failed") : 0;

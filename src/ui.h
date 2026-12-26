@@ -188,8 +188,6 @@ int snag_ui_poll(struct snag_ui *ui, int timeout_ms,
                  enum snag_term_action *action, char **text);
 int snag_ui_submitted(struct snag_ui *ui, const char *label, const char *text,
                        bool input);
-int snag_ui_public(struct snag_ui *ui, const char *text, size_t len,
-                   struct snag_buf *delivered);
 int snag_ui_public_continue(struct snag_ui *ui, int fd);
 int snag_ui_orientation(struct snag_ui *ui, const struct snag_session *session,
                          bool resumed);
