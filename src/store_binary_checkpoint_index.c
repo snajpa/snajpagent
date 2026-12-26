@@ -445,17 +445,6 @@ snag_binary_cursor_read(int fd, const struct snag_binary_anchor *through, uint64
 }
 
 int
-snag_binary_checkpoint_cursor_read(int fd, const struct snag_binary_anchor *through,
-    const struct snag_binary_checkpoint_index *access, uint64_t end,
-    struct snag_binary_cursor *cursor,
-    int (*visit)(void *, const struct snag_binary_record *, uint64_t,
-        const struct snag_binary_cursor *), bool (*cancelled)(void *), void *opaque)
-{
-    if (!access) return snag_errno(EINVAL);
-    return cursor_read(fd, -1, NULL, through, access, end, cursor, visit, cancelled, opaque);
-}
-
-int
 snag_binary_checkpoint_query_cursor_read(int fd, int index_fd,
     const struct snag_binary_anchor *through, const struct snag_binary_checkpoint_index *access,
     const struct snag_binary_index_tree *frontier, uint64_t end, struct snag_binary_cursor *cursor,

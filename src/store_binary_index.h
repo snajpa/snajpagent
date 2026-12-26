@@ -108,16 +108,6 @@ int snag_binary_cursor_read(int fd, const struct snag_binary_anchor *through, ui
         const struct snag_binary_cursor *after),
     bool (*cancelled)(void *), void *opaque);
 
-/* Same traversal with non-NULL independently admitted working-set custody.
- * Each visited old record must have an exact canonical entry, otherwise ENOENT.
- * Only the bounded newer suffix is contiguous; missing old entries never grant
- * prefix access. Other cursor/callback/source authority contracts are unchanged. */
-int snag_binary_checkpoint_cursor_read(int fd, const struct snag_binary_anchor *through,
-    const struct snag_binary_checkpoint_index *, uint64_t end, struct snag_binary_cursor *,
-    int (*visit)(void *, const struct snag_binary_record *, uint64_t,
-        const struct snag_binary_cursor *after),
-    bool (*cancelled)(void *), void *opaque);
-
 /* Same guarded traversal for explicitly requested history. Missing old rows
  * require individual verified cache membership under the independently admitted
  * exact through frontier, never a root obtained from the cache. index_fd=-1
