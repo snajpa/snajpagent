@@ -50,7 +50,8 @@ class PortabilityTests(unittest.TestCase):
                 '#define SNAG_NET_READ 1\n#define SNAG_NET_WRITE 4\n#define EINTR 4\n'
                 'extern int errno;\nextern uint64_t snag_monotonic_ms(void);\n'
                 'extern int snag_socket_poll(snag_socket_event *, size_t, int);\n'
-                'void send_wait(struct snag_view_channel *channel, uint64_t deadline) {\n'
+                'void send_wait(struct snag_view_channel *channel, uint64_t deadline,\n'
+                '               int (*pump)(void *, unsigned int)) {\n'
                 'while (1) {\n' + wait + '\nbreak;\n}\n}\n')
         with tempfile.TemporaryDirectory(prefix='snag-send-poll-') as directory:
             path = Path(directory) / 'wait.c'
