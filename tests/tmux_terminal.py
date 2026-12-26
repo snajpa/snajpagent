@@ -1682,7 +1682,7 @@ def run_queue_case(binary, root):
         terminal.submit("/queue 1 delete")
         wait_event_count(terminal.dotdir, "future_turn_cancelled", 3)
         wait_idle_prompt_at_bottom(terminal, "/medium   ?% (1) »")
-        terminal.submit_wait("/q 1e", " ◴  ?% edit 1 › second")
+        terminal.submit_wait("/q 1e", "\n◴  ?% edit 1 › second")
         terminal.send_text(" active")
         terminal.send_key("Enter")
         wait_event_count(terminal.dotdir, "future_turn_edited", 1)
@@ -1696,9 +1696,9 @@ def run_queue_case(binary, root):
 
         # The editor holds the FIFO while the active turn completes. An
         # explicit cancellation would advance the queued user requests.
-        terminal.submit_wait("/queue 1 edit", " ◴  ?% edit 1 › second active")
+        terminal.submit_wait("/queue 1 edit", "\n◴  ?% edit 1 › second active")
         wait_event_count(terminal.dotdir, "turn_completed", 1)
-        wait_idle_prompt_at_bottom(terminal, "    ?% edit 1 › second active")
+        wait_idle_prompt_at_bottom(terminal, "\n   ?% edit 1 › second active")
         terminal.send_text(" idle")
         terminal.send_key("Enter")
         wait_event_count(terminal.dotdir, "future_turn_edited", 2)
@@ -1714,9 +1714,9 @@ def run_queue_case(binary, root):
                 "queued (/next or /q c) › second",
                 "queued (/next or /q c) › third",
                 "queued (/next or /q c) › fourth",
-                " ◴  ?% edit 1 › second active",
+                "\n◴  ?% edit 1 › second active",
                 "queued (/next or /q c) › fifth",
-                "    ?% edit 1 › second active idle",
+                "\n   ?% edit 1 › second active idle",
                 "future-turn queue is empty",
             ],
         )
@@ -3996,7 +3996,7 @@ def wait_current_prompt(terminal, operator, timeout=10.0):
     expected = (f"{operator}@{MACHINE_HOSTNAME} :" if operator else
                 " ordinary/uncached-start/low   0% ›")
     timestamped = re.compile(
-        rf"(?m)^   \d{{2}}:\d{{2}}:\d{{2}} {re.escape(expected)}$"
+        rf"(?m)^ \d{{2}}:\d{{2}}:\d{{2}} {re.escape(expected)}\Z"
     ) if operator else None
     return terminal.wait_until(
         lambda screen: (timestamped.search(screen.rstrip()) is not None)
