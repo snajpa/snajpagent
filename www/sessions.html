@@ -1,0 +1,83 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>First session — snajpagent</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="guide">
+  <header>
+    <nav aria-label="Guides">
+      <a href="index.html">snajpagent</a>
+      <a href="sessions.html" aria-current="page">Sessions</a>
+      <a href="workspace.html">Workspaces</a>
+      <a href="irc.html">IRC</a>
+      <a href="voice.html">Voice</a>
+      <a href="manual.html">Manual</a>
+    </nav>
+    <h1>First session</h1>
+  </header>
+  <main>
+    <p><a href="downloads.html">Download</a> the executable for your system.
+      Follow the <a href="manual.html#Choose_a_download">installation instructions</a>
+      to check its SHA-256 and put it on your PATH.</p>
+    <p>Start a session named <code>build</code>. On first use, select a provider
+      and a model, then sign in.</p>
+    <pre><code>snajpagent -N build</code></pre>
+    <p>Tools run with your account’s permissions. They can read files, write
+      changes and run commands without asking first.</p>
+
+    <h2 id="prompt">Give the agent a task</h2>
+    <p>The main view is called <em>rollout</em>. The agent starts in your
+      home directory. Give it the project path and a specific result to check.</p>
+    <pre><code>In ~/src/parser, add a test for empty input.
+Run it and show the result.</code></pre>
+    <p>Press <kbd>Enter</kbd> to send. While work is in progress, send a
+      correction with <kbd>Enter</kbd> or queue an ordinary follow-up with
+      <kbd>Tab</kbd> at the end of the line.</p>
+    <dl>
+      <dt><code>/verbose 1</code></dt>
+      <dd>Show tool calls. Use <code>/verbose 2</code> for previews or <code>/verbose 0</code> for conversation only.</dd>
+      <dt><code>/history 5</code></dt>
+      <dd>Read the last five turns.</dd>
+      <dt><code>/ro Where is the parser defined?</code></dt>
+      <dd>Ask a read-only question. The agent can inspect files but cannot run commands or edit them.</dd>
+      <dt><code>/help</code></dt>
+      <dd>List commands and keys.</dd>
+    </dl>
+
+    <h2 id="goals">Keep a task running</h2>
+    <p>A normal prompt ends with a final reply. A goal lets the agent
+      continue across turns. State the condition for completion.</p>
+    <pre><code>/goal Fix the empty-input case and run the parser tests.</code></pre>
+    <p>Use <code>/goal</code> to check progress. Append an ID to <code>/goal pause</code>
+      or <code>/goal resume</code> to select one goal. Pausing a goal lets
+      running commands finish. A blocked goal shows what it needs.</p>
+
+    <h2 id="detach">Leave and reconnect</h2>
+    <p>On Linux and macOS, enter <code>/s d</code> in an interactive ANSI
+      terminal. The agent keeps working. From another shell on the same host:</p>
+    <pre><code>snajpagent -l 0
+snajpagent --attach -N build</code></pre>
+    <p>The first command lists running sessions. If two share a name, use
+      <code>--attach</code> with the session ID. To check several agents at
+      once, run <a href="manual.html#Monitoring_sessions"><code>snajpagent top</code></a>.</p>
+    <p>To stop the session, use <code>/exit</code>. Restore it later with
+      <code>snajpagent --resume -N build</code>. Active goals can continue
+      on resume. Pause them before exit to keep them paused.</p>
+
+    <h2>Run a single prompt</h2>
+    <pre><code>snajpagent -e -- 'List the build targets in ~/src/parser' &gt; targets.txt</code></pre>
+    <p>The reply goes to standard output. Diagnostics and the resume command
+      go to standard error. Check the <a href="manual.html#Exit_status">exit status</a>
+      before using the result.</p>
+  </main>
+  <footer>
+    <a href="manual.html#Getting_started">Getting started</a>
+    <a href="manual.html#Troubleshooting">Troubleshooting</a>
+    <a href="workspace.html">Vim and web</a>
+  </footer>
+</body>
+</html>

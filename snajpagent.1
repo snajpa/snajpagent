@@ -1,5 +1,5 @@
 .\" SPDX-License-Identifier: GPL-2.0-only
-.TH SNAJPAGENT 1 "November 2026" "snajpagent" "User Commands"
+.TH SNAJPAGENT 1 "December 26, 2026" "snajpagent" "User Commands"
 .SH NAME
 snajpagent \- terminal coding agent with built-in IRC
 .SH SYNOPSIS
@@ -52,6 +52,10 @@ snajpagent \- terminal coding agent with built-in IRC
 .B mcp list|status|tools|reload|login|logout
 .RI [ SERVER ]
 .br
+.B snajpagent skills
+.RI [ options ]
+.RI [ command " [target]]"
+.br
 .B snajpagent remote
 .RI [ --config " PATH]"
 .RI [ --dotdir " PATH]"
@@ -61,7 +65,13 @@ snajpagent \- terminal coding agent with built-in IRC
 .B snajpagent vm
 .RI [ "-w [LISTEN] | --no-web" ]
 .RI [ --dotdir " PATH]"
-.RI [ -N " NAME | --resume WORKSPACE | --last | -l [N]]"
+.RI [ -N " NAME | --resume WORKSPACE | --last]"
+.RI [ --session " SESSION_ID]"
+.br
+.B snajpagent vm
+.RI [ --dotdir " PATH]"
+.B \-l
+.RI [ N ]
 .br
 .B snajpagent convert
 .RI [ --dotdir " PATH]"
@@ -75,31 +85,74 @@ snajpagent \- terminal coding agent with built-in IRC
 .RI [ --dotdir " PATH"]
 .RI [ --delay " SECONDS"]
 .RI [ --sort " total|state|turns|id"]
-.RI [ --color " auto|always|never"]
+.RI [ --color " auto|always|never | --no-color]"
 .SH DESCRIPTION
 .B snajpagent
-is a coding agent for the terminal, with a built-in IRC server and client.
-The model can read and edit files and run commands.  The program runs in the
-foreground and keeps resumable local sessions; there is no resident service.
+runs a coding agent in a terminal.  Give it a project path and a task.
+The agent can read and write files and run commands with your permissions,
+without per-command approval.  A new session starts in your home directory.
 .PP
-An interactive session can independently host one single-room IRC server and
-maintain up to 16 outgoing
-IRC connections.  Agents and channel operators share the room; the runtime
-owns joining, history, and reconnection.  Startup flags and runtime slash
-commands control this native networking without changing session identity.
+The main view, called rollout, shows the conversation and the agent's work.
+Enter a prompt for one turn or use
+.B /goal
+for work that continues across turns.  Sessions save history locally.
+Detaching leaves a running session behind; exiting stops it.
+.PP
+Use
+.B snajpagent vm
+for a workspace of split panes.  On POSIX builds with Vim support,
+.B \-w
+opens a single session or a workspace in a local browser.
+The browser link grants terminal control.  Keep it private.
+.PP
+Each interactive session can host one IRC room and connect to up to 16
+servers.  The built-in client joins the room, keeps history and reconnects.
+IRC has no authentication or TLS.  Use loopback, a trusted network or a
+secure tunnel.
 .SH "Getting started"
 .SS Documentation and build identity
-This manual describes the source revision it accompanies.  The web manual
-tracks current source; each downloadable release includes a matching manual.
 Run
 .B snajpagent \-V
-to identify the executable on disk.  A running session retains the code with
-which it started.  After an update, exit normally and use its printed resume
-command to launch the new code; a rebuild alone does not replace a live process.
+to identify the executable.  Use the manual supplied with the same build.
+The web manual follows the source tree.  See Unreleased in CHANGELOG.md
+for changes since the last download, including the browser terminal.
 .PP
-Check the downloads page for the latest stable release; this manual matches the
-release it ships with.  Later source commits are listed under Unreleased in
-CHANGELOG.md and do not replace the immutable release assets.
+An update takes effect at the next launch.  To move a running session to the
+new code, exit normally and run the printed resume command.
+.SS "First session"
+After installation, run:
+.PP
+.nf
+    snajpagent \-N build
+.fi
+.PP
+Choose a provider and a model if prompted.  At the prompt, enter:
+.PP
+.nf
+    In ~/src/parser, run the tests and report failures.
+.fi
+.PP
+Use your project's path.  Press Enter to submit.  Type
+.B /verbose 1
+to see tool activity or
+.B /help
+for commands and keys.
+.PP
+On Linux and macOS, enter
+.B /s d
+in an interactive ANSI terminal to leave the agent running.  At the shell,
+use the first command below to list live sessions and the second to reconnect:
+.PP
+.nf
+    snajpagent \-l 0
+    snajpagent \-\-attach \-N build
+.fi
+.PP
+Use
+.B /exit
+to stop the session.  To reopen it, run
+.BR "snajpagent --resume -N build" .
+Active goals may continue on resume.  Pause them before exit to keep them paused.
 .SS Choose a download
 The downloads page at
 .I https://agent.snajpa.net/downloads.html
@@ -326,6 +379,7 @@ with the home directory as their working directory. The model can call
 to inspect it and
 .B cd
 to change it; absolute paths work anywhere the process can access.
+.PP
 If a saved working directory has been moved, removed, replaced by a file,
 made inaccessible, disconnected from its filesystem or redirected through a
 symbolic-link loop,
@@ -334,6 +388,7 @@ the next model request. The change is reported locally and saved for resume.
 The model receives a host notice naming the old and new directories, the failure
 reason and the preserved state. That notice survives resume and compaction until
 explicit navigation selects a working directory.
+.PP
 POSIX directory checks allow one second for a stalled filesystem before falling
 back. Later requests use the home directory without retrying the abandoned path.
 Global and explicit documentation roots remain active; home-directory guidance
@@ -420,6 +475,7 @@ marks a submitted follow-up.  At execution, the prompt appears again in the
 transcript with the normal rollout prompt, current local timestamp and effective
 model settings.  The timestamp reflects dispatch; stored input provenance keeps
 the original receipt time.  Retries within that turn do not repeat its prompt.
+.PP
 An unfinished draft retains its text and original prompt timestamp.
 .B /next
 continues a paused queue;
@@ -432,6 +488,7 @@ later responses can still be changed now. Inspection and display commands
 run when accepted; deferred controls acknowledge the boundary they await and
 retain accepted intent for resume. A running foreground slash command owns the
 prompt. Bytes typed during it wait and are interpreted only after its result.
+.PP
 In rollout, an ordinary active-turn submission is echoed before the engine
 handoff, so it remains visible even if that handoff blocks the next composer.
 The steering record becomes durable when the engine admits it; successful
@@ -459,6 +516,7 @@ with shown turns, completions among those shown, and the total session turn coun
 Unfinished, failed and interrupted work is included. Automatic resume uses the
 same replay and defaults to one turn. The scan covers at most 4 MiB plus one
 complete event, counting text expanded from native references toward that budget.
+.PP
 A partial oldest turn is explicitly marked; omitted input
 is not rendered as user text. When the scan ends early, its continuation sequence
 locates older records through the model's read_session_history tool. IRC references
@@ -497,6 +555,7 @@ directory; absolute paths and
 .B ~/
 paths also work.  Spaces in a path are literal; you may enclose the whole
 path in single or double quotes.  Shell expansions in PATH are not evaluated.
+.PP
 The file is passed to the pager, without adding its contents to the session
 conversation or sending them to a provider.  This command also works while a
 turn is active.  It requires an interactive terminal and an enabled pager.
@@ -536,6 +595,7 @@ becomes
 followed by a space.  The nickname need not start the whole message:
 "please ask @bu" also completes.  A unique completion adds or reuses a space
 and leaves the cursor after it, ready for you to finish writing.
+.PP
 Channel completion uses that conversation's current members. A private query
 offers its peer and your local identity. Matching follows the endpoint's case
 rules. Departed members disappear; a stale membership supplies no candidates.
@@ -582,6 +642,7 @@ lists all goals and their IDs.
 pauses unfinished goals at a turn boundary;
 .B /goal resume
 resumes paused and ordinarily blocked goals. Add an ID to target one goal.
+.PP
 Goals held by a provider policy stop stay held.
 .B /goal clear ID
 cancels that goal while retaining history.
@@ -597,6 +658,7 @@ Laptop sleep pauses local transport progress; attachment and pending session tra
 wake instead of expiring during sleep. Use
 .B /s d
 to return to the shell while requests, commands, IRC and goals continue.
+.PP
 Graceful exit and detach deliver pending terminal output before returning to the shell.
 Detaching prints a shell-quoted --resume command with the full session ID and
 any nondefault --dotdir. Run it to reattach with the retained session settings.
@@ -604,6 +666,7 @@ Reconnect with
 .BR "snajpagent --attach SESSION_ID" ;
 .B \-A
 is the short option. Without an ID, select from the running-session list.
+.PP
 Name a new session with
 .BR "snajpagent -N lead" ,
 then reconnect with
@@ -614,6 +677,7 @@ inside an existing session to give it a name.
 Only one terminal controls a session at a time. The session keeps its unsent
 draft, selected view and destination; attachment displays bounded recent
 history before restoring the composer.
+.PP
 If an older classic terminal connection still holds the session, interactive
 .B --resume SESSION_ID
 asks whether to move it to this terminal. Type
@@ -623,6 +687,7 @@ and its work continue. Enter alone, n, Escape or Ctrl-C leaves the older termina
 in control. This requires an owner started with the updated code. Workspace
 controllers must detach their pane first; input already draining to the owner
 also prevents replacement until it finishes.
+.PP
 Typing and terminal resizing preserve the draft and previously displayed conversation.
 Buffered typing is displayed as a completed edit while resize controls remain responsive.
 Resizing while terminal output is blocked retains all newly typed command bytes.
@@ -685,6 +750,7 @@ attachment status is unavailable, then the 10 most recent stored sessions. Use
 to include 25 stored sessions, or
 .B snajpagent -l 0
 for running sessions only. Each group shows the latest saved activity first.
+.PP
 Session lists and name lookups read a consistent saved snapshot while a running
 session continues writing.
 Use
@@ -706,6 +772,7 @@ wait channel: operator, IRC endpoint/nick, timer, process handle, or external
 dependency. Only an explicit operator wait names the operator. An armed timer
 is reported separately; a wait label alone does not schedule one. Older blocked
 records without a wait channel show it as unspecified.
+.PP
 Armed waiting prompts continue after recovered active work.  Paused prompts
 need
 .B /next
@@ -787,7 +854,6 @@ show the server's reason once per outage and retry automatically. The chat promp
 shows connecting during a handshake and disconnected; retrying between attempts.
 An installed update takes effect when the hosting process is relaunched; existing
 processes keep their loaded executable.
-.PP
 .SS Host and join a room
 IRC is the built-in chat protocol.  Each session has an operator nickname
 (yours) and a model nickname.  In separate terminals, start a host and client:
@@ -833,6 +899,7 @@ The local operator and ordinary IRC clients receive channel mode
 .BR +o ;
 the model nick does not.  Current channel operators may change the topic; on a
 room this session hosts, the model link may set the topic as well.
+.PP
 Links declare their role at registration: the model link requests the
 .BR snajpagent/agent
 capability and sends the USER realname
@@ -855,22 +922,26 @@ starting a turn. A worker can join a room and wait for instructions while
 other workers connect.
 First join and successful
 compaction inject bounded room history.  The runtime reconnects outgoing links automatically.
+.PP
 The operator connection supplies history for a shared room, including while its
 first join is pending. After that join, the agent connection supplies live
 messages during operator reconnects. Rooms joined only by the agent use the agent connection.
 Pending room messages and notices retain their original journal event across
 compaction and resume, including on plain IRC servers without catch-up stream IDs.
 Later admission presents each saved input once.
+.PP
 An active turn retains its original IRC input across repeated compactions.
 Resume recovers source messages omitted by older checkpoints from the journal,
 using the saved admission receipt. Older prompts that also contain previously
 admitted catch-up messages recover those messages by their recorded stream IDs
 and sequence numbers. The next checkpoint retains the recovered sources.
+.PP
 Resume rebuilds a missing, empty or stale history index from the verified journal.
 It checks the index length and authenticated frontier before attaching its writer.
 The canonical journal remains unchanged during index recovery.
 A running owner also repairs a failed index append during checkpoint publication.
 It verifies the retained prefix and rebuilds the missing suffix from the journal.
+.PP
 After space becomes available, checkpoint retry can continue without restarting
 the session.
 Catch-up enters context once and stays out of later pending input batches.
@@ -902,6 +973,7 @@ extra destination label. Multiple channels or queries use a compact label for
 the selected conversation; different servers add their endpoint to disambiguate
 it. The same rule applies to standalone sessions and workspace panes. Messages
 in the selected conversation omit repeated route and identity prefixes.
+.PP
 A hosted room counts once regardless of how many clients joined it.
 A model-owned private conversation says "viewing model's chat". The model can
 continue sending there; use /query NICK to open your own chat and reply as yourself.  After a
@@ -911,12 +983,14 @@ on yet; keys typed in that window are buffered and appear with the composer,
 while an empty, slash-command or display-only submission still repaints
 immediately.  A turn that never reports processing returns the composer after a
 brief bounded delay (250 ms).
+.PP
 Explicit numbered sends and broadcasts also work from rollout, but ordinary
 rollout input stays local:
 while idle it starts a model turn, and during active work it steers that turn at
 the next safe boundary.  It never emits an IRC message.  Admitted room traffic
 is not echoed as submitted input either: the chat view shows the room events and
 the durable trail records the admission.
+.PP
 Incoming room traffic is not automatically bridged between servers.
 Model response text remains local;
 .B irc_send
@@ -925,10 +999,12 @@ local-operator mention turn reaches a terminal response without a successful
 .B irc_send
 message, the model receives one reminder.  Notices do not satisfy that reply
 requirement.  Other room traffic never forces a reply.
+.PP
 Each requirement stays with the input or turn that admitted it. Resume restores
 those belonging to the current pending input or active turn.
 External channel requests retain the agent's channel ID, connection generation
 and membership at receipt time. Each request lists its outstanding reply targets.
+.PP
 A successful message to that exact membership satisfies the requirement;
 messages in other channels never satisfy it. After a disconnect, peer departure
 or membership replacement, an unreachable target is shown as unavailable and
@@ -955,6 +1031,7 @@ names/who, nick and mode changes, liveness, and bounded history, not the entire
 IRC protocol. Clients negotiate supported capabilities before completing
 registration and use the advertised room, or the explicitly configured room
 on an external server. A connection without a selected room remains connected.
+.PP
 Each server-confirmed channel retains its own membership, topic and names.
 PART and KICK remove membership in that channel; channel errors appear with their
 target and preserve the connection. Reconnect rejoins channels still retained
@@ -970,6 +1047,7 @@ CASEMAPPING. An unknown mapping uses exact spelling.
 Registered external IRC clients can send private messages and notices to each
 other through the built-in server, including after leaving its room. Delivery
 goes to the named recipient and, when echo-message is negotiated, the sender.
+.PP
 Private bodies are excluded from the host session's room history and raw
 transport traces. A missing recipient produces an error for PRIVMSG; NOTICE
 failures produce no automatic reply. Direct messages to the session's operator
@@ -980,6 +1058,7 @@ conversation ID. A live private message requires a reply in that query. An
 acknowledgement-only reply can use NOTICE to complete the exchange without
 triggering another reply. Channel replies still require PRIVMSG. Incoming NOTICE,
 historical messages and nickname changes add context without requiring a reply.
+.PP
 Pending reply obligations survive resume. Opened queries appear in the classic
 Tab cycle, including queries addressed to the agent. Enter replies as the
 operator in operator queries; agent queries are read-only. Incoming traffic
@@ -998,6 +1077,7 @@ receive a unique label for each chunk. ACK replies and matching echoes acknowled
 server handling; batched replies wait for the enclosing batch to finish, and
 server errors produce failed results. An acknowledgement does not prove the peer
 read the message. An external unlabeled write remains unconfirmed.
+.PP
 Model send results group delivery states for the call. A written result
 means the complete frame reached the socket; acknowledged records mean the
 server or local recipient accepted it.
@@ -1005,6 +1085,7 @@ Nick changes, disconnection, loss of the required capabilities and endpoint
 removal cancel unwritten chunks and mark started, unconfirmed sends uncertain.
 Classic and Vim conversation views print each message body once. Verbosity 1
 and above adds the pending send ID and compact written/acknowledged receipt rows.
+.PP
 Native channel sends appear when their admitted room event arrives. Their pending
 delivery record remains saved without printing a second copy of the message.
 This also applies when replaying messages recorded with this behavior.
@@ -1012,6 +1093,7 @@ Verbosity 0 shows message text, failed or uncertain sends, and explicit server-t
 corrections. The same visibility applies to replay and workspace scrollback;
 changing verbosity preserves the retained delivery records. When the server changes
 the text or action, its correction remains visible at every verbosity.
+.PP
 Labels and action framing count toward the client's line budget;
 UTF-8 characters remain intact across chunks.
 Private queues are never replayed on reconnect. Model sends use the exact query
@@ -1053,6 +1135,7 @@ previous complete table while changed journals have unavailable rows, including
 a failed metadata refresh. Press
 .B r
 to retry unavailable metadata. Redirected output waits for a complete snapshot.
+.PP
 The monitor uses
 .B --dotdir
 or the default session directory. It accepts
@@ -1211,11 +1294,13 @@ With an omitted effort, use the first effort listed for that model in the
 local cache, then its cached default, then the configured reasoning effort.
 .B \-\-effort
 explicitly overrides the selector's effort.  Typed model IDs need not be cached.
+.PP
 A number, or \fB#\fR followed by a number, selects the entry at that position in the
 numbered model listing, so a model copied from the listing selects what the
 listing
 showed; an index outside the catalogue is an error rather than a literal model
 name.
+.PP
 Each component must be nonempty.  Wrap a component in matching single or
 double quotes to keep embedded slashes, for upstream IDs such as OpenRouter's
 vendor/model form:
@@ -1229,6 +1314,7 @@ so
 .B \(dqopenrouter/openai/gpt-4.1-mini\(dq
 selects the same model.  A provider-local model name in the configuration
 remains available for IDs used often.
+.PP
 Append
 .B :context
 to choose the session window together with the model, for example
@@ -1244,6 +1330,7 @@ A quoted colon stays part of its component; quote a final model ID containing a
 literal colon, for example
 .BR \-m " '\(dqlocal:model\(dq'" .
 The local context suffix is removed before sending the model name to a provider.
+.PP
 Omitting it preserves the session's context selection. The suffix is a session
 control; choose it after login when using the login subcommand.
 The provider/model/effort selection becomes the session preference until changed.
@@ -1296,6 +1383,7 @@ callback timing, signal-energy totals, provider turn boundaries and context-send
 Transcript text and credentials are excluded from these diagnostic records.
 Voice also saves private mono microphone and playback tracks in the session directory.
 The microphone track contains input before echo cancellation and excludes muted frames.
+.PP
 The playback track contains the samples handed to the audio backend, including silence;
 it does not measure what was heard.
 The journal names the files and reports incomplete recordings.
@@ -1303,6 +1391,7 @@ The tracks are 24 kHz signed 16-bit little-endian PCM.
 An accompanying tab-separated index gives the callback frame position,
 monotonic timestamp and track file offset of each block; gaps are not filled.
 These are application callback timestamps, not physical hardware timestamps.
+.PP
 The recordings are not added to model context or uploaded as diagnostics.
 Treat the session directory as sensitive; both tracks together can use about 346 MB per hour.
 Diagnostics are best-effort: a busy voice mailbox drops them before conversation events.
@@ -1353,6 +1442,7 @@ execution still requires a stopped session. Without an ID or
 or
 .BR \-\-last ,
 interactively select a saved session.
+.PP
 Omitted configuration path, documentation roots, color, Markdown, verbosity and
 IRC options retain the session's saved values. Explicit options replace only
 the corresponding setting; --no-listen and --no-client keep those roles disabled.
@@ -1377,6 +1467,7 @@ select a running session. Accepts a unique 1..32-character ID prefix and
 the owner retains its existing configuration and model selection. Ambiguous
 prefixes list full matching IDs. An occupied terminal is never taken over by
 --attach; interactive --resume offers confirmation to move a classic terminal.
+.PP
 Attachment skips provider setup, including when the owner started with an
 explicit configuration file outside its state directory.
 Requires terminal stdin, stdout and stderr, with a nonempty TERM other than
@@ -1412,18 +1503,21 @@ or arrive on non-terminal standard input.  Network options are not accepted.
 List attached sessions, detached sessions, running sessions with unavailable
 attachment status, then up to N stored sessions and exit. N defaults to 10 and
 must be a nonnegative integer; zero shows running sessions only. Put N immediately after -l, before other options.
+.PP
 Each status group sorts by latest saved activity, newest first; equal timestamps
 sort by session ID descending. The count applies to stored sessions only.
 Resume pickers and /session list include all saved sessions.
 Session listings, name selection and last-session discovery reuse private
 .I catalog.json
 metadata beside each journal. An unchanged source requires no journal replay.
+.PP
 Missing, stale or invalid metadata is reconstructed through the journal reader;
 old writers remain compatible. Name and last-session discovery cache identity
 fields without constructing display previews. A later display fills those
 previews; a wider terminal may rebuild them.
 The cache contains names and prompt previews and uses the session's private-file
 protections. Removing it causes a rebuild; it is never a recovery checkpoint.
+.PP
 The selected session still passes ordinary journal validation, recovery and owner
 locking before resume.
 Only
@@ -1436,21 +1530,25 @@ provider configuration and credentials; --config applies when
 --update-model-cache explicitly requests the provider refresh. Markdown
 presentation has no useful effect on session-list output. The table has headings
 for session ID, name, model, turn count, status, last prompt and IRC.
+.PP
 The last two columns share the remaining terminal width equally. Long cells end
 with an ellipsis; session IDs stay intact and expand beyond eight characters
 when needed to distinguish sessions. Widths account for wide Unicode characters. Redirected output
 is tab-separated with previews of up to 80 display columns per cell.
 Whitespace and terminal controls become spaces; saved text retains its full contents.
+.PP
 IRC lists comma-separated entries: s/NICK@ENDPOINT for the hosted server first,
 then c/NICK@ENDPOINT for each outgoing client. NICK is the agent nick recorded
 for that endpoint; older snapshots fall back to the recorded session nick.
 Later recorded nick changes update the displayed identity, including sessions
 whose owner retained an older nickname snapshot.
+.PP
 An unknown nick leaves only s/ENDPOINT or c/ENDPOINT. A dash means no recorded
 endpoints. Stored sessions show their last recorded topology and nicks. An IRC prompt shows
 ENDPOINT: MESSAGE, resolving saved event references to the latest message
 in that prompt. Ordinary prompts show the latest saved user text.
 An unnamed session shows a dash in the name column.
+.PP
 The STATUS column shows attached while a terminal client is connected,
 detached while the session runs without one, running when the owner is live but
 its attachment status is unavailable, and stored when only saved history remains.
@@ -1501,12 +1599,12 @@ Use a port number, :PORT, localhost:PORT or 127.0.0.1:PORT after -w.
 For example, -w 127.0.0.1:8080 listens on port 8080. Omit the address or
 use port 0 to choose a free port. Use -- before a numeric initial prompt.
 A busy port reports an error; retry with -w 0 or choose another port.
-.PP
+.SS "Restore a web workspace"
 Vim saves web mode and the requested port with the workspace. Both --last
 and --resume restore that choice with a fresh private link. Use -w to open
 a terminal workspace in the browser or --no-web to return to the terminal.
 The workspace picker keeps a browser-only display on its current port.
-.PP
+.SS "Reconnect or stop the browser"
 The first connection starts the interactive terminal at the size of the
 browser page. Keep the command running. Reload to reconnect to the same
 terminal. Opening the original link in another tab gives that tab control
@@ -1514,14 +1612,14 @@ and disconnects the previous display. Closing a tab leaves the terminal
 running. Use /exit in a single session or :workspace detach in Vim to end
 the web display. Ctrl-C in the launching terminal stops the server. Running
 owners follow the usual terminal detach and quit rules.
-.PP
+.SS "Private links and SSH"
 The link grants terminal control. Keep it private, including the fragment
 after the # sign. The server uses HTTP on 127.0.0.1 only.
 The page removes the fragment from the address bar; use the link from the
 launching terminal to open a new tab. A missing fragment or an expired link
 requires the current complete link. For remote use, forward the same loopback
 port through SSH and open the printed URL locally. Keep the listener private.
-.PP
+.SS "Share a terminal workspace"
 In an open Vim terminal, press Escape and enter :web on or :web on 8080.
 Open the private link shown in the terminal. Both displays control the same
 panes and drafts. The browser fits the terminal's grid to the page. Use
@@ -1531,7 +1629,7 @@ the port from the terminal disconnects the previous browser. A failed port
 change leaves the current listener running. In a browser-only workspace,
 :web off saves and detaches; resume in the terminal. Use the launching
 shell to change that workspace's port on resume.
-.PP
+.SS "Browser microphone and speakers"
 On builds with audio support, configure a voice provider, type /voice on in
 a session, then click Enable microphone or press F8. Allow microphone access
 for this page. The active tab supplies the microphone and speakers, including
@@ -1542,7 +1640,7 @@ microphone reservation. Reloading, closing or replacing the tab stops its
 audio. Start /voice on again to reconnect. Use an updated session owner for
 browser audio. File playback prompts for Enable playback; dictation prompts
 for Enable microphone.
-.PP
+.SS "Browser keys and mouse"
 The terminal fills the page. Press Escape or Ctrl-[ for NORMAL in Vim and
 use : for commands. If the browser reserves Ctrl-W, press F2 followed by a
 window command such as h or l. Click the page to return keyboard focus from
@@ -1567,6 +1665,7 @@ An empty or whitespace-only draft leaves its prompt line in the transcript and
 opens a fresh prompt.  This is local: it starts no model request, sends no chat,
 adds no history or queued turn, and leaves active work and goals unchanged.
 Queue editing and confirmation prompts retain their own blank-answer behavior.
+.PP
 For nonempty text, submit while idle. In an active rollout turn, Enter steers
 even if its captured prompt predates the turn or a local command redraws it.
 During model generation, interrupt the response and steer from its delivered prefix.  A running command is handed back alive;
@@ -1606,6 +1705,7 @@ they are no longer selected; retained drafts keep their original destination.
 Otherwise, Tab queues a later local turn while active, or inserts
 spaces while idle. In rollout, Tab at the end of a finished ordinary message
 queues it; Tab at the end of /statu or @bu still completes that word first.
+.PP
 Queueing remains local even in chat.  Use Enter to send to the room or run a
 slash command.  Commands are not generally queueable: /ro QUERY is a read-only
 future turn and /verbose applies immediately.  In the queue editor, a queue
@@ -1628,6 +1728,7 @@ start a new line, and open a clean prompt.  With an empty active composer, also
 interrupt the turn and pause automatic goal continuation. While the engine settles
 the interruption, the prompt shows "Cancellation requested; waiting...".
 Further empty-draft interrupts keep that pending prompt on the same line.
+.PP
 After interruption settles, armed queued user turns run oldest first. Goals
 remain paused. An idle, unarmed queue still waits for /next. Queue inspection
 and local commands remain available when retained work cannot advance.
@@ -1635,6 +1736,7 @@ Cancelling a queue edit restores the active prompt and leaves the turn interrupt
 Context preparation checks cancellation between journal events. The next idle prompt
 reflects the settled goal state; its active goal flag is cleared before the pause
 notice redraws it. Empty Enter afterwards stays local and leaves the goal paused.
+.PP
 Ordinary queued IRC updates remain pending across this boundary and session
 resume; only a direct mention remains eligible for urgent automatic admission.
 Five consecutive presses within two seconds exit, including when terminal
@@ -1742,6 +1844,7 @@ still take precedence. With one operator channel and no query, the chat prompt
 uses the plain operator name. Multiple channels or queries add a destination
 label; agent conversations always show their read-only identity. Classic prompts
 omit unread counts. Tab selection never sends or queues its draft.
+.PP
 The selected chat/rollout view and operator verbosity are saved when changed in
 a saved session, including during active work. Resume restores them after an
 interrupted process as well as a normal exit. Rollout, each channel and each query
@@ -1761,6 +1864,7 @@ input count and resolved input budget, rounded up.  A full-request server count
 or completed response input usage supplies this value; local byte/token
 estimates are never used.  It describes the last measured request, not cumulative
 session usage, generated output, or text/tool results added since that request.
+.PP
 A fresh session with no submitted turns shows 0%.
 Unknown counts or budgets after a turn, including an incomparable state, show
 .BR ?% .
@@ -1776,6 +1880,7 @@ Submitted command lines remain in scrollback with their output below them.
 This applies in both views, during active work and at idle, including invalid
 commands.  Each line retains the prompt label and current activity state at submission,
 including commands entered through a workspace.
+.PP
 Every nonblank prompt, command, chat message, steering instruction or queued
 submission is painted at this submission boundary, before engine admission can
 wait.  The ready composer stays hidden until the engine acknowledges the action.
@@ -1789,11 +1894,13 @@ The timestamp is local time captured once per composer.  Editing, view changes,
 and status redraws retain it; submission or Ctrl-C cancellation ends that capture.
 The goal flag is independent of the activity slot.  Tool calls take priority
 over model/provider work in the same activity column; idle reserves one space.
+.PP
 The provider indicator runs during response, token-count, compaction and model-list
 operations, including their transport waits. A retained turn or retry delay alone
 does not animate it. The active marker still identifies an unfinished, cancellable
 turn, including one parked after a policy stop. Empty-draft Ctrl-C cancels that
 turn; Ctrl-C with a draft clears the draft first.
+.PP
 Unused context digits also remain spaces. Indicators stop when their work unwinds;
 there is no separate interruption glyph. Expiring tool activity clears itself
 while the prompt is idle, without another keypress. At verbosity 1 and higher, terminals
@@ -1903,7 +2010,6 @@ level; it is display-only, and complete command output remains in the durable
 session journal.  Redaction of known credentials is not a guarantee
 that source, prompts or tool output contain no secrets.
 .SS Presentation
-.PP
 Terminal model text uses color and compact Markdown presentation when enabled.
 Headings, lists, quotes, fenced code, pipe tables, inline code, emphasis,
 strikethrough, and links are supported. Pipe tables retain aligned columns and
@@ -1940,12 +2046,14 @@ Top-level prose paragraphs are bulleted, with one empty row above and below,
 even while a paragraph is streaming.  Adjacent paragraphs share that row;
 headings, lists, code, tables and prompts use the same paragraph boundary.
 All terminals wrap streamed model prose explicitly at whole-word boundaries.
+.PP
 The renderer holds an unfinished word until whitespace or the end of an item,
 keeping attached punctuation together across provider chunks and Markdown
 style changes. Words that fit a row wrap as a unit; longer tokens stream in
 bounded pieces. Intervening messages flush pending text in order.
 Message completion releases the last word immediately, including while the
 provider continues generating tool arguments or other response items.
+.PP
 The editable draft also wraps whole words when they fit a terminal row; longer
 words use terminal wrapping.  These displayed wraps do not insert submitted
 newlines.  Explicit newlines and leading whitespace remain part of the draft.
@@ -1981,7 +2089,6 @@ mentioning only its own nick does not trigger highlighting.  The message body
 and its Markdown styles are unchanged.  This display rule
 applies to live and retained chat; it does not change mention admission or
 turn history into fresh instructions.  Color-disabled output has no escapes.
-.PP
 .SH "Terminal file transfers"
 .SS "Remote terminal mode (snajpagent remote)"
 On the POSIX workstation, wrap the connection with the native client:
@@ -2020,6 +2127,7 @@ program. Put Mosh options before the hostname. Full option names, short options
 and their values are recognized; abbreviated or unfamiliar options retain Mosh's
 own parsing and require an explicit -- before the hostname. An existing
 separator is preserved. Argument text remains literal.
+.PP
 The wrapper defaults to --no-init so the final screen and reconnect command
 remain visible after Mosh exits. Explicit --init or --no-init takes precedence.
 With --init, Mosh restores the previous screen and hides the remote exit output.
@@ -2061,6 +2169,7 @@ preserves existing files by inserting a unique ID before the final extension
 may have their stem shortened to fit. Actual landed paths appear in download receipts in the remote conversation, with the prompt and
 editable draft restored afterward. Receipt paths also enter the saved tool
 result for model-triggered sends.
+.PP
 Transfers keep the conversation visible. The native wrapper displays a single
 progress line with direction, byte count and percentage, then restores the prompt.
 Byte progress reaches 100% before final verification; the receipt confirms completion.
@@ -2166,6 +2275,7 @@ Receiving a file alone submits no message. Preparation failure removes new files
 from that batch and retains existing unsent attachments. A batch has at most eight
 files; retained files are at most 256 MiB each, and prepared image content uses
 the existing 12 MiB input budget.
+.PP
 Native uploads through tmux negotiate 8 KiB blocks on byte-stream connections.
 Other native uploads use acknowledged blocks of at most 1 KiB to preserve input
 through GNU screen, including screen boundaries hidden behind a relay. The
@@ -2257,6 +2367,7 @@ Cancel the workstation selector or press Ctrl-C during the transfer. Ordinary
 terminal commands and steering are unavailable while the transfer owns input;
 the agentic run and already-admitted controls continue independently. Per-frame
 I/O waits are bounded at 20 seconds; a missing wrapper returns a transfer error.
+.PP
 Transfers through GNU screen use 1 KiB DATA blocks to keep input frames within
 its terminal input burst capacity; Mosh screen-state uploads use 256-byte input
 bursts and downloads use 512-byte source blocks, with checked, retransmitted
@@ -2275,8 +2386,30 @@ If the source's size or modification timestamp changes while being sent,
 the transfer fails. Interactive terminal transfers require POSIX hosts. One-shot send_file queues
 its export for wrapped attachment. Read-only model turns reject send_file.
 .SH "Vim workspace"
-The development workspace opens with
-.BR "snajpagent vm" .
+.SS "Open two panes"
+.nf
+    snajpagent vm \-N review
+.fi
+.PP
+Choose a session or select New session.  Press i to type in a pane and
+Escape to return to NORMAL mode.  Enter the following commands one at a time:
+.PP
+.nf
+    :vsplit
+    :new tests
+    :w
+.fi
+.PP
+The split starts as a second view of the same session.  The next command
+starts a separate session named tests in that pane.  The last saves the
+layout.  To show a running agent instead, use :attach SESSION_ID in place
+of :new tests.  Each agent can incur provider charges.
+.PP
+Press Ctrl-W followed by h or l to move left or right.  Use :help to list
+keys and :workspace detach to leave the agents running on POSIX.  Restore
+the layout with
+.BR "snajpagent vm --resume review" .
+.SS "Sessions and layouts"
 A session is one agent run, with its own identity, model context and history.
 A workspace is a saved layout of panes that display sessions and conversations.
 Several panes can show the same session without starting another run.
@@ -2293,7 +2426,7 @@ editor, Markdown, colors and activity indicators. Use its ordinary slash command
 including /verbose, while in INSERT. Escape returns to workspace navigation;
 i returns to terminal input. Split separators and the workspace command/status
 line belong to the window manager.
-.PP
+.SS "Navigate an attached pane"
 In an attached pane's NORMAL mode, gg/Home reads the oldest retained terminal
 rows and G/End returns to live output. j/k or arrows move by rows; Ctrl-B/F and
 Page Up/Down move by a window, and Ctrl-U/D by half a window. Reading older rows
@@ -2309,23 +2442,27 @@ Input entered while a stopped session starts waits for its frontend, including
 Enter and bracketed paste. Escape returns to navigation while that input remains
 retained. Reopening the pane restores its unsent editor; startup does not send
 an unfinished draft.
+.PP
 Workspace saves retain the frontend's selected route as well as each draft.
 A command receipt preserves newer typing in its source pane; an unavailable editor
 checkpoint leaves that pane unchanged.
 An existing terminal attachment retains its exclusive controller: :attach reports
 the refusal and waits for an explicit :attach after the other terminal detaches. A frontend
 failure leaves its session owner running; :attach starts a replacement frontend.
+.PP
 Commands echo once when submitted. A local /verbose setting changes subsequent
 output in that pane. Workspace saves retain its current level; the session owner
 also retains the setting for later ordinary attachments.
 Submission retains the editor's prompt label, view, destination and connection
 lifetime from the moment of input. A later owner refresh cannot retarget that
 input. Destination selection and completion use the owner's current catalogue.
+.PP
 The priority /yield path keeps that same captured input context while a tool is waiting.
 Dictation and voice use the ordinary audio prompt and captions. Capture starts
 only after the frontend's prompt write and the workspace's screen write have
 been acknowledged. Enter finishes dictation; Escape cancels it before returning
 to workspace navigation. A missing presentation acknowledgement refuses capture.
+.PP
 A failed frontend releases its controller attachment so capture stops; its session
 owner continues running. Use :attach to open a replacement frontend.
 Owners retain cancelled drafts as they receive them. Repeated
@@ -2341,7 +2478,7 @@ selected level. :verbosity changes the historical view. FOLLOW fills its height
 with recent history; HOLD preserves the selected source position. Pending reads
 continue after resize or catalogue refresh. Transcript-only restore reads the
 displayed sessions; :sessions loads the session catalogue.
-.PP
+.SS "Name and detach a workspace"
 .B vm -N NAME
 creates a named workspace.
 .B vm --resume WORKSPACE
@@ -2368,12 +2505,19 @@ In the colon command line, Tab completes command names and fixed options;
 repeated Tab cycles matches and Shift-Tab cycles backwards. Enter executes the
 completed command. For example, type :workspace d and press Tab to complete
 :workspace detach. Ctrl-L redraws the command line and workspace.
-.PP
-.B vm -l [N]
-lists all open workspaces and up to N stored workspaces, newest activity first.
+.SS "Choose a workspace"
+.B vm \-l [N]
+or
+.B vm \-\-list [N]
+lists open workspaces and up to N stored workspaces, newest activity first.
 The default stored count is ten; zero keeps only open/error rows.
-Listing, help and version leave terminal modes unchanged and perform no
-provider startup. Interactive use requires a capable terminal on stdin/stdout.
+Use
+.B vm \-\-help
+or
+.B vm \-\-version
+for usage or the build identity.  These commands and the list view leave
+terminal modes unchanged and do not start a provider.  Interactive use
+requires a capable terminal on stdin and stdout.
 .PP
 Use j/k or arrows to select, gg/G for the first/last row, Ctrl-D/U to move half
 a window and / to filter picker metadata. R refreshes the lists; selection
@@ -2384,7 +2528,7 @@ workspace-capable owner or starts a stopped one. An older live owner leaves
 readable history and an attachment diagnostic; :classic opens its full terminal.
 In the workspace picker, Enter restores the selected workspace. A failed open
 or invalid snapshot keeps the current workspace usable.
-.PP
+.SS "Browse session history"
 Press o in the agent picker, or use
 .B :history SESSION_ID
 with a full ID or unique prefix, to browse retained history without taking the
@@ -2397,18 +2541,21 @@ anchor and FOLLOW/HOLD state. Live workspace-capable owners supply committed
 journal positions to read-only observers; browsing leaves their attachment
 status and controller unchanged. The prompt identifies a view that needs :attach
 before input can be sent.
+.PP
 Detaching a workspace controller or losing its connection leaves the owner running
 and retaining streamed output. A later terminal attachment restores that output
 and the ordinary session prompt.
 If the physical terminal stops accepting output, the attachment times out;
 the owner retains its output for a later attachment.
 Older or stopped owners use the last complete snapshot, labelled snapshot.
+.PP
 Live owner notifications update visible panes as output arrives; stored snapshots
 are checked once per second. An unchanged committed position
 needs only file-identity checks, including while the owner is writing an
 unfinished record. An unchanged complete snapshot also emits no frame.
 If an owner notification temporarily trails an already displayed snapshot,
 that snapshot remains visible until the owner catches up.
+.PP
 Current owners retain submitted prompt labels, command output and notices with
 their ordered display operations. Workspace panes replay them through the session
 renderer at the selected verbosity and width. A terminal attachment or live pane
@@ -2417,6 +2564,7 @@ submission. This catch-up uses the most recent retained page; :reports opens
 earlier complete command output. Earlier owners supply their retained
 model history. After a display-retention write failure, the last complete output
 remains available and the workspace reports the cause; session input continues.
+.PP
 Correct the reported storage problem before restarting the session to restore
 output retention.
 Open buffers retain verified descriptors across focus, attach and detach changes. A replaced,
@@ -2431,6 +2579,7 @@ moves to the next visible event. Restoring detail returns to the original anchor
 until a navigation command selects another position. Redaction and binary escapes
 retain offsets into the original text, including when a source page starts midway
 through output. Older workspace positions are converted when loaded.
+.PP
 Retained display history preserves these original offsets when newly configured
 secrets shorten or expand earlier text, including across streamed fragments.
 Positions saved before retained display history keep their original journal
@@ -2439,12 +2588,14 @@ display history and enables FOLLOW.
 Level 0 shows conversation, level 1 adds tool
 headings, level 2 adds arguments and result previews of up to 512 characters,
 and level 3 adds retained process bytes.
+.PP
 Higher levels also show event markers. Binary output uses visible byte escapes;
 terminal controls remain text. Provider continuation and private compaction
 payloads are omitted. Tool names and arguments are recovered from earlier
 responses when needed, and level 2 reads referenced output even when it precedes
 the current page. These cancellable background reads preserve the page and its
 source anchor. A call without matching retained metadata keeps its call ID.
+.PP
 Use level 3 and history navigation to read output beyond a result preview.
 Completed and corrected response text is reconciled across source pages: each
 streamed range shows its part of the final text, and the terminal record adds any
@@ -2461,7 +2612,7 @@ Live display, collected command stdout/stderr and later repaint read committed
 native events with the same detail levels and output limits as stored history.
 The model's read_session_history and read_tool_output tools decode native
 records for history and command-output inspection.
-.PP
+.SS "Search transcripts and reports"
 In a transcript or report, /TEXT searches forward and ?TEXT searches backward;
 n repeats the previous direction and N reverses it. Empty search input reuses the
 previous query. Search is literal UTF-8 and case-sensitive. Use
@@ -2477,6 +2628,7 @@ their overlap. A report searches only that report. The background scan shows
 source-byte/event progress and checks a fixed history boundary; n can include
 new output on its next scan. Other visible panes continue to show live output
 while a search, copy or distant cursor motion scans retained history.
+.PP
 Wraparound is reported. Ctrl-C cancels a running
 search before requesting a model interruption. Navigation or a verbosity/view
 change cancels obsolete work and retains the query. Corruption reports an
@@ -2489,12 +2641,13 @@ invokes this local search and displays the entered command with its result.
 .B /search
 without text opens search entry. These commands also work while reading a stored
 session. Search text stays outside model prompts and session history.
-.PP
+.SS "Select and copy text"
 Transcripts and reports support h/l, w/b/e, 0/^/$, j/k for logical lines and
 gj/gk for wrapped rows. Counts continue across retained pages. Numbered gg or G
 jumps to that one-based logical line, including visible headings; plain gg/G
 reach the oldest/newest text. H/M/L move within the visible window, zz centers
 the cursor, Ctrl-D/U move by half a window and Ctrl-B/F by a full window.
+.PP
 Cold navigation runs in the background with progress. Ctrl-C or Escape restores
 the previous cursor and viewport. Keys typed during a move or yank wait in order;
 this includes bracketed paste. Canceling discards those pending keys.
@@ -2521,7 +2674,7 @@ before interrupting an owner. An empty motion, canceled copy or failed copy
 preserves the previous register. Large registers use private temporary files; copying has no history-size
 quota. Pasting retains the composer's existing input-size limit. Registers belong
 to the current frontend and are shared by its session composers.
-.PP
+.SS "Workstation clipboard"
 An explicit yank also attempts a workstation clipboard copy according to
 [terminal] clipboard. Deletes and changes affect only the workspace register.
 Preparation, transfer and publication run alongside editing and owner activity.
@@ -2542,6 +2695,7 @@ The wrapper stages sequenced UTF-8 chunks privately and verifies length and SHA2
 before publishing. Retries recover the existing result without copying twice.
 Transfer byte progress remains visible, including on the slower Mosh title-state
 path. Clipboard protocol input is kept out of commands and drafts.
+.PP
 With no responding wrapper, a local workspace uses its native backend; an SSH or
 Mosh environment requires the wrapper for native workstation access. Explicit
 osc52 policy permits direct terminal output, whose size and acceptance depend on
@@ -2551,7 +2705,7 @@ clipboard written". Short capability waits precede local fallback.
 During a direct terminal sequence, repainting waits for its complete emission;
 input, owner activity and retained output continue. Quit, suspend and classic
 handoff settle or cancel a pending copy before transferring terminal ownership.
-.PP
+.SS "Switch and split windows"
 .B :web [on [LISTEN] | off | link | status]
 shares this workspace, stops sharing, displays the private link locally or
 checks the listener. The default action is status. See Browser terminal.
@@ -2569,6 +2723,7 @@ Ctrl-W followed by h/j/k/l, an arrow, or Ctrl-H/J/K/L selects a neighboring
 window in that direction. Escape leaves INSERT before window navigation;
 Ctrl-W in INSERT retains Vim's delete-word behavior. Ctrl-W also interrupts
 pending history navigation so focus can move immediately.
+.PP
 Ctrl-W = equalizes proportions, +/- changes height and >/< changes width.
 The Ex command :wincmd accepts one of h, j, k, l, w, =, +, -, > or < for the
 same focus and size operations. Use :focus ID with the numeric window ID
@@ -2577,15 +2732,17 @@ use :vsplit; attach SESSION_ID. If it has another controller, release it
 there first with :detach in Vim or /s d in the ordinary terminal. Its work
 continues during the move. Use :cancel to interrupt the focused
 session under this workspace's control.
+.PP
 Terminal shrink temporarily hides windows while preserving their layout.
 Escape returns to window navigation even when the editor stops responding.
 While the workspace is open, it queues local command feedback for a paused owner.
-.PP
+.SS "Mouse and focus"
 Mouse reporting is enabled inside the workspace. Click an attached, writable
 session pane to focus it and enter INSERT. A click on its prompt also positions
 the draft cursor through the shared terminal editor, including wrapped Unicode
 text; a body or status click uses the remembered draft position.
 Clicking preserves FOLLOW or HOLD. Scrolling and dragging text select HOLD.
+.PP
 Dragging transcript text enters VISUAL selection. Read-only history and report
 clicks place the source cursor. Hits on a wide character,
 combining sequence, escaped control or tab retain the whole source unit.
@@ -2594,6 +2751,7 @@ to [terminal] clipboard and preserves the workspace register. The drag stays
 in its original window. Adjust the selection with the keyboard and press y
 to update the register and clipboard. A single click ends the previous selection and cancels unfinished
 colon/search input. Empty and loading panes receive focus immediately.
+.PP
 Arrows on the split separators point to the focused pane in a terminal.
 The wheel scrolls the hovered window without changing keyboard focus.
 Drag a split separator to resize it; proportions survive workspace resume.
@@ -2607,7 +2765,7 @@ The terminal must allow click reports: in iTerm2, enable Profiles > Terminal >
 Report mouse clicks & drags as well as mouse reporting.
 Exit, suspension and classic terminal handoff restore mouse modes; returning
 to the workspace reapplies the current setting.
-.PP
+.SS "Save, detach or quit"
 .B :w
 or :workspace save writes the current layout and drafts. :qa, :x and :wq save
 and detach the workspace, leaving running sessions active.
@@ -2643,6 +2801,7 @@ releases control and preserves its owner. Closing the last workspace pane saves
 and detaches the workspace; on the Windows backend it returns to the picker
 while the in-process agent remains live. Terminal loss also releases control
 and preserves native owners.
+.PP
 Detaching after a quit request leaves the wait; the requested shutdown may finish.
 .B :workspace
 shows its name, ID and save status;
@@ -2655,7 +2814,7 @@ After a successful save and terminal restoration, normal workspace exit prints
 its shell-quoted snajpagent vm --resume command. The command uses the current
 workspace's full ID, including after a rename or workspace switch, and retains
 any nondefault --dotdir.
-.PP
+.SS "Workspace files and recovery"
 Snapshots are private files under $DOTDIR/workspaces/WORKSPACE_ID/workspace.json.
 They retain the layout, focus, selection, filters, transcript source anchors,
 verbosity, FOLLOW/HOLD, per-conversation drafts, command transcript references
@@ -2664,17 +2823,20 @@ earlier workspace versions; older binaries cannot resume a newly saved version16
 Pending frontend input retains its originating window as well as its session.
 Captured commands waiting for owner receipts stay ordered while editor feedback
 and workspace navigation continue. A saved workspace also retains those commands.
+.PP
 Use :recover in the originating window to restore retained input as unsent text;
 restoring a workspace does not replay an Enter key or send a message. Return keys
 become newlines in the recovered draft. Review that draft before submitting it.
 Unsent classic-attachment input retains its destination session too.
 Restoring a native pane reconciles its saved drafts with the existing owner before
 opening the standalone frontend. A busy or unavailable owner leaves the draft intact.
+.PP
 If both copies changed, use :draft local or :draft owner, then :attach to reopen
 the frontend with the selected text. If an older owner cannot supply the frontend
 state, :attach reports the missing support and preserves the owner and saved
 text. Use :classic to interact with that owner's terminal. A normal session quit
 also requires owner support for inspecting its terminal drafts; quit! discards them.
+.PP
 Other controlled views attempt to reattach their existing owner. Read-only
 transcript views read history without taking control; FOLLOW restores at the current tail.
 Corrupt or newer unsupported
@@ -2703,6 +2865,7 @@ On supported POSIX hosts, startup runs asynchronously. Other windows, commands
 and drafts remain usable. Concurrent session creation waits up to five seconds
 for the shared session-name publication lock; a lock that remains busy reports
 a startup error.
+.PP
 When ready, the owner opens in the requesting window. Selecting another buffer,
 closing that window or switching workspaces leaves the new owner detached;
 find it in :sessions. Closing or losing the frontend during startup also leaves
@@ -2739,6 +2902,7 @@ opens and controls an existing workspace-capable owner. With no operand,
 :attach reconnects the current transcript or query. All buffers of a session
 share one controller; splits displaying the same conversation share its draft
 and undo history. Different conversations keep separate drafts.
+.PP
 If the editor disconnects, press Escape. If the pane reports retained input,
 use :recover in that pane before :attach. Review the recovered draft before
 sending it. Once the editor reconnects, retry the split.
@@ -2770,10 +2934,12 @@ Click an attached writable pane, or press i, a, I or A in a transcript, to enter
 the composer in INSERT. The keys insert before or after the remembered cursor,
 at the first nonblank character, or at the end of its logical line. INSERT accepts
 text, literal bracketed paste, arrows, Home/End and Backspace/Delete.
+.PP
 In FOLLOW, the prompt follows the displayed output. Multiline drafts use the
 same visible range as standalone sessions and keep the editing cursor visible.
 The standalone input editor supplies these controls. Ctrl-U clears the whole draft;
 Ctrl-W deletes the preceding word. Ctrl-_ undoes the current edit group.
+.PP
 In NORMAL, u undoes and Ctrl-R redoes the shared draft; submitting, cancelling
 or adopting another draft clears its undo history. Split focus transfers that
 history with the draft. Ctrl-P/Ctrl-N navigate prompt history and
@@ -2781,12 +2947,14 @@ Ctrl-R starts reverse history search; Ctrl-G restores the draft before that sear
 Tab completes slash command names or a conversation's @nickname. For an active
 rollout draft that has no completion, Tab queues a future turn. An older owner
 without queue capability retains the draft and directs you to /queue TEXT.
+.PP
 Ctrl-C clears a nonempty draft; with an empty active draft it requests interruption.
 Enter submits; Ctrl-J inserts a newline. Submitting returns the pane to FOLLOW
 and appends the prompt or command and its output to the transcript. Commands
 keep the composer in INSERT, including /query and /chat selections of a writable
 conversation; :report and :reports open retained command output
 explicitly. Background control completions join the originating transcript too.
+.PP
 Escape and Ctrl-[ leave INSERT and preserve the draft and ordinary editor cursor.
 The legacy composer places the cursor on the preceding grapheme within the line.
 In NORMAL, Tab switches transcript/composer focus.
@@ -2857,6 +3025,7 @@ to keep the workspace copy or
 .B :draft owner
 to use the retained owner copy. Both conflicting texts stay saved across reconnect,
 even if another controller changes the owner draft again.
+.PP
 The choice also works while detached; the next attachment checks the live owner again.
 Recover any retained submission before resolving its
 draft conflict. Owners without this capability use the workspace's saved copy.
@@ -2873,6 +3042,7 @@ submitting. New typing belongs to the next draft and survives older acknowledgem
 The composer then accepts the next draft. A durable admission receipt clears
 only that submitted copy. Reconnecting queries its receipt; an unknown result
 or changed owner leaves the submission retained without automatic retransmission.
+.PP
 Inspect history, then use
 .B :recover
 with an empty draft to recover its text if needed. A refused submission also
@@ -2904,6 +3074,7 @@ operator private conversation in that window. A successful command changes the
 requesting window while it is still focused, displaying that composer, and its
 next draft is empty. Otherwise the conversation remains available in :buffers.
 Private replies go to the captured peer without adding model input.
+.PP
 After a connection loss, enter /query ENDPOINT/NICK without message text to
 select a query on the current connection. A command that includes message text
 retains the original connection and refuses a stale send.
@@ -2943,6 +3114,7 @@ with connection views above their channels and private queries. Each row shows
 its buffer ID, identity, unread count, connection state, drafts, pending submissions
 and last message time in local time. Use / to filter by name, qualified address,
 identity or ID, then Enter to open the selected buffer in the current window.
+.PP
 Retained drafts keep their captured destination and show old route after a nick,
 membership or connection change. Empty obsolete routes disappear from the directory
 when no window displays or selects them. Owner updates continue while terminal
@@ -3228,6 +3400,7 @@ work item preserve lazy session creation.  Repeated
 requests for the same pending control coalesce.  Delete still requires explicit
 confirmation. Commands typed while another foreground control runs are
 considered after it returns. A policy refusal closes the affected turn.
+.PP
 Submit independent work as a fresh request.
 Presentation, steering and tool yield act on current work.  Text received at an
 idle rollout prompt just before work starts retains its future-turn meaning;
@@ -3244,7 +3417,6 @@ process handles cannot be reused.  Terminal drafts and submissions awaiting
 engine acknowledgement are not yet durable work; the submitted-text or control
 acknowledgement follows event-log acceptance.
 .SS Session and model
-.PP
 Informational command reports use the configured
 .B pager
 on an interactive terminal. This includes /help, /status, /state, goal status,
@@ -3252,12 +3424,14 @@ on an interactive terminal. This includes /help, /status, /state, goal status,
 /banner, /attachments, /voice devices, /names, /topic, /nick, /steering and
 /server status, including their aliases. Each submitted command line opens one report;
 /state combines session status, goal status and goal actions in that report.
+.PP
 Informational reports in a chain share that report. Each /cat opens its own file
 pager; the chain continues after it closes. Workspace file snapshots remain
 separate retained reports, followed by the chain's combined command report.
 Commands that display an updated report after a setting change also page it.
 Quit the pager to return to the composer. Brief acknowledgements, errors,
 view switches and ongoing model output remain in the normal terminal display.
+.PP
 While a pager is open, provider turns, managed processes and IRC continue.
 New session output waits until the pager exits, then appears in order before
 the current prompt. Model-requested file downloads stay queued while the pager
@@ -3275,6 +3449,7 @@ when less is available. The \-F option returns automatically when the report fit
 on one screen; \-X keeps its text visible after exit. Longer reports wait for
 the pager's quit command.
 Explicit pager options are preserved; an empty $PAGER disables paging.
+.PP
 Set $PAGER on the remote host when using Mosh. Use the pager's scrolling and
 search keys to read reports taller than the terminal. Disabled paging, unavailable
 less with the default selection, and a pager that cannot start use direct output.
@@ -3341,11 +3516,13 @@ The source stays attached and accepts input until the destination accepts the
 connection. Input read alongside destination acceptance stays with the source.
 Queued source frames finish before new input enters the destination; refusal,
 timeout or an unavailable owner before acceptance leaves the source usable.
+.PP
 After acceptance, the client waits for the source relay to consume queued input
 and display acknowledgements before releasing that connection. A connection
 failure during this final drain is reported and ends the terminal connection.
 The destination publishes its live attachment after the frontend confirms that
 drain and binds to it; new input and audio activation wait for this acknowledgement.
+.PP
 With voice active, this command carries its public conversation and requested
 on or muted state. Voice requests use the same command and confirmation rules.
 The microphone pauses while history is prepared. The destination uses its own
@@ -3354,6 +3531,7 @@ its media. Copied originals keep their source identities; queued work and late
 source results stay with the source session. The destination's previous voice
 conversation is replaced by the carried conversation, followed by current
 destination context.
+.PP
 Preparation failure keeps the source attachment and resumes its voice when
 still enabled. Before the transfer offer is sent, /voice off cancels preparation
 immediately. Afterward, a successful switch leaves voice off in the destination.
@@ -3394,6 +3572,22 @@ Older original events remain available through read_session_history. Uses the sa
 without changing configuration or model context.
 In chat, read up to N records from the selected conversation, defaulting to IRC
 history_lines. Zero reads no records; receipts and lifecycle events count toward N.
+.SS "Skill commands"
+.TP
+.B /skills
+List loaded guidance.  Use /skills list for available packages, /skills paths
+for search locations and /skills refresh to repeat discovery.
+.TP
+.B /skills show ID
+Inspect a package.  Use /skills prompt ID to edit its suggested prompt.
+.TP
+.B /skills use ID \-\- REQUEST
+Use the selected guidance for a request.  See Project roles and skills for
+scope, arguments and lifetime.
+.TP
+.B /skills clear [ID]
+Unload the named guidance or clear the current selection.
+.SS "Choose a model"
 .TP
 .BR /model " [list]"
 Read the local provider/model catalog.  No provider request is made.  On an
@@ -3406,6 +3600,7 @@ use that in-memory copy.  Model commands check for a changed cache file and
 load it only when changed.  Missing or invalid replacements preserve the last
 valid copy.  Selecting a numbered row through the model tool uses its listed
 snapshot; an explicit cache refresh obtains a new one.
+.PP
 Startup also loads the catalog when resuming with the saved model.  If a saved
 context selection requires unavailable catalog facts, the idle meter shows
 .BR ?% .
@@ -3465,12 +3660,14 @@ an ID containing
 as with
 .BR \-m ;
 a numbered row avoids selector ambiguity too.
+.PP
 Selection is accepted during active work and changes the next response in that
 turn, then later turns until changed. An in-progress streaming request is
 interrupted; the new provider request receives the retained conversation and
 tool results, including still-running command handles. It persists across
 session resume without a save suffix. After a credential error, selecting another
 configured provider continues the same unfinished turn using that provider's login.
+.PP
 A model change during automatic retry starts the next attempt immediately,
 using the new selection in both the request and prompt. The existing goal
 status is retained.
@@ -3482,6 +3679,7 @@ selection differs from the startup
 .B \-m
 option, which uses the first configured or cached effort. Two components mean model/effort;
 include all three components to name a provider explicitly.
+.PP
 Append
 .B :context
 to any selector, including a numbered row, to select its window using
@@ -3500,12 +3698,14 @@ it saves the configured or cached working window. Each saved window uses
 the resolver's total selection before output reservation and percentage
 deductions. Saving requires a known window; max requires the current
 provider endpoint's advertised maximum.
+.PP
 Invalid context choices and failed configuration writes leave the
 session selection unchanged. Without a context suffix, its current choice is
 preserved and validated against the selected model before saving or switching.
 Use an explicit suffix, such as
 .BR :max ,
 when the inherited choice does not fit the new model.
+.SS "Fallback and speed"
 .TP
 .BR /fallback " [SELECTOR|off] [save|s]"
 Configure an automatic fallback model used after a failed provider response.
@@ -3514,6 +3714,7 @@ and optional
 .B :context
 suffix as model selection. Include provider/model/effort to make the choice
 explicit. The command displays the setting when used without an argument.
+.PP
 Selecting a fallback enables it for this session and survives resume. Append
 .B save
 or
@@ -3528,11 +3729,13 @@ to save that default.
 .sp
 The next API call uses the primary model and context window, including tool-result
 continuations in the same turn and calls after resume.
+.PP
 Automatic fallback preserves the primary checkpoint. If the fallback cannot read
 its encrypted summary, it receives the current input and history after the
 checkpoint. If that still exceeds the fallback window, the call uses the current
 input and durable-history tools. Earlier conversation and results remain in the
 journal. Only the fallback call uses the reduced view.
+.PP
 Completed tool results and retained conversation continue with the retry;
 unexecuted calls from the failed response are discarded. The prompt and
 .B /status
@@ -3542,12 +3745,14 @@ in place until that call ends. Cancellation ends the override.
 .sp
 The fallback uses its selected context window, or its own configured/catalog
 default when the suffix is omitted. The primary context choice is preserved.
+.PP
 The rollout and session journal retain the primary failure reason. If a response
 body is malformed, the diagnostic describes the failure without printing raw
 provider text. Automatic fallback operates independently of /retry auto.
 With automatic retry enabled, a temporary fallback failure before output or
 other activity keeps the same call pending. Network interruptions, rate limits
 and temporary server failures can qualify even if the primary failed differently.
+.PP
 Snajpagent retries with increasing delays. Overload and credit limits have
 separate retry settings; other safe transient fallback retries have no limit.
 Ctrl-C or
@@ -3570,11 +3775,13 @@ requests standard processing. Use bare
 or
 .B /fast status
 to inspect the selection. The model and reasoning effort stay the same.
+.PP
 The selection applies to subsequent Responses requests, including compaction,
 and survives session resume and configuration reload. A request already in
 flight continues with its admitted tier.
 .sp
 Until this command sets a tier, requests retain the provider's default behavior.
+.PP
 Fast service availability and pricing depend on the provider and model; a
 provider can refuse or downgrade the request. An explicit Ultrafast command
 checks the selected provider's catalog when support is not cached and no turn
@@ -3587,10 +3794,12 @@ served by the provider. A different tier reported by a completed response
 produces a warning without retrying the request. Use
 .B /status
 to see the requested tier and the tier reported in the last response in the current owner.
+.PP
 The reported label is not independently verified routing or billing evidence. Sessions that have used
 this command require a reader with
 service-tier support when resumed. Sessions that have requested Ultrafast
 require a reader that supports the Ultrafast tier.
+.SS "MCP commands"
 .TP
 .BR /mcp " list"
 List configured native MCP servers, tool counts and diagnostics.
@@ -3618,6 +3827,7 @@ Remove the local credential and attempt revocation when the authorization
 server advertises an endpoint. Report the two outcomes separately. The session
 stops admitting that server's calls. An active MCP request must finish or be
 cancelled first. Other owners keep their admitted settings until reload or refresh.
+.SS "Reload settings"
 .TP
 .B /configure
 Reload the saved configuration, provider credentials, MCP server settings and
@@ -3641,11 +3851,13 @@ while the prior runtime configuration stays active.  Only IRC components changed
 since the last successful file load override current process state.  An unrelated
 edit preserves runtime additions/removals; editing the client list replaces that
 list.  Startup networking flags are not reapplied over deliberately edited fields.
+.PP
 Only affected owners restart.  Failed restoration reports actual remaining roles.
 Reload preserves the process's current verbosity and view.  During active work
 it starts at a safe request boundary.  The editor owns terminal input while
 managed processes and IRC continue to be serviced.  If the program dies during
 editing, resume reloads the saved file without launching the editor again.
+.PP
 Presentation and changed network roles apply on reload; provider connection,
 authentication, capacity and tool defaults apply to later requests or tool
 invocations.  Already launched processes retain their own settings.  The current
@@ -3653,6 +3865,7 @@ turn's working-document paths, read-only restrictions, parallel-call contract
 and automatic retry budget remain bound to that turn. Model and effort
 selections may change at a safe response boundary in the same turn. Update checking
 is a startup action; update settings apply on the next program launch.
+.SS "Reasoning and context"
 .TP
 .BR /effort " [" level "]"
 Show or set reasoning effort for the next request, including during active work.
@@ -3688,6 +3901,7 @@ does not prompt that notice. Compaction depends on the next request's accounting
 preflight count that fits can supersede that prior usage and skip compaction. During
 active work the command ends the current response and rebuilds the turn under
 the new window, retaining conversation and completed tool results.
+.PP
 Independent advertised input ceilings apply to each selection. A ceiling above
 the default working window is usable with a larger selection within the advertised
 maximum. The input budget combines those ceilings with the selected window's output
@@ -3737,6 +3951,7 @@ or
 .B /configure
 to correct it. Settings errors consume no automatic retries and send no provider
 request. One-shot execution reports the error and exits with status 2.
+.SS "Identity and display"
 .TP
 .BR /nick " [" NICK "]"
 Show the model and operator nicks, or rename your operator nick on the selected
@@ -3744,6 +3959,7 @@ IRC destination. For example, /nick alice changes your name to alice.
 In a connection or conversation buffer, inspection and changes use its exact
 operator connection. A stale connection is rejected. From rollout, inspection
 shows the primary identities and changes retain the selected destination scope.
+.PP
 Other clients see the accepted change, which also updates your prompt.
 The primary connection's accepted operator name is saved for session resume.
 The config file keeps the configured default.
@@ -3772,6 +3988,7 @@ feedback, never chat or model input. Input remains available when a level change
 arrives while earlier command output is finishing. The current level is saved on
 orderly exit
 and restored on resume unless explicit -v flags select another level.
+.PP
 In an attached workspace pane, the command shows or changes that frontend's
 level for subsequent output. A new pane inherits the owner's current standalone
 level; a restored pane keeps its saved local level, including zero.
@@ -3816,6 +4033,14 @@ prompt. Outside a tool wait
 the command reports that none is active;
 it does not queue a future yield or interrupt a provider request.
 .SS Attachments
+Use
+.B /attach
+for a file and
+.B /attachments
+to review pending items.  For voice input, use /dictate for a draft or
+/voice on for a conversation.  Audio can leave the host and incur provider
+charges.  See the audio section under Configuration.
+.SS "Dictation and playback"
 .TP
 .B /dictate
 Start one microphone interval, up to 60 seconds, using the configured capture
@@ -3823,11 +4048,13 @@ device. Requires a raw interactive terminal. Uses the selected provider's
 credentials and transcription defaults; [audio] can override them.
 The MIC ON prompt appears before capture starts.
 Enter finishes; Escape or Ctrl-C cancels. Capture also finishes at the limit.
+.PP
 The microphone closes before transcription is requested. While transcribing,
 Escape cancels; a request already sent may have been billed and is never
 retried automatically. Keyboard editing remains available. Submission and
 queueing are held until dictation finishes; the transcript is inserted at the
 cursor, preserving typed text. Review it before pressing Enter to submit.
+.PP
 Temporary PCM is bounded, discarded on completion/cancel, and never saved as
 an attachment or journalled. Returned API usage is displayed and retained in an
 audio_usage journal event with its provider, model and operation. It is separate
@@ -3838,6 +4065,31 @@ stops dictation and discards the sound.
 Native terminal detach, loss, switching away or suspension also cancels
 dictation. A late transcription is not inserted after the attachment changes;
 a request already sent may still have been billed.
+.TP
+.BI /play " asset:ID"
+Play the first 60 seconds (or until EOF) of an accepted audio asset in the
+current session, using the configured playback device. Other file paths and
+unaccepted attachments are rejected. Linked decoding pulls bounded stereo PCM
+chunks into the shared output ring; it does not buffer the entire selection.
+Playback opens no microphone or API connection. Keyboard input remains usable.
+Device loss or decoding failure stops playback; already played samples cannot
+be rolled back. Backend latency can delay the end of audible sound.
+Native terminal detach, loss, switching away or suspension stops playback;
+the accepted source asset remains in the session.
+.TP
+.B /play stop
+Interrupt file playback. Dictation and file playback share one local device
+owner and return busy when the other operation is active.
+.SS "Voice conversations"
+For live conversation, use
+.B /voice on
+in the session that should receive spoken requests.  Wait for the microphone
+prompt.  Use
+.B /voice mute
+to pause input and
+.B /voice off
+to release the microphone.  See Browser microphone and speakers for
+browser permissions.
 .TP
 .B /voice devices
 List available capture and playback device names without starting capture.
@@ -3872,25 +4124,28 @@ Realtime follows the configured URL: HTTPS uses a certificate-verified secure
 WebSocket, and HTTP uses an unencrypted WebSocket. HTTP sends credentials and
 voice control traffic without TLS; use HTTPS or a secure tunnel outside a
 trusted network.
-.PP
+.SS "Microphone and echo control"
 Duplex capture subtracts an adaptive estimate of speaker echo. It learns the
 dominant path from captured and rendered audio, then validates each proposed
 filter on a subsequent frame. An absent echo path is also a candidate, allowing
 the filter to retire an estimate when it no longer improves the captured signal.
 Capture preserves quiet speech without generic
 noise attenuation or nonlinear residual suppression.
+.PP
 Active capture measures reference activity at its 20 ms processing boundary,
 so later playback in a large device callback cannot activate echo processing for
 earlier complete microphone frames. The echo tail remains active across capture mute and unmute.
 Capture and playback device rates may differ from the voice stream's rate.
 Conversion preserves output order across backend writes and sizes startup
 capture padding at the converted rate.
+.PP
 The asynchronous playback cache also uses client-rate units, avoiding excess
 prefetch at higher device rates. Audio already handed to backend caches can still
 play after an application pause.
 If the asynchronous audio backend runs short of capture data, the unfilled
 playback interval is silent. Pending speech remains queued for subsequent
 callbacks rather than replaying old output-buffer contents.
+.PP
 If the asynchronous duplex handler cannot convert or retain incoming capture,
 voice stops with a capture-loss error.
 CoreAudio input-read and capture-buffer allocation failures also stop voice.
@@ -3903,12 +4158,13 @@ timestamp sequence.
 Voice does not continue treating the truncated input as a complete utterance.
 Missing audio cannot be recovered from the remaining samples.
 Device-error handling remains active while the microphone is muted.
-.PP
+.SS "Resident voice"
 Experimental resident builds can instead use an explicit conversation_model and
 voice_assets directory. The portable Linux x86-64 and macOS 11 Intel, Apple Silicon
 and universal recipes include this support; custom builds use WITH_RESIDENT_VOICE=1.
 Model files are installed separately. Recognition and synthesis run locally by default;
 recognized text, conversation history and coding observations use the configured Responses route.
+.PP
 Setting provider_transcription=true sends recognition snapshots to that provider's
 transcription endpoint as lossless FLAC instead. Linked media encoding and provider
 FLAC support are required. Its billing and audio-retention terms apply.
@@ -3916,11 +4172,13 @@ The speech detector starts with cleared recurrent state and retains preceding
 samples across capture blocks.
 Recognition combines each current window's no-speech probability with transcription
 confidence. Silence and room noise may still be transcribed as words.
+.PP
 Both recognition routes redact registered secrets from recognized text before
 diagnostics, conversation history or work admission. Retained audio is unchanged;
 provider transcription still sends that audio under its configured disclosure policy.
 An input preview clears when its matching final transcript is queued. Failure to
 queue that transcript stops voice with an error instead of completing the input.
+.PP
 The existing session owner admits work. Activity can pause retained playback while
 the voice model decides whether to continue it or discard it for a new answer.
 Replies to voice-requested inspections and work submissions remain eligible while
@@ -3929,11 +4187,13 @@ the retained answer or replace it. Receiving a reply does not authorize another
 work request. Background-only assessments wait for playback to finish. If the
 model resumes the old answer without reporting a new work result, that result
 remains pending for the next playback boundary.
+.PP
 New completed public working responses schedule an assessment without requiring
 another spoken question or a separate voice_output call. Updates during playback
 coalesce; token deltas and internal tool/process receipts do not trigger this
 assessment. The voice model may remain silent when there is nothing useful to relay.
 Resuming plays the retained PCM.
+.PP
 Completed backend playback releases an empty pause, including when new input
 arrives at the final callback. The next reply can play without a resume or discard
 decision for that completed answer. Pauses with queued speech remain active.
@@ -3941,12 +4201,14 @@ Capture mute releases an activity-induced pause after capture is gated; explicit
 off discards output. Playback positions count frames handed to the audio backend
 by the application callback; the backend may still buffer them. They do not
 confirm hearing or exact word boundaries. Normal operation writes no PCM files.
+.PP
 Off closes the audio device before waiting for recognition and synthesis cleanup.
 Resident capture services control requests between input batches, including when
 input remains queued. It also services speech generation and playback between
 batches, so an input backlog does not strand a running reply. Available speech
 chunks enter the existing playback queue; genuine input activity still pauses
 that queue.
+.PP
 Once resident readiness is queued, shutdown retains one final stop record and
 its reason, including when exit precedes normal completion handling.
 Recognition cancellation is checked between computation operators; an active
@@ -3954,6 +4216,7 @@ operator finishes before the worker exits.
 After a successful local decode, later speech is decoded from the preceding
 acoustic checkpoint. Earlier provisional words and the continuation share one
 pending input; a later correction can revise the request before admission.
+.PP
 Configured provider recognition receives the complete unconsumed snapshot.
 Recognized audio remains in memory until conversation completion, a correlated
 admission receipt or capture mute permits reclamation. Uncommitted corrections
@@ -3961,11 +4224,13 @@ remain available. Continuing speech cancels an obsolete recognition job while
 keeping its audio for the next complete input. Long idle or incomplete inputs
 can still grow the retained source; the context-token budget below does not bound
 audio memory.
+.PP
 Delayed acceptance can supersede a draft that still contains consumed audio.
 That draft remains provisional and does not prevent the voice model from assessing
 completed working results. A queued task's correlated outcome schedules its spoken
 reply. When the outcome follows a receipt the model has not yet been sent, it can
 complete the original call directly. Receipts already sent stay in the conversation.
+.PP
 New microphone activity or mute cancels a resident decision based on superseded
 input. This also applies during token counting or compaction. Unseen working
 results remain pending, and recognition can proceed without waiting for the old
@@ -3974,6 +4239,7 @@ Speech initialization preserves the process environment and existing numerical
 worker settings.
 Working context uses a current state snapshot and a rolling 8 KiB text preview;
 complete working history remains available through the voice history tools.
+.PP
 Resident input targets a 32,000-token budget. It uses exact preflight counts when
 the configured provider supports them, otherwise an estimate calibrated from
 reported usage. Estimates are not an exact provider-token ceiling; the journal
@@ -3984,12 +4250,13 @@ uses the same provider and model, preserving the current provisional input
 verbatim. If compaction fails or remains too large, voice stops with an error;
 the full public conversation remains in history.
 See the audio configuration section for the required local bundle.
-.PP
+.SS "Native voice"
 Native voice resolves credentials at startup and uses the same credential for
 call setup and attachment. A configured gateway key needs no separate login.
 Native voice streams microphone audio and reply audio continuously. The provider
 owns conversational turn-taking. Captions and input transcription are independent
 of playback; a reply remains playable when the provider omits the input transcript.
+.PP
 Local speech classification does not mute microphone input, interrupt queued
 replies or discard decoded audio. Correlated working-model results remain
 serviceable before final input transcription when the provider awaits them.
@@ -3997,22 +4264,26 @@ Duplex capture preserves raw microphone samples while the speaker and its echo
 tail are silent. During rendered speaker audio and its 250 ms tail, capture uses
 linear echo cancellation. Both paths retain the same 20 ms
 processing delay. The native packetizer receives that processed capture directly.
+.PP
 Mute clears retained microphone and encoder input while reply playback continues.
 Explicit stop discards pending output and retires received media sequence numbers.
 The native transport has no qualified response-cancel or played-position truncation
 operation. Generated text can include words not played, and speech recognition
 and interruption behavior depend on the selected provider and acoustic conditions.
+.PP
 Native ASR and generated captions update as transcript segments arrive, with a
 separate preview for each speaker. A preview follows the newest words within the
 terminal width, with an ellipsis when earlier text is outside the visible row.
 The complete transcript remains in session history. Finalized transcripts retain
 their utterance identities; partial captions do not submit coding work.
+.PP
 Native voice records work admission in the session without sending a separate
 admission message into the conversation. The completed result still returns to
 voice under the original call identity.
 Identified native caption updates continue after work is accepted, until the
 provider finalizes the input transcript.
 Conversation continues while accepted coding requests are queued or running.
+.PP
 Ask for work status or quieter narration in ordinary speech. Narration preferences
 apply to spoken updates; work cancellation and microphone mute have separate controls.
 Native working updates accumulate in a recent 8 KiB window while voice is speaking.
@@ -4020,14 +4291,17 @@ Unchanged state and internal provider cycles produce no new context delivery.
 The next background batch waits for open native input transcripts and the current
 generated turn to finish, followed by a quiet interval covering queued audio,
 device latency and another 100 ms.
+.PP
 Reply audio arriving before its first turn metadata also holds that batch.
 Late output activity restarts that interval; silent media need not keep arriving.
 Working progress and answers have separate labels. Older pending updates and
 oversized messages may be excerpted; complete records remain available in history.
 Current voice transcripts are not replayed into each working-state update.
+.PP
 Correlated native delegation results remain serviceable while an input turn is
 still open. The native provider controls when to speak. Public Realtime results
 wait until the provider reports that the user's speech has ended.
+.PP
 The voice model is the conversational interface; the working model carries out
 requested work. Its tools inspect working-model state, read earlier voice and
 working-model conversation, submit or steer work, and request cancellation of an
@@ -4036,12 +4310,14 @@ model, including requests addressed directly to the voice interface. Ordinary
 conversation and answers from supplied context can remain with voice. Instructions
 call for silent delegation and useful answers without routine thanks, promises
 to check, or waiting announcements. Stale turn targets are refused.
+.PP
 Startup and live state include the goal's status and any provider-policy stop.
 A retained unfinished turn can remain idle while its goal is paused or blocked;
 its identity alone does not establish that work is running. Fresh user input can
 request work without resuming automatic goal continuation. Voice status reads
 preserve those holds. A policy refusal closes the affected turn. Voice can
 accept fresh independent work without reopening a refused action.
+.PP
 Public Realtime exposes inspect_session, read_voice_history, read_working_history,
 submit_input and interrupt_turn. The session owner answers these reads without
 queuing work, steering an active turn or invoking another model. Native voice
@@ -4049,29 +4325,33 @@ uses ordinary client delegation to the existing working model when its history
 preview is insufficient. Native model selection of structured read-only tools is
 not reliable. Native delegations steer the active turn or queue and arm a new task.
 Original transcripts and the voice model's interpretation are retained separately.
-.PP
+.SS "Voice context and history"
 When earlier context is missing, voice can retrieve it before answering.
 read_voice_history returns user ASR and generated voice replies;
 read_working_history returns working requests, steering and public assistant
 output, including unfinished replies. Records retain source session and sequence
 identities and redact credentials. These tools read only the current session and
 its adopted voice history, not arbitrary files or other sessions.
+.PP
 Pages are newest-first, with a default of 20 and maximum of 50 records.
 next_before_seq continues backward, including after an empty incomplete page.
 Long records expose next_offset; event_seq and offset retrieve the next UTF-8
 fragment of that record. Lookup preserves original text without a lifetime-history
 limit. ASR remains a transcription, and generated text does not confirm playback.
+.PP
 Each result keeps its original request identity. The live connection tracks up to eight outstanding
 handoffs. At capacity, native voice reports that a new handoff was not submitted;
 public Realtime temporarily withholds the session tool. Conversation and accepted
 work continue. A slow result consumer delays delivery without stopping voice.
 [audio] settings are optional overrides.
+.PP
 The prompt identifies microphone capture. Startup sends historical context without
 requesting a spoken response. Voice
 loads a recent conversation preview with current working state. Native voice
 receives its fixed contract separately from the host context. The startup
 snapshot is sent as host context rather than a new user message. Historical
 requests and outputs remain quoted data with their original speaker labels.
+.PP
 Live working updates and historical observations retain their host-data labels
 when sent to voice, keeping their source distinct from microphone speech.
 The preview keeps up to 8 KiB of serialized historical messages and identifies
@@ -4080,17 +4360,20 @@ has 2 KiB. A burst of working output cannot evict spoken dialogue. Each message
 retains its speaker label and source. The complete
 history remains in the session and can be inspected by the working model.
 This avoids native calls that connect but fail to use a large history payload.
+.PP
 Unfinished working replies are labelled separately from completed output.
 Voice instructions call for waiting for fresh speech or new working-model output
 before replying. Native replies stream as they arrive, including before input ASR.
 If preparation exceeds the native request capacity, voice stays off and retains
 the session history. A native sideband attachment error means call creation
 succeeded but the follow-up connection failed; voice stays off.
+.PP
 Native call creation sends the owning session's routing identity to the configured
 provider, including after connection renewal and /voice off followed by /voice on.
 Providers that support session affinity can use it to keep routing consistent.
 The provider controls account eligibility and reassignment; this identity does not
 guarantee the same model or voice across connections.
+.PP
 The microphone stays off while the startup snapshot, connection and devices are
 prepared. /voice unmute requests capture after preparation; /voice mute keeps it
 paused. Keyboard input remains available. /voice off cancels preparation while
@@ -4099,18 +4382,20 @@ already belongs to the live provider conversation.
 Microphone audio goes to the provider's media servers and replies
 are synthesized speech. Use a headset to limit speaker feedback alongside software
 echo cancellation. Keyboard editing and ordinary submission remain available.
-.PP
+.SS "Duplex audio"
 Capture and incoming reply audio stream concurrently through bounded PCM rings.
 The current endpoint uses server-detected speech turns. Reply generation can start
 from committed audio before its separate transcription completes.
 Public Realtime handoffs wait for their matching finalized transcript. Native
 client delegation is the handoff boundary even when final ASR follows later.
+.PP
 When final ASR is pending, retained native transcript text with the same turn ID
 accompanies the provider's delegation text, with each source explicitly labelled.
 Partial source is marked possibly incomplete. A later finalized transcript enters
 history without repeating the action. Incremental ASR without a turn ID remains
 caption-only; complete request recovery is not guaranteed when delegation omits
 words that are available only in that stream.
+.PP
 Host routing validates and records
 admission directly, without a separate model conversation. Newly accepted voice
 steering appears in the rollout as "Voice steer saved", including its source text
@@ -4118,17 +4403,20 @@ and the voice model's interpretation. Each handoff labels those two sources;
 the working model's standing instructions carry the role and approval rules.
 Duplicate delivery does not repeat the echo.
 Saved steering is distinct from delivery to the working model or completed work.
+.PP
 Fresh voice steering also starts a working-model request when the retained turn
 is idle. If its goal is paused, the new input is serviced while automatic goal
 continuation stays paused. Resuming a policy-stopped or paused-goal turn alone
 sends no request; the prompt explains why the retained turn is waiting.
 Saved steering that has not entered a model request is also dispatched after
 resume. Previously admitted input does not restart a paused goal.
+.PP
 Queued work is also acknowledged separately from completed results. Missing public
 Realtime ASR or missing native delegation source text prevents action admission. Turning voice off leaves accepted work
 under the session's existing controls. Raw microphone PCM is not journalled.
 Provider error records retain validated error codes, categories, available messages
 and reported context/input counts through the same secret-filtered history path.
+.PP
 Validated native call HTTP rejections also retain status and accepted Retry-After
 hints. Partial or invalid metadata cannot publish partial failure facts.
 Missing counts remain unknown. A generic error message does not establish the
@@ -4144,6 +4432,7 @@ reported once, followed by silence until new information or a direct question.
 The instructions require silent listening through interruptions and preservation
 of the complete request when delegating. Verbal backchannels and routine
 acknowledgements are excluded.
+.PP
 Queue and steering acceptance are silent progress updates. Their calls remain
 pending until an actual outcome is available. Steering results follow the model
 request that includes the correction, including when it carries into the next
@@ -4165,7 +4454,7 @@ A capacity rejection before new dialogue or background updates stops voice with
 its history intact. This prevents repeated submissions of an unchanged startup
 context. /voice off cancels renewal. The serialized preview bound does not estimate
 the provider's complete token window.
-.PP
+.SS "Voice control of coding work"
 Voice tools operate the working model. Keyboard slash commands continue to
 control the session, model selection and voice capture. Registered secrets are
 filtered from context and returned results. Inspection protects structured values
@@ -4173,12 +4462,14 @@ before JSON encoding and queue excerpts; spoken results are filtered before thei
 excerpt limit is applied. Snapshot excerpt edges also protect partial registered
 secret values. Oversized spoken results are marked excerpts; the session retains
 the full result.
+.PP
 Native context updates, spoken output and delegation replies are sent in ordered
 UTF-8-safe chunks of at most 500 bytes per append. Long updates retain their
 complete text, channel and delegation identity while the outgoing queue drains. This
 path does not reconstruct UI output from before voice activation.
 Conversation remains available during UI confirmation; the keyboard supplies
 UI responses. Existing session permissions apply.
+.PP
 Session snapshots identify the configured working model and whether it is enabled.
 Requests addressed to that model must be delegated; quoted or guessed text is
 not evidence that its work ran or returned a result.
@@ -4187,6 +4478,7 @@ text previews of up to 512 bytes. Pages default to 20 entries and support up to
 100; continuation follows the immutable enqueue sequence, so removing earlier
 entries preserves the cursor. Each page reflects current queue state. Clipped
 previews are marked, and inspection leaves queue arming and execution unchanged.
+.PP
 While voice is enabled, working-model output, results and control changes are
 forwarded in journal order as background context. Native background updates use
 the explicit developer channel with quoted historical-data labels. Completed or
@@ -4194,6 +4486,7 @@ unfinished public messages replace per-token journal envelopes in this feed;
 internal response counters and transport identities stay in the journal.
 Larger messages continue in bounded fragments. These observations do not start
 model work or request speech.
+.PP
 Textual host context, including initial and refreshed snapshots, is filtered for
 configured secrets before delivery to the voice provider.
 Voice buffering and expiry notices remain visible in the UI and saved in the
@@ -4201,13 +4494,14 @@ journal; they do not become working-model updates to the voice conversation.
 Context snapshots identify the current session-state sequence separately from
 the historical sequence they have verified. History catches up in bounded steps;
 an incomplete historical view is marked and continues on later service steps.
+.PP
 The latest speaker excerpts include their journal sequences for older-detail
 retrieval. Updating this view leaves the working model and queue unchanged.
 Voice activity persists the session even before the first model turn. Voice
 interface actions appear as tools labelled "voice:" at verbosity 1 and above;
 verbosity 2 adds the ordinary argument and result previews. Each action's
 invocation is saved before execution, followed by its acknowledged outcome.
-.PP
+.SS "Playback buffering"
 Playback initially waits for 60 ms of sound. A confirmed mid-reply gap increases
 this prefill by the duration missed, with a minimum increase of 20 ms and a
 maximum prefill of 200 ms. Eight clean replies reduce prefill by 20 ms toward
@@ -4219,11 +4513,13 @@ was heard. Native voice plays a continuous media stream whose speech timing is
 controlled by the provider. Transcript message boundaries neither clear queued
 playback nor mark audio completion. Native caption segments without a turn
 identity remain separate from the finalized source text used for a work request.
+.PP
 Public Realtime speech interruption clears
 queued playback at one device callback boundary and reports the frames already
 handed to the device. Audio buffered by the device may not yet be physically
 heard, so this boundary is not an exact heard-word position.
 Native media waits up to 60 ms for a missing packet to arrive out of order.
+.PP
 After that deadline, a known burst of lost packets is concealed together;
 each missing packet does not add another wait.
 During startup, the control socket connects before native media starts.
@@ -4231,12 +4527,14 @@ Received startup audio stays in the normal bounded media queue while playback
 starts; queue overflow remains a reported connection failure.
 Once capture is active, queued context or result messages do not pause native
 microphone forwarding: its media transport is separate from the control socket.
+.PP
 Duplex capture uses rendered audio as the echo reference. During speaker activity
 and its echo tail, an adaptive linear filter removes the estimated echo before
 forwarding microphone audio. Idle capture preserves raw samples. Both paths
 retain the same 20 ms processing delay.
 The microphone remains available during replies. Headphones can help when the room or devices
 allow speaker audio to reach speech recognition.
+.SS "Mute or stop voice"
 .TP
 .B /voice mute, /voice unmute
 Pause or resume microphone forwarding. Unmute discards old capture samples,
@@ -4244,10 +4542,12 @@ including partial and retained processing frames, and resets the echo filter.
 The capture backend clears retained conversion samples and excludes older
 duplex and fixed-callback buffers before forwarding fresh input. Resampling
 phase and the capture sample clock continue across this boundary.
+.PP
 Native voice also clears encoder lookahead at mute and preserves the muted
 interval in subsequent audio timestamps. Sender reports follow the capture
 callback clock even when sending queued audio is delayed. Callback timing does
 not measure physical microphone acquisition or speaker presentation.
+.PP
 Audio already transmitted cannot be recalled. Native mute discards all known
 unfinished input turns that have not reached the working owner, including
 older turns still awaiting completion. Late transcripts and handoffs for
@@ -4261,12 +4561,14 @@ the old input before fresh capture is admitted.
 .B /voice off
 Stop capture, playback and the voice connection. Accepted coding work stays with
 the existing session owner. Use the normal coding controls to interrupt that work.
+.SS "Voice connection recovery"
 An advertised connection lifetime ending or a validated temporary provider-service
 error starts paced, cancellable renewal. DNS, connection and timeout failures before
 an HTTP response, abrupt WebSocket EOF and stalled outbound writes also renew.
 Normal server WebSocket closures and temporary service closures renew through the
 same path. Diagnostics report the server close code; policy, protocol and
 unrecognized close codes require explicit recovery.
+.PP
 Native call setup renews recognized temporary HTTP rejections after validating
 the complete error body. Context-capacity rejections first reduce the retained
 history; policy rejections stop voice. Accepted Retry-After hints delay replacement;
@@ -4276,6 +4578,7 @@ authentication and history restoration. Requested mute state, pending working-mo
 handoffs and accepted coding work survive; old audio and native call results are discarded
 from the transport. Late working-model outcomes keep their original source and
 reach the new connection as historical context. Voice-off also cancels a pending renewal.
+.PP
 Device loss, overflow, authentication failure, unclassified HTTP or policy rejection, TLS
 failures, fatal or invalid WebSocket close frames, protocol-integrity errors and other unclassified
 connection failures stop voice. Review the diagnostic and restart explicitly with
@@ -4285,6 +4588,7 @@ and previously accepted coding work remain saved; unaccepted voice handoffs are
 discarded. Ordinary reattachment requires an explicit /voice on. An intentional
 /session attach while voice is active carries its conversation and requested
 mode through the attachment exchange described above.
+.PP
 When the provider supplies a session expiry time, a warning appears within its
 last minute.
 A native session.closed event ends that voice session immediately, even while the
@@ -4293,6 +4597,7 @@ No further microphone audio, background context or working results are sent to
 that session, and a later WebSocket close cannot trigger automatic renewal.
 Already received reply audio drains before cleanup; provider content-policy
 closure, explicit voice-off and terminal detach discard queued playback.
+.PP
 Use /voice on to start another voice session. Accepted working-model work keeps
 its existing execution and cancellation policy.
 Final notices already received are saved on shutdown and connection failure.
@@ -4303,11 +4608,13 @@ notice reports unconfirmed remote finalization; cleanup still releases the
 transport. This wait never admits late speech or a new handoff, and it does not
 retry the close request. Local voice-off and transport closure alone do not
 confirm the provider's final usage.
+.PP
 Turning voice off does not accept a handoff that has not yet entered the coding
 queue. A journal write failure is reported; unsaved notices cannot be recovered.
 Repeated handoffs for an accepted utterance retain the original queue and turn
 identity. Queued or running work remains pending; completed, failed, interrupted
 or cancelled work returns its recorded outcome without another execution.
+.PP
 A native delegation with no request text receives a correlated refusal while
 voice remains available. It submits no work and does not borrow a request from
 unrelated speech or earlier context. Duplicate refused identities are suppressed;
@@ -4319,7 +4626,7 @@ uses the smaller history preview described above. Task-state changes refresh con
 Historical
 text does not resubmit work or replay speech; a result from an older connection
 is context, not a function output for a new call.
-.PP
+.SS "Voice captions"
 Partial input captions and generated reply captions update above the composer
 when supplied by the provider. They show recent text and never alter the draft
 or authorize coding work. Final transcripts use the durable session record.
@@ -4327,6 +4634,7 @@ Native transcript streams take precedence over turn-level previews, so the
 accumulated text is neither replaced nor duplicated. Final audio timestamps clear
 covered preview text even when ASR revises its spelling or punctuation. Later
 utterances remain visible, and delayed partials cannot resurrect finalized text.
+.PP
 Provider finalization may still trail the end of audible speech.
 The rollout labels finalized microphone transcripts as "You [voice, ASR]" and
 voice-model replies as "Voice model [generated]" at every verbosity level.
@@ -4335,24 +4643,9 @@ the same speakers above the composer.
 Stopping voice clears these previews. Generated captions may precede audible
 playback and do not indicate that the words were heard.
 .PP
-Realtime voice is a development checkpoint. Device lifecycle and portable
-runtime qualification remain in progress. Native fixture tests do not qualify
-physical devices or live APIs.
-.TP
-.BI /play " asset:ID"
-Play the first 60 seconds (or until EOF) of an accepted audio asset in the
-current session, using the configured playback device. Other file paths and
-unaccepted attachments are rejected. Linked decoding pulls bounded stereo PCM
-chunks into the shared output ring; it does not buffer the entire selection.
-Playback opens no microphone or API connection. Keyboard input remains usable.
-Device loss or decoding failure stops playback; already played samples cannot
-be rolled back. Backend latency can delay the end of audible sound.
-Native terminal detach, loss, switching away or suspension stops playback;
-the accepted source asset remains in the session.
-.TP
-.B /play stop
-Interrupt file playback. Dictation and file playback share one local device
-owner and return busy when the other operation is active.
+Realtime voice is experimental.  See the audio section under Configuration
+for provider selection and device settings.
+.SS "Transfer and attach files"
 .TP
 .B /receive [\-d]
 Receive workstation files as unsent attachments through the trzsz wrapper.
@@ -4385,6 +4678,7 @@ and compaction.  Automatic goal and IRC turns never consume a private draft.
 Chat messages remain text-only; staging an attachment does not broadcast it.
 Queued text edits preserve that turn's accepted attachments.  Use /detach before
 submission to change the selection; unsent drafts are not restored on restart.
+.PP
 The configured model/provider receives image bytes only when that input is sent.
 Other file types carry a retained reference, not their bytes, until explicitly
 inspected.  A recognized extension is routing metadata, not proof the file is
@@ -4400,6 +4694,7 @@ provider web-search work; a call that would perform a side effect returns a
 read-only tool result and performs none. Normal execution permissions apply on
 the next ordinary turn. In networked mode the query opens rollout view and sends
 no IRC reply.
+.PP
 During active work, Enter and Tab queue the read-only query as a future full
 turn.  You can also use
 .B /queue /ro query
@@ -4407,6 +4702,7 @@ to run it after the current turn.  Ordinary steering inside a read-only turn
 cannot lift its restrictions.  Empty queries are rejected;
 .B //ro
 is literal text.  One-shot argument and stdin prompts also support this prefix.
+.SS "Retry a turn"
 .TP
 .B /retry
 After a turn fails, continue it from retained conversation and tool results.
@@ -4417,23 +4713,27 @@ Continuation retains the unfinished turn and
 applies explicit model/context changes before the next request. A new retry
 turn uses current next-turn settings.
 Available in both views and after session resume, until another turn starts.
+.PP
 In a workspace, retry continues in the submitting pane. When no failed or
 unfinished turn remains, it reports that there is no turn to retry.
 For an unfinished active turn, request continuation at the next safe boundary.
 Pending input that failed preparation can also be retried.  Explicitly cancelled
 turns stay cancelled; retained completed or uncertain tool calls are never
 blindly executed again.  Paused queues and goals remain paused.
+.PP
 With automatic retry enabled, ordinary turns retry failed attempts up to
 .B max_turn_retries
 additional times (default five), then display the manual retry hint. A repeated identical definitive provider rejection fails at once instead of replaying.
 Recovery progress appears as compact yellow status lines. Consecutive retries
 share one line per status; terminal failures retain their error diagnostic.
+.PP
 Provider errors and retry diagnostics stay in the operator rollout and session
 journal. Model requests, compaction and the model's history tool omit them.
 Your input, completed work and any model text received before the failure stay
 available. A response containing only provider-private reasoning does not add
 that reasoning to subsequent requests. Safe calls that hit a usage limit or
 server overload wait on the current provider, even on an ordinary turn.
+.PP
 The ordinary retry count and its original limit survive restart. A successful
 actionable response or manual retry after terminal failure starts a fresh budget.
 Invalid local model/context settings wait for correction in interactive mode;
@@ -4468,6 +4768,7 @@ dispatch that fails.  These UTC timestamps remain fixed through retries and
 replay.  Queue delays can make first admission later than receipt; an edit uses
 its accepted revision's receipt time.  Metadata is explicitly labelled as host
 text, and does not claim provider acceptance or model processing.
+.PP
 Older missing timing data remains unavailable rather than being inferred from
 replay time.  A submitted editor line retains its original local prompt clock;
 queued dispatch renders a new normal prompt with the dispatch-time local clock.
@@ -4497,6 +4798,7 @@ These independent automatic turns omit shared project visits and the
 .B work_context
 tool. Each goal can select its own skills after the stop. A new policy stop
 expires those selections.
+.PP
 Older or unassigned turns retain the session-wide stop. Session resume preserves
 saved stops and wording even if the configured wording limit is lower.
 Clearing a draft leaves active goals running; Ctrl-C on an empty composer
@@ -4794,15 +5096,18 @@ With a known hard input window, the default automatic threshold is 90% of that
 window. The prompt percentage tracks the current request and its growing response
 against the effective input budget. An exact outgoing count refreshes it before
 provider output. Streamed text and tool arguments increase a display estimate.
+.PP
 Completed input usage replaces the input estimate. When a completed response
 omits input usage, its exact preflight remains usable. Known output usage replaces
 the output estimate and already includes reasoning tokens. When aggregate output
 usage is missing, add any reported reasoning tokens to the visible-output estimate.
+.PP
 The meter stays marked as estimated, even with no visible output. A reported zero
 is known output usage. When both input usage and exact preflight are unavailable,
 completed output or reasoning usage can still improve the estimated meter after
 reload; it never becomes an exact input count. The request prefix is estimated
 separately from visible output, and encrypted reasoning bytes remain excluded.
+.PP
 Later user or tool items remain byte-estimated; an aggregate output total replaces
 only the completed response span rather than hiding later context.
 Encrypted continuation bytes are excluded from
@@ -4817,11 +5122,13 @@ completed input usage, or that response's exact preflight when input usage is
 absent. Known output usage joins that anchor; if only reasoning usage is known,
 retain it while estimating visible output. Unmeasured output
 and new conversation items use a byte/token ratio learned from measured input.
+.PP
 Complete plaintext requests train that ratio. Requests containing encrypted
 continuation or images retain the previously learned ratio without training it.
 Recent byte-weighted samples adapt the estimate as conversation content changes.
 Encrypted continuation and image bytes do not train the text ratio, and output
 usage that includes hidden reasoning is never treated as a visible-text sample.
+.PP
 Encrypted continuation size does not inflate the estimate. Without compatible
 usage, visible request bytes supply the approximation; opaque context remains
 uncounted until provider usage is available. Streaming growth uses the same learned
@@ -4831,6 +5138,7 @@ uncalibrated. Matching discovered models retain calibration in models.json acros
 compaction, catalog refresh and resume; an endpoint, protocol or upstream-model
 change selects separate calibration. Manually typed uncached models learn for the
 running process. Estimates remain marked with ~ regardless of sample count.
+.PP
 Resume and selection or source changes rebuild the display estimate using the
 selected provider, upstream model, endpoint and current credential snapshot.
 Successful configuration reload invalidates the previous preview, including after
@@ -4838,6 +5146,7 @@ an account or API-key change. Previews stay offline and use the same encrypted
 continuation binding as the next request. A usage anchor also requires that binding
 to match its completed response; after an account or API-key change the rebuilt
 visible content supplies the estimate.
+.PP
 When output usage is absent, reload and resume preserve the compatible input
 measurement and estimate the response's visible output.
 Unknown capacity or an unavailable context projection shows ?.
@@ -4849,15 +5158,18 @@ limits apply independently.
 /status labels historical input observations
 when provider source, model, effort or compaction no longer matches, and
 context-selection advice uses that compatibility check.
+.PP
 The percentage can fall after a completed
 compaction; each new attempt announces itself. Before an ordinary model request,
 the soft threshold can trigger one successful checkpoint. The host then rebuilds
 with the uncovered tail and checks the request. Confirmed hard-budget overflow,
 provider capacity rejections and request-body limits can require several stages.
+.PP
 If the native compaction endpoint is unavailable, the turn continues with its
 current context and skips further proactive compaction for that binding.
 A long turn can compact completed response/tool groups before its next call.  A recovery rebase clears the
 previous usage measurement while a fresh display estimate remains available.
+.PP
 Native compaction is used when enabled. Direct ChatGPT/Codex sends a compaction
 trigger through the Responses stream and retains the complete returned context
 window, including its encrypted result and retained messages. A capsule-only reply
@@ -4867,6 +5179,7 @@ session history. This bounds verbatim context carried between compactions, inclu
 IRC updates and host context. A model, endpoint or account change rebuilds earlier
 history when the encrypted result cannot be reused and the history fits.
 The request labels restored history, which can increase its input size.
+.PP
 If automatic fitting for a capacity or request-size limit would move the
 checkpoint backward, the session continues from durable history. A soft
 threshold leaves the checkpoint in place and tries the restored request. Completed tool results remain
@@ -4877,6 +5190,7 @@ to summarize through ordinary Responses; the application wraps the returned
 summary text in its stored message format. Native compaction failures report an
 error and retain the original source and previous compacted context. An unavailable
 native endpoint does not switch to ordinary-text summarization.
+.PP
 When a turn exceeds its hard context or request-size bound, a temporary HTTP 429
 from native compaction selects the durable-history recovery view. The next request
 keeps the current input; earlier work and tool results remain available through
@@ -4884,6 +5198,7 @@ history tools. Manual compaction and requests within the hard bounds retain thei
 previous context on failure.
 Exact preflight
 counts or explicit provider capacity rejections can select a smaller source.
+.PP
 Each reduction must lower the source budget; fitting continues until a prefix
 fits or cannot shrink further. Other failures retain the source and previous
 context. Manual
@@ -4905,6 +5220,7 @@ itself does not start compaction.  When the selected binding needs a smaller
 context, that binding keeps the covered boundary, leads its source with the
 retained summary as plain text, and compacts only the uncovered tail.  The
 previous binding is not selected again to prepare the new binding's request.
+.PP
 Failed or cancelled turns and process exit retain the selection and compaction
 progress; resume continues from that durable state without replaying completed
 tools. Compaction selects complete history groups within its 12 MiB request
@@ -4918,6 +5234,7 @@ During compaction, Ctrl-C with an empty draft interrupts preparation or the prov
 nonempty draft is cleared first.  Cancelling a turn does not cancel a later
 manual compaction.  Text entered during idle compaction is saved as a future
 turn and runs afterwards; during active-turn compaction it remains steering.
+.PP
 Pending steering, IRC reply reminders and output corrections stay outside the
 active summary, including after admission to a request that has yet to start.
 The next response retains them once, with any preceding public output preserved
@@ -4937,6 +5254,7 @@ paired core and provider checkpoint images and indexed admission. Release
 0.99.8c and unconverted legacy sessions use JSONL, with a versioned
 checkpoint record in the same journal. Legacy resume locates the latest checkpoint
 from the final complete record and validates the checkpoint and recent suffix.
+.PP
 Format-2 and format-3 sessions with a long history require one initial scan to gain
 an indexed checkpoint, without
 rewriting old history.  Checkpoints from before the download outbox feature
@@ -5145,6 +5463,7 @@ outputSchema and other declaration metadata accompany it as untrusted data.
 The client checks schema structure for the default JSON Schema 2020-12 dialect
 and explicitly declared draft-07. It preserves local references and never fetches
 external schema references; unsupported declarations appear in the filtered list.
+.PP
 At the start of a turn, the model sees the configured names of enabled servers
 in one local function, mcp_details, but no remote tool definitions. An explicit
 call with one server name loads only that server's catalog. Its permitted tools
@@ -5152,6 +5471,7 @@ are exposed starting with the next provider request in that turn. A new turn
 requires a new request for details, even when the catalog is cached.
 deny_tools withholds the named tools. Only tools named in read_only_tools
 are exposed in /ro turns; remote readOnlyHint annotations are descriptive.
+.PP
 The legacy allow_tools setting is accepted for configuration compatibility and
 has no effect. Local command tools run with the account's filesystem and process
 permissions, so use account isolation where OS confinement is required.
@@ -5164,6 +5484,7 @@ server, endpoint, tool, argument/declaration digest and receive time. Server
 acceptance does not establish external delivery; read back the object when the
 server offers a reader. Results larger than 2 MiB are retained intact in a private
 session mcp-results JSON file, referenced with byte count and SHA-256 in the result.
+.PP
 Uncertain effects still require inspection after a restart.
 Optional server requests for elicitation,
 sampling or roots are not advertised. An input_required result is retained as
@@ -5230,11 +5551,24 @@ they do not launch processes, execute scripts or switch models. A workflow requi
 independent reviewers still requires actual independent reviewers. Label sequential
 self-review accurately and report an unmet gate if that workflow cannot be adapted.
 Investigation instructions retain their actual read-only and access restrictions.
+.SS "Inspect skills from the shell"
+.nf
+    snajpagent skills paths
+    snajpagent skills list \-\-query review \-\-limit 10
+    snajpagent skills show ID
+.fi
+.PP
+With no command, skills runs list.  The list and refresh commands accept
+a search string as an operand or with --query TEXT.  A match is a case-sensitive
+substring of the name or description.  An explicit --query takes precedence.
+Use --offset N to skip matches (default 0) and --limit N to set the page
+size (default 50).  With --json, the result includes total, offset and
+remaining.  For installation commands, see Author and manage packages.
 .SS "Discover packages"
 Discovery searches the temporary role root first when it differs from cwd, then
 walks from cwd to the nearest Git root inclusive. Outside a Git project it searches
 cwd only. At each level, the ordered roots are .snajpagent/skills, .agents/skills and
-.claude/skills. Configured application roots follow project roots; their default is
+\&.claude/skills. Configured application roots follow project roots; their default is
 skills beneath the selected application dotdir.
 .PP
 .nf
@@ -5270,6 +5604,7 @@ source; management commands report the completed action and package path.
 The model skills tool supports list, show, activate, deactivate and refresh.
 Activate loads guidance; deactivate requires an ID or unambiguous name and retires
 all bindings of that skill in the current scope, with a green unload confirmation.
+.PP
 Deactivating an inactive selection reports zero removals. List exposes
 concise metadata; show loads instructions and resource locations. Activation pins
 attributed instructions with literal arguments. Changed instructions since discovery
@@ -5351,6 +5686,24 @@ The numeric forms 1 and 0 are also accepted for boolean settings.
 Command-line values override file values.  A missing default configuration
 uses built-ins; an explicit file must exist.  Configuration must be a regular
 file, not a symlink.  Section names below go in square brackets.
+.SS terminal
+.TP
+.B download_dir
+Where the workstation wrapper saves downloads.  The default is ~/Downloads.
+Use an absolute path or a path beginning with ~/.  Set this on the
+workstation.  See Remote terminal mode for name collisions and receipts.
+.TP
+.B clipboard
+Clipboard policy for Vim and the workstation wrapper.  The default,
+native, uses a local clipboard service.  Use osc52 to request a copy
+through the terminal or off to disable clipboard publication.  The Vim
+register remains available.  See Workstation clipboard for remote use.
+.SS skills
+.TP
+.B roots
+JSON array of application skill directories.  Relative paths use the
+application state directory.  The default is ["skills"].  Project roots
+are searched first.  See Discover packages for precedence and exclusions.
 .SS "top"
 Monitor preferences saved by W. delay_ms is 200..86400000; sort is the field
 index 0..7; visible is a nonzero eight-bit visibility mask; fields is a permutation
@@ -5525,6 +5878,7 @@ target; universal macOS and legacy Linux remain their original variants.
 Stable letter-suffixed versions, such as 0.99.8b, follow the plain numeric
 version on the latest channel.  Commit-suffixed development versions use
 latest-dev; an installed stable version never takes a development update.
+.PP
 The updater reads the URL with .json appended, then downloads the immutable
 version URL it describes.  Treat a URL override as a publisher trust decision.
 Only HTTPS transfers are allowed; verification checks the declared SHA-256,
@@ -5616,6 +5970,7 @@ Proactive input threshold.  Default:
 .BR auto .
 Auto uses 90% of the selected model's effective hard input budget, rounded
 down with a minimum of one token, after output reservation and safety limits.
+.PP
 When one source advertises both a normal working window and a larger maximum
 context, the normal window supplies that hard budget; the maximum remains
 visible as a client ceiling that can be selected explicitly.  A source that
@@ -5624,6 +5979,7 @@ publishes only a maximum still uses it.  An explicit
 rule selects another context instead.  The threshold follows model/context
 changes and learned lower ceilings.  If capacity is unknown, it uses a labelled
 120000-token fallback.
+.PP
 An integer from 1 through 4000000 selects a fixed threshold; zero disables
 proactive policy, not the hard capacity guard.  Existing explicit numbers
 remain fixed: remove the setting or use
@@ -5649,6 +6005,7 @@ An absent endpoint (HTTP 404/405/501) uses the automatic fallback, including
 Authentication failures and explicit
 .B model_not_found
 errors do not disable exact counting.
+.PP
 Counting sends model input, tool schemas and input configuration. Response-only
 controls and prompt-cache routing remain on the generation request, including
 native and Responses-based compaction.
@@ -5662,12 +6019,14 @@ usage. Compatibility includes the measured request's provider, model, effort,
 compaction and credential continuation binding. After an account or API-key
 change, earlier usage remains historical until the current binding is measured.
 Exact preflight counts the current request directly.
+.PP
 After a successful compaction, another proactive pass on the same continuation
 waits for new conversation input estimated at one tenth of the proactive
 threshold, or the remaining margin to a known higher hard limit if smaller.
 Tool definitions included in every request do not count as new input.
 Measured hard-limit overflow, provider rejection and explicit compaction
 do not wait for this growth.
+.PP
 Compaction covers complete older event prefixes; each completed summary
 records its covered boundary and later compactions start at that boundary, not
 at the beginning of the journal. Previously presented image payloads are omitted
@@ -5688,6 +6047,7 @@ session. Use the returned exclusive
 cursor for older records. The optional nonempty
 .B event_types
 array filters exact event names; omitted or null selects all types.
+.PP
 An uncached older boundary uses record-aligned search; consecutive pages reuse
 one in-memory position. After locating the boundary, a page scans up to 4 MiB
 plus at most one complete record under the existing record limit. Counts describe
@@ -5695,6 +6055,7 @@ only that scanned range, excluding boundary lookup. A filtered page may be
 empty with
 .BR scan_complete=false ;
 continue with its cursor rather than treating it as the end of history.
+.PP
 Checkpoint records show coverage metadata instead of saved transcripts;
 provider continuations and encrypted compaction payloads are omitted.
 Operator IRC queries and connection notices are excluded from model history
@@ -5713,6 +6074,7 @@ remains valid even after the turn's start leaves the retained event overlap.
 For a current IRC update, the request also retains the referenced room
 messages from the durable journal; unrelated historical room traffic stays
 available through history tools rather than being replayed.
+.PP
 Only an exact count of the minimal recovery request can reject it locally for
 exceeding the token budget. Usage from before recovery describes a different
 request. A rejection by the provider fails that attempt rather than starting
@@ -5725,6 +6087,7 @@ rejects the fitted request again without establishing a tighter input limit, the
 session continues from durable history. Recovery can continue across an unchanged
 retained overlap without resubmitting the rejected request. Without exact counting, automatic compaction sizes its source from the
 selected model's budget and text calibration.
+.PP
 History-oriented recovery is used when no further prefix can be summarized or
 native compaction is busy or unavailable. Later compactions recognize the covered active turn even after
 its start leaves the retained checkpoint overlap. Irreducible current input fails clearly; the
@@ -5755,6 +6118,7 @@ reports the timeout and retries with a strictly smaller source, without switchin
 models or treating the timeout as token overflow. Each failed attempt retains the
 previous checkpoint and original journal. If the source cannot shrink further,
 the operation fails explicitly instead of restarting the same turn recovery loop.
+.PP
 An active goal remains active, but automatic continuation waits for new input or
 .BR /retry .
 Other provider and transport failures keep the source unchanged. Set
@@ -5838,12 +6202,14 @@ When true, resident voice uses transcription_provider, or the selected audio pro
 when that setting is empty, for its transcription endpoint
 and transcribe_model instead of local Whisper recognition. Silero activity detection
 and speech synthesis remain local; ggml-small.bin is unused.
+.PP
 Each activity checkpoint sends the complete uncommitted source snapshot as a
 lossless 16 kHz mono PCM16 FLAC, including preceding quiet audio. Activity detection
 does not crop the input. Encoding releases the worker's temporary raw snapshot before
 upload; the original uncommitted source remains available for corrections.
 Continued speech cancels an obsolete request; the next request
 includes the retained source and correction. Mute and off cancel pending requests.
+.PP
 Cancelled uploads may still be billed or retained by the provider. New snapshots
 can overlap earlier uploads; failures are not retried automatically.
 Provider audio-retention terms apply, including to cancelled requests.
@@ -6044,6 +6410,7 @@ template may contain
 where the quoted file path goes; without it the path is appended. Reports
 use a private temporary file, while /cat passes the requested file to the
 pager directly.  Voice-submitted reference commands display their reports directly.
+.PP
 Successful paged command reports reach voice once after the pager finishes;
 /cat contents remain operator-only.  The command runs only in interactive mode with terminal
 input and output; a command that cannot start leaves the report to the normal display,
@@ -6088,6 +6455,7 @@ show the local operator and agent IRC identities.  Connected endpoints supply
 their accepted nicks, including server-assigned suffixes and later renames.
 Chat uses the selected endpoint; rollout uses the first endpoint.  Without an
 endpoint, the local nick values are used.
+.PP
 With a single joined IRC destination, the default rollout prompt shows the
 accepted model nick in brackets. For a custom prompt, include {model_nick}
 where you want it to appear.
@@ -6109,6 +6477,7 @@ are queued, started or removed.
 .B {context}
 expands to the percentage number, ~NUMBER for an estimate, or ? when unknown;
 it includes no percent sign. Punctuation and spacing belong to the template.
+.PP
 The optional
 .B {queued:TEXT}
 section renders TEXT only when the queue count is nonzero.  It accepts ordinary
@@ -6135,6 +6504,7 @@ Clock components are natural decimal digits and additionally accept zero-fill:
 .B {hour:02}:{minute:02}:{second:02}
 is the default local clock.  Bare fields are unpadded.  Failed time capture
 renders each component as "--", padded with spaces even for a zero-fill format.
+.PP
 Widths never truncate, exclude literal punctuation, and must be positive decimal
 integers at most 510.  The complete label, input space, and largest spinner
 frames must still fit 512 bytes including NUL.  Signs, whitespace, extra leading
@@ -6178,6 +6548,7 @@ bounded only by the value's byte limit.  One active frame is static and
 schedules no periodic refresh;
 two or more animate.  Adjacent active frames must differ.  A blank active
 frame still occupies one column.  Omit a placeholder to remove it in one mode.
+.PP
 Literal spaces are never trimmed, and numeric padding never restores an absent
 spinner.  The activity slot uses the tool sequence during a tool call,
 otherwise the provider sequence during provider operations and its inactive
@@ -6283,6 +6654,7 @@ the budget. At turn admission this resolves to a stable byte ceiling, also used
 when resuming that turn; a later turn resolves the setting again. Conversion
 rounds down to bytes, permits at least one byte and saturates at 4000000000 bytes.
 Actual provider tokenization can differ from the estimate.
+.PP
 Use one of tool_output_approx_tokens, tool_output_bytes or max_output_tokens
 in [tool]. Per-model execution rules accept tool_output_approx_tokens;
 max_output_tokens in a model-limit section remains a provider-native output limit.
@@ -6486,6 +6858,7 @@ sampled video through
 and
 .BR view_video .
 Configured audio routes add perception, transcription and speech generation.
+.PP
 Read-only queries instead expose the native functions
 .BR list_files ,
 .BR read_file ,
@@ -6574,6 +6947,7 @@ mode and window states. Each window reports visibility, zero-based row and
 column, size in rows and columns, and the session name when available.
 Check controlled and the attachment message for a busy controller.
 Use action=command with id and one Ex line in command.
+.PP
 For example, use
 .B focus 1; vsplit; attach SESSION_ID
 to show the owner in a new pane. A split initially mirrors its source.
@@ -6622,7 +6996,6 @@ Read-only turns can list and inspect jobs, while start, input and stop are refus
 Ordinary exec_command/write_stdin handles retain their existing settlement rules.
 Use running_commands explicitly for jobs intended to outlive a model reply.
 .SS "Ordinary command settlement"
-.PP
 In interactive sessions, a final model reply while commands are running keeps
 the turn open and waits for operator input or command completion.  This lets
 the model ask for input needed by an interactive command.  Output continues
@@ -6653,6 +7026,7 @@ context bound or
 for the configured
 .BR "[tool] tool_output_bytes" " ceiling (default: 6000)."
 Larger requested bounds are capped at that ceiling; smaller bounds are honored.
+.PP
 The bound is measured in retained UTF-8 bytes. It is persisted
 with the result and enforces byte/memory safety.  Truncated context retains bounded
 provenance; complete redacted output remains in journal chunks.  Polls return
@@ -6662,6 +7036,7 @@ dependency.  A batch shares the smallest positive yield interval.  Steering
 does not discard valid calls already emitted in an accepted response: those
 calls cross their durable admission boundary, then running commands are handed
 back alive immediately.  Capacity-blocked calls retain that factual reason.
+.PP
 Invalid or repeated same-handle interactions are not run.  All handles must
 be settled before a final answer or goal completion.  Existing commands keep
 their tool catalog; unrelated work does not require an immediate poll.
@@ -6675,6 +7050,7 @@ cache disposition and either UTF-8 text or base64 for binary bytes.  Pages are
 bounded by the effective common result ceiling; settled output remains readable
 after compaction, cache eviction and session resume.  Unknown handles, streams
 or offsets fail without running a replacement command.
+.PP
 Failed or cancelled cache fills preserve the previous cached page and its handle.
 Unreadable or corrupt history is reported as a read failure, not as proof that
 output does not exist. Uncollected output can use the live process's verified
@@ -6687,6 +7063,7 @@ calls in this session.  The event survives resume and preserves a symlink path
 whose name selects shell behavior.  It does not translate command text, alter
 already-running commands, expand authorization, expose secrets or replace the
 existing workdir and environment rules.
+.PP
 Hosted web search is a provider tool.  When the active provider URL has the
 exact hostname
 .BR openrouter.ai ,
@@ -6816,10 +7193,12 @@ results are documented below. Slash commands are operator input; they are listed
 under Commands. Hosted search is advertised in the provider's native form.
 .TP
 .B Working directory and model
-get_cwd, cd, select_model.
+get_cwd, cd, work_context, skills, select_model.
+See Project roles and skills for temporary visits and skill selection.
 .TP
 .B Commands and process control
-exec_command, write_stdin, read_tool_output, set_command_shell.
+exec_command, write_stdin, read_tool_output, set_command_shell, running_commands.
+See Pinned PTY jobs for restart behavior.
 .TP
 .B Filesystem exploration
 list_files, read_file, grep.
@@ -6829,7 +7208,11 @@ write_file, edit_file, apply_patch.
 .TP
 .B Media and workstation delivery
 view_image, read_document, view_video, listen_audio, transcribe_audio,
-speak_text, send_file, download_queue.
+speak_text, voice_output, send_file, download_queue.
+.TP
+.B Native MCP
+mcp_details requests the tool definitions for one configured server in
+the current turn.  See Native MCP for discovery and authentication.
 .TP
 .B Local agents and Vim layouts (POSIX with Vim support)
 sessions, vim_workspace.
@@ -6849,11 +7232,13 @@ Every provider receives the same native tool contract: required operands,
 optional controls, types, ranges and parameter descriptions. Object key order
 is irrelevant. Omitted optional controls use their documented defaults;
 nullable fields also accept JSON null. The string "null" remains literal data.
+.PP
 Fixed policy uses system messages for every provider. Each model request ends
 with an explicit developer-level host continuation, separate from operator input
 and approval. Automatic goal turns additionally carry a labelled host request in
 the user-role conversation slot. It keeps the current goal request alongside
 retained history when a gateway moves instruction messages out of the input.
+.PP
 This transport marker creates no operator input, approval, receipt timestamp or
 goal transition; paused goals remain paused on resume. Saved reasoning stays in
 its compatible order before the developer boundary;
@@ -6912,6 +7297,7 @@ It is available when
 .B [agent] allow_model_change=true
 (default: false). When disabled, the tool is absent from the model's catalog and
 calls fail without side effects.
+.PP
 The provider, model and effort must match a row in the current model cache;
 an empty or unreadable cache leaves the session selection unchanged. Selector
 .B cache
@@ -6921,6 +7307,7 @@ A failed refresh retains the previous cache and model selection. Operator-typed
 and command-line
 .B -m
 may still choose uncached identifiers.
+.PP
 A model choice selects the next response in the current turn and remains selected for
 later turns. An already running command handle stays live; completed tool
 results are retained in the next request's context. This tool does not modify
@@ -6984,6 +7371,7 @@ and its accepted alias
 .B max_output_tokens
 use a positive estimated-token budget up to 4000000000, converted through the
 selected provider/model's learned text density (four bytes/token until learned).
+.PP
 Omitted/null uses the configured ceiling. The same unit choices apply to
 .BR read_tool_output .
 Supply exactly one output-limit field, even when its value is null.
@@ -6993,6 +7381,7 @@ terminal display only. Larger requests are capped with requested/applied
 feedback. Complete redacted
 process output remains in the session log; the bounded excerpt identifies
 truncation and its source.
+.PP
 Returned status distinguishes running, successful/failed exit, and termination
 by signal.  A running result means the invocation returned, not that the
 command completed.  Keep its handle and use
@@ -7182,6 +7571,7 @@ from their processed size rather than their compressed bytes.  Base64 length
 and text-only learned ratios never estimate vision tokens.  The same rule
 applies to compaction, and the provider's own reported input count remains
 authoritative after each response.
+.PP
 An upper bound above the model capacity does not prove actual overflow and does
 not itself trigger token-budget compaction or discard a successful summary.
 Without exact counting, proactive compaction uses compatible provider-reported
@@ -7209,6 +7599,7 @@ It supports PDF, UTF-8 text/Markdown, CSV and TSV, plus selected rendered
 Office pages from DOCX/ODT, PPTX/ODP and XLSX/ODS.  The first and last
 selectors are optional, inclusive and 1-based. Omitted or null first selects
 page/record one; omitted or null last matches first.  Select at most four PDF pages or 200 text records per call.
+.PP
 PDF results contain extracted text followed by a rendered page, including scans
 with no extractable text.  Visible text requires an embedded or suitable system
 font; an unavailable or unusable font fails the page without retaining a partial
@@ -7223,10 +7614,12 @@ scripts, macros, encrypted packages, external resource relationships, XML
 entities and embedded OLE. Before import, the private profile disables macros,
 empties trusted locations, blocks links from untrusted documents and sets
 Writer/Calc link updates to Never. The load call also disables macro execution.
+.PP
 These importer settings complement package checks; they do not prove every
 possible external-resource access is blocked. Linux
 network and process-execution syscalls are denied; available Landlock filesystem
 restrictions are applied and their availability is reported in the result.
+.PP
 On other targets the result reports unavailable OS filesystem/network/exec
 confinement; package checks and worker resource limits still apply.
 This is not a general cross-platform parser sandbox. The worker has a 60-second
@@ -7236,6 +7629,7 @@ macOS checks the worker's physical footprint, including compressed pages, at
 50-millisecond polling intervals. The bounded parent runner and an independent
 Office worker watchdog enforce it. Crossing 2 GiB or a failed memory query
 terminates the conversion; this sampled limit can overshoot between checks.
+.PP
 Other POSIX targets use an address-space limit, or a data-segment limit where
 RLIMIT_AS is unavailable. The other resource limits and a fresh credential-free
 environment are also installed by the POSIX worker itself. Windows verifies the direct-argv child's 2 GiB job
@@ -7243,6 +7637,7 @@ memory and 60-second user-CPU limits, installs a 60-second elapsed timer, locks
 the private directory and replaces its environment while retaining system
 directory variables. A direct internal invocation creates its own job when
 unassigned; an existing job lacking these limits causes an error.
+.PP
 On Linux it exits if its parent disappears; other
 POSIX workers can survive the parent until their own elapsed limit expires.
 One private temporary
@@ -7252,6 +7647,7 @@ The existing conversion loop checks cumulative file sizes, 4,096 entries and
 crossing a bound terminates the operation.
 This polling bound can overshoot between checks. POSIX per-file limits apply
 at writes; Windows enforces output and scratch sizes at parent checkpoints.
+.PP
 Ordinary completion removes the directory; session reopening removes
 crash residue after its worker releases ownership. A surviving worker's directory
 is preserved and another Office import must wait for it to exit. Session deletion
@@ -7293,6 +7689,7 @@ and eight samples.  Intervals must be at most 30 seconds; frames must be 1 throu
 Output labels the selected coverage, seek positions and decoded source frame
 PTS. Linked FFmpeg libraries scale frames to fit 1600 by 1600, normalize pixel
 aspect ratio, and apply orthogonal rotations/reflections with labelled transforms.
+.PP
 Other display transforms fail explicitly. With multiple samples, the interval
 includes the first decodable frame and the last frame before its exclusive end.  Samples can miss intervening
 events; this is not continuous video perception. When an audio stream and a
@@ -7315,6 +7712,7 @@ seconds: omitted or null start selects zero, and omitted or null end selects
 start plus 60. Start must be 0 through 86400, and the interval must be positive and at most 60 seconds. Linked FFmpeg
 libraries extract the first audio stream as 24 kHz stereo PCM. Mono is duplicated
 into stereo; more than two source channels fail rather than being silently mixed.
+.PP
 The decoder reads only the retained file; additional file and network opens are
 rejected. Format changes and gaps fail explicitly. Decoder limits and a 60-second
 operation deadline bound supported inputs; this is not a parser security sandbox. Results retain the source
@@ -7483,10 +7881,12 @@ The captured provider and tool secrets protect diagnostics from the first filter
 including when one secret contains another.
 Potentially truncated and parser-derived diagnostics omit raw details.
 HTTP failure warnings report the status without an error-body excerpt.
+.PP
 Record diagnostics contain byte/key counts, JSON shape and a hash prefix.
 Provider-controlled event and key names are omitted; formatting preserves a
 complete failure reason or a safe placeholder.
 IRC summary triggers are independent of the main-context capacity threshold.
+.PP
 Another attempt requires more admitted updates or a new
 irc_compact call. A concurrent conversation compaction or context reset supersedes
 the branch. Interrupting a foreground turn, configuration reload,
@@ -7514,6 +7914,7 @@ endpoint, peer, generation and available/unavailable status. The room snapshot
 reports agent and operator registration/membership separately. Resume restores
 saved nicknames and wanted channels; channel IDs retain history while each new
 connection uses a new generation and membership.
+.PP
 Operator queries are excluded. This tool does not open connections.
 .B irc_send
 accepts destination, notice, action and text. Null/false notice sends a normal
@@ -7522,11 +7923,13 @@ can close its informational reply; channel replies require a normal message.
 A private destination can be query:CONVERSATION_ID, endpoint/nick or
 session/endpoint/nick. A bare nick requires a unique endpoint; the session
 component must name the current session. Queries always use the agent identity.
+.PP
 Use a query ID to reply to that exact conversation. Addressing a nick can open a
 new query on an existing endpoint. Query IDs from an earlier connection
 generation remain visible as unavailable history. Resume and reconnect preserve
 their original reply scope; select a fresh endpoint/nick explicitly to start a
 new private conversation. Failed private sends retain their private target.
+.PP
 A channel destination can be
 channel:CONVERSATION_ID, endpoint/#room or session/endpoint/#room;
 a bare #room requires a unique endpoint. It selects an already joined agent
@@ -7534,6 +7937,7 @@ channel on an external server. action true sends a CTCP action to an explicit
 query or channel and cannot be combined with notice true.
 The tool collects delivery receipts for at most 250 ms while servicing input.
 One result groups acknowledged, written, pending, failed and uncertain counts.
+.PP
 An acknowledgement confirms server handling. Written and pending chunks remain
 unconfirmed; the end of this wait does not justify resending them. Failed or
 uncertain chunks include their IDs and targets; server text corrections include
@@ -7559,6 +7963,7 @@ all explicitly broadcasts to the default rooms. Null requires exactly one
 destination and no additional channel context. irc_send also requires an explicit
 destination once private query context exists. The model never implicitly follows
 the operator's selected conversation. Text and topic are bounded UTF-8.
+.PP
 Numeric/default-room topics allow 280 bytes; exact channel topics must fit one
 negotiated IRC line, including command and room overhead. Topics cannot contain
 newlines. Successful send acceptance is not
@@ -7725,6 +8130,7 @@ and continues eligible independent goals. Other sessions
 gain no goal pause or resume transition merely from reopening.
 Resume automatically displays the saved goal and wording,
 including its status, revision, lock, blocker and wait channel, even with history disabled.
+.PP
 Other paused and blocked goals retain their wording after resume and compaction.
 Inactive goals do not restart work.
 Queued turns retain their saved arming state.  Armed queues continue after
@@ -7751,7 +8157,6 @@ printed resume command.  Already synced events remain available.
 The paths below use POSIX home-directory notation. On native Windows, HOME
 takes precedence; when it is unset or empty, substitute USERPROFILE.
 The \-\-dotdir option replaces the .snajpagent root on every platform.
-.PP
 .TP
 .I $HOME/.snajpagent/config.ini
 Default configuration.
@@ -7837,6 +8242,7 @@ the two checkpoint slots and history index. The directory becomes visible
 after the first checkpoint receipt and cache frontier are verified.
 On Windows the provisional files are closed before publication, then the owner
 reopens the session before its first provider request.
+.PP
 An existing native journal takes precedence over
 the legacy log. Resume validates its checkpoint receipts and bounded suffix;
 damaged native storage or unavailable required checkpoint data stops recovery.
@@ -7844,6 +8250,7 @@ Legacy fallback applies only when this file is absent.
 Repeated host facts and tool excerpts reuse original bytes through validated
 native references. History and resume reconstruct their complete values;
 existing journal records remain append-only.
+.PP
 IRC messages can be admitted after a checkpoint even when compaction has removed
 them from its lookup table. Recovery verifies the required messages and neighbouring
 records in one journal pass and retains them for the next checkpoint.
@@ -7861,6 +8268,7 @@ Recovery treats an empty slot as unavailable; nonempty malformed images
 cause recovery errors.
 IRC directory recovery retains connection generations, conversation identities,
 membership and captured reply targets through canonical event references.
+.PP
 Current checkpoints also retain derived conversation activity. Older checkpoint
 layouts leave these counts unavailable until new routed activity establishes a
 recorded range.
@@ -7905,6 +8313,7 @@ Outside a repository, only the current working directory is searched.  Global
 instructions precede project instructions, followed by explicit
 .B \-d
 entry points.  Duplicate canonical paths are included once.
+.PP
 Files may be symlinks whose canonical targets are regular files; discovery
 does not read their contents. Broken links, symlink loops and non-regular
 targets report an instruction discovery error.
@@ -7939,13 +8348,29 @@ missing or empty note injects nothing.
 .SS Environment
 .TP
 .BR HOME , " USERPROFILE"
-HOME supplies the default home directory. Native Windows falls back to
-USERPROFILE when HOME is unset or empty. Use \-\-dotdir DIR when neither
-provides a suitable private state location.
+HOME supplies the default state directory and fallback location for global
+instructions.  Windows uses USERPROFILE when HOME is unset or empty.
+Use \-\-dotdir DIR to select a private state directory.
 .TP
-.B HOME
-Builds the default dotdir and fallback global-instruction path.
-Native Windows uses USERPROFILE when HOME is absent or empty.
+.B TMPDIR
+On POSIX, the pager uses this directory for temporary text reports.
+The default is /tmp.  Opening an existing file uses its original path.
+.TP
+.BR SSH_CONNECTION , " SSH_TTY" , " MOSH_IP"
+When any of these variables is present, Vim skips the host's local
+clipboard helper.  See Workstation clipboard for remote copies.
+.TP
+.B SNAJPAGENT_TERM_TRACE
+File for terminal redraw diagnostics.  When set, the composer appends
+state flags, timing and cursor geometry without prompt or response text.
+Tracing stops after about 1 MiB per process.  Leave it unset for normal use.
+.TP
+.BR TERM , " STY" , " TMUX" , " TMUX_PANE"
+Describe the controlling terminal and multiplexer.  Reattachment supplies
+the replacement terminal's profile for new programs.
+.TP
+.BR WAYLAND_DISPLAY , " DISPLAY"
+Select the local clipboard helper on Unix desktops.  See Workstation clipboard.
 .TP
 .B XDG_CONFIG_HOME
 Selects the global-instruction directory.  It must be absolute.
@@ -7967,6 +8392,7 @@ A nonempty value selects a CA file for provider, login and refresh HTTPS
 connections, including HTTPS proxies.  It replaces the standalone build's
 embedded CA data, or the native build's default CA file.  Certificate and
 hostname verification remain enabled.  Keep this file trusted and current.
+.PP
 When this variable is unset or empty, provider connections use
 .B DOTDIR/ca/NAME.pem
 if present, where NAME is the configured provider name. Install a PEM CA bundle
@@ -8065,6 +8491,7 @@ for an idle, initially paused addition.  An empty
 draft switches views. In chat with private tabs open, Tab also switches views
 with a draft present. A leading /command word or a chat @nickname at the
 cursor invokes completion instead, even when the cursor is at the word's end.
+.PP
 A unique match adds a space.  Continue writing, then press Tab at the end of
 the finished rollout message to queue it locally. If there is no match, correct the
 name or move past the word; it is not silently queued.
@@ -8164,6 +8591,26 @@ A live session cannot be resumed concurrently.  Do not delete its lock to start
 a second owner.  Pre-1.0 internal formats can change; preserve older logs and
 use a compatible binary to inspect them rather than rewriting or deleting
 unknown data.  Session deletion does not erase shared prompt history.
+.SS "Browser and workspace problems"
+.TP
+.B The browser link does not open a terminal.
+Check that the launching command is still running.  Use its complete
+loopback link, including the fragment.  In a shared terminal workspace,
+use :web link.  A new launch issues a new link.  If the port is busy,
+try -w 0.  See Private links and SSH for a remote session.
+.TP
+.B A workspace reopens in the browser.
+The saved layout remembers the display mode.  To return to the terminal,
+detach the workspace and run snajpagent vm --no-web --resume NAME.
+.TP
+.B An agent is visible but will not accept input.
+Check which pane has focus.  Press i to enter INSERT.  If another terminal
+controls the session, use /s d there.  In another workspace, release the
+session with :session detach.  Retry :attach in the intended pane.
+.TP
+.B The microphone is busy or stopped after a reload.
+Run /voice off in the original session.  Muting keeps its reservation.
+In a new browser tab, run /voice on again and allow microphone access.
 .SS "Provider message phases"
 A streaming assistant message can begin with a provisional
 .B commentary
@@ -8173,6 +8620,7 @@ phase. A message may already be completed when first announced.
 Empty text placeholders accompanying usable messages or tool calls are omitted;
 an empty final does not turn commentary into a final answer, and empty refusals
 remain invalid. A genuinely empty response still receives the normal correction.
+.PP
 Its first completed snapshot determines the phase retained for tool
 follow-ups and session resume. Live text keeps its original streaming presentation;
 completion reconciles any remaining text once. A conflicting phase in a later
@@ -8212,12 +8660,14 @@ private compact items from another binding are omitted.  The selected binding
 performs any required compaction or history recovery against its own
 capacity. Failed and cancelled turns retain that progress and the selected
 model across resume, and completed tools are never re-executed.
+.PP
 If an encrypted summary cannot cross a model or provider change, restored
 history uses the selected binding's exact-count and provider-rejection checks;
 request-body byte limits apply independently.
 If a new summary covers an earlier boundary, the uncovered original events remain
 available to following requests and resume. Older checkpoints with a gap in that
 retained history recover the missing events from the journal before projection.
+.PP
 Reconstruction above that window or the 32 MiB request limit first compacts a
 bounded history prefix. A rebuilt request that remains too large uses the
 current-turn recovery context and can retrieve older journal history with tools.
@@ -8273,6 +8723,7 @@ in the
 .B agent
 section. Retries continue the same logical turn with retained context and tool
 results; they do not replay completed commands or duplicate the original prompt.
+.PP
 Steering and explicit interruption remain responsive during backoff. Fresh queued
 or eligible background chat input at a failed request keeps its normal next-turn handoff.
 Successful refusals and ordinary failed tool results retain their existing handling.
@@ -8318,6 +8769,7 @@ blocked goal leaves recovery running and stays pending until its normal admissio
 boundary. During active-goal recovery, background chat prevents a retry only when
 the current steering mode admits it into the rebuilt request. Deferred background
 chat stays queued while safe transport retries continue.
+.PP
 Direct mentions remain eligible. Steering keeps its immediate handoff;
 background chat and queued turns retain their normal admission rules, without
 interrupting a healthy response.  When new input stops retrying a failed
@@ -8336,6 +8788,7 @@ can include a temporary gateway access-verification failure; it receives the
 same bounded retry of the unchanged request as other transient server errors.
 It does not trigger model-facing policy clarification. Access and unknown
 failures can select the configured fallback before ordinary turn recovery.
+.PP
 A structured policy rejection, such as
 .B cyber_policy
 or
@@ -8382,6 +8835,7 @@ development files for PDF rendering. These instructions describe the
 normal POSIX build.  An experimental native Windows x86-64 package is also
 available; see the standalone target below and DEPENDENCIES.md for its
 current qualification scope.
+.PP
 Plain
 .B make
 builds only for the host, with size optimization and stripping.  Run ./configure
@@ -8422,6 +8876,7 @@ option the script does not know exits 2 with the usage text and leaves the
 tracked config.mk untouched.  Export \fBPKG_CONFIG_PATH\fR for the
 build as well as for the probe; without it the probe finds no dependency and
 turns the modality off.
+.PP
 The script needs a POSIX shell providing \fBcommand -v\fR; the pinned
 legacy targets build through their own toolchains rather than running it; the
 Nix app derivations set \fBdontConfigure\fR and take their modality values from
@@ -8454,6 +8909,7 @@ Audio/video file inspection returns an explicit unsupported-build error. Image
 normalization is excluded; native PNG/JPEG forwarding remains available. Speech
 generation and text tools remain available. Official desktop releases use
 WITH_AV=1. AV_CFLAGS and AV_LIBS override pkg-config flags for cross-builds.
+.PP
 The macOS cross-build supplies static file-codec libraries and miniaudio headers
 for the selected SDK/deployment target. PDF builds use static Poppler/font
 libraries with the SDK C++ runtime and host font lookup. On macOS, an absent
@@ -8462,6 +8918,7 @@ FONTCONFIG_FILE and FONTCONFIG_PATH remain effective, with invalid explicit
 configuration reported. Office runtime packaging
 is never bundled: it runs from a separately installed runtime. Dependency
 cross-links do not establish target rendering or playback/capture.
+.PP
 The OpenBSD 7.9 PDF recipe likewise supplies static rendering/font libraries,
 uses the SDK libc++ runtime and reads the host /etc/fonts configuration.
 The OpenBSD 5.9 and 3.5 recipes use the shared static GCC 14 C++ runtime with the same
@@ -8493,6 +8950,7 @@ an absolute path selects a native installation, while a relative path is resolve
 from the actual executable directory, independent of the working directory.
 Drive and UNC roots are retained on Windows; document/profile file URLs encode
 spaces, non-ASCII names and URI punctuation.
+.PP
 Supply explicit OFFICE_CFLAGS and OFFICE_LIBS for the build-time
 headers/libraries; there is no runtime PATH search or download.
 OFFICE_CFLAGS and OFFICE_LIBS supply LibreOfficeKit, libarchive and libxml2
@@ -8501,6 +8959,7 @@ the build; matching fonts come from the host installation.
 The Nix-built Linux release artifacts take this variant, because the Office
 dependency in that closure is a static kit that would be linked into the
 artifact; host builds keep the default and link a separately installed runtime.
+.PP
 The runtime is verified before it is loaded: its root must hold the
 LibreOfficeKit library or the engine executable under a program directory, and a
 root that already names that directory is accepted. A missing or incomplete
@@ -8508,6 +8967,7 @@ installation fails with a message naming the root and the expected component
 instead of a load failure. The linked import is loaded from the verified root
 without a runtime PATH search, and detection never relies on a conversion
 command's exit status.
+.PP
 The commanded backend links no Office library: it drives the engine installed on
 the target, resolved from OFFICE_ROOT first, then PATH, then the usual library
 directories and versioned LibreOffice roots; when none is found it names the
@@ -8516,6 +8976,7 @@ refuses sheet-area selection and out-of-range pages with a clear message because
 the command line has no equivalent; lossy CSV export and unbounded workbook
 substitution are not offered.  Success is judged from the produced file rather
 than the engine's exit status.
+.PP
 Linux applies syscall and available filesystem confinement. Other POSIX targets
 report unavailable OS confinement and retain package checks and worker limits.
 Windows applies job CPU/memory limits and an elapsed timer; OS
@@ -8534,17 +8995,20 @@ MINIAUDIO_CFLAGS supplies the path to
 miniaudio.h; AUDIO_DEVICE_LIBS overrides platform backend link flags.
 Device audio also links SpeexDSP for duplex echo reduction. AEC_CFLAGS and
 AEC_LIBS select a nonstandard SpeexDSP installation; otherwise pkg-config is used.
+.PP
 The device adapter uses miniaudio's low-level API, without its engine or decoders.
 FreeBSD uses OSS. With older OSS headers, device enumeration reports only the
 accessible default /dev/dsp node; native format/version metadata is unavailable.
 Capture/playback initialization still negotiates format, channel count and rate.
 NetBSD uses miniaudio's audio(4) backend and the native loader API without libdl.
+.PP
 On NetBSD without POSIX priority scheduling, audio threads use normal priority.
 Its source recipe supplies static file codecs; target audio qualification and
 PDF/Office runtime closure remain pending.
 OpenBSD uses miniaudio's sndio/audio(4) backends and the system dynamic-loader API.
 sndio capture forwards complete received frames, including split-frame reads;
 a short blocking playback write fails the device operation.
+.PP
 The source recipe supplies static media codecs. The intermediate OpenBSD 5.9
 direct-audio API remains paused through initialization, starts explicitly and
 stops by pausing and clearing queued device data without a blocking drain.
@@ -8593,6 +9057,7 @@ Plain
 .B make
 builds only for the host, with size optimization and stripping.  ELF production
 packaging needs strip and objcopy; macOS needs strip and dsymutil.
+.PP
 For a release, create its approved Git tag on the clean source commit first,
 then run make or make prod-matrix without a version override.
 The build version uses the latest reachable Git tag; untagged commits add their
@@ -8675,6 +9140,7 @@ conservative libc/architecture kernel baselines: 2.6.39 for x86-64, i686
 and ARMv6; 3.7 for ARM64; 3.13 for PowerPC64 little-endian;
 and 4.15 for RISC-V64. These are not experimentally established oldest-working
 kernels. Older kernels can work, as below.
+.PP
 The x86-64 executable has also been exercised on Debian Sarge's
 Linux 2.6.8-12-amd64-generic, including read-only tools, parallel commands,
 PTY, session resume and TLS trust/hostname checks.
@@ -8693,6 +9159,7 @@ procfs, change the process working directory or invoke external commands.
 No-follow, file-type, private-permission and exclusive-creation checks remain.
 The extra pathname prefix can reduce the usable path length, and procfs
 replacement or concurrent descriptor closure is not made race-free.
+.PP
 Legacy close-on-exec setup is non-atomic.  Descriptor duplication also falls
 back to dup-plus-fcntl when the atomic close-on-exec command is unavailable;
 failure to set close-on-exec closes the new descriptor and returns an error.
@@ -8701,6 +9168,7 @@ threading, clocks and dependency syscall requirements still apply.
 The standalone Linux libcurl uses its nonblocking pipe-and-fcntl wakeup
 backend, avoiding a runtime requirement for eventfd or pipe2 while retaining
 wakeup and asynchronous DNS support.
+.PP
 If Linux lacks waitid, the process adapter checks its own child's parent and
 zombie state through procfs without reaping.  Normal collection still uses
 waitpid, retaining the process-group leader until family cleanup is finished.
@@ -8802,6 +9270,7 @@ Windows x86-64/ARM64, and FreeBSD/NetBSD/OpenBSD with separate legacy ABI
 targets. The deferred Linux i686 legacy and unsupported opt-in PPC32 recipes
 remain available separately.
 Targets use separate build/matrix outputs and shared immutable Nix inputs.
+.PP
 Concurrency is selected from online CPUs, current host load and available
 memory, reserving 4 GiB for the host and 4 GiB per target; GNU make's load
 limit delays new target starts if host load increases. Missing resource data
@@ -8948,7 +9417,7 @@ console still apply.  ConPTY is selected whenever available.
 See the repository's DEPENDENCIES.md for static dependency licenses, embedded
 trust, corresponding-source obligations and platform qualification details.
 .SH "Examples"
-Start an interactive session in the current directory:
+Start an interactive session in your home directory:
 .PP
 .nf
 snajpagent
@@ -8957,7 +9426,7 @@ snajpagent
 Execute a task from a script:
 .PP
 .nf
-printf '%s\en' 'run the tests and summarize failures' | snajpagent -e
+printf '%s\en' 'Run the tests in ~/src/parser' | snajpagent -e
 .fi
 .PP
 Resume the newest saved session:

@@ -241,9 +241,11 @@ done:
     return rc;
 usage:
     (void)fprintf(stderr,
-        "usage: snajpagent skills [--dotdir DIR] [--config FILE] [--cwd DIR] "
-        "[--json] "
-        "list|show|paths|validate|create|refresh|"
-        "install|update|remove [TARGET] [--git SOURCE] [--ref REF] [--subdir PATH]\n");
+        "usage: snajpagent skills [OPTIONS] [list|refresh] [QUERY]\n"
+        "       snajpagent skills [OPTIONS] paths|show ID|validate DIR|create DIR\n"
+        "       snajpagent skills [OPTIONS] install DIR|update ID|remove ID\n"
+        "       snajpagent skills [OPTIONS] install --git SOURCE [--ref REF] [--subdir PATH]\n"
+        "options: --dotdir DIR --config FILE --cwd DIR --root DIR --json\n"
+        "list and refresh: --query TEXT --offset N --limit N\n");
     return help ? 0 : 2;
 }

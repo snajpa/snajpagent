@@ -130,6 +130,7 @@ with tempfile.TemporaryDirectory(prefix="release-", dir=root / "build") as tmp:
                                   capture_output=True, text=True)
         assert "›" in rendered.stdout and "»" in rendered.stdout, "manual lost UTF-8 prompt glyphs"
         assert not rendered.stderr, rendered.stderr
+        assert ".claude/skills" in rendered.stdout, "roff dropped a skill search path"
         print("PASS: documented manual rendering preserves UTF-8 prompt glyphs")
     # Generated test binaries must not change the version in recursive make.
     version_tree = tmp / "generated-version"

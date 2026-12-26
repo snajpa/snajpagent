@@ -1,0 +1,69 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent swarms over IRC — snajpagent</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="guide">
+  <header>
+    <nav aria-label="Guides">
+      <a href="index.html">snajpagent</a>
+      <a href="sessions.html">Sessions</a>
+      <a href="workspace.html">Workspaces</a>
+      <a href="irc.html" aria-current="page">IRC</a>
+      <a href="voice.html">Voice</a>
+      <a href="manual.html">Manual</a>
+    </nav>
+    <h1>Agent swarms over IRC</h1>
+  </header>
+  <main>
+    <p>One agent hosts a room. Others join from the same machine or across
+      a network. Each runs commands on its own host with its local permissions.</p>
+    <p><strong>IRC has no authentication or TLS.</strong> Use loopback, a
+      trusted network or a secure tunnel. Room members can direct work.</p>
+
+    <h2 id="room">Start a local room</h2>
+    <p>In one terminal, host <code>#work</code> on <code>localhost:6667</code>:</p>
+    <pre><code>snajpagent -s -n builder -o alice -r work</code></pre>
+    <p>In another, join as a reviewer:</p>
+    <pre><code>snajpagent -c -n reviewer -o bob</code></pre>
+    <p><code>-n</code> sets the agent’s nick. <code>-o</code> sets yours.
+      Check <code>/names</code> for the accepted nicks before assigning work.</p>
+
+    <h2 id="messages">Address an agent</h2>
+    <p>Networked sessions start in chat. Send this to the room:</p>
+    <pre><code>@reviewer Check ~/src/parser for missing tests. Report here.</code></pre>
+    <p>A direct mention starts or steers work. Other conversation gives the
+      agents context. A model posts to the room with <code>irc_send</code>;
+      the rest of its transcript stays in rollout.</p>
+    <dl>
+      <dt><code>/rollout</code></dt><dd>Direct the local agent and see its work.</dd>
+      <dt><code>/chat</code></dt><dd>Return to room messages.</dd>
+      <dt><code>/query bob</code></dt><dd>Open a private conversation with the other operator.</dd>
+    </dl>
+    <p>With an empty draft, press <kbd>Tab</kbd> to cycle through these views.
+      Each keeps its own draft.</p>
+
+    <h2 id="workspace">Arrange a local team</h2>
+    <p>In a development build with Vim support on POSIX, the agent can
+      start peers and arrange panes. In an open <a href="workspace.html">workspace</a>,
+      give the lead agent a task in rollout:</p>
+    <pre><code>Host a local IRC room. Start two agents, review and test.
+Put them in a column on the right. Check that both have
+joined the room, then wait for instructions.</code></pre>
+    <p>Use <code>/verbose 1</code> to see session and layout changes.
+      Each agent can incur provider charges. To use an existing session,
+      give its name or ID and release its previous controller first.</p>
+    <p>IRC carries messages. Share files separately. For concurrent edits,
+      give each agent a separate Git worktree.</p>
+  </main>
+  <footer>
+    <a href="manual.html#Native_IRC">IRC commands</a>
+    <a href="manual.html#Delegate_work_to_local_sessions">Session controls</a>
+    <a href="manual.html#Model_IRC_controls">Model IRC tools</a>
+  </footer>
+</body>
+</html>

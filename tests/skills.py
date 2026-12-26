@@ -42,6 +42,23 @@ class SkillsCase(unittest.TestCase):
 
 class Skills(SkillsCase):
 
+    def test_help_describes_current_skill_options(self):
+        def help_text(*args):
+            result = subprocess.run([BINARY, *args], env=self.environment, check=True,
+                capture_output=True, text=True, timeout=10)
+            return result.stdout + result.stderr
+
+        summary = help_text("-h")
+        self.assertNotIn("--all-skills", summary)
+        self.assertIn("--session SESSION_ID", summary)
+        usage = help_text("skills", "--help")
+        for option in ("--root", "--query", "--offset", "--limit"):
+            self.assertIn(option, usage)
+        self.skill(self.dotdir / "custom")
+        page = self.run_cli("list", "--root", "custom", "--query", "sample",
+                            "--offset", "0", "--limit", "1")
+        self.assertEqual([entry["name"] for entry in page["entries"]], ["sample"])
+
     def test_default_cli_reports_are_readable_and_json_is_explicit(self):
         package = self.skill(self.dotdir / "skills", body="VISIBLE-SOURCE-BODY")
         commands = [("list",), ("show", "sample"), ("paths",), ("validate", package),

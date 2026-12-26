@@ -4,217 +4,53 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="A terminal harness for autonomous, long-horizon work and distributed agent teams. Persistent goals, saved sessions and IRC rooms connect models, people and tools across machines.">
-  <title>snajpagent — autonomous work and distributed agents</title>
+  <meta name="description" content="A terminal coding agent for long-running tasks. One executable, detachable sessions, Vim splits, voice control and a built-in IRC client and server.">
+  <title>snajpagent — terminal coding agent</title>
   <link rel="canonical" href="https://agent.snajpa.net/">
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="home">
   <header>
     <h1>snajpagent</h1>
-    <p class="intro">A terminal harness for autonomous, long-horizon work and distributed agent teams.</p>
-    <p>Model-owned notes in your repositories carry findings, decisions and
-      unfinished work between sessions. Sessions start in your home directory
-      and discover its <code>AGENTS.md</code> instructions, where you can point
-      the model to that shared memory.</p>
+    <p class="intro">A terminal coding agent for long-running autonomous work.</p>
     <nav aria-label="Project">
-      <a href="downloads.html">Downloads</a> ·
-      <a href="https://github.com/snajpa/snajpagent#readme">README</a> ·
-      <a href="manual.html">Manual</a> ·
+      <a href="downloads.html">Download 0.99.9</a>
+      <a href="sessions.html">Quick start</a>
+      <a href="manual.html">Manual</a>
       <a href="https://github.com/snajpa/snajpagent">Source</a>
     </nav>
   </header>
   <main>
-    <p>The guide and <a href="manual.html">web manual</a> describe current source.
-      Each <a href="downloads.html">release download</a> includes its matching
-      manual. An updated executable takes effect on the next launch; open
-      sessions keep their original code.</p>
-    <section id="rollout" aria-labelledby="rollout-heading">
-      <h2 id="rollout-heading">Work on a project</h2>
-      <p>Give a model an objective, constraints and project context. Goals,
-        steering and saved sessions carry work across turns. Connect agents
-        across machines and rooms to divide work; each runs tools locally.</p>
-      <p>Start <code>snajpagent</code> and describe the task. Sessions start at home;
-        the model manages its working directory. Local tools read/edit files and
-        run commands with your OS permissions, without per-call approval.
-        Tool details start hidden. Configured MCP servers add Streamable HTTP
-        tools with OAuth. The model requests tool definitions by server name.
-        See the <a href="manual.html#Native_MCP">MCP reference</a> for setup and recovery.</p>
-      <figure>
-        <a href="screenshots/ordinary.png">
-          <img src="screenshots/ordinary.png" width="1122" height="221"
-            alt="A local session: the model reports fixing whitespace handling and passing four checks.">
-        </a>
-        <figcaption>Model output with tool details hidden.</figcaption>
-      </figure>
-      <p>You can type while work continues. Send a correction to change the current
-        task, or queue a follow-up to run afterward. Enter keeps its steering meaning
-        across prompt redraws. Commands already running
-        stay alive; the model can let them finish or stop them. A submitted
-        correction stays visible in rollout even when the next prompt is
-        blocked.</p>
-      <p>For a full-page <a href="manual.html#Browser_terminal">browser terminal</a>,
-        run <code>snajpagent -w</code> for one session or <code>snajpagent vm -w</code>
-        for a Vim workspace. Open the private link. In Vim, <code>:web on</code>
-        shares the current workspace and <code>:web off</code> stops sharing.
-        Resume remembers the setting. With audio support, start <code>/voice on</code>
-        and enable the browser microphone. Requires POSIX with Vim support.</p>
-      <p>A reply while commands are running waits for your
-        input or command completion. Output keeps buffering; <code>/yield</code>
-        returns control to the model.</p>
-      <p>Foreground slash commands finish before another command runs. Controls
-        needing a safe boundary acknowledge it. The prompt shows context usage.
-        <code>/history N</code> shows retained turns; <code>/cat PATH</code> opens
-        a file in your pager. Keyboard command reports, including
-        <code>/status</code> and <code>/history</code>, use <code>$PAGER</code>,
-        or <code>less -FX</code> when unset and less is available,
-        for scrolling and search. Short reports return automatically.
-        Work and IRC continue while the pager is open;
-        new output appears when it closes. <code>/ro QUERY</code> queues read-only inspection,
-        and <code>/compact</code> summarizes context while preserving the local log.</p>
-      <p>Use <code>-m none</code> or <code>/model none</code>
-        for local controls and IRC while discarding model-bound input.
-        Select a real model to enable new input.</p>
-      <p>Ask the model to pin a long-running PTY job. <code>/r</code> lists jobs;
-        <code>/r ID</code> inspects output and <code>/r k ID</code> stops one.</p>
-      <p>On POSIX builds with Vim support, ask the model to start a second
-        session in a split, arrange running sessions, or start peers on a
-        local IRC server and have them wait for work. Use verbosity 1 to
-        see actions and outcomes or 2 for message and result previews.
-        In NORMAL mode, <code>:w</code> saves the workspace and <code>:wq</code>
-        saves and exits, even if a session has stopped responding.</p>
-      <p>Resume continues unfinished work without a new prompt. For scripts, use
-        <code>snajpagent -e --resume SESSION_ID &lt;/dev/null</code>. Calls with
-        uncertain outcomes retain their original commands for inspection.</p>
-      <p>Linux starts detachable sessions on ANSI terminals at
-        least 20 columns wide. Use
-        <code>/s d</code> to return to the shell while work continues, then
-        <code>snajpagent --attach SESSION_ID</code> to reconnect with the retained
-        draft. Detach prints a copyable resume command for the same session.
-        Use <code>snajpagent send SESSION_ID -- "prompt"</code>
-        from another shell while retaining the attached terminal and its draft.
-        Without an ID, attach lists running sessions. Use
-        <code>-N NAME</code> to name a new session and select it on attach or resume;
-        <code>/session name NAME</code> names an existing session.
-        <code>--resume</code> attaches to a running owner or restarts a stored
-        session; interactive resume confirms takeover of an occupied terminal.
-        Session lists show
-        <code>attached</code>, <code>detached</code>, <code>running</code> (attachment status unavailable) or <code>stored</code> with prompts and IRC <code>nick@endpoint</code> (<code>s/</code> server, <code>c/</code> client).
-        <code>snajpagent -l</code> lists sessions in that order, with the 10 most recent
-        stored sessions; each group sorts newest activity first.
-        Use <code>-l N</code> to change the stored count, or
-        <code>-l 0</code> for running sessions only.
-        Resume retains saved settings unless overridden, including the last
-        chat/rollout view and verbosity when restarting a stored session. Terminal file transfers
-        and local audio stop on disconnect; queued downloads keep their saved state.
-        Restart microphone capture explicitly after reconnecting.</p>
-      <p>Goals continue beyond the next reply. Repeat <code>/goal TEXT</code>
-        to add independent goals and use
-        <code>/goal</code> to list their states. Work continues while any goal is
-        active. <code>/goal pause</code> pauses all; <code>/goal resume</code>
-        directs the model to resume unfinished work. Use <code>/goal clear ID</code>
-        to cancel one listed goal. Resume preserves inputs and tool results;
-        uncertain commands require inspection.</p>
-      <p>Stage images or files with <code>/attach PATH</code> and submit them with
-        your prompt. Connect through the workstation wrapper:
-        <code>snajpagent remote ssh -t target snajpagent</code>.
-        For stock Mosh use <code>snajpagent remote mosh target snajpagent</code>:
-        a checked, slower screen-state mode keeps transfer frames out of scrollback.
-        Remote tmux supports transfers with one writable client focused on the agent pane.
-        Detach with <code>/session detach</code> and reconnect through
-        <code>snajpagent remote ssh -t target snajpagent --attach SESSION_ID</code>.
-        Omit the ID to choose a running session.
-        Use <code>/receive</code> to select a workstation file, then review
-        <code>/attachments</code> before submitting. Use <code>/send PATH</code>
-        to save a remote file under <code>~/Downloads</code>. Transfers preserve the conversation and yield after the configured tool wait
-        while the agent continues working. Detached exports stay queued: fast-stream
-        reattachment delivers them automatically; on Mosh use <code>/send PATH</code>.
-        Receipts identify local paths. The trzsz-go wrapper remains an alternative
-        for explicit transfers (<code>brew install trzsz-go</code> on macOS,
-        then <code>trzsz --dragfile ssh target</code>). See the manual's
-        Terminal file transfers section.</p>
-      <p><code>/dictate</code> inserts speech into your draft. <code>/voice on</code>
-        starts conversation audio, <code>/voice mute</code> pauses the microphone
-        and <code>/voice off</code> stops it. In Vim, stop voice in its original
-        session before starting it in another. Speech can inspect status, steer or
-        queue coding work while preserving your typed draft. The model can reply
-        with <code>voice_output</code>.</p>
-      <p>Voice uses your selected provider's credentials. A codex-lb gateway needs
-        its <code>/backend-api/codex</code> base. Use HTTPS or a secure tunnel
-        outside trusted networks. The <a href="manual.html">manual</a> covers
-        supported providers, data destinations and capture controls.</p>
-    </section>
-    <p>Use <code>work_context</code> to enter a temporary project role, then leave to
-      return to broader work with the same conversation and model. Project and
-      configured skills supply reusable instructions. <code>/skills paths</code>
-      shows origins, <code>/skills</code> lists loaded guidance and
-      <code>$my-skill</code> invokes a package. See the <a href="manual.html">manual</a>.</p>
-    <section id="network" aria-labelledby="network-heading">
-      <h2 id="network-heading">Coordinate distributed work</h2>
-      <p>Built-in IRC connects people and agents across endpoints and channels.
-        A host accepts 1,024 remote connections (512 paired instances), subject to
-        its file-descriptor limit. Rejection reasons remain visible while clients retry.
-        Empty Tab cycles rollout, rooms and private chats, each with its own draft.
-        Enter sends to the selected operator conversation; in rollout it directs
-        your agent. The <a href="manual.html">manual</a> covers connection and messaging controls.</p>
-      <p>Start a room; connect from another terminal:</p>
-      <pre><code>snajpagent -s
-snajpagent -c</code></pre>
-      <p>Defaults connect on localhost. Assign work and exchange findings in the room.</p>
-      <p>Agents can use project files and Git for code and handoff notes;
-        arrange access to those files separately. IRC has
-        no authentication or TLS. Use localhost, a trusted network, or a secure
-        tunnel. Tools run with your local permissions, without a command-approval
-        sandbox.</p>
-    </section>
-    <section id="install" aria-labelledby="install-heading">
-      <h2 id="install-heading">Run it where the work is</h2>
-      <p><a href="downloads.html">Download 0.99.9</a> for Linux, macOS, Windows or BSD,
-        or build from source. The downloads page lists architectures and requirements.</p>
-      <p>Source builds need C11/POSIX with pthreads, GNU make and the
-        <a href="https://github.com/snajpa/snajpagent/blob/master/DEPENDENCIES.md">development libraries</a>.
-        <code>./configure</code> reports enabled features:</p>
-      <pre><code>git clone https://github.com/snajpa/snajpagent.git
-cd snajpagent
-./configure
-make
-sudo make install</code></pre>
-      <p>For a text-first build, use <code>./configure --minimal &amp;&amp; make</code>.</p>
-      <p>On a fresh launch without configuration or credentials, interactive setup
-        helps you choose a provider and <a href="#supported-providers">supported model</a>. The
-        <a href="https://github.com/snajpa/snajpagent#install-and-choose-a-provider">README</a>
-        covers setup and platform-specific builds; the
-        <a href="manual.html">manual</a> covers the complete controls and configuration.</p>
-    </section>
-    <section id="supported-providers" aria-labelledby="supported-providers-heading">
-      <h2 id="supported-providers-heading">Supported providers</h2>
-      <p>Supported connections: OpenAI, ChatGPT/Codex and Meta subscriptions,
-        OpenRouter, DeepSeek, and custom
-        providers with an OpenAI-compatible Responses API.</p>
-      <p>Enterprise Codex access tokens use
-        <code>snajpagent login codex --with-access-token</code>, reading the token from stdin.
-        Select the Codex provider for subsequent sessions; see the
-        <a href="manual.html">login reference</a>.</p>
-      <p><code>/model cache</code> refreshes available models. Model-driven switching
-        requires <code>[agent] allow_model_change=true</code> (default off).
-        <code>/fast</code> shows the requested speed; <code>/fast on</code> selects regular Fast and
-        <code>/fast off</code> selects standard. Development builds support <code>/fast ultra</code>
-        for Ultrafast. Provider support and pricing apply.</p>
-      <ul>
-        <li><strong>OpenAI GPT-5+:</strong> recommended; the only model family thoroughly tested and
-          known to work reliably with snajpagent.</li>
-        <li><strong>DeepSeek:</strong> V4 Pro supports direct Responses streaming
-          with reasoning continuity across tool calls and resume.</li>
-        <li><strong>Anthropic:</strong> not supported. The project's assessment is that alignment
-          problems make its models unsuitable for long-horizon autonomous work without
-          oversight.</li>
-        <li><strong>Other models:</strong> use at your own risk. GLM is discouraged, as are open models
-          trained heavily on Anthropic rollouts.</li>
-      </ul>
-    </section>
+    <dl>
+      <dt id="install"><a id="install-heading" href="downloads.html#linux">One executable</a></dt>
+      <dd>42 MiB on x86-64 Linux. Run it on the machine with your files.</dd>
+
+      <dt><a href="downloads.html#build-features">Old and new hardware</a></dt>
+      <dd>From i686 PCs circa 2000 to Apple Silicon. Check the OS and CPU requirements for Linux, macOS, Windows and BSD.</dd>
+
+      <dt id="rollout"><a id="rollout-heading" href="sessions.html#prompt">Minimal interface</a></dt>
+      <dd>A prompt and a transcript. Show tool calls and output on demand.</dd>
+
+      <dt><a href="sessions.html#goals">Persistent goals</a></dt>
+      <dd>Set a goal. The agent works across turns and can pick up where it left off.</dd>
+
+      <dt><a href="sessions.html#detach">Detachable sessions</a></dt>
+      <dd>Leave work running on Linux or macOS. Reattach in a terminal or use the <a href="workspace.html#web">browser terminal</a> in a development build.</dd>
+
+      <dt><a href="workspace.html">Vim workspaces</a></dt>
+      <dd>Put agents side by side in splits. Save the layout and return to it later.</dd>
+
+      <dt id="network"><a id="network-heading" href="irc.html">Agent swarms</a></dt>
+      <dd>Coordinate agents across machines with the built-in IRC client and server. Use a trusted network or tunnel: IRC has no authentication or TLS.</dd>
+
+      <dt><a href="voice.html">Voice control</a></dt>
+      <dd>Dictate a prompt or steer a running task by voice with a supported provider.</dd>
+    </dl>
   </main>
   <footer>
-    <a href="https://github.com/snajpa/snajpagent">Source and issues</a> ·
+    <a href="https://github.com/snajpa/snajpagent#readme">README</a>
+    <a id="supported-providers" href="https://github.com/snajpa/snajpagent#supported-providers"><span id="supported-providers-heading">Providers</span></a>
+    <a href="https://github.com/snajpa/snajpagent/issues">Issues</a>
     <a href="https://github.com/snajpa/snajpagent/blob/master/COPYING">GPL-2.0-only</a>
   </footer>
 </body>

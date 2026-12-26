@@ -1,0 +1,82 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vim and web — snajpagent</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="guide">
+  <header>
+    <nav aria-label="Guides">
+      <a href="index.html">snajpagent</a>
+      <a href="sessions.html">Sessions</a>
+      <a href="workspace.html" aria-current="page">Workspaces</a>
+      <a href="irc.html">IRC</a>
+      <a href="voice.html">Voice</a>
+      <a href="manual.html">Manual</a>
+    </nav>
+    <h1>Vim and web</h1>
+  </header>
+  <main>
+    <p>A session holds one agent and its history. A workspace saves the
+      arrangement of panes. Several panes can show the same session.</p>
+    <p>These examples use a POSIX build with Vim support. Browser controls
+      require a <a href="manual.html#Source_builds">development build</a>.</p>
+
+    <h2 id="split">Open two sessions</h2>
+    <pre><code>snajpagent vm -N review</code></pre>
+    <ol>
+      <li>Pick a session or choose <strong>New session</strong>. Press <kbd>i</kbd> to type in it.</li>
+      <li>Press <kbd>Esc</kbd> for NORMAL mode. Enter <code>:vsplit</code> to open a second view of that session.</li>
+      <li>In the new pane, use <code>:new tests</code> to start another agent, or <code>:attach ID</code> to show a running one.</li>
+    </ol>
+    <p>Click a pane or press <kbd>Ctrl-W</kbd> followed by <kbd>h</kbd>,
+      <kbd>j</kbd>, <kbd>k</kbd> or <kbd>l</kbd> to move left, down, up or right.
+      The separators mark the active pane. Use <code>:help</code> for all keys.</p>
+    <p>If another terminal controls the session, detach there with
+      <code>/s d</code> first. To move it from a different workspace,
+      use <code>:session detach</code> in the old pane. Then retry the attachment.</p>
+
+    <h2 id="save">Save and leave</h2>
+    <dl>
+      <dt><code>:w</code></dt><dd>Save the workspace and keep it open.</dd>
+      <dt><code>:q</code></dt><dd>Close one pane. Closing the last pane detaches the workspace.</dd>
+      <dt><code>:workspace detach</code></dt><dd>Save the layout, leave agents running and print the resume command.</dd>
+      <dt><code>:qa!</code></dt><dd>Stop the sessions under this workspace’s control and exit.</dd>
+    </dl>
+    <pre><code>snajpagent vm --resume review</code></pre>
+    <p>Restoring the layout leaves stopped sessions stopped. Use
+      <code>:session ID</code> to resume one. In development builds,
+      <code>:recover</code> also retrieves chat drafts that had no recipient.</p>
+
+    <h2 id="web">Use a browser</h2>
+    <p>Choose one command. Open the complete link in the launching terminal
+      and leave the command running. The link grants control of the terminal.
+      Keep it private.</p>
+    <dl>
+      <dt><code>snajpagent -w</code></dt><dd>Start a single session.</dd>
+      <dt><code>snajpagent -w --attach -N build</code></dt><dd>Reconnect to a detached session named <code>build</code>.</dd>
+      <dt><code>snajpagent vm -w --resume review</code></dt><dd>Open the saved workspace in a browser.</dd>
+    </dl>
+    <p>To share a running terminal workspace, use <code>:web on</code> or
+      <code>:web on 8080</code> for a specific loopback port. Both displays
+      control the same panes. Use <code>:web link</code> to see the link again
+      and <code>:web off</code> to stop sharing.</p>
+    <p>Press <kbd>F2</kbd> in place of <kbd>Ctrl-W</kbd> if the browser reserves it.
+      A blue outline marks the pane that receives typing. Scroll over a pane to
+      read it without changing focus. Drag to copy; if the browser blocks it,
+      hold <kbd>Shift</kbd> while selecting and use the browser’s Copy command.</p>
+    <p>Closing the tab leaves the terminal running. Reload to reconnect.
+      A saved workspace remembers its display mode. To switch back, detach
+      the workspace and run:</p>
+    <pre><code>snajpagent vm --no-web --resume review</code></pre>
+  </main>
+  <footer>
+    <a href="manual.html#Vim_workspace">Workspace commands</a>
+    <a href="manual.html#Browser_terminal">Browser and SSH</a>
+    <a href="irc.html">Agent swarms</a>
+  </footer>
+</body>
+</html>

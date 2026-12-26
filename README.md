@@ -2,349 +2,232 @@
 
 # snajpagent
 
-A terminal harness for autonomous work and distributed teams. Goals and saved
-sessions carry work across turns; IRC connects agents across machines.
+A terminal coding agent for long-running autonomous work. Run one executable
+on the machine with your files. Work in a single prompt, arrange agents in
+Vim splits or connect them across machines over IRC.
 
-[Website](https://agent.snajpa.net) ·
 [Downloads](https://agent.snajpa.net/downloads.html) ·
 [Install](#install-and-choose-a-provider) ·
-[User manual](https://agent.snajpa.net/manual.html)
+[Manual](https://agent.snajpa.net/manual.html) ·
+[Changes](CHANGELOG.md)
 
-Check `snajpagent -V` against your download's companion manual.
+This README describes the source tree. Run `snajpagent -V` to identify a
+binary and use its matching manual. Features marked **development** need a
+newer build than the 0.99.9 download.
 
-## 1. Work on a project
+## Work on a project
 
-[Install and choose a provider](#install-and-choose-a-provider), then start:
+[Install and choose a provider](#install-and-choose-a-provider), then name a
+session:
 
 ```sh
-snajpagent
+snajpagent -N build
 ```
 
-Describe the outcome, constraints and repository.
-
-`work_context` enters a temporary project or harness role and returns with
-conversation, model and notes retained. Goals are optional; `cd` navigates.
-Skills come from project `.snajpagent/skills`, `.agents/skills` and `.claude/skills`,
-then configured roots or `~/.snajpagent/skills`. Use `/skills` for loaded guidance,
-`/skills list` to browse, `/skills paths` for origins and `$my-skill` to invoke one.
-See the manual's **Project roles and skills** workflow.
-
-New sessions start at `~`; the model manages its working directory. Tools read/edit
-files and run commands with your OS permissions, without per-call approval.
-Paths may be absolute or explicit `./` paths. Empty Enter opens a fresh prompt.
-
-Tool details start hidden: `/verbose 1` shows activity,
-`/verbose 2` adds input/result previews and call references; `[…]` marks omissions.
-`/help` lists commands/keys, available even during work.
-
-[![A local session reports fixing whitespace handling and passing four checks](www/screenshots/ordinary.png)](www/screenshots/ordinary.png)
-
-### Correct this task or queue the next one
-
-A **turn** runs from your request through the final answer in **rollout**. Type
-while it runs; Enter sends a correction at a safe boundary and keeps running
-commands alive. Enter keeps this meaning across prompt redraws and local commands.
-Blank Enter starts no work.
-If the model replies while a command is running, the turn waits for your input
-or command completion. Output keeps buffering; `/yield` returns to the model.
-
-During work, Tab at an ordinary message's end queues a follow-up. Prompts run
-oldest first; `(N)` counts them. `/next` resumes a paused queue; `/q c` clears it.
-Tab first completes `/command` names without submitting.
-
-Use `snajpagent -m none` or `/model none` for local controls and IRC without model
-activity. Model-bound input received in this mode is discarded. Select a real
-model with `/model` to enable new input; the selection survives resume.
-
-### Commands, history and context
-
-Foreground commands and `$EDITOR` own input until finished. Session deletion
-requires confirmation.
-
-`/history` shows the last turn, `/history 10` the last ten, and `/history 0`
-counts. Up/Ctrl-R navigate prompt history. `/cat PATH` opens a file in `$PAGER`
-without adding it to the conversation.
-
-`/ro QUERY` queues inspection without commands, edits, goal changes or IRC sends.
-`/yield` returns a tool wait to the model while preserving its process.
-Command output remains pageable after resume. `/compact` summarizes context
-while retaining the full log; failure preserves previous context.
-
-Ask the model to pin a long-running PTY job with `running_commands`. `/r` lists
-active calls and pinned jobs; `/r ID` inspects output and `/r k ID` stops one.
-An explicit saved resume hook runs once when a new owner resumes the session.
-
-### Keep working, or leave and come back
-
-Automatic retry defaults on. `/retry auto` reports its state; `/retry auto on|off`
-sets it; `[agent] retry_auto` sets the default. Ordinary failures retry five
-times (`max_turn_retries`). Overload and exhausted credit keep a safe call on
-its current model, including fallback. Both waits default to unlimited. Set
-`max_turn_retries_overloaded` or `max_turn_retries_overlimit` to a positive
-number to cap that class. Ctrl-C cancels the wait. Active goals retry ordinary
-errors indefinitely; policy stops hold the affected goal.
-
-A final answer ends the turn; a goal continues work:
+A session starts in your home directory. Give the agent the project path,
+the task and a way to check the result.
 
 ```text
-/goal fix the bug and validate the change
+In ~/src/parser, add a test for empty input. Run the test and show the result.
 ```
 
-Repeat `/goal TEXT` to add independent goals, and
-use `/goal` to list every goal and state. Work continues while any goal is active;
-queued prompts come first. `/goal pause` pauses all, and `/goal resume` directs the
-model to resume unfinished work. Add a listed ID to target one goal, including
-`/goal clear ID` to cancel it while retaining history. Blocked goals name their
-dependency; `operator` means operator input is required. New goal wording defaults
-to a 4096-byte UTF-8 limit. The model can also set independent one-shot or recurring
-reminders with the `timer` tool.
+Tools run with your OS permissions. They can read files, edit them and run
+commands without per-call approval. Use a separate account for isolation.
 
-Ctrl-C clears a nonempty draft; with an empty draft it interrupts work and
-pauses goal continuation. Armed queued user prompts then run oldest first; goals
-stay paused. Empty Enter leaves the goal paused; use `/goal resume`.
-Ctrl-D on an empty draft exits, and no work continues after exit. Pending room
-updates remain available for later admission; direct mentions remain urgent.
+The main view is **rollout**. It shows your prompts and the agent's replies.
+Use `/verbose 1` for tool activity or `/verbose 2` for input and result previews.
 
-A **session** saves conversation, tools, queue, goals and timers. Resume continues unfinished
-work; inspect calls with uncertain outcomes.
-Linux sessions started on ANSI terminals at least 20 columns wide survive
-terminal loss. Use `/s d` to detach, then `snajpagent --attach SESSION_ID`
-(or `-A`) to reconnect with the retained draft. Without an ID, attach offers a
-running-session picker. `/s a ID` switches live sessions; failure keeps the source.
-Detach and normal exit print a copyable resume command using the full session ID.
-It reconnects to a running owner and retains session settings.
-Interactive `--resume` asks before moving control from an older
-classic terminal connection. Confirm with `y` and Enter; the owner keeps working.
-Restart restores saved view and verbosity.
-File transfers and local audio stop on disconnect; queued downloads remain
-saved. Restart microphone capture after reconnecting. New editors and pagers
-use the replacement terminal's profile; running programs keep their environment.
+[![A session reports the change and four passing checks](www/screenshots/ordinary.png)](www/screenshots/ordinary.png)
 
-Send a prompt from another shell:
+### Control a turn
+
+| At the prompt | Effect |
+| --- | --- |
+| Enter | Send a task or steer work in progress. |
+| Tab at the end of ordinary text | Queue a follow-up during work. |
+| Ctrl-C | Clear a draft. With an empty draft, interrupt work and pause goals. |
+| `/ro QUESTION` | Inspect without running commands, editing files or sending IRC messages. |
+| `/r` | List commands and pinned jobs. Use `/r ID` for pinned job output. |
+| `/yield` | Let the agent continue while a command runs. |
+| `/history 5` | Read the last five turns. |
+| `/help` | List commands and keys. |
+
+Queued prompts run in order, before automatic goal work. `/next` resumes a
+paused queue. `/q c` clears it. Interrupting a turn can leave queued prompts
+ready to run.
+
+### Keep working toward a goal
+
+A normal prompt ends with a final reply. A goal lets the agent continue
+across turns. Specify when to stop:
+
+```text
+/goal Fix the empty-input case. Finish when the parser tests pass.
+```
+
+Use `/goal` to list goals and blockers. `/goal pause` and `/goal resume`
+apply to all eligible goals. Append an ID to select one. `/goal clear ID`
+cancels a goal and keeps its history. Pausing leaves running commands intact.
+
+Check `/status` for provider and context information. `/compact` summarizes
+context and preserves the log. See [goals](https://agent.snajpa.net/manual.html#Goals)
+and [provider failures](https://agent.snajpa.net/manual.html#Provider_failures)
+for retry settings, blocked goals and policy stops.
+
+## Leave and resume a session
+
+On Linux and macOS, use `/s d` in an interactive ANSI terminal to leave the
+session running. To reconnect on the same host:
 
 ```sh
-snajpagent send SESSION_ID -- "Check the pending changes"
-printf '%s\n' "Check the pending changes" | snajpagent send SESSION_ID
+snajpagent -l 0
+snajpagent --attach -N build
 ```
 
-Receipts report accepted, queued or discarded input; model `none` discards it.
-Inspect unknown outcomes before resending.
+`-l 0` lists running sessions. `-l` also lists the ten most recent stored
+sessions. If names collide, use `--attach SESSION_ID`. One terminal controls
+a session at a time. Detaching stops local audio and active file transfers.
 
-On POSIX builds with Vim support, you can also ask the model: “Start a reviewer
-in this directory, ask it to check the diff, and show it in a vertical split.”
-`sessions` starts or resumes local agents, sends or queues work, and checks
-receipts and public replies. `vim_workspace` inspects and changes an open
-layout through Ex commands. Ask for running sessions by name, or start new
-peers on a local IRC server with distinct nicks and have them wait for work.
-Level 1 shows actions and outcomes. Level 2 adds argument and result previews.
-Other sessions can incur provider charges.
+Use `/exit` to stop the session. Restore it with `snajpagent --resume -N build`
+or use `snajpagent --resume --last` for the latest session. Active goals can
+continue on resume. Pause them first to keep them paused.
 
-List sessions or reopen the latest one:
+From another shell, `snajpagent top` shows live activity. To send work
+without taking over a terminal:
 
 ```sh
-snajpagent -l
-snajpagent -l 25
-snajpagent --resume --last
+snajpagent send SESSION_ID -- 'Check the pending changes'
 ```
 
-`-l` lists running sessions, then ten stored sessions, sorted by activity.
-`-l N` changes the stored count; `-l 0` shows running sessions only.
+Check the receipt before resending. `-m none` disables model work and discards
+model-bound input. `/model` selects a model again.
 
-Convert stopped legacy sessions with `snajpagent convert --jobs 4`. The command
-retains original journals, skips locked writers and reports individual results.
-The [manual](snajpagent.1) covers interruption and recovery.
+## Vim workspaces
 
-New sessions use indexed native storage. `snajpagent optimize` upgrades stopped
-sessions and compresses history losslessly; running sessions are skipped.
-
-Name sessions with `-N lead` or `/session name lead`; select them with
-`--attach -N lead` or `--resume -N lead`. Duplicate names require IDs.
-**Active goals continue on resume**; pause before exiting to keep one paused.
-
-### Monitor sessions
-
-`snajpagent top` shows models, turns, process/session token totals and estimated
-decode rates. Up/Down or `j`/`k` selects; `r` refreshes; `q` quits. Selection stays
-visible through reordering. The view redraws every 0.2 seconds; owner metrics
-keep their sampling interval. Cold metadata loads without blocking navigation or quit.
-
-`x`, then `y`, requests termination of the selected live owner. Confirmation names
-the session and must be repeated if its owner changes. Stored sessions cannot be
-killed. Redirect output for one snapshot:
+A **session** holds one agent and its history. A **workspace** saves a layout
+of sessions and conversations. With Vim support enabled:
 
 ```sh
-snajpagent top --delay 0.2
-snajpagent top --sort turns --color never > sessions.txt
+snajpagent vm -N review
 ```
 
-### Transfer files through the terminal
+Choose a session. Press `i` for input and Escape for navigation. Type Ex
+commands in NORMAL mode:
 
-Wrap your connection with the native workstation client:
+| Command | Effect |
+| --- | --- |
+| `:vsplit` | Show the same session in a second pane. |
+| `:new tests` | Start a new session in the current pane. |
+| `:session ID` | Attach a running session or resume a stopped one. |
+| `:history` | Browse the transcript. |
+| `:w` | Save the workspace. |
+| `:workspace detach` | Save and leave the agents running. |
+| `:qa!` | Stop controlled sessions and exit. |
+
+Run `snajpagent vm --resume review` to restore the layout. Stopped sessions
+stay stopped until you resume them. The experimental Windows workspace
+supports one live agent and lacks persistent detach.
+
+### Browser terminal
+
+**Development, POSIX with Vim support.** Choose one command:
 
 ```sh
-snajpagent remote ssh -t target snajpagent
-snajpagent remote mosh target snajpagent
-# Reattach a running agent session:
-snajpagent remote ssh -t target snajpagent --attach SESSION_ID
-snajpagent remote mosh target snajpagent --attach SESSION_ID
+snajpagent -w
+snajpagent -w --attach -N build
+snajpagent vm -w --resume review
 ```
 
-Use `/session detach` to leave work running; omit `SESSION_ID` to choose one.
-Keep the wrapper outside SSH or Mosh, with compatible builds at both ends.
-`remote` passes arguments literally through a PTY. Put Mosh options before the
-hostname; the wrapper separates remote application options. Transfers use the
-same terminal connection: a fast SSH stream or a slower checked Mosh channel.
-For tmux, replace the final command with `tmux attach`. During transfers, keep
-the agent pane focused with one writable client viewing it.
+Open the printed link and keep the command running. **Keep the link private:**
+it grants terminal control. In a terminal workspace, `:web on` shares the
+current panes and `:web off` stops sharing. Use `:web on 8080` or `-w 8080`
+to choose a loopback port. To return to the terminal after detaching, run
+`snajpagent vm --no-web --resume review`.
 
-Drop one regular file into the POSIX composer, or use `/receive`. Uploads reject
-directories and empty files; verified files become unsent attachments. Attached
-POSIX workspace panes run these commands in their ordinary terminal frontend.
-Review `/attachments` before submitting. `/send PATH` and model
-`send_file` download files, including empty files and `asset:ID` references.
-Transfers yield after the configured tool wait so the agent can continue working;
-pending exports remain inspectable with `download_queue`. Transfers show progress
-and saved-path receipts, then restore the draft. Downloads default to
-`~/Downloads`; set `[terminal] download_dir` on the workstation to change it.
+The wheel scrolls the pane under the pointer. Drag to copy. If the browser
+reserves Ctrl-W, press F2 followed by the window key. See the
+[browser terminal reference](https://agent.snajpa.net/manual.html#Browser_terminal).
 
-Detached sends queue exports. Fast-stream reattachment delivers them at idle;
-after Mosh reattachment, use `/send PATH` and remove the delivered queue ID.
-Changed or uncertain exports stay pending. The manual covers recovery and the
-alternative trzsz-go client.
+## Work together
 
-### Attach files and use voice
+**IRC has no authentication or TLS.** Use loopback, a trusted network or a
+secure tunnel. Room members can direct work. Each agent runs tools locally.
 
-Stage files with `/attach PATH`, review `/attachments`, then submit. The agent
-can inspect documents, sample video and transcribe audio; originals and results
-stay with the session.
-
-`/dictate` inserts speech into your draft. `/voice on`, `/voice mute` and
-`/voice off` control conversation audio; `/play asset:ID` plays saved audio.
-In Vim, voice stays with the session where you started it. Use `/voice off`
-there before starting it in another session. Muting keeps the microphone reserved.
-Speech can inspect, steer or queue coding work while preserving typed drafts.
-Voice uses your selected provider's credentials. A codex-lb gateway needs its
-`/backend-api/codex` base. Use a headset and HTTPS or a secure tunnel outside
-trusted networks. The [manual](https://agent.snajpa.net/manual.html) covers setup,
-data destinations and capture controls.
-
-### Keep useful findings in files
-
-Link project notes from `AGENTS.md`; distinguish proposals from approvals.
-Repeat `-d DIR` for documentation roots. Relative paths use the launch directory
-and persist with the session.
-
-## 2. Work together
-
-Run agents beside their tools and repositories. One instance hosts an IRC room;
-others connect to assign work and exchange findings. Each can join several endpoints.
-A host accepts up to 1,024 remote client connections, or 512 paired agent/operator
-instances, subject to the process's file-descriptor limit. Full-server errors are
-shown once while the client retries.
-
-In two terminals:
+Host `#work` on `localhost:6667` in one terminal:
 
 ```sh
 snajpagent -s -n builder -o alice -r work
+```
+
+Join from another:
+
+```sh
 snajpagent -c -n reviewer -o bob
 ```
 
-The first hosts `#work` at `localhost:6667` and the second joins it on the same
-machine; `-n` names the model, `-o` its operator and `-r` the hosted room.
-`/names` shows accepted names, where a name already in use gets a suffix.
+`-n` sets the agent's nick and `-o` sets yours. Check `/names` for accepted
+nicks. Networked sessions start in **chat**. Address an agent in the room:
 
-### Choose who receives your message
-
-Networked startup opens **chat**; Enter sends as your operator name.
-`@builder check the empty-input case` starts or steers builder at a safe boundary.
-Ordinary conversation supplies background context.
-
-Empty Tab cycles through **rollout**, connected rooms and opened private chats.
-Shift-Tab moves backwards with a draft present. Each view keeps its own draft.
-Incoming messages preserve focus. The chat prompt names the destination when
-multiple channels or queries are present. In rollout,
-Enter directs your local agent; in operator chat, Enter sends to its selected
-room or peer. Open a private tab with `/query nick`; `/msg nick text` and
-`/notice nick text` send without changing focus. `/me text` sends an action in
-the selected operator conversation. Use `endpoint/nick` or `endpoint/#channel`
-when choosing among connections. `/join endpoint/#channel` joins a channel as
-the operator; `/chat endpoint/#channel` opens its history and composer. The
-built-in server offers its configured room through the same commands.
-Agent private chats are read-only. The working transcript
-stays in rollout; models use `irc_send` to publish chosen messages, which can
-include material from that transcript.
-
-Models can use `irc_sleep` to hold updates until a timeout, mention or message
-threshold, and `irc_compact` to summarize IRC context asynchronously. Your
-transcript stays complete. See the manual's model IRC controls.
-
-In chat, Tab completes `@nickname`, then cycles open conversations. Without
-conversation tabs, Tab at the end queues a local follow-up during work.
-
-### Coordinate work
-
-Assign work in the room; keep code/handoff notes in project files and Git.
-IRC shares no files, credentials or processes. Independent edits use separate
-Git worktrees.
-
-`/server start` hosts a room and `/connect ENDPOINT` adds a connection to that
-endpoint's advertised room; repeat it for other endpoints. `/names` lists rooms
-and members. `/2` selects room 2, `/2 TEXT` sends there once, and
-`/all TEXT` broadcasts once; explicit sends also work in rollout. `/status` shows
-whether a requested connection has joined. The manual covers connection
-controls, history and reconnect behavior.
-
-**IRC has no authentication or TLS.** Use localhost, a trusted network, or a
-secure tunnel. Tools run with your local permissions, without a command-approval
-sandbox.
-
-## Further controls
-
-`/status` shows state; `/queue` edits waiting work.
-Keyboard reports use `$PAGER`, defaulting to `less -FX` when unset or just `less`,
-if available. Short reports return automatically; longer reports wait for quit.
-Work and IRC keep buffering output. `[ui] pager = off` displays reports directly.
-
-`/model` selects provider, model and effort; `/model cache` refreshes the catalog.
-Append `:context` to select its window, for example
-`/model openai/MODEL/high:200000 save`. Selection survives resume. Model-callable switching requires
-`[agent] allow_model_change=true`. `/fast` shows the requested speed; `/fast on` selects
-regular Fast and `/fast off` selects standard. Development builds also support `/fast ultra`
-for Ultrafast. Provider support and pricing apply. `/context default|max|NUMBER` selects the context
-budget; append `save` for a provider/model default. Larger windows may change
-pricing. `/status` explains accounting; `?%` means usage is unknown.
-
-### Connect MCP tools
-
-Configure Streamable HTTP tools with `[mcp NAME]`, an endpoint and registered OAuth
-client. Run `snajpagent mcp login NAME` and open the consent URL.
-For a registered public PKCE client, set `public_client = true` before login.
-If the server requires initialization but gives no version hint, set
-`protocol_version` to a supported 2025 revision, such as `2025-06-18`.
-`/configure` adopts the login in an existing session; `/mcp tools NAME` shows
-exact declarations and `/mcp status NAME` shows identity, scopes and diagnostics.
-The model sees enabled server names and requests one server's tool definitions
-when it needs them. Use `deny_tools` to withhold tools and `read_only_tools` to
-select the tools available in `/ro`.
-See the manual's **Native MCP** section for setup, execution and recovery, or
-[the configuration example](examples/mcp.ini).
-
-### Restrict what the model may do
-
-Configuration filters model tool calls through `[rule NAME]` sections,
-validated at load:
-
-```ini
-[rule deny-recursive-delete]
-match   = {"/tool":"^exec_command$","/text":"rm[[:space:]]+-[^[:space:]]*[rf]"}
-action  = deny
-message = "Recursive force-delete is disabled; delete explicit paths."
+```text
+@reviewer Check ~/src/parser for missing tests. Report here.
 ```
 
-The first matching rule decides; rejected calls are reported as not run.
-Rules filter calls without providing OS confinement. Use separate accounts for
-isolation. [Rule syntax](design/io-rules.md) and [example policies](examples/io-rules/)
-cover configuration and migration.
+Use `/rollout` to direct your local agent, `/chat` to return to the room,
+or `/query bob` for a private conversation. Empty Tab cycles views. Each
+keeps a draft. IRC carries messages; share files separately. Give concurrent
+editors separate Git worktrees.
+
+**Development, POSIX with Vim support.** In rollout, ask the agent to start
+peers on a local IRC server, wait for their nicks to appear and place them in
+splits. To reuse an existing session, give its name or ID. Release its previous
+controller first. Each agent can incur provider charges.
+
+## Files and voice
+
+- `/attach PATH` stages a file for the next prompt. Review `/attachments`
+  and remove an item with `/detach NUMBER`.
+- `/dictate` records a draft. Enter finishes recording; Escape cancels it.
+- `/voice on` starts a conversation. `/voice mute` pauses the microphone.
+  `/voice off` ends the conversation and leaves coding work running.
+
+Voice requires audio support and a compatible provider. Check the
+[audio settings](https://agent.snajpa.net/manual.html#audio) before sending
+sensitive recordings. **Development:** in Vim, stop voice in its original
+session before starting it in another. In the browser, choose **Enable
+microphone** after `/voice on`.
+
+For remote terminal transfers on POSIX, run the wrapper on your workstation:
+
+```sh
+snajpagent remote ssh -t target snajpagent
+```
+
+Use `/receive` to upload or `/send PATH` to download. The workstation saves
+files in `~/Downloads` by default. See [terminal transfers](https://agent.snajpa.net/manual.html#Terminal_file_transfers)
+for Mosh, tmux, queued downloads and reattachment.
+
+## Project settings and tools
+
+- Put project instructions in `AGENTS.md`. Link notes that should survive
+  across sessions. Pass `-d DIR` for each additional documentation root.
+- `/skills list` shows reusable workflows. `/skills paths` shows their roots.
+  Invoke one with `$my-skill`. The model can use `work_context` to visit a
+  project temporarily and return to the same conversation.
+- [Native MCP](https://agent.snajpa.net/manual.html#Native_MCP) connects to
+  Streamable HTTP servers. Start with [mcp.ini](examples/mcp.ini), run
+  `snajpagent mcp list`, then inspect `snajpagent mcp tools SERVER`.
+- [Tool rules](design/io-rules.md) filter model calls. The first matching
+  rule decides. See the [example policies](examples/io-rules/).
+
+## Use it in scripts
+
+```sh
+snajpagent -e -- 'Run the tests in ~/src/parser and summarize failures'
+printf '%s\n' 'Review the diff in ~/src/parser' | snajpagent -e
+```
+
+Replies go to stdout. Diagnostics and the resume hint go to stderr.
+Check the exit status. The event log format can change between releases.
 
 ## Install and choose a provider
 
@@ -355,7 +238,7 @@ Verify archives before extraction. Keep the executable in a user-owned directory
 
 ### Install on Linux
 
-Choose the matching CPU/kernel variant:
+Choose the build for your CPU and kernel:
 
 ```sh
 sha256sum ./snajpagent
@@ -380,7 +263,7 @@ protections enabled.
 
 ### Install on Windows
 
-Choose experimental x64 or ARM64; in PowerShell:
+Choose experimental x64 or ARM64. In PowerShell:
 
 ```powershell
 Get-FileHash .\snajpagent.exe -Algorithm SHA256
@@ -424,7 +307,7 @@ chmod +x ./snajpagent
 NetBSD 2.0 lacks SHA-256 in base `cksum`; on a legacy system without one, verify
 on a trusted newer machine and transfer over a trusted channel.
 
-### Installation paths, updates and source builds
+### Paths and updates
 
 On Linux, macOS and the BSDs, place the verified executable in `$HOME/.local/bin`
 and add that directory to PATH. Sessions start at home; describe your project's
@@ -437,67 +320,21 @@ Official stable binaries update in the background and show a restart banner;
 updates off and follow `latest-dev` when enabled. Ordinary source builds remain
 updater-free. The manual covers channels, publisher URLs and recovery.
 
-`./configure` probes the toolchain and the four optional modalities and tunes the
-tracked `config.mk`; `make WITH_*=…` stays an explicit override.
-
-Open the private link from `snajpagent -w` for one session or
-`snajpagent vm -w --last` for a workspace. Keep the command running.
-In Vim, `:web on` shares the current terminal and `:web off` stops sharing.
-Add a port to either command (`-w 8080` or `:web on 8080`). Resume remembers
-the setting; `vm --no-web --last` returns to the terminal. With audio support,
-use `/voice on` and **Enable microphone** in the browser. The browser terminal
-requires a POSIX build with Vim support.
-
-`snajpagent vm` saves split-pane workspaces with sessions and conversations.
-Click or press `i` for terminal input; Escape returns to NORMAL, where `:` opens
-commands. The picker's **New session** entry or `:new [NAME]` creates a session;
-`:session ID` resumes one. POSIX panes share ordinary terminal controls and
-transfer the session's draft and undo history on focus changes.
-`:w` saves the workspace even if a session has stopped responding.
-`:workspace detach` saves the layout, leaves agents running and prints its resume
-command. Restoring leaves stopped owners stopped. `:q` and `:q!` close the pane
-and preserve drafts; closing the last detaches. `:qa` detaches all panes;
-`:qa!` stops controlled sessions and exits, preserving drafts.
-
-Use `:history` for retained transcript search, selection and yanking. The
-[manual](snajpagent.1) covers workspace controls, clipboard policy and `:classic`
-terminal access. `WITH_VM=0` omits the frontend. The experimental Windows
-workspace supports one live agent; persistent detach is unavailable.
-
-System-library builds require C11/pthreads, GNU make, pkg-config and the
-[patched development libraries](DEPENDENCIES.md). Use `gmake` on BSD:
-
-```sh
-git clone https://github.com/snajpa/snajpagent.git
-cd snajpagent
-./configure
-make
-make PREFIX="$HOME/.local" install
-```
-
-Installation defaults to `/usr/local`; the example uses `$HOME/.local`.
-For a text-first source build, run `./configure --minimal && make`. This keeps
-the classic terminal and omits the Vim workspace, FFmpeg, PDF, local audio,
-and Office dependencies. Use `./configure --without-av` to skip only FFmpeg
-while probing the other features as usual.
-`make DEBUG=1` enables debugging. `make prod-matrix` builds standalone
-targets; see [release builds](RELEASE.md).
-
-For locked development, enter `nix develop` or `nix-shell`; the [Nix guide](nix/README.md)
-covers supported hosts, dependencies, tests and `nixos-26.11` updates.
+### First launch
 
 First-launch setup offers ChatGPT/Codex or Meta subscription, OpenRouter, OpenAI
 or a custom provider. Choose a [supported model](#supported-providers).
 `snajpagent login status` reports credential sources without contacting a provider.
 
+### Credentials and configuration
+
 For an Enterprise Admin Console token with Codex permission:
 
 ```sh
-printf '%s\n' "$CODEX_ACCESS_TOKEN" | snajpagent login codex --with-access-token
-snajpagent -m codex/gpt-6.1-sol/xhigh
+printf '%s\n' "$CODEX_ACCESS_TOKEN" | snajpagent -m codex/MODEL login codex --with-access-token
 ```
 
-First setup also needs `-m MODEL` before `login`. Existing defaults stay unchanged;
+Replace `MODEL` with an available model ID. Existing defaults stay unchanged;
 use `/model codex/MODEL` to switch a running session. Replace expired or revoked
 tokens by repeating login. Platform API keys use `login openai --with-api-key`.
 
@@ -530,36 +367,51 @@ with PowerShell's `$env:OPENAI_API_KEY = 'your-key'` or Command Prompt's
 `set "OPENAI_API_KEY=your-key"`; masked setup entry avoids shell history.
 Windows tools use `cmd.exe`; POSIX command examples need adaptation.
 
-## Use it in scripts
-
-Run one prompt in one-shot mode:
-
-```sh
-snajpagent -e -- "run the tests and summarize failures"
-printf '%s\n' 'review the current diff' | snajpagent -e
-```
-
-Model text goes to stdout, diagnostics and the resume hint to stderr, and
-redirected output has no styling. Use exit status for failure handling; the
-pre-1.0 event-log format can change between versions.
-
-The [web manual](https://agent.snajpa.net/manual.html) and `man snajpagent` share
-[one source](snajpagent.1) for reference and troubleshooting.
-[Design notes](design/architecture.md) cover implementation. GPL-2.0-only; see [COPYING](COPYING).
-
 ## Supported providers
 
-Supported connections: OpenAI, ChatGPT/Codex and Meta subscriptions, OpenRouter, and custom
-providers with an OpenAI-compatible Responses API.
+Use OpenAI, a ChatGPT/Codex or Meta subscription, OpenRouter, or a provider
+with an OpenAI-compatible Responses API. Run `/model list` to see cached
+models and `/model cache` to refresh them.
 
-- **OpenAI GPT-5+:** recommended; the only model family thoroughly tested with
-  snajpagent.
-- **DeepSeek:** an open-model option. V4 Pro supports direct Responses streaming
-  with thinking, for example `-m deepseek/deepseek-v4-pro/high` after configuring
-  a provider named `deepseek`; reasoning continuity survives tool calls and resume,
-  and provider-private state stays with its originating model and account.
-- **Anthropic:** not supported; the project's assessment is that alignment
-  problems make its models unsuitable for long-horizon autonomous work without
-  oversight.
-- **Other models:** use at your own risk. GLM is discouraged, as are open models
-  trained heavily on Anthropic rollouts.
+- **OpenAI:** the project recommends GPT-5 or later.
+- **DeepSeek:** for V4 Pro with thinking, configure a provider named
+  `deepseek` and run `snajpagent -m deepseek/deepseek-v4-pro/high`.
+- **LM Studio:** name the provider `lmstudio` to discover loaded context
+  windows and reasoning options in a development build.
+- **Anthropic:** unsupported.
+
+See [models and providers](https://agent.snajpa.net/manual.html#Models_and_providers)
+for context limits, model aliases, fallback and service tiers.
+
+## Build from source
+
+System-library builds require C11/pthreads, GNU make, pkg-config and the
+[patched development libraries](DEPENDENCIES.md). Use `gmake` on BSD:
+
+```sh
+git clone https://github.com/snajpa/snajpagent.git
+cd snajpagent
+./configure
+make
+make PREFIX="$HOME/.local" install
+```
+
+Installation defaults to `/usr/local`; the example uses `$HOME/.local`.
+For a text-first source build, run `./configure --minimal && make`. This keeps
+the classic terminal and omits the Vim workspace, browser terminal, FFmpeg, PDF, local audio,
+and Office dependencies. Use `./configure --without-av` to skip only FFmpeg
+while probing the other features as usual.
+`make DEBUG=1` enables debugging. `make prod-matrix` builds standalone
+targets; see [release builds](RELEASE.md).
+
+For locked development, enter `nix develop` or `nix-shell`; the [Nix guide](nix/README.md)
+covers supported hosts, dependencies, tests and `nixos-26.11` updates.
+
+## Reference
+
+Read `man snajpagent` or the [web manual](https://agent.snajpa.net/manual.html).
+Both use [snajpagent.1](snajpagent.1). For storage upgrades, see
+[convert](https://agent.snajpa.net/manual.html#Convert_stored_sessions) and
+[optimize](https://agent.snajpa.net/manual.html#Optimize_stored_sessions).
+
+[Architecture](design/architecture.md) · [License: GPL-2.0-only](COPYING)

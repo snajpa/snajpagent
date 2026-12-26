@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Add short guides for sessions, Vim and web workspaces, IRC and voice.
+  Expand the manual index and correct the help for `vm --session` and
+  `skills` list options. Remove the obsolete `--all-skills` help entry.
+
 - Use `:web on [PORT]` to share a running Vim workspace, `:web link` to show
   its private link and `:web off` to stop. Vim remembers web mode and the
   port on `--resume` and `--last`. Override with `-w [PORT]` or `--no-web`.

@@ -6,7 +6,8 @@
   --dim: #565656;
   --link: #006644;
   --rule: #9a9a90;
-  font-family: ui-monospace, "DejaVu Sans Mono", monospace;
+  --mono: ui-monospace, "DejaVu Sans Mono", monospace;
+  font-family: var(--mono);
   line-height: 1.65;
   background: var(--bg);
   color: var(--fg);
@@ -53,7 +54,7 @@ a {
   color: var(--link);
   text-underline-offset: 0.18em;
 }
-a:focus-visible {
+a:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
   outline: 2px solid currentcolor;
   outline-offset: 3px;
 }
@@ -82,6 +83,44 @@ footer {
   padding-top: 1rem;
 }
 
+/* The index and task guides. */
+.home, .guide { max-width: 52rem; overflow-wrap: anywhere; }
+.home header { padding-bottom: 1.5rem; border-bottom: 1px solid var(--rule); }
+.home .intro { margin: 0.6rem 0 1.25rem; }
+.home nav, .home footer, .guide nav, .guide footer {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1.5rem;
+}
+.home dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 1.15rem 2rem;
+  margin: 2rem 0;
+}
+.home dt, .guide dt, .guide nav a:first-child { font-weight: bold; }
+.home dd, .guide dd { margin: 0; }
+.home dd, .guide { font-family: system-ui, sans-serif; }
+.home dd { line-height: 1.55; }
+.home footer { margin-top: 2rem; }
+.guide { max-width: 42rem; }
+.guide header, .guide footer, .guide h2, .guide code, .guide kbd { font-family: var(--mono); }
+.guide h1 { margin-top: 2rem; font-size: clamp(1.7rem, 5vw, 2.2rem); }
+.guide h2 { font-size: 1.3rem; margin-top: 2.25rem; scroll-margin-top: 1rem; }
+.guide [aria-current] { color: var(--fg); text-decoration: none; }
+.guide code, .guide kbd { font-size: 0.93em; }
+.guide dt { margin-top: 1rem; }
+.guide pre {
+  border-left: 2px solid var(--link);
+  padding: 0.4rem 1rem;
+  white-space: pre-wrap;
+}
+@media (max-width: 40rem) {
+  .home dl { display: block; }
+  .home dt { margin: 1.25rem 0 0.2rem; }
+  .home nav, .home footer, .guide nav, .guide footer { column-gap: 1rem; }
+}
+
 /* The hosted manual uses mandoc's semantic sections, lists and code blocks. */
 .manual {
   max-width: calc(76ch + 19rem);
@@ -89,7 +128,7 @@ footer {
   line-height: 1.6;
 }
 .manual-header { margin-bottom: 2.5rem; }
-.manual-header h1 { margin-top: 1.5rem; font-family: ui-monospace, monospace; }
+.manual-header h1 { margin-top: 1.5rem; font-family: var(--mono); font-size: clamp(1.6rem, 5vw, 2.5rem); }
 .manual-header p { color: var(--dim); }
 .manual-layout { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: 3rem; }
 .manual-toc {
@@ -109,7 +148,7 @@ footer {
 .manual-toc summary { cursor: pointer; }
 .manual-toc a { text-decoration: none; }
 .manual-toc a:hover { text-decoration: underline; }
-.manual-text { max-width: 76ch; min-width: 0; overflow-wrap: anywhere; }
+.manual-text { max-width: 72ch; min-width: 0; overflow-wrap: anywhere; }
 .manual-text h2 { margin-top: 3.5rem; font-size: 1.65rem; }
 .manual-text > section:first-child > h2 { margin-top: 0; }
 .manual-text > section:first-child p { font-family: ui-monospace, monospace; font-size: 0.9rem; line-height: 1.8; }
@@ -127,10 +166,10 @@ footer {
 .manual-text dt { margin-top: 1.5rem; font-weight: 600; }
 .manual-text dd { margin: 0.35rem 0 1rem 1rem; }
 .manual-text dt, .manual-text b, .manual-text code, .manual-text pre {
-  font-family: ui-monospace, "DejaVu Sans Mono", monospace;
+  font-family: var(--mono);
   font-size: 0.9em;
 }
-.manual-text dt b, .manual-text pre b { font-size: inherit; }
+.manual-text dt b, .manual-text pre b, .manual-text dt code { font-size: inherit; }
 .manual-text pre {
   line-height: 1.6;
   padding: 1rem;
@@ -148,9 +187,12 @@ footer {
   .manual-toc { position: static; max-height: none; padding: 0 0 2rem; }
   .manual-toc > ul { columns: 2; column-gap: 1.5rem; }
   .manual-toc > ul > li { break-inside: avoid; }
-  .manual-text { max-width: 76ch; }
+  .manual-text { max-width: 72ch; }
 }
-@media (max-width: 25rem) {
+@media (max-width: 36rem) {
+  .manual-toc > ul { columns: 1; }
+  .manual-toc li { margin: 0.65rem 0; }
+  .manual-text pre { padding: 0.65rem; white-space: pre-wrap; }
   .manual-text dd { margin-left: 0.5rem; }
 }
 @media print {
@@ -168,7 +210,7 @@ footer {
 .downloads .development-downloads { border-bottom: 1px solid var(--rule); }
 .downloads .os-family > summary,
 .downloads .development-downloads > summary { cursor: pointer; padding: 0.8rem 0; font-size: 1.15rem; }
-.downloads summary:focus-visible { outline: 2px solid var(--link); outline-offset: 3px; }
+.downloads h1 { font-size: clamp(1.6rem, 6vw, 3rem); }
 .downloads .family-content { padding: 0 0 1.5rem; }
 .downloads .download-table { table-layout: fixed; }
 .downloads .download-table th:nth-child(1) { width: 27%; }
