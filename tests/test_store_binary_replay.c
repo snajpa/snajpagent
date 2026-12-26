@@ -3952,7 +3952,7 @@ finish_process_call(struct snag_session *session, size_t index, bool started)
 {
     commit_data(session, "tool_finished", json_pack("{s:s,s:s,s:o}", "turn_id", GOAL_ID,
         "call_id", session->pending_calls[index].call_id, "result", started ?
-        snag_tool_result_outcome_unknown("owner_lost") :
+        snag_tool_result_owner_lost() :
         snag_tool_result_not_run("turn_cancelled")));
 }
 
@@ -3961,7 +3961,7 @@ close_fixture_process(struct snag_session *session)
 {
     commit_data(session, "process_closed", json_pack("{s:s,s:s,s:s,s:o}", "turn_id", GOAL_ID,
         "handle", session->processes[0].handle, "cause", "user_interrupt", "result",
-        snag_tool_result_outcome_unknown("owner_lost")));
+        snag_tool_result_owner_lost()));
 }
 
 static void
@@ -4073,7 +4073,7 @@ test_output_references(struct snag_store *store, const char *cwd, unsigned int m
         if (bad && mode == 5u) to--;
         if (bad && mode == 6u) to++;
 
-        json_t *result = snag_tool_result_outcome_unknown("owner_lost");
+        json_t *result = snag_tool_result_owner_lost();
         assert(result);
         assert(!snag_json_set_new(result, "max_output_tokens", json_integer(16000)));
         assert(!snag_json_set_new(result, "stdout", json_pack("{s:s,s:s,s:i,s:i,s:i}",
@@ -4331,7 +4331,7 @@ test_legacy_process_origin(struct snag_store *store, const char *cwd)
         expected.pending_calls[0].action_sha256, "resolved_workdir", expected.cwd));
     legacy_process_step(&fixture, &expected, "tool_finished", json_pack("{s:s,s:s,s:o}",
         "turn_id", GOAL_ID, "call_id", expected.pending_calls[0].call_id, "result",
-        snag_tool_result_outcome_unknown("owner_lost")));
+        snag_tool_result_owner_lost()));
     fixture_flush(&fixture);
     struct snag_binary_recovery recovery;
     assert(!replay_check(&source, &restored, &recovery, fixture.file.data, fixture.file.len));

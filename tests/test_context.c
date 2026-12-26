@@ -1383,7 +1383,7 @@ static json_t *
 collected_unknown_result(
     const char *handle, int64_t log_start, int64_t log_end, uint64_t from, uint64_t to)
 {
-    json_t *result = snag_tool_result_outcome_unknown("owner_lost");
+    json_t *result = snag_tool_result_owner_lost();
     assert(result);
     assert(!snag_json_set_new(result, "max_output_tokens", json_integer(16000)));
     assert(!snag_json_set_new(result, "stdout",
@@ -1547,7 +1547,7 @@ test_parallel_journal_recovery(struct snag_store *store, const char *cwd)
             collected_unknown_result(b, (int64_t)snag_session_process(&session, b)->log_offset,
                 session.log_end, 2u, 2u)));
     commit_event(&session, "process_closed",
-        process_closed_data(turn, a, snag_tool_result_outcome_unknown("owner_lost")));
+        process_closed_data(turn, a, snag_tool_result_owner_lost()));
     build_context(&session, 2u, snapshot, &instructions, &projection);
     snag_context_projection_free(&projection);
     snag_instructions_free(&instructions);
