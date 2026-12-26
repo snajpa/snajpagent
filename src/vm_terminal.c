@@ -219,7 +219,8 @@ terminal_property(VTermProp property, VTermValue *value, void *opaque)
 static const VTermScreenCallbacks screen_callbacks = {.settermprop = terminal_property};
 
 static struct snag_vm_terminal *
-terminal_spawn(const char *const *argv, int channel, unsigned int rows, unsigned int columns,
+terminal_spawn(const char *const *argv, int channel, const char *audio, unsigned int rows,
+    unsigned int columns,
     int (*emit)(void *, const void *, size_t), void *opaque)
 {
     if (!rows || !columns || rows > USHRT_MAX || columns > USHRT_MAX) {
@@ -252,18 +253,22 @@ terminal_spawn(const char *const *argv, int channel, unsigned int rows, unsigned
      * route clipboard or screen transactions around it into an outer pane. */
     size_t count = 0u;
     while (environ[count]) ++count;
-    char **environment = calloc(count + 3u, sizeof(*environment));
+    char device[64];
+    char **environment = calloc(count + 4u, sizeof(*environment));
     if (!environment) goto fail;
     size_t used = 0u;
     for (size_t i = 0u; i < count; ++i) {
         if (!strncmp(environ[i], "TMUX=", 5u) || !strncmp(environ[i], "TMUX_PANE=", 10u) ||
             !strncmp(environ[i], "STY=", 4u)) continue;
-        if (channel < 0 && (!strncmp(environ[i], "TERM=", 5u) ||
+        if (!strncmp(environ[i], "SNAJPAGENT_WEB_AUDIO=", 21u) ||
+            !strncmp(environ[i], "TERM=", 5u) || (channel < 0 &&
             !strncmp(environ[i], "TERM_PROGRAM=", 13u))) continue;
         environment[used++] = environ[i];
     }
+    environment[used++] = "TERM=xterm-256color";
     if (channel < 0) {
-        environment[used++] = "TERM=xterm-256color";
+        (void)snprintf(device, sizeof(device), "SNAJPAGENT_WEB_AUDIO=%s", audio);
+        environment[used++] = device;
         environment[used++] = "TERM_PROGRAM=" SNAG_WEB_HOST;
     }
     int spawned = channel < 0 ?
@@ -294,14 +299,15 @@ snag_vm_terminal_frontend(const char *program, int channel, unsigned int rows,
     char descriptor[32];
     (void)snprintf(descriptor, sizeof(descriptor), "%d", channel);
     const char *frontend[] = {program, "--internal-ui-frontend", descriptor, NULL};
-    return terminal_spawn(frontend, channel, rows, columns, emit, opaque);
+    return terminal_spawn(frontend, channel, NULL, rows, columns, emit, opaque);
 }
 
 struct snag_vm_terminal *
-snag_vm_terminal_command(const char *const *argv, unsigned int rows, unsigned int columns,
+snag_vm_terminal_command(const char *const *argv, const char *audio, unsigned int rows,
+    unsigned int columns,
     int (*emit)(void *, const void *, size_t), void *opaque)
 {
-    return terminal_spawn(argv, -1, rows, columns, emit, opaque);
+    return terminal_spawn(argv, -1, audio, rows, columns, emit, opaque);
 }
 
 void

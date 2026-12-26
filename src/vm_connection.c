@@ -270,7 +270,8 @@ snag_vm_connection_close(struct snag_vm_connection *connection)
     connection->cancel_pending = connection->quit_pending = false;
     connection->feedback_supported = connection->feedback_origin_supported = false;
     connection->command_verbosity = connection->input_echo = connection->input_local = false;
-    connection->input_capture = connection->dictation_control = connection->frontend_audio = false;
+    connection->input_capture = connection->dictation_control = false;
+    connection->web_audio = connection->frontend_audio = false;
     connection->command_chains = false;
     json_decref(connection->feedback);
     connection->feedback = NULL;
@@ -684,13 +685,19 @@ snag_vm_buffer_feedback(void *opaque, enum snag_term_feedback kind, const char *
 }
 
 int
-snag_vm_connection_presented(struct snag_vm_connection *connection, uint64_t epoch)
+snag_vm_connection_presented(struct snag_vm_connection *connection, uint64_t epoch,
+    const char *web)
 {
     if (!connection->frontend_audio) return snag_errno(ENOTSUP);
     if (!connection->bound || connection->detach_sent || connection->channel.output)
         return snag_errno(EBUSY);
-    return send_message(connection, json_pack("{s:s,s:I,s:I}", "type", "presented",
-        "generation", (json_int_t)connection->generation, "audio", (json_int_t)epoch));
+    json_t *message = json_pack("{s:s,s:I,s:I}", "type", "presented",
+        "generation", (json_int_t)connection->generation, "audio", (json_int_t)epoch);
+    if (web && json_object_set_new(message, "web_audio", json_string(web)) < 0) {
+        json_decref(message);
+        return -1;
+    }
+    return send_message(connection, message);
 }
 
 int
@@ -1030,6 +1037,7 @@ receive(struct snag_vm_connection *connection, const json_t *value)
             if (feature && !strcmp(feature, "input_local")) connection->input_local = true;
             if (feature && !strcmp(feature, "input_echo")) connection->input_echo = true;
             if (feature && !strcmp(feature, "input_capture")) connection->input_capture = true;
+            if (feature && !strcmp(feature, "web_audio")) connection->web_audio = true;
             if (feature && !strcmp(feature, "frontend_audio")) connection->frontend_audio = true;
             if (feature && !strcmp(feature, "dictation_control"))
                 connection->dictation_control = true;

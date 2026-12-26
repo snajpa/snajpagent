@@ -24,6 +24,11 @@ void snag_audio_debug(struct snag_audio_device *, bool);
 int snag_audio_devices(struct snag_buf *, char *, size_t);
 int snag_audio_open(bool capture, bool playback, unsigned int channels,
                      const char *, const char *, struct snag_audio_device **, char *, size_t);
+#if SNAJPAGENT_AUDIO_DEVICE && SNAJPAGENT_VM && !defined(_WIN32)
+#define SNAG_BROWSER_AUDIO 1
+int snag_audio_open_web(const char *, bool, bool, unsigned int,
+    struct snag_audio_device **, char *, size_t);
+#endif
 void snag_audio_close(struct snag_audio_device *);
 struct snag_audio_recording {
     uint64_t frames[2], dropped[2]; /* 0 is raw microphone, 1 is backend playback. */

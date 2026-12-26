@@ -440,11 +440,13 @@ updater-free. The manual covers channels, publisher URLs and recovery.
 `./configure` probes the toolchain and the four optional modalities and tunes the
 tracked `config.mk`; `make WITH_*=…` stays an explicit override.
 
-For a full-page browser terminal, run `snajpagent -w` for one session or
-`snajpagent vm -w` for a workspace. Open the private loopback link and keep
-the command running. Escape returns to NORMAL in Vim. F2 sends Ctrl-W if
-the browser reserves it. Drag to copy text and scroll the pane under the pointer.
-Both commands require a POSIX build with Vim support.
+Open the private link from `snajpagent -w` for one session or
+`snajpagent vm -w --last` for a workspace. Keep the command running.
+In Vim, `:web on` shares the current terminal and `:web off` stops sharing.
+Add a port to either command (`-w 8080` or `:web on 8080`). Resume remembers
+the setting; `vm --no-web --last` returns to the terminal. With audio support,
+use `/voice on` and **Enable microphone** in the browser. The browser terminal
+requires a POSIX build with Vim support.
 
 `snajpagent vm` saves split-pane workspaces with sessions and conversations.
 Click or press `i` for terminal input; Escape returns to NORMAL, where `:` opens

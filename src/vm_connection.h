@@ -52,7 +52,7 @@ struct snag_vm_connection {
     char message[256];
     uint64_t generation, deadline, revision, state_revision, draft_edit, draft_deadline;
     bool control, bound, hello, quitting, exited, direct, dictation_control;
-    bool frontend_audio;
+    bool frontend_audio, web_audio;
     bool commands, queue, drafts, terminal_commands, irc_queries, irc_channels, irc_connections;
     bool reports_supported, reports_subscribed, reports_changed, detaching, detach_sent;
     bool cancel_pending, quit_pending, terminal_drafts, terminal_unrouted;
@@ -78,7 +78,8 @@ void snag_vm_connection_step(struct snag_vm_connection *);
 bool snag_vm_connection_tail(const struct snag_vm_connection *, struct snag_journal_cursor *);
 int snag_vm_connection_wait(const struct snag_vm_connection *, uint64_t now, int timeout);
 int snag_vm_connection_control(struct snag_vm_connection *, const char *intent);
-int snag_vm_connection_presented(struct snag_vm_connection *, uint64_t audio_epoch);
+int snag_vm_connection_presented(struct snag_vm_connection *, uint64_t audio_epoch,
+    const char *web_audio);
 int snag_vm_connection_input_control(struct snag_vm_connection *, enum snag_term_action,
     const json_t *capture);
 /* Prepare has no wire effects. Save the workspace before calling send. */

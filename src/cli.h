@@ -44,7 +44,7 @@ struct snag_cli {
     const char *color, *markdown; /* NULL means use configuration. */
     struct snag_instruction_set doc_instructions;
     const char *dotdir;
-    const char *web; /* Standalone option to omit from the terminal child. */
+    const char *web, *web_listen; /* Omit the option and its operand from the child. */
     const char *model;
     const char *provider;
     const char *effort;
@@ -69,6 +69,9 @@ enum snag_color_mode snag_cli_color(const struct snag_cli *cli, enum snag_color_
 bool snag_cli_markdown(const struct snag_cli *cli, bool fallback);
 void snag_cli_free(struct snag_cli *cli);
 int snag_cli_parse(struct snag_cli *cli, int argc, char **argv, char *error, size_t error_size);
+/* A separate listen operand must be distinguishable from ordinary prompt text. */
+const char *snag_cli_web_listen(int, char **, int *);
+int snag_cli_web_port(const char *);
 void snag_cli_usage(int fd);
 void snag_cli_help(bool manual);
 

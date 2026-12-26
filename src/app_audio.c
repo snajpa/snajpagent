@@ -408,9 +408,16 @@ snag_app_audio_command(struct app_state *app, const char *line, bool *handled)
             return finish(app, error, true);
         if (checkpoint(app, 0u)) return finish(app, "Dictation cancelled before capture.", false);
     }
-    if (snag_audio_open(dictate, play, play ? 2u : 1u, cfg->capture_device, cfg->playback_device,
-            &audio->device, error, sizeof(error)) < 0)
-        return finish(app, error, true);
+    int opened;
+#ifdef SNAG_BROWSER_AUDIO
+    if (app->ui.profile.web_audio[0])
+        opened = snag_audio_open_web(app->ui.profile.web_audio, dictate, play, play ? 2u : 1u,
+            &audio->device, error, sizeof(error));
+    else
+#endif
+        opened = snag_audio_open(dictate, play, play ? 2u : 1u, cfg->capture_device,
+            cfg->playback_device, &audio->device, error, sizeof(error));
+    if (opened < 0) return finish(app, error, true);
     audio->started = snag_monotonic_ms();
     return 0;
 }

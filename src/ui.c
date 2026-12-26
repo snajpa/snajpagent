@@ -1346,6 +1346,7 @@ view_bound(void *opaque, uint64_t generation)
     display->term.defer_redraw = display->term.input_only;
     display->native_barrier = false;
     display->view_repainting = false;
+    display->profile.web_audio[0] = 0;
     display->audio_presented = 0u;
     if (generation) {
         if (display->audio_epoch == INT64_MAX) return snag_errno(EOVERFLOW);
@@ -1711,11 +1712,13 @@ view_input_control(void *opaque, enum snag_term_action action, const json_t *cap
 }
 
 static int
-view_presented(void *opaque, uint64_t epoch)
+view_presented(void *opaque, uint64_t epoch, const char *web)
 {
     struct snag_ui_display *display = opaque;
     if (!epoch || epoch != display->audio_epoch ||
         !atomic_load(&display->runtime->session_attachment)) return snag_errno(ESTALE);
+    (void)snag_strcpy(display->profile.web_audio, sizeof(display->profile.web_audio),
+        web ? web : "");
     display->audio_presented = epoch;
     return 0;
 }
@@ -2657,7 +2660,8 @@ apply_message(struct snag_ui_display *display, struct snag_ui_command *command, 
         if (command->text[0] && display->native &&
             !atomic_load(&display->runtime->session_attachment))
             return 1;
-        if (command->text[0] && (voice || command->data.value == 1u) && term->input_only) {
+        if (command->text[0] && term->input_only &&
+            (voice || command->data.value == 1u || display->audio_epoch)) {
             uint64_t generation = atomic_load(&display->runtime->session_attachment);
             if (!generation || !display->view ||
                 display->audio_presented != display->audio_epoch || !display->audio_epoch)

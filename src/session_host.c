@@ -84,14 +84,19 @@ int
 snag_session_commit_set(struct snag_session_packet *packet, const unsigned char geometry[4],
                          const struct snag_terminal_profile *profile)
 {
-    unsigned char data[SNAG_SESSION_COMMIT_BYTES];
+    unsigned char data[SNAG_SESSION_COMMIT_BYTES + SNAG_ID_HEX_LEN];
     if (!snag_terminal_profile_ansi(profile)) return snag_errno(ENOTSUP);
     memcpy(data, geometry, 4u);
     memcpy(data + 4u, profile->term, SNAG_TERMINAL_NAME_BYTES);
     memcpy(data + 4u + SNAG_TERMINAL_NAME_BYTES, profile->sty, SNAG_TERMINAL_NAME_BYTES);
     memcpy(data + 4u + 2u * SNAG_TERMINAL_NAME_BYTES, profile->tmux, SNAG_TERMINAL_NAME_BYTES);
     memcpy(data + 4u + 3u * SNAG_TERMINAL_NAME_BYTES, profile->pane, SNAG_TERMINAL_NAME_BYTES);
-    return snag_session_packet_set(packet, SNAG_SESSION_COMMIT, data, sizeof(data));
+    size_t length = SNAG_SESSION_COMMIT_BYTES;
+    if (profile->web_audio[0]) {
+        memcpy(data + length, profile->web_audio, SNAG_ID_HEX_LEN);
+        length += SNAG_ID_HEX_LEN;
+    }
+    return snag_session_packet_set(packet, SNAG_SESSION_COMMIT, data, length);
 }
 
 #ifdef SNAG_SESSION_NATIVE

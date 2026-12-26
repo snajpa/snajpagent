@@ -188,6 +188,37 @@ invalid:
     return -1;
 }
 
+int
+snag_cli_web_port(const char *text)
+{
+    if (!text) return 0;
+    if (!strncmp(text, "127.0.0.1:", 10u) || !strncmp(text, "localhost:", 10u)) text += 10u;
+    else if (*text == ':') ++text;
+    if (!*text) return -1;
+    int port = 0;
+    for (; *text; ++text) {
+        if (*text < '0' || *text > '9') return -1;
+        port = port * 10 + *text - '0';
+        if (port > 65535) return -1;
+    }
+    return port;
+}
+
+const char *
+snag_cli_web_listen(int argc, char **argv, int *i)
+{
+    const char *arg = argv[*i];
+    if (!strncmp(arg, "--web=", 6u)) return arg + 6u;
+    if (!strncmp(arg, "-w=", 3u)) return arg + 3u;
+    if (arg[1] == 'w' && arg[2]) return arg + 2;
+    if (*i + 1 == argc) return NULL;
+    const char *next = argv[*i + 1];
+    if (!*next || *next == '-' || strpbrk(next, " \t\n")) return NULL;
+    if (next[strspn(next, "0123456789")] && next[strspn(next, "0123456789.")] != ':' &&
+        strncmp(next, "localhost:", 10u)) return NULL;
+    return argv[++*i];
+}
+
 static int
 parse_options(
     struct snag_cli *cli, int argc, char **argv, int *index, char *error, size_t error_size)
@@ -209,7 +240,7 @@ parse_options(
         {"--config", 0, true, &cli->config_path, NULL},
         {"--view", 0, true, NULL, NULL},
         {"--effort", 0, true, &cli->effort, NULL},
-        {"--web", 'w', false, NULL, NULL},
+        {"--web", 'w', true, NULL, NULL},
         {"--listen", 's', true, &cli->irc_listen, NULL},
         {"--client", 'c', true, NULL, NULL},
         {"--last", 0, false, NULL, &cli->last},
@@ -268,9 +299,12 @@ parse_options(
         const char *name = long_option ? option->name : short_name;
         char flag = option->short_name;
         if (flag == 'w') {
-            if (cli->web || (!long_option && strcmp(arg, "-w")))
+            if (cli->web || (!long_option && arg[1] != 'w'))
                 return snag_errorf(error, error_size, "specify -w once as a separate option");
             cli->web = arg;
+            cli->web_listen = snag_cli_web_listen(argc, argv, index);
+            if (snag_cli_web_port(cli->web_listen) < 0)
+                return snag_errorf(error, error_size, "Use -w [PORT or 127.0.0.1:PORT]");
             return 0;
         }
         if (option->toggle) {
@@ -506,11 +540,13 @@ snag_cli_usage(int fd)
         "usage: " SNAJPAGENT_NAME " [OPTIONS] [--] [INITIAL PROMPT...]\n"
         "       " SNAJPAGENT_NAME
         " --resume [OPTIONS] [SESSION_ID|-N NAME|--last] [-- FOLLOW-UP...]\n"
-        "       " SNAJPAGENT_NAME " --attach [-w] [--dotdir DIR] [SESSION_ID|-N NAME] (alias -A)\n"
+        "       " SNAJPAGENT_NAME " --attach [-w [LISTEN]] [--dotdir DIR] "
+        "[SESSION_ID|-N NAME] (alias -A)\n"
         "       " SNAJPAGENT_NAME " -e [OPTIONS] [-- PROMPT...]\n"
         "       " SNAJPAGENT_NAME " send [--dotdir DIR] SESSION_ID [-- PROMPT...]\n"
         "       " SNAJPAGENT_NAME " -l [N] [OPTIONS]\n"
-        "       " SNAJPAGENT_NAME " vm [-w] [--dotdir DIR] [-N NAME|--resume WORKSPACE|--last]\n"
+        "       " SNAJPAGENT_NAME " vm [-w [LISTEN] | --no-web] [--dotdir DIR] "
+        "[-N NAME|--resume WORKSPACE|--last]\n"
         "       " SNAJPAGENT_NAME " vm [--dotdir DIR] -l [N]\n"
         "       " SNAJPAGENT_NAME " skills [--dotdir DIR] COMMAND [ARGS] (see skills --help)\n"
         "       " SNAJPAGENT_NAME " convert [--dotdir DIR] [--jobs N]\n"
@@ -523,7 +559,7 @@ snag_cli_usage(int fd)
         "       " SNAJPAGENT_NAME " [OPTIONS] login status [PROVIDER]\n"
         "       " SNAJPAGENT_NAME " [OPTIONS] mcp list|status|tools|reload|login|logout [SERVER]\n"
         "       " SNAJPAGENT_NAME " [OPTIONS] logout [PROVIDER]\n"
-        "  -w, --web                    serve the session or vm in a local browser\n"
+        "  -w, --web [LISTEN]           local browser (PORT or 127.0.0.1:PORT)\n"
         "  -s, --listen[=ENDPOINT]      host the IRC server on ENDPOINT\n"
         "  -c, --client[=ENDPOINT]      connect to IRC; repeatable\n"
         "      --all-skills  Include unapproved/banned packages in operator skill inspection\n"

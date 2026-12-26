@@ -61,6 +61,15 @@ function drawRow([index, ...cells]) {
 }
 
 function draw([rows, cols, y, x, tracking, layout, ...changes]) {
+    // A mirrored terminal keeps its own geometry. Fit the whole grid and
+    // map pointer events through the same scale, including the status row.
+    const [height, width] = dimensions.split(' ').map(Number);
+    const scale = Math.min(1, width / cols, height / rows);
+    cellWidth = measure.getBoundingClientRect().width / measure.textContent.length * scale;
+    cellHeight = display.clientHeight / height * scale;
+    document.body.style.setProperty('--w', `${cellWidth}px`);
+    document.body.style.setProperty('--h', `${cellHeight}px`);
+    display.style.fontSize = `${scale}em`;
     const [policy, ...areas] = layout.split(';');
     copyEnabled = policy !== '0';
     lines.length = rows;
@@ -106,6 +115,7 @@ function fit() {
 }
 
 function finish(message) {
+    releaseAudio(true);
     closed = true;
     cursor.hidden = true;
     keys.disabled = true;
@@ -113,14 +123,113 @@ function finish(message) {
     statusLine.hidden = false;
 }
 
-async function post(path, body) {
+async function post(path, body, stream) {
     const headers = {Authorization: 'Bearer ' + token};
+    if (stream) headers['X-Audio'] = stream;
     if (view) headers['X-View'] = view;
     const response = await fetch(path, {method: 'POST', headers, body,
         credentials: 'omit', redirect: 'error', cache: 'no-store'});
     if (!response.ok) throw new Error('Terminal request declined');
     return response;
 }
+
+// A device belongs to this view and this activation only. Opening a link,
+// reloading a tab or receiving a terminal command never grants microphone use.
+const audioButton = document.querySelector('#audio');
+let device;
+function releaseAudio(notify = false) {
+    const d = device;
+    if (!d) return;
+    device = null;
+    audioButton.hidden = true;
+    d.media?.getTracks().forEach(t => t.stop());
+    d.node?.disconnect();
+    d.ctx?.close().catch(() => {});
+    if (notify) post('/audio', '', d.stream).catch(() => {});
+}
+function audioError(d, message) {
+    if (d !== device) return;
+    releaseAudio(true);
+    statusLine.textContent = message;
+    statusLine.hidden = false;
+}
+async function exchange(d, input) {
+    // Never queue capture behind a slow device or replay old audio after a stall.
+    if (device !== d || d.pending) return;
+    d.pending = true;
+    try {
+        const block = new DataView(new ArrayBuffer(4 + 512 * 2));
+        block.setUint32(0, d.gate, true);
+        if (d.capture && !(d.gate & 1)) {
+            for (let i = 0; i < input.length; ++i)
+                block.setInt16(4 + i * 2, Math.max(-1, Math.min(1, input[i])) * 32767, true);
+        }
+        const response = await post('/audio', block.buffer, d.stream);
+        const pcm = new DataView(await response.arrayBuffer());
+        if (d !== device) return;
+        d.gate = pcm.getUint32(0, true);
+        if (d.capture) {
+            const track = d.media.getAudioTracks()[0];
+            if (track.enabled !== !(d.gate & 1)) track.enabled = !(d.gate & 1);
+        }
+        if (d.play) {
+            const ctx = d.ctx;
+            const buffer = ctx.createBuffer(1, 512, 24000);
+            const output = buffer.getChannelData(0);
+            for (let i = 0; i < output.length; ++i)
+                output[i] = pcm.getInt16(4 + i * 2, true) / 32768;
+            const source = ctx.createBufferSource();
+            source.buffer = buffer;
+            source.connect(ctx.destination);
+            if (!d.next || d.next < ctx.currentTime || d.next > ctx.currentTime + 0.12)
+                d.next = ctx.currentTime + 0.035;
+            source.start(d.next);
+            d.next += buffer.duration;
+        }
+    } catch { audioError(d, 'Browser audio disconnected.'); }
+    finally { d.pending = false; }
+}
+async function enableAudio(d) {
+    try {
+        const ctx = d.ctx = new AudioContext({sampleRate:24000});
+        await ctx.resume();
+        if (device !== d) return;
+        if (ctx.sampleRate !== 24000) throw new Error();
+        if (d.capture) {
+            const media = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true}});
+            if (device !== d) {
+                media.getTracks().forEach(t => t.stop());
+                return;
+            }
+            d.media = media;
+            const track = media.getAudioTracks()[0];
+            track.onended = () => audioError(d, 'Browser microphone disconnected.');
+            track.enabled = false;
+            d.source = ctx.createMediaStreamSource(media);
+        }
+        d.node = ctx.createScriptProcessor(512, d.capture ? 1 : 0, 1);
+        d.source?.connect(d.node);
+        d.node.onaudioprocess = e => exchange(d, d.capture && e.inputBuffer.getChannelData(0));
+        d.node.connect(ctx.destination);
+        audioButton.textContent = d.capture ? 'Disconnect microphone' : 'Stop playback';
+    } catch { audioError(d, 'Browser audio unavailable. Check site permissions and try again.'); }
+}
+function audioRequest({audio, stream}) {
+    releaseAudio();
+    if (!audio) return;
+    device = {stream, capture:audio & 1, play:audio & 2, gate:1, next:0};
+    audioButton.textContent = device.capture ? 'Enable microphone' : 'Enable playback';
+    audioButton.hidden = false;
+}
+audioButton.addEventListener('click', () => {
+    keys.focus({preventScroll:true});
+    if (device?.ctx) releaseAudio(true);
+    else if (device) {
+        audioButton.textContent = 'Cancel audio';
+        enableAudio(device);
+    }
+});
+window.addEventListener('pagehide', () => releaseAudio(true));
 
 // Keep edits ordered even when a paste spans several PTY writes. Never retry input.
 let pending = Promise.resolve();
@@ -160,6 +269,7 @@ function key(e) {
 window.addEventListener('keydown', e => {
     if (!view || closed || e.defaultPrevented) return;
     drag = null;
+    if (device && e.key === 'F8') { e.preventDefault(); audioButton.click(); return; }
     const bytes = key(e);
     if (bytes !== undefined) {
         e.preventDefault();
@@ -277,7 +387,9 @@ async function start() {
         buffer += decoder.decode(value, {stream:true});
         let at;
         while ((at = buffer.indexOf('\n')) >= 0) {
-            draw(JSON.parse(buffer.slice(0, at)));
+            const frame = JSON.parse(buffer.slice(0, at));
+            if (Array.isArray(frame)) draw(frame);
+            else audioRequest(frame);
             buffer = buffer.slice(at + 1);
         }
     }

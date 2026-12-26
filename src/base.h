@@ -118,6 +118,7 @@ struct snag_terminal_profile {
     char term[SNAG_TERMINAL_NAME_BYTES], sty[SNAG_TERMINAL_NAME_BYTES];
     char tmux[SNAG_TERMINAL_NAME_BYTES];
     char pane[SNAG_TERMINAL_NAME_BYTES];
+    char web_audio[SNAG_ID_HEX_LEN + 1u]; /* Private local device, never the web link. */
 };
 int snag_terminal_profile_capture(struct snag_terminal_profile *);
 bool snag_terminal_profile_ansi(const struct snag_terminal_profile *);

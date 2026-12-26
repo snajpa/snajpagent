@@ -54,7 +54,7 @@ struct snag_view_callbacks {
     /* Retain acknowledged semantic edits in the ordinary terminal editor. */
     int (*draft)(void *, const json_t *route, const char *text, size_t cursor);
     int (*input_control)(void *, enum snag_term_action, const json_t *capture);
-    int (*presented)(void *, uint64_t audio_epoch);
+    int (*presented)(void *, uint64_t audio_epoch, const char *web_audio);
 };
 
 #if SNAJPAGENT_VM

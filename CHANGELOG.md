@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+- Use `:web on [PORT]` to share a running Vim workspace, `:web link` to show
+  its private link and `:web off` to stop. Vim remembers web mode and the
+  port on `--resume` and `--last`. Override with `-w [PORT]` or `--no-web`.
+  Single sessions also accept `-w [PORT]`.
+- Use the browser microphone and speakers for `/voice` in single sessions
+  and Vim. Confirm microphone access in the active tab. Closing or replacing
+  the tab releases audio.
+
 - Save and exit Vim workspaces even when a session has ended or a pane stops
   responding. Use `:recover` after reopening to review chat drafts that had
   no recipient.

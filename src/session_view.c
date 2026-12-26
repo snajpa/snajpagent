@@ -814,7 +814,9 @@ dispatch(struct snag_view_server *server, struct view_peer *peer, const json_t *
             "type generation id text route draft_revision" : json_object_get(message, "route") ?
             "type generation id text route" : "type generation id text" :
             "type generation";
-    bool valid = !strcmp(type, "command") ?
+    bool valid = !strcmp(type, "presented") ?
+        snag_json_arg_keys(message, fields, "web_audio", NULL, 0u) :
+        !strcmp(type, "command") ?
         snag_json_arg_keys(message, fields, "verbosity echoed local capture", NULL, 0u) :
         (!strcmp(type, "submit") || !strcmp(type, "queue")) ?
         snag_json_arg_keys(message, fields, "echoed capture", NULL, 0u) :
@@ -836,7 +838,8 @@ dispatch(struct snag_view_server *server, struct view_peer *peer, const json_t *
             "commands", "reports", "irc_queries", "irc_channels", "irc_connections");
         json_t *features = json_object_get(capabilities, "features");
         if (features && server->callbacks.presented &&
-            json_array_append_new(features, json_string("frontend_audio")) < 0) {
+            (json_array_append_new(features, json_string("frontend_audio")) < 0 ||
+             json_array_append_new(features, json_string("web_audio")) < 0)) {
             json_decref(capabilities);
             return -1;
         }
@@ -924,9 +927,12 @@ dispatch(struct snag_view_server *server, struct view_peer *peer, const json_t *
     if (!peer->bound) return refuse_request(peer, message, "controller is not bound");
     if (!strcmp(type, "presented")) {
         uint64_t epoch;
+        const char *web = snag_json_string(message, "web_audio");
         if (!server->callbacks.presented ||
+            (json_object_get(message, "web_audio") && (!web || strlen(web) != SNAG_ID_HEX_LEN ||
+                !snag_hex_is_lower(web, SNAG_ID_HEX_LEN))) ||
             snag_json_integer_u64(message, "audio", &epoch) < 0 ||
-            server->callbacks.presented(server->callbacks.opaque, epoch) < 0)
+            server->callbacks.presented(server->callbacks.opaque, epoch, web) < 0)
             return refuse(peer, "frontend presentation is stale");
         return reply(peer, json_pack("{s:s,s:s}", "type", "control", "intent", type));
     }

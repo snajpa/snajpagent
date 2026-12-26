@@ -83,6 +83,12 @@ snag_terminal_profile_capture(struct snag_terminal_profile *profile)
         (tmux && strlen(tmux) >= sizeof(profile->tmux)) ||
         (pane && strlen(pane) >= sizeof(profile->pane)))
         return snag_errno(ENAMETOOLONG);
+    const char *audio = getenv("SNAJPAGENT_WEB_AUDIO");
+    if (audio) {
+        if (strlen(audio) != SNAG_ID_HEX_LEN || !snag_hex_is_lower(audio, SNAG_ID_HEX_LEN))
+            return snag_errno(EINVAL);
+        memcpy(profile->web_audio, audio, SNAG_ID_HEX_LEN);
+    }
     if (term) memcpy(profile->term, term, strlen(term));
     if (sty) memcpy(profile->sty, sty, strlen(sty));
     if (tmux) memcpy(profile->tmux, tmux, strlen(tmux));

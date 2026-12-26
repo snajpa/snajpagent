@@ -1950,9 +1950,7 @@ voice_owner_resident(void *opaque)
     snag_ui_wake(v->ui);
     while (!owner_controls(v, 0u)) {
         if (!v->device_started && voice_capture_ready(v)) {
-            if (snag_audio_open(true, true, 1u, v->config.capture_device, v->config.playback_device,
-                                &v->device, v->error, sizeof(v->error)))
-                goto done;
+            if (voice_device_open(v)) goto done;
             voice_device_debug(v);
             v->device_started = v->applied_mute = true;
             atomic_store(&v->output_ready, true);

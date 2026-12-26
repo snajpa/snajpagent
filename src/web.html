@@ -22,6 +22,8 @@ body {
     background: rgb(96 198 223 / 4%)}
 #cursor {box-shadow: inset 0 0 0 1px var(--fg); mix-blend-mode: difference}
 body:focus-within #cursor {background: white}
+#audio {position: absolute; top: 4px; right: 6px; background: #19333c; color: #b7f1f8;
+    border: 1px solid #60c6df; padding: 5px 9px; font: inherit; cursor: pointer}
 #status {position: absolute; bottom: 0; left: 0; padding: 3px 8px; background: #242d38; color: white}
 ::selection {background: #385491; color: white}
 </style>
@@ -32,6 +34,7 @@ body:focus-within #cursor {background: white}
 <div id="cursor" hidden></div>
 <textarea id="keys" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"
     aria-label="Terminal input" autofocus></textarea>
+<button id="audio" title="Browser audio (F8)" hidden></button>
 <div id="status" role="status">Connecting…</div>
 <script src="/terminal.js"></script>
 </body>

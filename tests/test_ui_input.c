@@ -1460,7 +1460,7 @@ test_capture_waits_for_the_matching_presented_epoch(void)
     snag_view_channel_close(&pair[0]);
     assert(pthread_join(worker, NULL) == 0);
     assert(fixture.result == 1 && !display.term.dictating && !display.term.audio_label[0]);
-    assert(!display.audio_presented && view_presented(&display, 3u) < 0);
+    assert(!display.audio_presented && view_presented(&display, 3u, NULL) < 0);
     snag_view_server_close(display.view);
     json_decref(display.view_state);
     snag_term_close(&display.term);

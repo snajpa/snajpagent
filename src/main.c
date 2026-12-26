@@ -69,7 +69,7 @@ run(int argc, char **argv)
         return 0;
     }
     if (cli.web) {
-        rc = snag_web_run(argv[0], false, argc - 1, argv + 1, cli.web);
+        rc = snag_web_run(argv[0], argc - 1, argv + 1, cli.web, cli.web_listen);
     } else {
         bool handled = false;
         rc = cli.mcp ? snag_mcp_cli(&cli) : snag_login_dispatch(&cli, &handled);

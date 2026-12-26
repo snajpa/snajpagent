@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "vm.h"
 #include "app.h"
+#include "cli.h"
 #include "clipboard_transfer.h"
 #include "config.h"
 #include "irc.h"
@@ -69,6 +70,7 @@ static const char *const help_rows[] = {
     "Ctrl-W +/-: height    Ctrl-W >/<: width    Ctrl-W q: close",
     ":focus ID    :wincmd h/j/k/l/w/=/+/-/</>    :cancel: interrupt the focused owner",
     ":workspace    :workspace name NAME    :workspace save",
+    ":web: status    :web on [PORT or 127.0.0.1:PORT]    :web link    :web off",
     "Workspace names accept quoted text. :q / :q! / :close close the focused window.",
     "Enter/:session [ID]: resume owner    :new [NAME]: create owner",
     ":qa / :x / :wq / :workspace detach: save and detach workspace; sessions continue",
@@ -189,7 +191,10 @@ struct vm_read {
 };
 
 struct vm {
-    bool browser;
+    struct snag_web *web;
+    int web_port;
+    bool browser, web_input, show_link;
+    struct snag_vm_input browser_keys;
     struct snag_buf panes;
     struct snag_store store;
     struct snag_config config;
@@ -645,6 +650,12 @@ state_snapshot(const struct vm *vm)
     json_t *result = json_pack("{s:i,s:I,s:o,s:o,s:o}", "v", 16,
         "focus", (json_int_t)vm->windows[vm->focus].id, "layout", layout,
         "windows", windows, "buffers", buffers);
+    /* Absent means terminal-only; zero requests a fresh port on each launch. */
+    if (result && vm->web_port >= 0 &&
+        json_object_set_new(result, "web", json_integer(vm->web_port)) < 0) {
+        json_decref(result);
+        return NULL;
+    }
     json_t *classic = json_null();
     if (result && vm->classic.bytes.len) {
         struct snag_buf encoded = {.max = SNAG_MAX_DIRECT_PROMPT * 2u};
@@ -713,7 +724,13 @@ state_restore(struct vm *vm, const json_t *state, char *error, size_t size)
     json_int_t version = json_integer_value(json_object_get(state, "v"));
     size_t count = json_array_size(json_object_get(state, "windows")), focus = SIZE_MAX;
     const json_t *saved_input = json_object_get(state, "native_input");
-    if (!snag_json_exact_keys(state, saved_input && version >= 15 ?
+    const json_t *web = json_object_get(state, "web");
+    uint64_t port;
+    if (web && (version != 16 || snag_json_integer_u64(state, "web", &port) < 0 ||
+        port > 65535u)) goto invalid;
+    if (!snag_json_exact_keys(state, web ? (saved_input ?
+        "v focus layout windows buffers classic native_input web" :
+        "v focus layout windows buffers classic web") : saved_input && version >= 15 ?
         "v focus layout windows buffers classic native_input" :
         version >= 5 ? "v focus layout windows buffers classic" :
         version >= 3 ? "v focus layout windows buffers" :
@@ -1348,12 +1365,27 @@ install_workspace(struct vm *vm, struct snag_vm_workspace *next)
     snag_vm_workspace_close(vm->workspace);
     free(vm->workspace);
     vm->workspace = next;
+    const json_t *state = json_object_get(next->snapshot, "state");
+    const json_t *web = json_object_get(state, "web");
+    /* A browser-only frontend is the controlling display, just like stdin.
+     * A terminal mirror, however, belongs only to its original workspace. */
+    if (!vm->browser) vm->web_port = web ? (int)json_integer_value(web) : -1;
     vm->meaningful = true;
     vm->save_dirty = false;
     notice(vm, vm->native ? "Retained frontend input; :recover restores unsent text" :
         vm->classic_uncertain ?
         "Saved classic input has an uncertain outcome; inspect history, then :recover" :
         "Workspace restored");
+#ifndef _WIN32
+    if (!vm->browser && vm->output >= 0) {
+        snag_web_close(vm->web);
+        vm->web = vm->web_port < 0 ? NULL : snag_web_open(vm->web_port);
+        vm->show_link = false;
+        if (vm->web_port >= 0)
+            notice(vm, vm->web ? "Workspace restored; use :web link" :
+                "Workspace restored; port unavailable, use :web on 0 or :web off");
+    }
+#endif
     for (struct snag_vm_connection *c = vm->connections; c; c = c->next)
         if (connection_visible(vm, c)) (void)snag_vm_connection_open(c, &vm->store, c->control);
     refresh(vm);
@@ -2090,7 +2122,8 @@ launch_owner(struct vm *vm, const char *id, const char *name)
     job->fd = -1;
     snag_view_channel_init(&job->channel, -1);
     if (snag_session_host_supported())
-        job->fd = snag_session_launch(vm->program, &vm->terminal, vm->store.root_path,
+        job->fd = snag_session_launch(vm->program, vm->browser ? NULL : &vm->terminal,
+            vm->store.root_path,
             id, name, NULL, NULL, NULL, &job->child);
     else job->direct = snag_app_direct_start(vm->program, vm->store.root_path,
         id, name, &job->channel);
@@ -2256,6 +2289,10 @@ static void
 classic_request(struct vm *vm, const char *selector)
 {
     char id[SNAG_ID_HEX_LEN + 1u], error[256];
+    if (vm->web_input || vm->browser) {
+        command_error(vm, "Use :session in a browser or :classic from the terminal");
+        return;
+    }
     if (!snag_session_host_supported()) {
         command_error(vm, "Classic attachment is unavailable on this host");
         return;
@@ -2721,6 +2758,68 @@ window_command(struct vm *vm, unsigned int key)
 }
 
 static void
+web_command(struct vm *vm, const char *args)
+{
+#ifndef _WIN32
+    bool on = !strcmp(args, "on") || !strncmp(args, "on ", 3u);
+    bool link = !strcmp(args, "link");
+    if (!strcmp(args, "off")) {
+        vm->web_port = -1;
+        changed(vm);
+        if (vm->browser) {
+            detach_workspace(vm);
+            return;
+        }
+        snag_web_close(vm->web);
+        vm->web = NULL;
+        if (!vm->web_input) vm->browser_keys = (struct snag_vm_input){0};
+        vm->show_link = false;
+    } else if (on) {
+        const char *spec = args + 2;
+        while (*spec == ' ') ++spec;
+        int port = *spec ? snag_cli_web_port(spec) : vm->web_port >= 0 ? vm->web_port : 0;
+        if (port < 0) {
+            command_error(vm, "Use :web on [PORT or 127.0.0.1:PORT]");
+            return;
+        }
+        if (!vm->web || port != vm->web_port) {
+            if (vm->browser || vm->web_input) {
+                command_error(vm, "Change the port in the launching terminal with -w PORT");
+                return;
+            }
+            struct snag_web *next = snag_web_open(port);
+            if (!next) {
+                command_error(vm, "Cannot start web server; check the port or use :web on 0");
+                return;
+            }
+            snag_web_close(vm->web);
+            vm->web = next;
+            vm->browser_keys = (struct snag_vm_input){0};
+            vm->web_port = port;
+            changed(vm);
+        }
+    } else if (*args && !link && strcmp(args, "status")) {
+        command_error(vm, "Use :web [on [PORT] | off | link | status]");
+        return;
+    }
+    vm->show_link = vm->web && (link || on) && !vm->web_input && !vm->browser;
+    if (!vm->web) notice(vm, "Web off  ·  :web on [PORT]");
+    else if (link && !vm->show_link) notice(vm, "Private link in the launching terminal");
+    else {
+        const char *url = snag_web_link(vm->web);
+        char status[128];
+        (void)snprintf(status, sizeof(status), "Web on  ·  %.*s  ·  %s",
+            (int)strcspn(url, "#") - 1, url,
+            snag_web_connected(vm->web) ? "connected" : ":web link");
+        notice(vm, status);
+    }
+#else
+    (void)args;
+    command_error(vm, "Web mode requires POSIX");
+#endif
+}
+
+static void
 command_single(struct vm *vm, const char *text, bool remote)
 {
     char *word = NULL, error[256];
@@ -2729,7 +2828,7 @@ command_single(struct vm *vm, const char *text, bool remote)
         command_error(vm, error);
         return;
     }
-    if (remote && (snag_string_in(word, "classic draft recover qa qa! x wq q!") ||
+    if (remote && (snag_string_in(word, "classic draft recover qa qa! x wq q! web") ||
         (!strcmp(word, "workspace") && snag_string_in(rest, "detach d")) ||
         (!strcmp(word, "sessions") && *rest) ||
         (!strcmp(word, "session") && (!strcmp(rest, "quit!") ||
@@ -2743,7 +2842,7 @@ command_single(struct vm *vm, const char *text, bool remote)
         if (native->window != vm->windows[vm->focus].id || !native->unrouted) continue;
         /* Navigation must keep this editor alive. Workspace writes and exit
          * already retain its text for explicit recovery without routing it. */
-        if (snag_string_in(word, "workspace w qa x wq") ||
+        if (snag_string_in(word, "workspace web w qa x wq") ||
             (vm->count == 1u && snag_string_in(word, "close q q!")) ||
             (!strcmp(word, "session") && snag_string_in(rest, "quit quit!"))) break;
         command_error(vm, "Unsent draft without an exact chat route; "
@@ -2751,7 +2850,8 @@ command_single(struct vm *vm, const char *text, bool remote)
         free(word);
         return;
     }
-    if (!strcmp(word, "focus")) {
+    if (!strcmp(word, "web")) web_command(vm, rest);
+    else if (!strcmp(word, "focus")) {
         uint64_t id;
         size_t index = 0u;
         if (snag_parse_count(rest, &id) < 0) id = 0u;
@@ -3143,6 +3243,7 @@ complete_command(struct vm *vm, bool previous)
         "cancel", "classic", "close", "detach", "draft", "focus", "help", "history", "new",
         "q", "q!", "qa", "qa!", "w", "x", "wq", "recover", "report", "reports", "session",
         "sessions", "set", "sp", "split", "verbosity", "vsp", "vsplit",
+        "web", "web on", "web off", "web link", "web status",
         "wincmd", "workspace", "workspaces", "draft local", "draft owner", "session detach",
         "session quit", "session quit!", "sessions quit", "sessions quit!",
         "set ignorecase", "set mouse", "set noignorecase", "set nomouse",
@@ -4385,7 +4486,7 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
                     vm->insert = vm->composer = false;
                     if (event->release) {
                         vm->mouse_down = false;
-                        if (!vm->browser && vm->config.terminal_clipboard != SNAG_CLIP_OFF &&
+                        if (!vm->web_input && vm->config.terminal_clipboard != SNAG_CLIP_OFF &&
                             native_yank(vm, terminal, true) < 0)
                             notice(vm, "Could not copy selection");
                     }
@@ -4482,7 +4583,7 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
             if (column >= r->columns) column = r->columns - 1u;
             size_t at = mouse_byte(text, row.begin, row.end, row.column, column, false);
             history_cursor(vm, &row, at);
-            if (event->release && vm->mouse_select && !vm->browser &&
+            if (event->release && vm->mouse_select && !vm->web_input &&
                 vm->config.terminal_clipboard != SNAG_CLIP_OFF) {
                 yank(vm);
                 vm->scan.automatic = vm->copying;
@@ -5001,7 +5102,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
         window_command(vm, key);
     }
     else if (control && key == 'z') {
-        if (!snag_term_can_suspend()) {
+        if (vm->browser || vm->web_input || !snag_term_can_suspend()) {
             notice(vm, "Suspension is unavailable on this host");
             return 0;
         }
@@ -5149,7 +5250,7 @@ input_ready(struct vm *vm, int timeout)
         timeout = 20;
     int ready = snag_term_input_wait(&vm->terminal, snag_vm_reader_fd(vm->page.reader), timeout);
 #else
-    size_t count = 6u;
+    size_t count = 6u + snag_web_poll(vm->web, NULL, NULL);
     if (vm->peer.fd >= 0) {
         int left = vm->peer_deadline > now ? (int)(vm->peer_deadline - now) : 0;
         if (timeout < 0 || timeout > left) timeout = left;
@@ -5174,7 +5275,7 @@ input_ready(struct vm *vm, int timeout)
         vm->pollfd_capacity = count;
     }
     struct pollfd *fds = vm->pollfds;
-    fds[0] = (struct pollfd){.fd = STDIN_FILENO,
+    fds[0] = (struct pollfd){.fd = vm->browser ? -1 : STDIN_FILENO,
         .events = vm->classic_pending ? 0 : POLLIN};
     fds[1] = (struct pollfd){.fd = snag_vm_reader_fd(vm->page.reader), .events = POLLIN};
     fds[2] = (struct pollfd){.fd = snag_clipboard_fd(vm->clipboard.source), .events = POLLIN};
@@ -5201,7 +5302,39 @@ input_ready(struct vm *vm, int timeout)
         if (fd >= 0) fds[at++] = (struct pollfd){.fd = fd, .events = POLLIN |
             (snag_vm_terminal_writing(native->terminal) ? POLLOUT : 0)};
     }
+    (void)snag_web_poll(vm->web, fds + at, &timeout);
+    int web_wait = vm->web ? snag_vm_input_wait_ms(&vm->browser_keys, now) : -1;
+    if (web_wait >= 0 && (timeout < 0 || timeout > web_wait)) timeout = web_wait;
     int ready = poll(fds, (nfds_t)count, timeout);
+    if (ready >= 0 && vm->web) {
+        struct snag_buf bytes = {0};
+        int redraw = snag_web_step(vm->web, fds + at, &bytes);
+        if (redraw < 0) {
+            if (vm->browser) {
+                vm->quit = true; /* Preserve drafts through the ordinary final save. */
+                return 0;
+            }
+            snag_web_close(vm->web);
+            vm->web = NULL;
+            notice(vm, "Web server stopped; use :web on to retry");
+        }
+        if (redraw) vm->dirty = true;
+        if (bytes.len) vm->show_link = false;
+        vm->reading_input = vm->web_input = true;
+        int rc = 0;
+        uint64_t received = snag_monotonic_ms();
+        for (size_t i = 0u; vm->web && !vm->quit && !vm->detach_deadline && i < bytes.len; ++i) {
+            rc = snag_vm_input_feed(&vm->browser_keys, bytes.data + i, 1u, received,
+                input_event, vm);
+            if (rc < 0) break;
+        }
+        if (!vm->web) vm->browser_keys = (struct snag_vm_input){0};
+        else if (!rc) rc = snag_vm_input_expire(&vm->browser_keys,
+            snag_monotonic_ms(), input_event, vm);
+        vm->reading_input = vm->web_input = false;
+        snag_buf_free(&bytes);
+        if (rc < 0) return -1;
+    }
     if (ready >= 0) ready = (fds[0].revents & POLLIN ? SNAG_TERM_WAIT_INPUT : 0) |
         (fds[0].revents & (POLLHUP | POLLERR | POLLNVAL) ? SNAG_TERM_WAIT_END : 0);
 #endif /* _WIN32 */
@@ -5215,6 +5348,7 @@ input_ready(struct vm *vm, int timeout)
         ssize_t count = snag_term_input_read(&vm->terminal, bytes, sizeof(bytes));
         if (count < 0 && errno != EAGAIN && errno != EINTR) return -1;
         uint64_t now = snag_monotonic_ms();
+        if (count > 0) vm->show_link = false;
         vm->reading_input = true;
         for (ssize_t i = 0; i < count; ++i) {
             if (snag_vm_input_feed(&vm->input, bytes + i, 1u, now, input_event, vm) < 0) {
@@ -5563,6 +5697,7 @@ static int
 emit(void *opaque, const void *text, size_t length)
 {
     struct vm *vm = opaque;
+    if (vm->browser) return 0;
     return snag_term_output_write(&vm->terminal, vm->output, text, length, true,
         output_checkpoint, vm);
 }
@@ -6275,19 +6410,18 @@ static int
 pane_focus(struct vm *vm)
 {
     const struct snag_vm_rectangle *r = &vm->windows[vm->focus].rectangle;
-    if (vm->browser) {
+    if (vm->web) {
         struct snag_buf *out = &vm->panes;
         out->max = SIZE_MAX;
         snag_buf_reset(out);
-        if (snag_buf_printf(out, SNAG_WEB_PANES "%u", vm->config.terminal_clipboard !=
+        if (snag_buf_printf(out, "%u", vm->config.terminal_clipboard !=
             SNAG_CLIP_OFF ? 1u : 0u) < 0) return -1;
         for (size_t i = 0u; i < vm->count; ++i) {
             const struct snag_vm_rectangle *area = &vm->windows[i].rectangle;
             if (area->visible && snag_buf_printf(out, ";%u,%u,%u,%u,%d", area->column,
                 area->row, area->columns, area->rows, i == vm->focus) < 0) return -1;
         }
-        if (snag_buf_append(out, "\033\\", 2u) < 0) return -1;
-        return emit(vm, out->data, out->len);
+        if (vm->browser) return 0;
     }
     if (!r->visible || vm->count < 2u) return 0;
     unsigned int style = SNAG_VM_CYAN | SNAG_VM_BOLD;
@@ -6316,6 +6450,9 @@ static int
 draw(struct vm *vm)
 {
     size_t rows = snag_term_host_rows(), columns = snag_term_host_columns();
+#ifndef _WIN32
+    if (vm->browser) snag_web_size(vm->web, &rows, &columns);
+#endif
     if (!rows) rows = 1u;
     if (!columns) columns = 1u;
     if (rows != vm->grid.rows || columns != vm->grid.columns) vm->mouse_down = false;
@@ -6371,10 +6508,28 @@ draw(struct vm *vm)
         if (snag_vm_grid_text(&vm->grid, rows - 1u, 0u, columns,
             line, strlen(line), 0u) < 0) return -1;
     }
-    int rc = !vm->mode && vm->cursor_row < rows && vm->cursor_column < columns ?
-        snag_vm_grid_flush(&vm->grid, vm->cursor_row, vm->cursor_column, true, emit, vm) :
-        snag_vm_grid_flush(&vm->grid, rows - 1u, cursor, vm->mode != 0, emit, vm);
-    if (rc < 0) return rc;
+    bool pane = !vm->mode && vm->cursor_row < rows && vm->cursor_column < columns;
+    size_t y = pane ? vm->cursor_row : rows - 1u, x = pane ? vm->cursor_column : cursor;
+    bool visible = pane || vm->mode;
+#ifndef _WIN32
+    int sent = snag_web_frame(vm->web, &vm->grid, &vm->panes, y, x, visible, vm->mouse);
+    if (sent < 0) return -1;
+    /* The URL belongs only on the local screen, never in the browser frame,
+     * workspace command result, session or snapshot. */
+    if (vm->web && vm->show_link && !vm->mode) {
+        const char *url = snag_web_link(vm->web);
+        size_t length = strlen(url), lines = (length + columns - 1u) / columns;
+        if (lines > rows) lines = rows;
+        for (size_t i = 0u; i < lines; ++i) {
+            size_t row = rows - lines + i;
+            memset(vm->grid.back.cells + row * columns, 0, columns * sizeof(struct snag_vm_cell));
+            if (snag_vm_grid_text(&vm->grid, row, 0u, columns, url + i * columns,
+                length - i * columns, SNAG_VM_CYAN | SNAG_VM_UNDERLINE) < 0) return -1;
+        }
+    }
+#endif
+    if (vm->browser) snag_vm_grid_commit(&vm->grid, y, x, visible);
+    else if (snag_vm_grid_flush(&vm->grid, y, x, visible, emit, vm) < 0) return -1;
     /* Both the private receipt and the ordered PTY marker must precede this
      * completed grid flush. A control socket alone cannot prove terminal paint. */
     for (struct vm_native *native = vm->native; native; native = native->next) {
@@ -6392,7 +6547,25 @@ draw(struct vm *vm)
             vm->dirty = true;
             continue;
         }
-        if (snag_vm_connection_presented(connection, native->audio_ready) < 0) return -1;
+        const char *device = NULL;
+#ifndef _WIN32
+        if (vm->web) {
+            if (vm->browser && !sent) continue;
+            device = snag_web_audio(vm->web);
+            if (!connection->web_audio) {
+                /* A legacy owner must never open the server microphone for a web tab. */
+                const char *label = snag_json_string(json_object_get(connection->state,
+                    "audio"), "label");
+                if (label && *label) {
+                    notice(vm, "Browser audio requires a newer session owner");
+                    native->audio_forwarded = native->audio_ready;
+                    continue;
+                }
+                device = NULL;
+            }
+        }
+#endif
+        if (snag_vm_connection_presented(connection, native->audio_ready, device) < 0) return -1;
         native->audio_forwarded = native->audio_ready;
     }
     return painted_read(vm);
@@ -6957,23 +7130,21 @@ classic_run(struct vm *vm)
 static int
 interactive(struct vm *vm)
 {
-    if (!snag_isatty(STDIN_FILENO) || !snag_isatty(STDOUT_FILENO) || !snag_term_host_capable()) {
-        (void)fprintf(stderr, "snajpagent: vm requires an interactive terminal\n");
-        return 2;
-    }
     struct snag_shutdown shutdown = {0};
     bool captured = false, controls = false, entered = false;
     const char *stage = "terminal setup";
     int rc = -1, error;
     stopped = resized = 0;
-    vm->output = snag_term_output_open(&vm->terminal, STDOUT_FILENO);
-    if (vm->output < 0 || snag_term_input_capture(&vm->terminal) < 0) goto out;
-    captured = true;
-    if (snag_shutdown_install(&shutdown, stop_signal, true) < 0 ||
-        snag_term_controls_install(&vm->terminal, stop_signal, resize_signal) < 0) goto out;
-    controls = true;
-    entered = true;
-    if (enter_screen(vm, true) < 0) goto out;
+    if (snag_shutdown_install(&shutdown, stop_signal, true) < 0) goto out;
+    if (!vm->browser) {
+        vm->output = snag_term_output_open(&vm->terminal, STDOUT_FILENO);
+        if (vm->output < 0 || snag_term_input_capture(&vm->terminal) < 0) goto out;
+        captured = true;
+        if (snag_term_controls_install(&vm->terminal, stop_signal, resize_signal) < 0) goto out;
+        controls = true;
+        entered = true;
+        if (enter_screen(vm, true) < 0) goto out;
+    }
     refresh(vm);
     for (struct vm_native *native = vm->native; native; native = native->next)
         if (native->recover_input)
@@ -7157,12 +7328,14 @@ list_workspaces(struct vm *vm, char *error, size_t size)
 static void
 usage(void)
 {
-    (void)puts("Usage: snajpagent vm [-w] [--dotdir DIR] [-N NAME | --resume WORKSPACE | --last]\n"
+    (void)puts("Usage: snajpagent vm [-w [LISTEN] | --no-web] [--dotdir DIR]\n"
+        "                    [-N NAME | --resume WORKSPACE | --last]\n"
         "                         [--session SESSION_ID]\n"
         "       snajpagent vm [--dotdir DIR] -l [STORED_COUNT]\n"
         "       snajpagent vm --help | --version\n\n"
         "Open a Vim workspace with the session picker; :help lists available controls.\n"
-        "-w, --web serves this workspace in a local browser.\n"
+        "-w, --web [PORT or 127.0.0.1:PORT] serves this workspace in a local browser.\n"
+        "Resume remembers web mode. Use --no-web for a terminal, :web for controls.\n"
         "-l lists saved workspaces, with all open rows and ten stored rows by default.");
 }
 
@@ -7171,10 +7344,11 @@ snag_vm_main(int argc, char **argv, const char *program)
 {
     if (!snag_text_locale_init()) return 1;
     const char *dotdir_option = NULL, *name = NULL, *resume = NULL;
-    const char *web = NULL;
+    bool web = false, no_web = false;
+    int port = 0;
     bool list = false, last = false;
     struct vm vm = {.peer.fd = -1, .listener = {.fd = -1, .dir_fd = -1},
-        .output = -1, .stored_limit = 10u, .next_window = 2u, .mouse = true,
+        .web_port = -1, .output = -1, .stored_limit = 10u, .next_window = 2u, .mouse = true,
         .clipboard = {.output = -1, .pending_fd = -1}};
     char error[sizeof(vm.message)] = "invalid workspace arguments";
     int rc = 2;
@@ -7199,7 +7373,12 @@ snag_vm_main(int argc, char **argv, const char *program)
             goto out;
         }
         if (!strcmp(arg, "--dotdir") && !dotdir_option && i + 1 < argc) dotdir_option = argv[++i];
-        else if ((!strcmp(arg, "-w") || !strcmp(arg, "--web")) && !web) web = arg;
+        else if ((!strncmp(arg, "-w", 2u) || !strcmp(arg, "--web") ||
+            !strncmp(arg, "--web=", 6u)) && !web) {
+            web = true;
+            port = snag_cli_web_port(snag_cli_web_listen(argc, argv, &i));
+            if (port < 0) goto invalid;
+        } else if (!strcmp(arg, "--no-web") && !no_web) no_web = true;
         else if (!strcmp(arg, "-N") && !name && i + 1 < argc) name = argv[++i];
         else if (!strcmp(arg, "--resume") && !resume && i + 1 < argc) resume = argv[++i];
         else if (!strcmp(arg, "--session") && !vm.start_session && i + 1 < argc)
@@ -7212,16 +7391,7 @@ snag_vm_main(int argc, char **argv, const char *program)
         } else goto invalid;
     }
     if ((unsigned int)(name != NULL) + (resume != NULL) + last + list > 1u ||
-        (list && (vm.start_session || web))) goto invalid;
-    if (web) {
-        rc = snag_web_run(program, true, argc, argv, web);
-        goto out;
-    }
-    if (!list && (!snag_isatty(STDIN_FILENO) || !snag_isatty(STDOUT_FILENO) ||
-        !snag_term_host_capable())) {
-        (void)snprintf(error, sizeof(error), "vm requires an interactive terminal");
-        goto failed;
-    }
+        (web && no_web) || (list && (vm.start_session || web || no_web))) goto invalid;
     char *dotdir = snag_app_dotdir(dotdir_option, error, sizeof(error));
     if (!dotdir) goto failed;
     int opened = snag_store_open(&vm.store, dotdir, error, sizeof(error));
@@ -7241,8 +7411,6 @@ snag_vm_main(int argc, char **argv, const char *program)
     vm.windows[0].id = 1u;
     if (snag_config_load(&vm.config, NULL, vm.store.root_path, error, sizeof(error)) < 0 ||
         snag_secret_set_build(&vm.secrets, &vm.config, NULL, error, sizeof(error)) < 0) goto failed;
-    const char *host = getenv("TERM_PROGRAM");
-    vm.browser = host && !strcmp(host, SNAG_WEB_HOST);
     vm.grid.color = vm.config.color == SNAG_COLOR_ALWAYS ||
         (vm.config.color == SNAG_COLOR_AUTO && !getenv("NO_COLOR"));
     vm.page.reader = snag_vm_reader_open(&vm.store, &vm.secrets.wire, error, sizeof(error));
@@ -7255,7 +7423,36 @@ snag_vm_main(int argc, char **argv, const char *program)
             (void)snprintf(error, sizeof(error), "%s", vm.message);
             goto failed;
         }
-    } else if (name && save(&vm, name) < 0) {
+    }
+    if (web || no_web) vm.web_port = web ? port : -1;
+    if (vm.web_port >= 0) {
+#ifndef _WIN32
+        vm.web = snag_web_open(vm.web_port);
+        if (!vm.web) {
+            (void)snprintf(error, sizeof(error), "web server: %s; use -w 0 or --no-web",
+                strerror(errno));
+            goto failed;
+        }
+        vm.browser = true;
+        int ready = snag_web_wait(vm.web);
+        if (!ready) {
+            rc = 0;
+            goto out;
+        }
+        if (ready < 0) {
+            (void)snprintf(error, sizeof(error), "web server: %s", strerror(errno));
+            goto failed;
+        }
+#else
+        (void)snprintf(error, sizeof(error), "Web mode requires POSIX; use --no-web");
+        goto failed;
+#endif
+    } else if (!snag_isatty(STDIN_FILENO) || !snag_isatty(STDOUT_FILENO) ||
+        !snag_term_host_capable()) {
+        (void)snprintf(error, sizeof(error), "vm requires an interactive terminal");
+        goto failed;
+    }
+    if (name && save(&vm, name) < 0) {
         (void)snprintf(error, sizeof(error), "%s", vm.message);
         goto failed;
     }
@@ -7290,6 +7487,7 @@ out:
     free(vm.search_query);
     free(vm.completion_prefix);
 #ifndef _WIN32
+    snag_web_close(vm.web);
     free(vm.pollfds);
 #endif
     snag_vm_reader_close(vm.page.reader);

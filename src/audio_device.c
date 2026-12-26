@@ -7,6 +7,9 @@
 #include <string.h>
 
 #if SNAJPAGENT_AUDIO_DEVICE
+#ifdef SNAG_BROWSER_AUDIO
+#include <sys/socket.h>
+#endif
 #include <speex/speex_echo.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -51,6 +54,11 @@ struct snag_audio_device {
     unsigned int echo_capture_slot;
     int16_t echo_render[2u * SNAG_ECHO_FRAMES];
     bool context_ready, device_ready, capture, playback;
+#ifdef SNAG_BROWSER_AUDIO
+    bool browser_started;
+    int browser_fd;
+    pthread_t browser;
+#endif
 #ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
     void (*interrupt_hook)(void *);
     void *interrupt_opaque;
@@ -321,6 +329,13 @@ void
 snag_audio_close_recorded(struct snag_audio_device *owner, struct snag_audio_recording *summary)
 {
     if (!owner) return;
+#ifdef SNAG_BROWSER_AUDIO
+    if (owner->browser_started) {
+        (void)shutdown(owner->browser_fd, SHUT_RDWR);
+        (void)pthread_join(owner->browser, NULL);
+        (void)close(owner->browser_fd);
+    }
+#endif
     if (owner->device_ready) ma_device_uninit(&owner->device);
     struct audio_recording *recording =
         atomic_load_explicit(&owner->recording, memory_order_relaxed);
@@ -387,6 +402,10 @@ failed:
     snag_audio_close(owner);
     return NULL;
 }
+
+#ifdef SNAG_BROWSER_AUDIO
+#include "audio_browser.inc"
+#endif
 
 int
 snag_audio_open(bool capture, bool playback, unsigned int channels, const char *input_name,

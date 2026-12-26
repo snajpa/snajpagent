@@ -183,13 +183,11 @@ snag_session_relay_activate(struct snag_session_relay *relay, uint64_t generatio
 }
 
 static int
-resize_terminal(struct snag_session_relay *relay, bool commit)
+resize_terminal(struct snag_session_relay *relay)
 {
     const unsigned char *p = relay->input.bytes + SNAG_SESSION_HEADER;
     struct winsize size = {0};
 
-    size_t expected = commit ? SNAG_SESSION_COMMIT_BYTES : 4u;
-    if (snag_session_packet_length(&relay->input) != expected) return snag_errno(EPROTO);
     size.ws_row = (unsigned short)((unsigned int)p[0] | (unsigned int)p[1] << 8u);
     size.ws_col = (unsigned short)((unsigned int)p[2] | (unsigned int)p[3] << 8u);
     if (!size.ws_row || !size.ws_col) return snag_errno(EPROTO);
@@ -226,15 +224,20 @@ peer_message(struct snag_session_relay *relay, enum snag_session_message *event)
         if (queue_output(relay, SNAG_SESSION_READY, NULL, 0u) < 0) return -1;
     } else if (relay->phase == SNAG_SESSION_RESERVED && type == SNAG_SESSION_COMMIT) {
         if (relay->output.used || relay->output_length) return snag_errno(EPROTO);
-        if (length != SNAG_SESSION_COMMIT_BYTES) return snag_errno(EPROTO);
-        struct snag_terminal_profile profile;
+        if (length != SNAG_SESSION_COMMIT_BYTES &&
+            length != SNAG_SESSION_COMMIT_BYTES + SNAG_ID_HEX_LEN) return snag_errno(EPROTO);
+        struct snag_terminal_profile profile = {0};
         const unsigned char *p = relay->input.bytes + SNAG_SESSION_HEADER + 4u;
         memcpy(profile.term, p, SNAG_TERMINAL_NAME_BYTES);
         memcpy(profile.sty, p + SNAG_TERMINAL_NAME_BYTES, SNAG_TERMINAL_NAME_BYTES);
         memcpy(profile.tmux, p + 2u * SNAG_TERMINAL_NAME_BYTES, SNAG_TERMINAL_NAME_BYTES);
         memcpy(profile.pane, p + 3u * SNAG_TERMINAL_NAME_BYTES, SNAG_TERMINAL_NAME_BYTES);
         if (!snag_terminal_profile_ansi(&profile)) return snag_errno(EPROTO);
-        if (resize_terminal(relay, true) < 0) return -1;
+        if (length > SNAG_SESSION_COMMIT_BYTES) {
+            memcpy(profile.web_audio, p + 4u * SNAG_TERMINAL_NAME_BYTES, SNAG_ID_HEX_LEN);
+            if (!snag_hex_is_lower(profile.web_audio, SNAG_ID_HEX_LEN)) return snag_errno(EPROTO);
+        }
+        if (resize_terminal(relay) < 0) return -1;
         relay->profile = profile;
         relay->phase = SNAG_SESSION_REPAINT;
         relay->handshake_deadline = snag_session_clock_ms() + HANDSHAKE_MS;
@@ -273,7 +276,8 @@ peer_message(struct snag_session_relay *relay, enum snag_session_message *event)
             relay->command_admitted = false;
             *event = SNAG_SESSION_COMMAND;
         } else if (type == SNAG_SESSION_RESIZE) {
-            if (resize_terminal(relay, false) < 0) return -1;
+            if (length != 4u) return snag_errno(EPROTO);
+            if (resize_terminal(relay) < 0) return -1;
             *event = SNAG_SESSION_RESIZE;
         } else if (type == SNAG_SESSION_ERROR && length && length < sizeof(relay->event_data)) {
             memcpy(relay->event_data, relay->input.bytes + SNAG_SESSION_HEADER, length);

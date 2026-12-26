@@ -131,6 +131,121 @@ class BrowserTests(Terminal):
             page.mouse.wheel(0, 100)
         self.until(page, "document.querySelector('#screen').innerText.includes('end-marker')")
 
+    def audio_fixture(self):
+        import http.server
+        import threading
+        from test_vm_voice import Realtime, write_irc_config
+
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Realtime)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        server.calls = []
+        server.duplex = server.browser = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.env.pop('SNAJPAGENT_TEST_OPENAI_BASE', None)
+        path = self.state / 'config.ini'
+        write_irc_config(path, server.server_port, 'host-model')
+        path.write_text(path.read_text() + '\n[audio]\nprovider=fake\nrealtime_model=gpt-realtime\n'
+                        'capture_device=nonexistent-test-input\nplayback_device=nonexistent-test-output\n')
+        self.intercept()
+        # Synthetic endpoints: deliver identifiable PCM and inspect scheduled samples.
+        self.browser_context.add_init_script('''
+            window.requested = window.stopped = window.played = 0;
+            const track = window.testTrack = {stop(){ ++window.stopped; }};
+            Object.defineProperty(navigator, 'mediaDevices', {value:{getUserMedia: async () => {
+                ++window.requested;
+                if (window.deny) throw new Error('test denial');
+                return {getTracks:()=>[track], getAudioTracks:()=>[track]};
+            }}});
+            window.AudioContext = class {
+                sampleRate = 24000;
+                currentTime = 1;
+                resume() {}
+                createMediaStreamSource() { return {connect(){}}; }
+                createScriptProcessor(n) {
+                    const data = new Float32Array(n).fill(0.25);
+                    return {connect() {
+                        this.timer = setInterval(() => this.onaudioprocess({
+                            inputBuffer:{getChannelData:()=>data}}), 22);
+                    }, disconnect(){clearInterval(this.timer);}};
+                }
+                createBuffer(c,n,r) {
+                    const data = new Float32Array(n);
+                    return {getChannelData:()=>data, duration:n/r};
+                }
+                createBufferSource() { return {connect(){}, start(){
+                    if (this.buffer.getChannelData(0).includes(0.125)) ++window.played;
+                }}; }
+                async close() {}
+            };
+        ''')
+        return server
+
+    def enter(self, page, command):
+        page.keyboard.type(command)
+        page.keyboard.press('Enter')
+
+    def begin_audio(self, page):
+        self.enter(page, '/voice on')
+        self.until(page, "!document.querySelector('#audio').hidden")
+        page.locator('#audio').click()
+
+    @unittest.skipUnless(os.getenv('WEB_AUDIO'), 'requires audio and WebSocket support')
+    def test_browser_voice(self):
+        server = self.audio_fixture()
+        page = self.open('-w')
+        self.until(page, "document.querySelector('#screen').innerText.includes('›')")
+        self.enter(page, '/voice on')
+        self.until(page, "!document.querySelector('#audio').hidden")
+        self.assertEqual(page.evaluate('window.requested'), 0)
+        page.locator('#audio').click()
+        self.until(page, 'window.played > 0')
+        self.assertTrue(server.calls[0].is_set())
+        self.enter(page, '/voice mute')
+        self.until(page, 'window.testTrack.enabled === false')
+        self.enter(page, '/voice unmute')
+        self.until(page, 'window.testTrack.enabled === true')
+        self.enter(page, '/voice off')
+        self.until(page, 'window.stopped === 1')
+        page.evaluate('window.deny = true')
+        self.begin_audio(page)
+        self.until(page, "document.querySelector('#status').innerText.includes('permissions')")
+        self.assertFalse(server.calls[1].is_set())
+        self.enter(page, '/exit')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+
+    @unittest.skipUnless(os.getenv('WEB_AUDIO'), 'requires audio and WebSocket support')
+    def test_workspace_voice(self):
+        server = self.audio_fixture()
+        page = self.open('vm', '-w', '-N', 'voices')
+        self.until(page, "document.querySelector('#screen').innerText.includes('New session')")
+        self.enter(page, ':new')
+        self.until(page, "document.querySelector('#screen').lastChild.innerText.startsWith('INSERT')")
+        self.begin_audio(page)
+        self.until(page, 'window.played > 0')
+        page.keyboard.press('Escape')
+        self.enter(page, ':split')
+        self.until(page, "!document.querySelector('#focus').hidden")
+        self.enter(page, ':new')
+        self.until(page, "document.querySelector('#screen').lastChild.innerText.startsWith('INSERT')")
+        self.enter(page, '/voice on')
+        self.until(page, "document.querySelector('#screen').innerText.includes('active in another')")
+        self.assertEqual(len(server.calls), 1)
+        second = self.browser_context.new_page()
+        self.addCleanup(second.close)
+        second.goto(self.url)
+        self.until(page, 'window.stopped === 1')
+        self.until(second, "document.querySelector('#screen').innerText.includes('active in another')")
+        self.assertEqual(second.evaluate('window.requested'), 0)
+        self.begin_audio(second)
+        self.until(second, 'window.played > 0')
+        self.assertEqual(len(server.calls), 2)
+        self.enter(second, '/voice off')
+        self.until(second, 'window.stopped === 1')
+        second.keyboard.press('Escape')
+        self.enter(second, ':qa')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+
     def test_single_mouse_copy(self):
         self.intercept()
         self.long_reply()

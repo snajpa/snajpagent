@@ -14,6 +14,7 @@ snajpagent \- terminal coding agent with built-in IRC
 .RI "[-- " follow-up " ...]"
 .br
 .B snajpagent \-\-attach
+.RI [ "-w [LISTEN]" ]
 .RI [ --dotdir " PATH]"
 .RI [ session-id " | -N NAME]"
 .br
@@ -58,7 +59,7 @@ snajpagent \- terminal coding agent with built-in IRC
 .RI [ COMMAND " ARG ...]"
 .br
 .B snajpagent vm
-.RI [ \-w ]
+.RI [ "-w [LISTEN] | --no-web" ]
 .RI [ --dotdir " PATH]"
 .RI [ -N " NAME | --resume WORKSPACE | --last | -l [N]]"
 .br
@@ -1121,9 +1122,13 @@ Redirected output renders once and ends, which permits simple collection of the
 same file-backed data without a network endpoint.
 .SH "Options"
 .TP
-.BR \-w , " \-\-web"
+.BR \-w " [LISTEN], " \-\-web "[=LISTEN]"
 Serve one interactive session or Vim workspace in a local browser. Specify
-this flag separately. See Browser terminal for the private link and keys.
+this flag separately. Supply a loopback port or omit it for a free port.
+See Browser terminal for examples, the private link and keys.
+.TP
+.B \-\-no-web
+Open a Vim workspace in the terminal and save that choice for the next resume.
 .TP
 .BR \-s " [" endpoint "]", " \-\-listen" [= endpoint ]
 Host the built-in IRC server in this foreground process and select its
@@ -1489,7 +1494,18 @@ complete link printed by the command in your browser:
     snajpagent -w --attach -N lead
     snajpagent vm -w
     snajpagent vm -w --resume work
+    snajpagent vm -w 8080 --last
 .fi
+.PP
+Use a port number, :PORT, localhost:PORT or 127.0.0.1:PORT after -w.
+For example, -w 127.0.0.1:8080 listens on port 8080. Omit the address or
+use port 0 to choose a free port. Use -- before a numeric initial prompt.
+A busy port reports an error; retry with -w 0 or choose another port.
+.PP
+Vim saves web mode and the requested port with the workspace. Both --last
+and --resume restore that choice with a fresh private link. Use -w to open
+a terminal workspace in the browser or --no-web to return to the terminal.
+The workspace picker keeps a browser-only display on its current port.
 .PP
 The first connection starts the interactive terminal at the size of the
 browser page. Keep the command running. Reload to reconnect to the same
@@ -1500,11 +1516,32 @@ the web display. Ctrl-C in the launching terminal stops the server. Running
 owners follow the usual terminal detach and quit rules.
 .PP
 The link grants terminal control. Keep it private, including the fragment
-after the # sign. The server uses HTTP on 127.0.0.1 and chooses a free port.
+after the # sign. The server uses HTTP on 127.0.0.1 only.
 The page removes the fragment from the address bar; use the link from the
 launching terminal to open a new tab. A missing fragment or an expired link
 requires the current complete link. For remote use, forward the same loopback
 port through SSH and open the printed URL locally. Keep the listener private.
+.PP
+In an open Vim terminal, press Escape and enter :web on or :web on 8080.
+Open the private link shown in the terminal. Both displays control the same
+panes and drafts. The browser fits the terminal's grid to the page. Use
+:web or :web status to check the address and connection, :web link to show
+the full link again in the terminal, and :web off to stop sharing. Changing
+the port from the terminal disconnects the previous browser. A failed port
+change leaves the current listener running. In a browser-only workspace,
+:web off saves and detaches; resume in the terminal. Use the launching
+shell to change that workspace's port on resume.
+.PP
+On builds with audio support, configure a voice provider, type /voice on in
+a session, then click Enable microphone or press F8. Allow microphone access
+for this page. The active tab supplies the microphone and speakers, including
+when the workspace also has a terminal. Browser permission is required for
+each new capture. A denial leaves the host microphone off. Use /voice mute,
+/voice unmute and /voice off in the owning session. Muting keeps the
+microphone reservation. Reloading, closing or replacing the tab stops its
+audio. Start /voice on again to reconnect. Use an updated session owner for
+browser audio. File playback prompts for Enable playback; dictation prompts
+for Enable microphone.
 .PP
 The terminal fills the page. Press Escape or Ctrl-[ for NORMAL in Vim and
 use : for commands. If the browser reserves Ctrl-W, press F2 followed by a
@@ -2514,6 +2551,10 @@ clipboard written". Short capability waits precede local fallback.
 During a direct terminal sequence, repainting waits for its complete emission;
 input, owner activity and retained output continue. Quit, suspend and classic
 handoff settle or cancel a pending copy before transferring terminal ownership.
+.PP
+.B :web [on [LISTEN] | off | link | status]
+shares this workspace, stops sharing, displays the private link locally or
+checks the listener. The default action is status. See Browser terminal.
 .PP
 .B :sessions
 opens the agent picker;

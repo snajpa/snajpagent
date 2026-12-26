@@ -4,6 +4,8 @@
 import http.client
 import json
 import os
+import re
+import socket
 import select
 import subprocess
 import tempfile
@@ -20,7 +22,7 @@ class Terminal(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix='web-')
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name).resolve()
-        self.state = self.home / 's'
+        self.state = self.home / 'state'
         self.state.mkdir(mode=0o700)
         self.env = dict(os.environ, HOME=str(self.home), TERM='dumb',
                         SNAJPAGENT_IRC_UI_KEY='irc-ui-secret')
@@ -50,7 +52,10 @@ class Terminal(unittest.TestCase):
         self.assertTrue(select.select([process.stdout], [], [], 5)[0])
         self.assertIn(b'private', process.stdout.readline())
         self.url = process.stdout.readline().decode().strip()
-        url = urlsplit(self.url)
+        self.link(self.url)
+
+    def link(self, link):
+        url = urlsplit(link)
         self.assertEqual((url.scheme, url.hostname), ('http', '127.0.0.1'))
         self.host = url.netloc
         self.headers = {'Origin': 'http://' + self.host, 'Authorization': 'Bearer ' + url.fragment}
@@ -106,7 +111,9 @@ class Terminal(unittest.TestCase):
 class WebTests(Terminal):
     def test_interactive_only(self):
         for args in (('-w', '-e'), ('-w', '-l'), ('-w', 'login'), ('-w', 'mcp'),
-                     ('vm', '-w', '-l'), ('--web', '-w'), ('vm', '-w', '-w')):
+                     ('vm', '-w', '-l'), ('vm', '-wrong=3210'), ('-w', '65536'),
+                     ('-w', '0.0.0.0:8010'), ('vm', '--web='), ('vm', '-w', '--no-web'),
+                     ('vm', '--no-web', '-l'), ('--web', '-w'), ('vm', '-w', '-w')):
             with self.subTest(args=args):
                 p = subprocess.run([owners.BINARY, *args], env=self.env, cwd=self.home,
                                    capture_output=True, timeout=5)
@@ -144,6 +151,98 @@ class WebTests(Terminal):
         self.request('/input', b':help\r', 409, headers=first)
         self.assertEqual(len(list(self.state.glob('sessions/*/view.sock'))), 1)
         self.request('/input', b':qa!\r')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+
+    def tty(self, *args):
+        import test_vm_frontend as vm
+        vm.BINARY = owners.BINARY
+        child = vm.Terminal(self.home, args, extra_env=dict(self.env, TERM='xterm-256color'))
+        self.addCleanup(child.close)
+        child.until(b'sessions')
+        return child
+
+    def test_resume_remembers_web(self):
+        self.tty('-N', 'lab').finish()
+        for selector in (('-w', '--resume', 'lab'), ('--last',), ('--resume', 'lab')):
+            self.start('vm', *selector)
+            self.connect(True)
+            self.wait('New session')
+            self.request('/input', b':qa\r')
+            self.assertEqual(self.process.wait(timeout=8), 0)
+            saved, = self.state.glob('workspaces/*/workspace.json')
+            self.assertNotIn(urlsplit(self.url).fragment, saved.read_text())
+            self.assertEqual(json.loads(saved.read_text())['state']['web'], 0)
+        self.tty('--no-web', '--resume', 'lab').finish()
+        self.assertNotIn('web', json.loads(saved.read_text())['state'])
+        child = self.tty('--last')
+        child.command('web')
+        child.painted_until(b'Web off')
+        child.finish()
+
+    def test_live_workspace_web(self):
+        child = self.tty('-N', 'live')
+        child.write(b':we\t on\r')
+        child.repaint_until(b'http://127.')
+        url = re.search(rb'http://127.0.0.1:\d+/#\w{32}', child.output)[0].decode()
+        self.link(url)
+        self.connect(True)
+        self.wait('New session')
+        self.request('/input', b':vsplit\r')
+        self.wait('│')
+        child.painted_until('│'.encode())
+        self.assertNotIn(url, ''.join(self.screen))
+        child.command('web off')
+        child.painted_until(b'Web off')
+        with self.assertRaises(OSError):
+            socket.create_connection(('127.0.0.1', urlsplit(url).port), timeout=1).close()
+        child.command('web on')
+        child.repaint_until(b'http://127.')
+        self.assertNotIn(url.encode(), child.output)
+        child.finish()
+        self.start('vm', '--last')
+        self.connect(True)
+        self.wait('│')
+        self.request('/input', b':web off\r')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+        self.tty('--last').finish()
+
+    def test_listen_and_rotate(self):
+        with socket.socket() as reserved:
+            reserved.bind(('127.0.0.1', 0))
+            port = reserved.getsockname()[1]
+        for args in (('-w', f'127.0.0.1:{port}', '-N', 'fixed'), ('--last',)):
+            self.start('vm', *args)
+            self.assertEqual(urlsplit(self.url).port, port)
+            if args == ('--last',):
+                self.request('/open', b'24 100', 403, headers=old)
+            self.connect(True)
+            old = self.headers
+            self.wait('New session')
+            self.request('/input', b':qa\r')
+            self.assertEqual(self.process.wait(timeout=8), 0)
+        self.start('-w', str(port), '-N', 'standalone')
+        self.assertEqual(urlsplit(self.url).port, port)
+        self.connect(False)
+        self.wait('›')
+        self.request('/input', b'/exit\r')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+
+    def test_live_listen(self):
+        child = self.tty('-N', 'ports')
+        with socket.socket() as busy:
+            busy.bind(('127.0.0.1', 0))
+            busy.listen()
+            port = busy.getsockname()[1]
+            child.command(f'web on {port}')
+            child.painted_until(b'Cannot start web server')
+        child.command(f'web on localhost:{port}')
+        child.repaint_until(f'http://127.0.0.1:{port}/#'.encode())
+        child.finish()
+        self.start('vm', '--last')
+        self.assertEqual(urlsplit(self.url).port, port)
+        self.connect(True)
+        self.wait('New session')
+        self.request('/input', b':qa\r')
         self.assertEqual(self.process.wait(timeout=8), 0)
 
     def test_single_session_and_prompt(self):

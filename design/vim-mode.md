@@ -9,9 +9,12 @@ Session and workspace names, IDs, lists and detach/resume operations are separat
 
 ## Browser terminal
 
-On POSIX, `-w` runs the chosen interactive command in one controlling PTY.
-The command retains its ordinary owner and workspace protocols. The native
-terminal emulator retains the screen and scrollback across page reloads. A
+On POSIX, standalone `-w` runs a single-session frontend in a controlling PTY.
+Vim serves its composed grid directly from the workspace event loop. `:web on`
+adds a mirror without reacquiring the workspace or restarting its sessions.
+Browser-only Vim waits for an authenticated viewport before opening panes.
+The optional workspace `web` field stores the requested port (zero for automatic);
+its absence selects terminal mode. Each listener gets a new private link. A
 browser measures the viewport in character cells and consumes changed rows,
 styles and cursor position over a streaming HTTP response. The page renders
 text nodes, never terminal-supplied markup. Its input, dimensions and scrolling
@@ -22,8 +25,18 @@ The embedded page and script are static. Only a same-origin request with the
 per-launch fragment credential can start or see the terminal. The loopback
 server issues a fresh view identifier at each attachment; subsequent input
 requires that identifier. One slow display holds one pending update and the
-next paint coalesces changes. A disconnected page leaves the PTY running;
-exiting the command closes the listener. `tests/test_web.py` exercises these
+next paint coalesces changes. A disconnected page leaves the frontend running;
+exiting the command closes the listener.
+
+The controller supplies a private local audio socket identifier with terminal
+attachment or Vim's audio presentation receipt. The session's normal capture
+lock, mute gate and playback queues still apply. The authenticated active tab
+opts into a device per operation. One request at a time exchanges 512 frames
+of 24 kHz mono PCM, carrying the mute generation across the round trip. Losing
+the view closes the device stream. `WEB_AUDIO=1` enables synthetic duplex
+and contention checks in the browser suite on audio and WebSocket builds.
+
+`tests/test_web.py` exercises these
 boundaries. With Playwright and its Chromium browser installed, run
 `python3 tests/test_web_browser.py ./snajpagent` for the page and real keys.
 

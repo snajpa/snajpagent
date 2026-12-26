@@ -55,8 +55,10 @@
         blocked.</p>
       <p>For a full-page <a href="manual.html#Browser_terminal">browser terminal</a>,
         run <code>snajpagent -w</code> for one session or <code>snajpagent vm -w</code>
-        for a Vim workspace. Open the private link on the same host. Drag to copy text.
-        Both use POSIX builds with Vim support.</p>
+        for a Vim workspace. Open the private link. In Vim, <code>:web on</code>
+        shares the current workspace and <code>:web off</code> stops sharing.
+        Resume remembers the setting. With audio support, start <code>/voice on</code>
+        and enable the browser microphone. Requires POSIX with Vim support.</p>
       <p>A reply while commands are running waits for your
         input or command completion. Output keeps buffering; <code>/yield</code>
         returns control to the model.</p>

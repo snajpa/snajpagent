@@ -150,6 +150,7 @@ struct app_voice {
     struct snag_voice_rtc *rtc;
     struct snag_voice *protocol;
     struct snag_audio_device *device;
+    char web_audio[SNAG_ID_HEX_LEN + 1u];
     json_t *notices[VOICE_NOTICES], *result, *context;
     json_t *output; /* Optional speech cannot occupy a correlated result slot. */
     json_t *observation;
@@ -1525,6 +1526,18 @@ voice_recording_notice(struct app_voice *v, json_t *detail)
     return rc;
 }
 
+static int
+voice_device_open(struct app_voice *v)
+{
+#ifdef SNAG_BROWSER_AUDIO
+    if (v->web_audio[0])
+        return snag_audio_open_web(v->web_audio, true, true, 1u, &v->device, v->error,
+            sizeof(v->error));
+#endif
+    return snag_audio_open(true, true, 1u, v->config.capture_device, v->config.playback_device,
+        &v->device, v->error, sizeof(v->error));
+}
+
 static void
 voice_device_debug(struct app_voice *v)
 {
@@ -2186,9 +2199,7 @@ voice_owner(void *opaque)
         }
         if (owner_controls(v, 0u)) break;
         if (v->announced && !v->device_started && voice_capture_ready(v)) {
-            if (snag_audio_open(true, true, 1u, v->config.capture_device, v->config.playback_device,
-                    &v->device, v->error, sizeof(v->error)) < 0)
-                break;
+            if (voice_device_open(v) < 0) break;
             /* Duplex opens gated: even mute/stop during backend startup cannot
              * accumulate stale capture. Unmute is acknowledged next iteration. */
             voice_device_debug(v);
@@ -3837,7 +3848,8 @@ snag_app_voice_service(struct app_state *app)
                                     ? "[voice restoring history; mic off; /voice off cancels] "
                                 : mute ? "[voice mic off; /voice unmute | off] "
                                        : "[voice starting mic; /voice mute | off] ";
-            if (snag_ui_voice(&app->ui, label) == 0) {
+            if (snag_ui_voice(&app->ui, label) == 0 &&
+                !strcmp(v->web_audio, app->ui.profile.web_audio)) {
                 json_t *started =
                     v->config.conversation_model[0] && v->config.provider_transcription
                     ? json_pack("{s:s,s:s,s:s}", "type", "voice_started", "transcription_provider",
@@ -4349,6 +4361,7 @@ voice_start(struct app_state *app, bool muted, uint64_t attachment)
     atomic_init(&v->output_ready, false);
     v->ui = &app->ui;
     v->attachment = attachment;
+    memcpy(v->web_audio, app->ui.profile.web_audio, sizeof(v->web_audio));
     for (size_t i = 0; i < 8u; ++i) snag_buf_init(&v->send[i], VOICE_MESSAGE);
     snag_buf_init(&v->receive, VOICE_MESSAGE);
     snag_buf_init(&v->context_frame, VOICE_MESSAGE);

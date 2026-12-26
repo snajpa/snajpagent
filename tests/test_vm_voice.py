@@ -31,6 +31,11 @@ class Realtime(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass
 
+    def send_event(self, **fields):
+        data = json.dumps(fields).encode()
+        self.wfile.write((struct.pack('!BB', 129, len(data)) if len(data) < 126 else
+                          struct.pack('!BBH', 129, 126, len(data))) + data)
+
     def do_GET(self):
         if not self.server.duplex:
             self.server.rejections += 1
@@ -59,7 +64,19 @@ class Realtime(http.server.BaseHTTPRequestHandler):
                     body = json.dumps(event).encode()
                     self.wfile.write(struct.pack('!BBH', 129, 126, len(body)) + body)
                 if event['type'] == 'input_audio_buffer.append' and event['audio']:
+                    if getattr(self.server, 'browser', False):
+                        if capture.is_set() or not any(base64.b64decode(event['audio'])):
+                            continue
+                        self.send_event(type='input_audio_buffer.committed', item_id='input')
+                        self.send_event(type='conversation.item.input_audio_transcription.completed',
+                                        item_id='input', content_index=0, transcript='fixture')
                     capture.set()
+                if event['type'] == 'response.create' and getattr(self.server, 'browser', False):
+                    self.send_event(type='response.created', response={
+                        'id': 'r1', 'metadata': event['response']['metadata']})
+                    self.send_event(type='response.output_audio.delta', response_id='r1',
+                                    item_id='output', content_index=0,
+                                    delta=base64.b64encode(struct.pack('<h', 4096) * 4800).decode())
         except (EOFError, ConnectionError):
             pass
 

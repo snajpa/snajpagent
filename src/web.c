@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "web.h"
 #include "base.h"
+#include "cli.h"
 #include "json.h"
 #include "net.h"
 #include "term_host.h"
@@ -16,6 +17,9 @@
 #include <limits.h>
 #include <signal.h>
 #include <strings.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include "web_audio.h"
 #include <unistd.h>
 
 static const unsigned char page[] = {
@@ -28,6 +32,7 @@ static const unsigned char script[] = {
 /* One streaming display plus short requests. A speculative browser socket
  * must never block input or drain the process's descriptor table. */
 #define WEB_CLIENTS 8u
+#define WEB_FDS (WEB_CLIENTS + 3u)
 #define WEB_HEADERS 16384u
 #define WEB_BODY (SNAG_MAX_DIRECT_PROMPT + 12u) /* Bracketed paste delimiters. */
 
@@ -39,16 +44,23 @@ struct client {
     uint64_t deadline;
 };
 
-struct server {
+struct snag_web {
     const char *const *argv;
     struct snag_vm_terminal *terminal;
     struct snag_vm_grid grid;
-    struct snag_buf panes;
+    struct snag_buf input;
+    int listener, devices, audio;
+    char device[SNAG_ID_HEX_LEN + 1u], directory[80], stream[32];
+    unsigned char audio_mode, pcm[SNAG_WEB_BLOCK];
+    struct client *callback;
+    size_t sent, received;
+    size_t rows, columns;
+    char link[48u + 2u + SNAG_ID_HEX_LEN];
     struct client slots[WEB_CLIENTS], *display;
     char origin[48], bearer[8u + SNAG_ID_HEX_LEN], view[32];
     unsigned long generation;
     size_t offset;
-    bool vim, dirty;
+    bool vim, dirty, full;
 };
 
 static volatile sig_atomic_t stopped;
@@ -61,10 +73,18 @@ stop(int sig)
     snag_wakeup_send(wake[1]);
 }
 
+static int empty(struct client *, const char *);
+static int reply(struct client *, const char *, const char *, const void *, size_t);
+#include "web_audio.inc"
+
 static void
-drop(struct server *s, struct client *c)
+drop(struct snag_web *s, struct client *c)
 {
-    if (s->display == c) s->display = NULL;
+    if (s->display == c) {
+        s->display = NULL;
+        web_audio_stop(s);
+    }
+    if (s->callback == c) web_audio_stop(s);
     if (c->fd >= 0) (void)snag_socket_close(c->fd);
     snag_buf_free(&c->in);
     snag_buf_free(&c->out);
@@ -82,7 +102,7 @@ row_update(struct snag_vm_grid *grid, size_t row, struct snag_buf *out)
     int rc = -1;
     size_t end = grid->columns;
     while (end && !line[end - 1u].length && !line[end - 1u].continuation &&
-        !line[end - 1u].background && line[end - 1u].style == SNAG_VM_NATIVE) --end;
+        !line[end - 1u].background && !(line[end - 1u].style & ~SNAG_VM_NATIVE)) --end;
     for (size_t column = 0u; column < end;) {
         const struct snag_vm_cell *first = line + column;
         size_t start = column;
@@ -97,10 +117,14 @@ row_update(struct snag_vm_grid *grid, size_t row, struct snag_buf *out)
             if (cell->width > 1u || cell->length > 1u) break;
         } while (column < end && line[column].style == first->style &&
             line[column].foreground == first->foreground &&
-            line[column].background == first->background && line[column].width == 1u &&
+            line[column].background == first->background && line[column].width <= 1u &&
             line[column].length <= 1u);
-        if (snag_buf_printf(out, ",%zu,%u,%u,%u,", column - start, first->style,
-            first->foreground, first->background) < 0 ||
+        uint32_t fg = first->foreground, bg = first->background;
+        if (!(first->style & SNAG_VM_NATIVE) && grid->color) {
+            fg = (first->style >> 4u) & 15u;
+            bg = (first->style >> 9u) & 15u;
+        }
+        if (snag_buf_printf(out, ",%zu,%u,%u,%u,", column - start, first->style, fg, bg) < 0 ||
             snag_json_append_string(out, (char *)run.data, run.len) < 0) goto done;
     }
     rc = snag_buf_putc(out, ']');
@@ -109,11 +133,34 @@ done:
     return rc;
 }
 
+int
+snag_web_frame(struct snag_web *s, struct snag_vm_grid *grid, const struct snag_buf *panes,
+    size_t row, size_t column, bool visible, bool mouse)
+{
+    if (!s || !s->display) return 0;
+    struct snag_buf *out = &s->display->out;
+    if (out->len) {
+        s->full = true;
+        return 0;
+    }
+    if (snag_buf_printf(out, "[%zu,%zu,%d,%d,%d", grid->rows, grid->columns,
+        visible ? (int)row : -1, visible ? (int)column : -1,
+        mouse ? 1 : 0) < 0) return -1;
+    if (snag_buf_putc(out, ',') < 0 || snag_json_append_string(out,
+        panes ? (char *)panes->data : "", panes ? panes->len : 0u) < 0) return -1;
+    for (size_t i = 0u; i < grid->rows; ++i) {
+        if ((s->full || snag_vm_grid_row_changed(grid, i)) && row_update(grid, i, out) < 0)
+            return -1;
+    }
+    if (snag_buf_append(out, "]\n", 2u) < 0) return -1;
+    s->full = false;
+    return 1;
+}
+
 static int
-paint(struct server *s)
+paint(struct snag_web *s)
 {
     struct snag_vm_grid *grid = &s->grid;
-    struct snag_buf *out = &s->display->out;
     struct snag_vm_rectangle rect = {.rows = (unsigned int)grid->rows,
         .columns = (unsigned int)grid->columns};
     size_t row = SIZE_MAX, column = SIZE_MAX;
@@ -121,15 +168,8 @@ paint(struct server *s)
     if (snag_vm_terminal_draw(s->terminal, grid, &rect, s->offset, &row, &column) < 0)
         return -1;
     bool visible = row < grid->rows && column < grid->columns;
-    if (snag_buf_printf(out, "[%zu,%zu,%d,%d,%d", grid->rows, grid->columns,
-        visible ? (int)row : -1, visible ? (int)column : -1,
-        snag_vm_terminal_mouse(s->terminal) ? 1 : 0) < 0) return -1;
-    if (snag_buf_putc(out, ',') < 0 || snag_json_append_string(out,
-        s->panes.len ? (char *)s->panes.data : "", s->panes.len) < 0) return -1;
-    for (size_t i = 0u; i < grid->rows; ++i) {
-        if (snag_vm_grid_row_changed(grid, i) && row_update(grid, i, out) < 0) return -1;
-    }
-    if (snag_buf_append(out, "]\n", 2u) < 0) return -1;
+    if (snag_web_frame(s, grid, NULL, row, column, visible,
+        snag_vm_terminal_mouse(s->terminal)) < 0) return -1;
     snag_vm_grid_commit(grid, row, column, visible);
     s->dirty = false;
     return 0;
@@ -169,25 +209,10 @@ number(const char *text, size_t max, size_t *value)
     return true;
 }
 
-static int
-panes(void *opaque, const void *bytes, size_t length)
-{
-    struct server *s = opaque;
-    size_t prefix = sizeof(SNAG_WEB_PANES) - 1u;
-    if (length <= prefix + 2u || memcmp(bytes, SNAG_WEB_PANES, prefix)) return 0;
-    const char *text = (const char *)bytes + prefix;
-    length -= prefix + 2u;
-    for (size_t i = 0; i < length; ++i)
-        if (!text[i] || !strchr("0123456789;,", text[i])) return 0;
-    s->panes.max = SIZE_MAX;
-    snag_buf_reset(&s->panes);
-    return snag_buf_append(&s->panes, text, length);
-}
-
 /* Only a caller holding the launch URL can create the PTY, resize it or
  * submit input. Each new stream supersedes the old tab's input lease. */
 static int
-open_display(struct server *s, struct client *c, char *body, bool open)
+open_display(struct snag_web *s, struct client *c, char *body, bool open)
 {
     char *space = strchr(body, ' ');
     if (!space) return empty(c, "400 Bad Request");
@@ -196,15 +221,21 @@ open_display(struct server *s, struct client *c, char *body, bool open)
     if (!number(body, USHRT_MAX, &rows) || !number(space, USHRT_MAX, &columns) ||
         !rows || !columns || rows > SNAG_MEMORY_LIMIT / (2u * sizeof(struct snag_vm_cell)) /
         columns) return empty(c, "400 Bad Request");
-    if (snag_vm_grid_resize(&s->grid, rows, columns) < 0) return -1;
-    if (!s->terminal) {
-        s->terminal = snag_vm_terminal_command(s->argv, (unsigned int)rows,
-            (unsigned int)columns, s->vim ? panes : NULL, s);
-        if (!s->terminal) return -1;
-    } else if (snag_vm_terminal_resize(s->terminal, (unsigned int)rows,
-        (unsigned int)columns) < 0) return -1;
-    s->offset = 0u;
-    s->dirty = true;
+    if (s->vim) {
+        s->rows = rows;
+        s->columns = columns;
+        s->full = true;
+    } else {
+        if (snag_vm_grid_resize(&s->grid, rows, columns) < 0) return -1;
+        if (!s->terminal) {
+            s->terminal = snag_vm_terminal_command(s->argv, s->device, (unsigned int)rows,
+                (unsigned int)columns, NULL, NULL);
+            if (!s->terminal) return -1;
+        } else if (snag_vm_terminal_resize(s->terminal, (unsigned int)rows,
+            (unsigned int)columns) < 0) return -1;
+        s->offset = 0u;
+        s->dirty = true;
+    }
     if (!open) return empty(c, "200 OK");
     if (s->display) drop(s, s->display);
     s->display = c;
@@ -215,14 +246,17 @@ open_display(struct server *s, struct client *c, char *body, bool open)
 }
 
 static int
-dispatch(struct server *s, struct client *c, const char *request, const char *view)
+dispatch(struct snag_web *s, struct client *c, const char *request, const char *view,
+    const char *audio)
 {
     char *body = (char *)c->in.data + c->body;
     if (!strcmp(request, "POST /open HTTP/1.1"))
         return open_display(s, c, body, true);
     if (!s->display || !view || strcmp(view, s->view)) return empty(c, "409 Conflict");
+    if (!strcmp(request, "POST /audio HTTP/1.1")) return web_audio_request(s, c, audio);
     if (!strcmp(request, "POST /size HTTP/1.1")) return open_display(s, c, body, false);
     if (!strcmp(request, "POST /scroll HTTP/1.1")) {
+        if (s->vim) return empty(c, "200 OK");
         size_t n, rows = snag_vm_terminal_history_rows(s->terminal);
         if (!number(body + (*body == '-'), USHRT_MAX, &n)) return empty(c, "400 Bad Request");
         if (s->offset > rows) s->offset = rows;
@@ -230,6 +264,12 @@ dispatch(struct server *s, struct client *c, const char *request, const char *vi
         else s->offset = n < rows - s->offset ? s->offset + n : rows;
         s->dirty = true;
     } else if (!strcmp(request, "POST /input HTTP/1.1")) {
+        if (s->vim) {
+            if (s->input.len) return empty(c, "409 Input pending");
+            if (snag_buf_append(&s->input, body, c->length) < 0) return -1;
+            c->input = true;
+            return empty(c, "200 OK");
+        }
         if (snag_vm_terminal_writing(s->terminal)) return empty(c, "409 Input pending");
         c->input = true;
         struct snag_vm_input_event event = {.kind = SNAG_VM_RAW,
@@ -244,7 +284,7 @@ dispatch(struct server *s, struct client *c, const char *request, const char *vi
 /* One fixed-length request per socket. Never forward a request, reuse an
  * ambiguous connection, expose files or interpret terminal text as HTML. */
 static int
-parse(struct server *s, struct client *c)
+parse(struct snag_web *s, struct client *c)
 {
     if (snag_buf_terminate(&c->in) < 0) return -1;
     if (c->body && c->in.len < c->body + c->length) return 0;
@@ -258,6 +298,7 @@ parse(struct server *s, struct client *c)
     start[c->body] = '\0';
     char *end = start + c->body - 4u;
     const char *host = NULL, *origin = NULL, *auth = NULL, *length = NULL, *view = NULL;
+    const char *audio = NULL;
     char *line = strstr(start, "\r\n");
     *line = '\0';
     while (line < end) {
@@ -274,6 +315,7 @@ parse(struct server *s, struct client *c)
         else if (!strcasecmp(key, "Origin")) slot = &origin;
         else if (!strcasecmp(key, "Authorization")) slot = &auth;
         else if (!strcasecmp(key, "Content-Length")) slot = &length;
+        else if (!strcasecmp(key, "X-Audio")) slot = &audio;
         else if (!strcasecmp(key, "X-View")) slot = &view;
         else if (!strcasecmp(key, "Transfer-Encoding")) return empty(c, "400 Bad Request");
         else continue;
@@ -291,13 +333,14 @@ parse(struct server *s, struct client *c)
     if (!length || !number(length, WEB_BODY, &c->length)) return empty(c, "400 Bad Request");
     if (c->in.len < c->body + c->length) return 0;
     if (c->in.len != c->body + c->length) return empty(c, "400 Bad Request");
-    if (strcmp(start, "POST /input HTTP/1.1") && memchr(data + c->body, 0, c->length))
+    if (strcmp(start, "POST /input HTTP/1.1") && strcmp(start, "POST /audio HTTP/1.1") &&
+        memchr(data + c->body, 0, c->length))
         return empty(c, "400 Bad Request");
-    return dispatch(s, c, start, view);
+    return dispatch(s, c, start, view, audio);
 }
 
 static int
-service(struct server *s, struct client *c, short events)
+service(struct snag_web *s, struct client *c, short events)
 {
     if (events & (POLLERR | POLLHUP | POLLNVAL)) {
         drop(s, c);
@@ -320,7 +363,8 @@ service(struct server *s, struct client *c, short events)
         unsigned char bytes[16384];
         ssize_t n = snag_socket_recv(c->fd, bytes, sizeof(bytes));
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) return 0;
-        if (n <= 0 || c == s->display || snag_buf_append(&c->in, bytes, (size_t)n) < 0)
+        if (n <= 0 || c == s->display || c == s->callback ||
+            snag_buf_append(&c->in, bytes, (size_t)n) < 0)
             drop(s, c);
         else return parse(s, c);
     }
@@ -328,7 +372,7 @@ service(struct server *s, struct client *c, short events)
 }
 
 static void
-admit(struct server *s, int listener)
+admit(struct snag_web *s, int listener)
 {
     int fd = snag_socket_accept(listener);
     if (fd < 0) return;
@@ -345,40 +389,84 @@ admit(struct server *s, int listener)
     (void)snag_socket_close(fd);
 }
 
+size_t
+snag_web_poll(struct snag_web *s, struct pollfd *fds, int *timeout)
+{
+    if (!s) return 0u;
+    if (!fds) return WEB_FDS;
+    bool writing = snag_vm_terminal_writing(s->terminal);
+    bool done = s->terminal && snag_vm_terminal_fd(s->terminal) < 0;
+    fds[0] = (struct pollfd){.fd = s->listener, .events = POLLIN};
+    uint64_t now = snag_monotonic_ms();
+    for (size_t i = 0u; i < WEB_CLIENTS; ++i) {
+        struct client *c = s->slots + i;
+        if (c->fd >= 0 && (c != s->display || done)) {
+            if (now >= c->deadline) drop(s, c);
+            else if (*timeout < 0 || c->deadline - now < (uint64_t)*timeout)
+                *timeout = (int)(c->deadline - now);
+        }
+        fds[i + 1u] = (struct pollfd){.fd = c->fd,
+            .events = c->input && writing ? 0 : c->out.len ? POLLOUT : POLLIN};
+    }
+    fds[WEB_FDS - 2u] = (struct pollfd){.fd = s->devices, .events = POLLIN};
+    fds[WEB_FDS - 1u] = (struct pollfd){.fd = s->audio, .events = POLLIN |
+        (s->callback && s->sent < SNAG_WEB_BLOCK ? POLLOUT : 0)};
+    return WEB_FDS;
+}
+
+int
+snag_web_step(struct snag_web *s, const struct pollfd *fds, struct snag_buf *input)
+{
+    if (!s) return 0;
+    if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) return snag_errno(EIO);
+    for (size_t i = 0u; i < WEB_CLIENTS; ++i) {
+        struct client *c = s->slots + i;
+        if (c->fd < 0 || !fds[i + 1u].revents) continue;
+        if (service(s, c, fds[i + 1u].revents) < 0) {
+            if (!s->vim) return -1;
+            drop(s, c);
+        } else if (s->vim && c->input && (fds[i + 1u].revents & POLLIN)) {
+            /* :web off and :qa may close the listener in this turn. */
+            (void)service(s, c, POLLOUT);
+        }
+    }
+    if (s->audio >= 0 && fds[WEB_FDS - 1u].revents &&
+        web_audio_io(s, fds[WEB_FDS - 1u].revents) < 0) web_audio_stop(s);
+    if (fds[WEB_FDS - 2u].revents & POLLIN) {
+        int fd = snag_socket_accept(s->devices);
+        if (fd >= 0) {
+            if (s->audio >= 0 || !s->display) (void)snag_socket_close(fd);
+            else s->audio = fd;
+        }
+    }
+    if (fds[0].revents & POLLIN) admit(s, s->listener);
+    if (input && s->input.len) {
+        *input = s->input;
+        s->input = (struct snag_buf){.max = WEB_BODY};
+    }
+    return s->display && !s->display->out.len && s->full;
+}
+
 static int
-serve(struct server *s, int listener)
+serve(struct snag_web *s)
 {
     while (!stopped) {
         int pty = snag_vm_terminal_fd(s->terminal);
-        bool writing = snag_vm_terminal_writing(s->terminal);
         bool done = s->terminal && pty < 0;
         if (s->display && !s->display->out.len && s->dirty && paint(s) < 0) return -1;
         if (done && (!s->display || !s->display->out.len)) return 0;
-        struct pollfd fds[3u + WEB_CLIENTS] = {
-            {.fd = listener, .events = POLLIN},
-            {.fd = pty, .events = POLLIN | (writing ? POLLOUT : 0)},
+        struct pollfd fds[2u + WEB_FDS] = {
+            {.fd = pty, .events = POLLIN | (snag_vm_terminal_writing(s->terminal) ? POLLOUT : 0)},
             {.fd = wake[0], .events = POLLIN}};
-        uint64_t now = snag_monotonic_ms();
         int timeout = -1;
-        for (size_t i = 0u; i < WEB_CLIENTS; ++i) {
-            struct client *c = s->slots + i;
-            if (c->fd >= 0 && (c != s->display || done)) {
-                if (now >= c->deadline) drop(s, c);
-                else if (timeout < 0 || c->deadline - now < (uint64_t)timeout)
-                    timeout = (int)(c->deadline - now);
-            }
-            fds[i + 3u].fd = c->fd;
-            /* Acknowledge input only after the PTY accepts it. */
-            fds[i + 3u].events = c->out.len ? POLLOUT : POLLIN;
-            if (c->input && writing) fds[i + 3u].events = 0;
-        }
+        (void)snag_web_poll(s, fds + 2u, &timeout);
         if (done && !s->display) return 0;
-        if (poll(fds, WEB_CLIENTS + 3u, timeout) < 0) {
+        if (poll(fds, WEB_FDS + 2u, timeout) < 0) {
             if (errno == EINTR) continue;
             return -1;
         }
         if (stopped) break;
-        if (fds[1].revents) {
+        if (fds[0].revents) {
             int changed = snag_vm_terminal_step(s->terminal);
             if (changed < 0) return -1;
             if (changed) s->dirty = true;
@@ -386,14 +474,112 @@ serve(struct server *s, int listener)
             if (snag_vm_terminal_fd(s->terminal) < 0 && s->display)
                 s->display->deadline = snag_monotonic_ms() + 2000u;
         }
-        for (size_t i = 0u; i < WEB_CLIENTS; ++i) {
-            struct client *c = s->slots + i;
-            if (c->fd >= 0 && fds[i + 3u].revents &&
-                service(s, c, fds[i + 3u].revents) < 0) return -1;
-        }
-        if (fds[0].revents & POLLIN) admit(s, listener);
+        if (snag_web_step(s, fds + 2u, NULL) < 0) return -1;
     }
     return 0;
+}
+
+void
+snag_web_close(struct snag_web *s)
+{
+    if (!s) return;
+    web_audio_close(s);
+    (void)snag_socket_close(s->listener);
+    for (size_t i = 0u; i < WEB_CLIENTS; ++i) drop(s, s->slots + i);
+    snag_buf_free(&s->input);
+    snag_vm_grid_free(&s->grid);
+    free(s);
+}
+
+struct snag_web *
+snag_web_open(int port)
+{
+    struct snag_web *s = calloc(1u, sizeof(*s));
+    if (!s) return NULL;
+    s->devices = s->audio = -1;
+    s->vim = true;
+    s->input.max = WEB_BODY;
+    for (size_t i = 0u; i < WEB_CLIENTS; ++i) s->slots[i].fd = -1;
+    struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    address.sin_port = htons((uint16_t)port);
+    socklen_t length = sizeof(address);
+    memcpy(s->bearer, "Bearer ", 7u);
+    int fd = s->listener = snag_socket_open(AF_INET, SOCK_STREAM, 0);
+    int reuse = 1;
+    if (fd < 0 || (port && setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse))) ||
+        snag_random_id(s->bearer + 7u) < 0 || web_audio_listen(s) < 0 ||
+        snag_socket_bind(fd, (struct sockaddr *)&address, length) < 0 ||
+        snag_socket_listen(fd, WEB_CLIENTS) < 0 ||
+        getsockname(fd, (struct sockaddr *)&address, &length) < 0) {
+        int saved = errno;
+        snag_web_close(s);
+        errno = saved;
+        return NULL;
+    }
+    (void)snprintf(s->origin, sizeof(s->origin), "http://127.0.0.1:%u",
+        (unsigned int)ntohs(address.sin_port));
+    (void)snprintf(s->link, sizeof(s->link), "%s/#%s", s->origin, s->bearer + 7u);
+    return s;
+}
+
+const char *
+snag_web_audio(const struct snag_web *s)
+{
+    return s->device;
+}
+
+const char *
+snag_web_link(const struct snag_web *s)
+{
+    return s->link;
+}
+
+bool
+snag_web_connected(const struct snag_web *s)
+{
+    return s && s->display;
+}
+
+void
+snag_web_size(const struct snag_web *s, size_t *rows, size_t *columns)
+{
+    *rows = s->rows;
+    *columns = s->columns;
+}
+
+static int
+print_link(const struct snag_web *s)
+{
+    if (printf("Open this private terminal link in your browser (Ctrl-C to stop):\n%s\n",
+        s->link) < 0) return -1;
+    return fflush(stdout);
+}
+
+/* Browser-only Vim waits for an authenticated viewport before opening panes. */
+int
+snag_web_wait(struct snag_web *s)
+{
+    stopped = 0;
+    struct snag_shutdown shutdown = {0};
+    int rc = -1;
+    if (snag_wakeup_create(wake) < 0 || snag_shutdown_install(&shutdown, stop, true) < 0)
+        goto out;
+    if (print_link(s) < 0) goto out;
+    while (!stopped && !s->display) {
+        struct pollfd fds[WEB_FDS + 1u] = {{.fd = wake[0], .events = POLLIN}};
+        int timeout = -1;
+        (void)snag_web_poll(s, fds + 1u, &timeout);
+        if (poll(fds, WEB_FDS + 1u, timeout) < 0) {
+            if (errno == EINTR) continue;
+            goto out;
+        }
+        if (snag_web_step(s, fds + 1u, NULL) < 0) goto out;
+    }
+    rc = stopped ? 0 : 1;
+out:
+    snag_shutdown_finish(&shutdown);
+    snag_wakeup_close(wake);
+    return rc;
 }
 
 static int
@@ -415,47 +601,34 @@ finish(struct snag_vm_terminal *terminal)
 }
 
 int
-snag_web_run(const char *program, bool vim, int argc, char **argv, const char *option)
+snag_web_run(const char *program, int argc, char **argv, const char *option,
+    const char *listen)
 {
-    struct server server = {.vim = vim};
-    for (size_t i = 0u; i < WEB_CLIENTS; ++i) server.slots[i].fd = -1;
+    struct snag_web *s = snag_web_open(snag_cli_web_port(listen));
     char *path = snag_program_path(program);
     const char **command = calloc((size_t)argc + 3u, sizeof(*command));
-    int listener = -1, rc = -1;
+    int rc = -1;
     struct snag_shutdown shutdown = {0};
-    if (!path || !command) goto out;
+    if (!path || !command || !s) goto out;
     size_t count = 0u;
     command[count++] = path;
-    if (vim) command[count++] = "vm";
     for (int i = 0; i < argc; ++i) {
-        if (argv[i] == option) continue;
+        if (argv[i] == option || argv[i] == listen) continue;
         /* Keep a leading positional prompt out of subcommand dispatch. */
         if (count == 1u && argv[i][0] != '-') command[count++] = "--";
         command[count++] = argv[i];
     }
-    server.argv = command;
-    struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
-    socklen_t length = sizeof(address);
-    (void)memcpy(server.bearer, "Bearer ", 7u);
+    s->argv = command;
+    s->vim = false;
     stopped = 0;
-    if (snag_random_id(server.bearer + 7u) < 0 || snag_wakeup_create(wake) < 0 ||
-        snag_shutdown_install(&shutdown, stop, true) < 0) goto out;
-    listener = snag_socket_open(AF_INET, SOCK_STREAM, 0);
-    if (listener < 0 || snag_socket_bind(listener, (struct sockaddr *)&address, length) < 0 ||
-        snag_socket_listen(listener, WEB_CLIENTS) < 0 ||
-        getsockname(listener, (struct sockaddr *)&address, &length) < 0) goto out;
-    (void)snprintf(server.origin, sizeof(server.origin), "http://127.0.0.1:%u",
-        (unsigned int)ntohs(address.sin_port));
-    if (printf("Open this private terminal link in your browser (Ctrl-C to stop):\n%s/#%s\n",
-        server.origin, server.bearer + 7u) < 0 || fflush(stdout) < 0) goto out;
-    rc = serve(&server, listener);
+    if (snag_wakeup_create(wake) < 0 || snag_shutdown_install(&shutdown, stop, true) < 0)
+        goto out;
+    if (print_link(s) < 0) goto out;
+    rc = serve(s);
 out:
     if (rc < 0) (void)fprintf(stderr, "snajpagent: web terminal: %s\n", strerror(errno));
-    if (listener >= 0) (void)snag_socket_close(listener);
-    for (size_t i = 0u; i < WEB_CLIENTS; ++i) drop(&server, server.slots + i);
-    int status = finish(server.terminal);
-    snag_buf_free(&server.panes);
-    snag_vm_grid_free(&server.grid);
+    int status = s ? finish(s->terminal) : 1;
+    snag_web_close(s);
     snag_shutdown_finish(&shutdown);
     snag_wakeup_close(wake);
     free(command);
@@ -464,13 +637,14 @@ out:
 }
 #else
 int
-snag_web_run(const char *program, bool vim, int argc, char **argv, const char *option)
+snag_web_run(const char *program, int argc, char **argv, const char *option,
+    const char *listen)
 {
     (void)program;
-    (void)vim;
     (void)argc;
     (void)argv;
     (void)option;
+    (void)listen;
     (void)fprintf(stderr, "snajpagent: --web requires a POSIX build with Vim support\n");
     return 2;
 }

@@ -10,7 +10,7 @@ struct snag_vm_terminal;
 
 #ifndef _WIN32
 /* Outer terminal for an interactive command with its own controlling PTY. */
-struct snag_vm_terminal *snag_vm_terminal_command(const char *const *argv,
+struct snag_vm_terminal *snag_vm_terminal_command(const char *const *argv, const char *audio,
     unsigned int rows, unsigned int columns, int (*emit)(void *, const void *, size_t),
     void *opaque);
 void snag_vm_terminal_stop(struct snag_vm_terminal *);
