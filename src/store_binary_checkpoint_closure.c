@@ -604,25 +604,3 @@ done:
     }
     return rc;
 }
-
-#ifdef SNAJPAGENT_TEST_STORE_FIXTURES
-int
-snag_binary_checkpoint_access_capture(int fd, const struct snag_binary_anchor *through,
-    const struct snag_binary_checkpoint_index *available,
-    const struct snag_binary_index_tree *frontier,
-    const struct snag_binary_checkpoint_sources *sources, const struct snag_session *state,
-    const void *provider_bytes, size_t provider_size, bool (*cancelled)(void *), void *opaque,
-    struct snag_buf *out)
-{
-    if (fd < 0 || !through || !available || !frontier || !out) return snag_errno(EINVAL);
-    struct snag_binary_checkpoint_access_plan plan = {0};
-    if (snag_binary_checkpoint_access_plan_build(&plan, through, sources, state,
-            provider_bytes, provider_size, cancelled, opaque) < 0) return -1;
-    int rc = snag_binary_checkpoint_access_plan_read(fd, -1, &plan, available, frontier,
-        cancelled, opaque, out);
-    int saved = errno;
-    snag_binary_checkpoint_access_plan_free(&plan);
-    errno = saved;
-    return rc;
-}
-#endif /* SNAJPAGENT_TEST_STORE_FIXTURES */
