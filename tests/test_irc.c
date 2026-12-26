@@ -2778,7 +2778,7 @@ test_callback_failure(void)
 }
 
 static void
-test_typed_channel_checkpoint(void)
+test_typed_channel_replay(void)
 {
     const char *rooms[] = {"$side", "&local", "+public", "!idroom", "#colon:name"};
     struct snag_config config;
@@ -2810,31 +2810,21 @@ test_typed_channel_checkpoint(void)
         ++event.sequence;
         strcpy(event.text, "waves");
         event.route.action = true;
-        assert(snag_irc_core_restore_event(source, &event) == 0);
-        json_t *saved = snag_irc_core_checkpoint(source);
-        assert(saved && snag_irc_core_restore_checkpoint(restored, saved) == 0);
-        json_t *roundtrip = snag_irc_core_checkpoint(restored);
-        assert(roundtrip && json_equal(saved, roundtrip));
-        json_decref(roundtrip);
-        assert(snag_irc_core_received(restored, &event));
+        json_t *data = snag_irc_event_data(&event);
+        struct snag_irc_event decoded;
+        assert(data && snag_irc_event_record_read("irc_event_v2", data, &decoded) == 0);
+        assert(decoded.route.action && !strcmp(decoded.room, rooms[i]));
+        assert(snag_irc_core_restore_event(source, &decoded) == 0);
+        assert(snag_irc_core_copy_history(restored, source, false) == 0);
+        assert(snag_irc_core_received(restored, &decoded));
+
+        assert(json_object_set_new(data, "room", json_string(":invalid")) == 0);
+        assert(snag_irc_event_record_read("irc_event_v2", data, &event) < 0);
+        json_decref(data);
 
         /* Typed channel syntax does not broaden old untyped journal records. */
-        event.routed = false;
-        assert(snag_irc_core_restore_event(restored, &event) < 0 && errno == EINVAL);
-        for (unsigned int bad_field = 0u; bad_field < 3u; ++bad_field) {
-            json_t *bad = json_deep_copy(saved);
-            const char *section = bad_field == 0u   ? "cursors"
-                                  : bad_field == 1u ? "members"
-                                                    : "history";
-            json_t *entry = json_array_get(json_object_get(bad, section), 0u);
-            assert(json_object_set_new(entry, "room", json_string(":invalid")) == 0);
-            assert(snag_irc_core_restore_checkpoint(restored, bad) < 0 && errno == EINVAL);
-            roundtrip = snag_irc_core_checkpoint(restored);
-            assert(roundtrip && json_equal(saved, roundtrip));
-            json_decref(roundtrip);
-            json_decref(bad);
-        }
-        json_decref(saved);
+        decoded.routed = false;
+        assert(snag_irc_core_restore_event(restored, &decoded) < 0 && errno == EINVAL);
         snag_irc_core_close(source);
         snag_irc_core_close(restored);
     }
@@ -2898,7 +2888,7 @@ test_replay_membership_boundaries(void)
 }
 
 static void
-test_replay_checkpoint(void)
+test_replay_history_copy(void)
 {
     struct snag_config config;
     struct snag_irc_core *source = NULL, *restored = NULL, *small = NULL;
@@ -2944,49 +2934,23 @@ test_replay_checkpoint(void)
     }
 
     /* Both JOINs have left the visible ring; authority and dedup still survive. */
-    json_t *saved = snag_irc_core_checkpoint(source);
-    assert(saved && json_array_size(json_object_get(saved, "history")) == 2u);
-    assert(json_array_size(json_object_get(saved, "members")) == 2u);
-    assert(json_array_size(json_object_get(saved, "cursors")) == 2u);
-    assert(snag_irc_core_restore_checkpoint(restored, saved) == 0);
-    json_t *roundtrip = snag_irc_core_checkpoint(restored);
-    assert(roundtrip && json_equal(saved, roundtrip));
-    json_decref(roundtrip);
+    assert(snag_irc_core_copy_history(restored, source, false) == 0);
     assert(snag_irc_core_received(restored, &quiet));
     assert(snag_irc_core_received(restored, &event));
 
-    /* Reject late corruption and conflicting metadata without partial adoption. */
-    for (unsigned int i = 0u; i < 8u; ++i) {
-        json_t *bad = json_deep_copy(saved);
-        json_t *cursors = json_object_get(bad, "cursors");
-        json_t *members = json_object_get(bad, "members");
-        json_t *history = json_object_get(bad, "history");
-        assert(bad);
-        if (i == 0u)
-            assert(
-                json_object_set_new(json_array_get(cursors, 1u), "sequence", json_integer(0)) == 0);
-        else if (i == 1u)
-            assert(json_array_append(cursors, json_array_get(cursors, 0u)) == 0);
-        else if (i == 2u)
-            assert(json_array_append(members, json_array_get(members, 0u)) == 0);
-        else if (i == 3u)
-            assert(json_object_set_new(
-                       json_array_get(history, 1u), "room", json_string("invalid")) == 0);
-        else if (i == 4u)
-            assert(json_object_set_new(bad, "v", json_integer(2)) == 0);
-        else if (i == 5u)
-            assert(json_array_set(history, 1u, json_array_get(history, 0u)) == 0);
-        else if (i == 6u)
-            assert(
-                json_object_set_new(json_array_get(cursors, 0u), "sequence", json_integer(1)) == 0);
-        else
-            while (json_array_size(history) <= SNAG_CONFIG_IRC_HISTORY_MAX)
-                assert(json_array_append(history, json_array_get(history, 0u)) == 0);
-        assert(snag_irc_core_restore_checkpoint(restored, bad) < 0 && errno == EINVAL);
-        roundtrip = snag_irc_core_checkpoint(restored);
-        assert(roundtrip && json_equal(saved, roundtrip));
-        json_decref(roundtrip);
-        json_decref(bad);
+    for (unsigned int limit = 0u; limit < 2u; ++limit) {
+        config.irc.history_lines = limit;
+        assert(snag_irc_core_open(&small, &config, "/fixture", false, NULL, NULL, NULL, error,
+                   sizeof(error)) == 0);
+        assert(snag_irc_core_copy_history(small, source, false) == 0);
+        assert(snag_irc_core_received(small, &quiet));
+        assert(snag_irc_core_received(small, &event));
+        struct snag_buf history = {.max = 4096u};
+        assert(snag_irc_core_history(small, &history) == 0 && snag_buf_terminate(&history) == 0);
+        assert(!strstr((char *)history.data, "first"));
+        assert((strstr((char *)history.data, "second") != NULL) == (limit == 1u));
+        snag_buf_free(&history);
+        snag_irc_core_close(small);
     }
 
     ++event.sequence;
@@ -2996,32 +2960,13 @@ test_replay_checkpoint(void)
     event.kind = SNAG_IRC_MODE;
     strcpy(event.text, "+o visitor");
     assert(snag_irc_core_restore_event(restored, &event) == 0);
-    /* A restored host continues the original stream, not a newly minted one. */
+    /* A replacement host continues the original stream. */
     assert(snag_irc_core_send(
-               restored, true, SNAG_IRC_MESSAGE, "after checkpoint", error, sizeof(error)) == 0);
+               restored, true, SNAG_IRC_MESSAGE, "after replay", error, sizeof(error)) == 0);
     assert(capture.events[SNAG_IRC_MESSAGE] == 1u);
     assert(capture.last_message.sequence == event.sequence + 1u);
     assert(!strcmp(capture.last_message.stream, event.stream));
 
-    for (unsigned int limit = 0u; limit < 2u; ++limit) {
-        config.irc.history_lines = limit;
-        assert(snag_irc_core_open(&small, &config, "/fixture", false, NULL, NULL, NULL, error,
-                   sizeof(error)) == 0);
-        assert(snag_irc_core_restore_checkpoint(small, saved) == 0);
-        roundtrip = snag_irc_core_checkpoint(small);
-        assert(roundtrip && json_array_size(json_object_get(roundtrip, "history")) == limit);
-        assert(
-            json_equal(json_object_get(saved, "members"), json_object_get(roundtrip, "members")));
-        assert(
-            json_equal(json_object_get(saved, "cursors"), json_object_get(roundtrip, "cursors")));
-        if (limit)
-            assert(!strcmp(
-                snag_json_string(json_array_get(json_object_get(roundtrip, "history"), 0u), "text"),
-                "second"));
-        json_decref(roundtrip);
-        snag_irc_core_close(small);
-    }
-    json_decref(saved);
     snag_irc_core_close(source);
     snag_irc_core_close(restored);
     snag_config_free(&config);
@@ -3069,8 +3014,8 @@ main(int argc, char **argv)
     }
     test_validation();
     test_replay_membership_boundaries();
-    test_replay_checkpoint();
-    test_typed_channel_checkpoint();
+    test_replay_history_copy();
+    test_typed_channel_replay();
     test_cli_network_roles();
     test_listener_collision();
     test_runtime_roles();
