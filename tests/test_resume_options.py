@@ -450,7 +450,7 @@ def check_view_preferences(binary):
                             (["--view", "chat", "-e", "--", "unused"],
                              b"--view selects an interactive view"),
                             (["--attach", "unused", "--view", "chat"],
-                             b"--attach accepts only")):
+                             b"--attach accepts --web or --no-web, --dotdir")):
                         invalid = subprocess.run([*base, *flags], cwd=root,
                                                  capture_output=True, timeout=5)
                         assert invalid.returncode and message in invalid.stderr, invalid.stderr
