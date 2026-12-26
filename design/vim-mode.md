@@ -95,6 +95,11 @@ source typing before changing a pane; a failed checkpoint leaves the pane intact
 Windows retains its existing direct-session path;
 the native terminal subprocess implementation remains open there.
 
+`/voice` runs as a pane command. Focus changes leave the conversation and its
+audio controls with the originating session. The session owner holds the
+microphone reservation across changes of focus, mute and connection renewal.
+Another session must start explicitly once the first releases it.
+
 Audio activation requires two presentation receipts. The ordinary frontend first
 writes its prompt and an ordered frame marker to the PTY. Vim consumes that marker,
 flushes those cells to the outer terminal, then acknowledges the owner audio epoch.

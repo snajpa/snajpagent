@@ -218,6 +218,8 @@ stay with the session.
 
 `/dictate` inserts speech into your draft. `/voice on`, `/voice mute` and
 `/voice off` control conversation audio; `/play asset:ID` plays saved audio.
+In Vim, voice stays with the session where you started it. Use `/voice off`
+there before starting it in another session. Muting keeps the microphone reserved.
 Speech can inspect, steer or queue coding work while preserving typed drafts.
 Voice uses your selected provider's credentials. A codex-lb gateway needs its
 `/backend-api/codex` base. Use a headset and HTTPS or a secure tunnel outside

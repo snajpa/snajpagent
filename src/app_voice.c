@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 /* One live socket/device owner; the coding/session owner exchanges bounded
  * notices and serialized, correlated coding results. No second executor. */
@@ -118,6 +119,7 @@ struct voice_handoff {
     char submitted[SNAG_MAX_PROVIDER_ID + 1u];
 };
 struct app_voice {
+    int capture_lock;
     pthread_t thread;
     pthread_mutex_t mutex;
     atomic_bool stop, muted, mute_pending, activate, done;
@@ -963,6 +965,7 @@ snag_app_voice_fixture(struct app_state *app, const json_t *notices, bool done)
     if (app->voice) return -1;
     struct app_voice *v = calloc(1, sizeof(*v));
     if (!v) return -1;
+    v->capture_lock = -1;
     v->debug = app->cli && app->cli->debug;
     if (pthread_mutex_init(&v->mutex, NULL)) {
         free(v);
@@ -2426,6 +2429,7 @@ snag_app_voice_close(struct app_state *app)
     json_decref(v->result);
     json_decref(v->context);
     pthread_mutex_destroy(&v->mutex);
+    if (v->capture_lock >= 0) (void)close(v->capture_lock);
     free(v);
     app->voice = NULL;
 }
@@ -4281,13 +4285,18 @@ voice_start(struct app_state *app, bool muted, uint64_t attachment)
         return snag_ui_text(&app->ui, SNAG_UI_ERROR,
             "Provider transcription requires linked media encoding; microphone stayed off.");
 #endif
-    if (snag_ui_voice(&app->ui, "[voice connecting; mic off; /voice off cancels] ") != 0)
+    char error[256];
+    int lock = snag_app_capture_lock(app, error, sizeof(error));
+    if (lock < 0) return snag_ui_text(&app->ui, SNAG_UI_ERROR, error);
+    if (snag_ui_voice(&app->ui, "[voice connecting; mic off; /voice off cancels] ") != 0) {
+        (void)close(lock);
         return snag_ui_text(&app->ui, SNAG_UI_ERROR,
             "Voice requires a raw interactive terminal with a visible capture prompt.");
-    char
-        message[SNAG_CONFIG_URL_MAX + SNAG_CONFIG_MODEL_MAX + SNAG_CONFIG_PROVIDER_NAME_MAX + 256u],
-        error[256];
+    }
+    char message[SNAG_CONFIG_URL_MAX + SNAG_CONFIG_MODEL_MAX +
+        SNAG_CONFIG_PROVIDER_NAME_MAX + 256u];
     if (snag_session_persist(&app->store, &app->session, error, sizeof(error)) < 0) {
+        (void)close(lock);
         snag_ui_audio(&app->ui, "", false);
         return snag_ui_text(&app->ui, SNAG_UI_ERROR, error);
     }
@@ -4304,9 +4313,15 @@ voice_start(struct app_state *app, bool muted, uint64_t attachment)
             "Voice sends microphone audio and coding context to %.*s. "
             "Use /voice mute or /voice off.",
         (int)sizeof(cfg->provider) - 1, cfg->provider);
-    if (snag_ui_text(&app->ui, SNAG_UI_HOST, message) < 0) return -1;
     struct app_voice *v = calloc(1, sizeof(*v));
-    if (!v) return -1;
+    if (!v || snag_ui_text(&app->ui, SNAG_UI_HOST, message) < 0 ||
+        pthread_mutex_init(&v->mutex, NULL)) {
+        (void)close(lock);
+        free(v);
+        snag_ui_audio(&app->ui, "", false);
+        return -1;
+    }
+    v->capture_lock = lock;
     v->debug = app->cli && app->cli->debug;
     v->provider = *provider;
     v->provider.models = NULL;
@@ -4321,10 +4336,6 @@ voice_start(struct app_state *app, bool muted, uint64_t attachment)
     /* Configuration reload is excluded while voice owns this borrowed source. */
     v->root_fd = app->store.root_fd;
     snag_credential_clear(&v->credential);
-    if (pthread_mutex_init(&v->mutex, NULL)) {
-        free(v);
-        return -1;
-    }
     atomic_init(&v->stop, false);
     atomic_init(&v->muted, muted);
     atomic_init(&v->mute_pending, false);

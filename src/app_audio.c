@@ -2,17 +2,21 @@
 #include "app_internal.h"
 #include "audio_device.h"
 #include "av.h"
+#include "fs.h"
 #include "provider.h"
 #include "secret.h"
 #include "secret_source.h"
 #include "json.h"
 #include "media.h"
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 /* Engine-owned local audio. The device callback only moves bounded samples. */
 struct app_audio {
     struct snag_audio_device *device;
+    int capture_lock;
     struct snag_av_audio *decoder;
     struct snag_buf wav;
     uint64_t started, drained, attachment;
@@ -20,6 +24,23 @@ struct app_audio {
     int16_t pending[16384];
     uint32_t frames, offset;
 };
+
+/* Session owners are separate processes. Keep the same private inode across
+ * starts; closing the descriptor (including on owner exit) releases it. */
+int
+snag_app_capture_lock(struct app_state *app, char *error, size_t size)
+{
+    int fd = snag_create_private_at(app->store.root_fd, "capture.lock", false);
+    if (fd >= 0) {
+        if (snag_lock_file(fd, false) == 0) return fd;
+        int saved = errno;
+        (void)close(fd);
+        if (saved == EAGAIN)
+            return snag_errorf(error, size,
+                "Voice or dictation is active in another session. Stop it there first.");
+    }
+    return snag_errorf(error, size, "Cannot reserve microphone access; capture stayed off.");
+}
 
 static bool
 audio_cancelled(struct app_state *app)
@@ -38,6 +59,7 @@ snag_app_audio_close(struct app_state *app)
     struct app_audio *audio = app->audio;
     if (!audio) return;
     snag_audio_close(audio->device);
+    if (audio->capture_lock >= 0) (void)close(audio->capture_lock);
     snag_av_audio_close(audio->decoder);
     if (audio->wav.data) snag_secret_clear(audio->wav.data, audio->wav.len);
     snag_buf_free(&audio->wav);
@@ -107,6 +129,7 @@ snag_app_audio_fixture(struct app_state *app, bool playing)
     audio->attachment = snag_ui_session_attachment(&app->ui);
     audio->playing = playing;
     snag_buf_init(&audio->wav, 128u);
+    audio->capture_lock = -1;
     app->audio = audio;
     return snag_buf_append(&audio->wav, "fixture samples", 15u);
 }
@@ -144,6 +167,8 @@ transcribe(struct app_state *app)
     /* Close capture before loading credentials or making a paid request. */
     snag_audio_close(audio->device);
     audio->device = NULL;
+    if (audio->capture_lock >= 0) (void)close(audio->capture_lock);
+    audio->capture_lock = -1;
     audio->transcribing = true;
     if (audio->wav.len <= 44u) {
         strcpy(error, "No microphone samples captured.");
@@ -345,6 +370,7 @@ snag_app_audio_command(struct app_state *app, const char *line, bool *handled)
             "Use /play asset:ID for an accepted session audio asset, or /play stop.");
     struct app_audio *audio = calloc(1u, sizeof(*audio));
     if (!audio) return -1;
+    audio->capture_lock = -1;
     app->audio = audio;
     audio->playing = play;
     audio->attachment = snag_ui_session_attachment(&app->ui);
@@ -372,6 +398,8 @@ snag_app_audio_command(struct app_state *app, const char *line, bool *handled)
         if (snag_buf_reserve(&audio->wav, 60u * 48000u + 44u) < 0 ||
             snag_buf_append(&audio->wav, header, sizeof(header)) < 0)
             return finish(app, error, true);
+        audio->capture_lock = snag_app_capture_lock(app, error, sizeof(error));
+        if (audio->capture_lock < 0) return finish(app, error, true);
         /* This acknowledged UI message is applied before starting the device. */
         if (snag_ui_audio(&app->ui, "[MIC ON; Enter finishes; Esc cancels] ", true) != 0)
             return finish(

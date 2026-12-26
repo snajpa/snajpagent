@@ -600,6 +600,10 @@ ifeq ($(WITH_VM),1)
 	python3 tests/test_vm_frontend.py ./$(BIN)
 	python3 tests/test_vm_control.py ./$(BIN)
 	python3 tests/test_vm_terminal.py ./$(BIN)
+	python3 tests/test_vm_voice.py ./$(BIN) VimVoice.test_reservation_and_failed_start
+ifeq ($(WITH_AUDIO_DEVICE),1)
+	python3 tests/test_vm_voice.py build/voice-eval-driver
+endif
 	python3 tests/test_vm_queries.py ./$(BIN)
 	python3 tests/test_vm_irc_recovery.py ./$(BIN)
 	python3 tests/test_vm_cross_session.py ./$(BIN)

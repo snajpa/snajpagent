@@ -4560,7 +4560,7 @@ view_single_command_native(const char *line, bool chained)
     if (snag_string_in(verb,
             "/help /? /status /history /model /fallback /fast /effort /context /retry "
             "/state /goal /steering /banner /configure /compact /yield /verbose /cat "
-            "/attachments /detach /skills "
+            "/attachments /detach /skills /voice "
             "/query /msg /notice /me /chat /join /part /names /topic /connections /whois /nick"))
         return true;
     if (strcmp(verb, "/session") && strcmp(verb, "/s")) {

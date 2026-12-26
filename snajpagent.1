@@ -3767,6 +3767,16 @@ Show whether voice is off, on, muted or stopping without starting capture.
 .TP
 .B /voice on
 Start a voice conversation using the selected provider and its credentials.
+In Vim, enter the command in the session's input pane. Voice stays with
+that session when you focus another pane. Sessions sharing a state directory
+can run one voice conversation or dictation capture at a time. Muting keeps
+the reservation. To move voice, run
+.B /voice off
+in the original session, then
+.B /voice on
+in the other. Losing the controlling attachment stops voice. Reattaching
+requires an explicit start.
+.PP
 Credential loading and refresh run in the voice connection worker while ordinary
 input and coding work continue. The microphone stays off during startup;
 .B /voice off

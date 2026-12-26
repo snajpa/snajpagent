@@ -2,6 +2,17 @@
 
 # Persistent voice interface
 
+## Exclusive microphone access
+
+Session owners sharing a state directory use a nonblocking lock on the private
+`capture.lock` file. Voice takes it before connecting and holds it through
+mute, renewal and device shutdown. Dictation takes the same lock through
+capture and releases it before transcription. Playback alone needs no lock.
+The file stays in place. Closing the descriptor releases the reservation,
+including after a failed start or owner exit. During an explicit session
+transfer, the source closes voice before acknowledging release; the new owner
+checks the reservation again when its attachment is bound.
+
 ## Resident speech integration
 
 `native/speech` provides a local synthesis library with per-utterance cancellation,

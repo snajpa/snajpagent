@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Use `/voice` in Vim panes. Voice stays with its session across focus changes.
+  Sessions sharing a state directory take turns using the microphone, even
+  when the voice conversation is muted.
+
 - Keep Vim panes connected when an agent hosts or joins IRC so the next split
   works. If an editor disconnects, recover queued keystrokes as unsent text
   before reconnecting.
