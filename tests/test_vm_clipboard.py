@@ -130,6 +130,19 @@ class ClipboardTests(unittest.TestCase):
                 return [base64.b64decode(value, validate=True) for value in results]
         self.fail(f'clipboard sequences {len(results)}/{count}: {bytes(child.output[-3000:])!r}')
 
+    def test_drag_publishes_selection_before_explicit_yank(self):
+        from test_vm_mouse import mouse, position
+
+        _, child = self.open_text('copy selected text')
+        row, col = position(child, 'selected')
+        mouse(child, row, col)
+        mouse(child, row, col + 7, button=32)
+        mouse(child, row, col + 7, release=True)
+        self.assertEqual(self.copies(child), [b'selected'])
+        child.write(b'hy')
+        self.assertEqual(self.copies(child, 2), [b'selected', b'selecte'])
+        child.finish()
+
     def test_local_visual_yank_and_register_are_literal(self):
         journal, child = self.open_text('copy é界 `{\\rtf1 literal}`')
         before = journal.read_bytes()

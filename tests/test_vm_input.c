@@ -196,6 +196,11 @@ main(void)
     assert(snag_vm_input_feed(&input, "q", 1u, 2036u, collect, &full) == 0);
     bytes(&full, 1u, SNAG_VM_TEXT, "q");
     clear(&full);
+    /* Browser Escape then colon can arrive in one PTY read. */
+    assert(snag_vm_input_feed(&input, "\033[27u:", 6u, 2100u, collect, &full) == 0);
+    key(&full, 0u, SNAG_VM_KEY_ESCAPE, 0u);
+    bytes(&full, 1u, SNAG_VM_TEXT, ":");
+    clear(&full);
     assert(snag_vm_input_feed(&input, "\033[", 2u, 3000u, collect, &full) == 0);
     assert(snag_vm_input_expire(&input, 4000u, collect, &full) == 0);
     key(&full, 0u, SNAG_VM_KEY_UNKNOWN, 0u);
