@@ -160,6 +160,19 @@ target to work around a build failure. Removing an implemented release target
 requires an explicit scope decision, recorded in the release notes.
 Once a target has shipped it stays in the matrix; removal needs root0, no silent deferrals.
 
+### SPICE coverage for the next release
+
+The goal is full [SPICE console support](DEPENDENCIES.md#spice-console) on
+every production target across all tiers. SPICE is currently opt-in.
+
+For the next release, try building with SPICE on each target and report
+results as they come in. Distinguish what compiled from what worked in a
+guest: multiple consoles, timed screen updates, keyboard and pointer input,
+ISO boot and ejection, and read-only and writable WebDAV shares. Record
+untested features and blockers in [QUALIFICATION.md](QUALIFICATION.md).
+Keep every tier in scope unless the operator reviews the results and
+explicitly decides to narrow support.
+
 ## Assets and identity
 
 - Build every target from the same clean release-tag commit and version using
