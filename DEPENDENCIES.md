@@ -112,6 +112,12 @@ runtime and its dependencies still require portable packaging; these recipe
 inputs alone do not produce a complete distribution. `WITH_OFFICE=0` without
 `WITH_OFFICE_COMMANDS=1` supplies explicit unsupported-operation stubs for
 custom builds.
+The Linux FFmpeg build keeps the full input profile. It registers two encoders
+(PNG and FLAC) and one output container (FLAC), matching `src/av.c`. The
+static link drops unused functions and tables in the media, PDF and voice
+libraries. Linux x86-64, ARM64 and PPC64LE release builds pack relative
+relocations (RELR) for the bundled musl startup code.
+
 The Linux library-only FFmpeg profile runs upstream `testprogs fate`; the broad
 `check` target also builds tools/examples requiring omitted avfilter/device
 libraries. `nix/office-linux.nix` defines the headless static LibreOfficeKit

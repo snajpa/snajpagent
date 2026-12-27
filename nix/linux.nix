@@ -12,6 +12,12 @@ let
   }) else static;
   clockFallback = musl.stdenv.hostPlatform.isx86_64;
   atomicFallback = musl.stdenv.hostPlatform.isPower && musl.stdenv.hostPlatform.is32bit;
+  # musl 1.2.5 handles RELR in its own static PIE startup. Only request it
+  # on the three PIE targets where the pinned linker emits packed relocations.
+  packRelocations = with musl.stdenv.hostPlatform; isx86_64 || isAarch64 || (isPower && is64bit);
+  # Let --gc-sections discard individual unused functions and tables in the
+  # large static libraries without changing their optimization levels.
+  sections = "-ffunction-sections -fdata-sections";
   # File decoding uses built-in codecs. Device I/O belongs to miniaudio;
   # FFmpeg receives private descriptors and has no network backend.
   av = (staticFixed.ffmpeg_8.override {
@@ -38,6 +44,10 @@ let
     buildSwscale = true;
     withDocumentation = false;
   }).overrideAttrs (old: {
+    configureFlags = (old.configureFlags or []) ++ (import ./ffmpeg-outputs.nix) ++ [
+      "--extra-cflags=-ffunction-sections"
+      "--extra-cflags=-fdata-sections"
+    ];
     # riscv64's linux headers predate the riscv_hwprobe syscall, so FFmpeg's
     # libavutil/riscv/cpu.c calls syscall(__NR_riscv_hwprobe, ...) with the constant
     # undeclared; under -Werror the follow-on return-type diagnostic becomes fatal.
@@ -85,6 +95,7 @@ let
     introspectionSupport = false;
     utils = false;
   }).overrideAttrs (old: {
+    env.NIX_CFLAGS_COMPILE = sections;
     patches = (old.patches or []) ++ [ ./poppler-static-fonts.patch ];
   });
   office = import ./office-linux.nix { inherit pkgs musl; static = staticFixed; };
@@ -160,6 +171,7 @@ let
   residentVoice = musl.stdenv.hostPlatform.isx86_64;
   whisper = musl.stdenv.mkDerivation ((import ./whisper-source.nix { inherit pkgs; }) // {
     nativeBuildInputs = [ pkgs.cmake pkgs.ninja ];
+    env.NIX_CFLAGS_COMPILE = sections;
     cmakeBuildType = "Release";
     cmakeFlags = (import ./whisper-flags.nix) ++ [
       "-DGGML_BLAS=OFF"
@@ -240,7 +252,7 @@ in {
         "GIT_HEAD=${revision}" "BUILD_VERSION=${version}"
         'CPPFLAGS=-D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700 -D_FILE_OFFSET_BITS=64 -Ibuild -DSNAJPAGENT_CA_BUNDLE=\"ca_bundle.inc\"${pkgs.lib.optionalString clockFallback " -DSNAJPAGENT_LEGACY_LINUX_CLOCK"}'
         'CFLAGS=-std=c11 ${if debug then "-Og -g -fno-omit-frame-pointer" else "-Os -g -flto -ffunction-sections -fdata-sections"} -Wall -Wextra -Wpedantic -Werror'
-        'LDFLAGS=${if musl.stdenv.hostPlatform.isx86_32 then "-static -no-pie" else "-static-pie"} ${pkgs.lib.optionalString (!debug) "-flto"} -Wl,--gc-sections${pkgs.lib.optionalString clockFallback ",--wrap=clock_gettime"}${pkgs.lib.optionalString musl.stdenv.hostPlatform.isAarch32 " -Wl,-Bstatic,--no-dynamic-linker,-z,text"}${pkgs.lib.optionalString musl.stdenv.hostPlatform.isRiscV " -Wl,--exclude-libs,ALL"}'
+        'LDFLAGS=${if musl.stdenv.hostPlatform.isx86_32 then "-static -no-pie" else "-static-pie"} ${pkgs.lib.optionalString (!debug) "-flto"} -Wl,--gc-sections${pkgs.lib.optionalString (packRelocations && !debug) ",-z,pack-relative-relocs"}${pkgs.lib.optionalString clockFallback ",--wrap=clock_gettime"}${pkgs.lib.optionalString musl.stdenv.hostPlatform.isAarch32 " -Wl,-Bstatic,--no-dynamic-linker,-z,text"}${pkgs.lib.optionalString musl.stdenv.hostPlatform.isRiscV " -Wl,--exclude-libs,ALL"}'
         "VTERM_CFLAGS=-I${vterm}/include"
         "VTERM_LIBS=${vterm}/lib/libsnajpagent-vterm.a"
         "YAML_CFLAGS=$($PKG_CONFIG --cflags yaml-0.1)"

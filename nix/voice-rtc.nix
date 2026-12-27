@@ -32,6 +32,9 @@ let
     openssl = null;
     inherit srtp;
   }).overrideAttrs (old: {
+    env = (old.env or {}) // pkgs.lib.optionalAttrs target.stdenv.hostPlatform.isMusl {
+      NIX_CFLAGS_COMPILE = "-ffunction-sections -fdata-sections";
+    };
     patches = (old.patches or []) ++ [ ./libdatachannel-source-clock.patch ];
     buildInputs = [ juice tls srtp target.usrsctp target.plog ];
     cmakeFlags = [
