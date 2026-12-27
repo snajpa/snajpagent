@@ -1304,7 +1304,7 @@ test_pinned_output_lifetime(void)
             trial == 1u ? "printf 'retained\\303\\251\\303'; printf pinned-secret >&2; exit 7" :
                           "printf 'retained\\303\\251\\303'; printf pinned-secret >&2";
         assert(snag_tools_pinned_start(id, command, "/", shell, fds,
-            &config, NULL, NULL, error, sizeof(error)) == 0);
+            &config, NULL, error, sizeof(error)) == 0);
         uint64_t deadline = snag_monotonic_ms() + 5000u;
         bool stopped = false;
         while (!snag_tools_ready(id) && snag_monotonic_ms() < deadline) {
