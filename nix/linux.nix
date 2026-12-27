@@ -18,6 +18,12 @@ let
   # Let --gc-sections discard individual unused functions and tables in the
   # large static libraries without changing their optimization levels.
   sections = "-ffunction-sections -fdata-sections";
+  split = pkg: pkg.overrideAttrs (old: {
+    env = (old.env or {}) // {
+      NIX_CFLAGS_COMPILE = sections + pkgs.lib.optionalString (old ? env.NIX_CFLAGS_COMPILE)
+        " ${old.env.NIX_CFLAGS_COMPILE}";
+    };
+  });
   # File decoding uses built-in codecs. Device I/O belongs to miniaudio;
   # FFmpeg receives private descriptors and has no network backend.
   av = (staticFixed.ffmpeg_8.override {
@@ -77,16 +83,22 @@ let
                        'Requires: libbrotlicommon >= 1.1.0'
     '';
   });
-  freetype = staticFixed.freetype.override { inherit brotli; };
+  png = split staticFixed.libpng;
+  freetype = split (staticFixed.freetype.override { inherit brotli; libpng = png; });
   # The standalone binary must use host fonts, not a build-host store path.
-  fontconfig = (staticFixed.fontconfig.override { inherit freetype; }).overrideAttrs (old: {
+  fontconfig = split ((staticFixed.fontconfig.override {
+    inherit freetype;
+    expat = split staticFixed.expat;
+  }).overrideAttrs (old: {
     configureFlags = builtins.filter
       (flag: !(pkgs.lib.hasPrefix "--with-default-fonts=" flag)) old.configureFlags ++ [
       "--with-default-fonts=/usr/share/fonts,/usr/local/share/fonts"
     ];
-  });
-  pdf = (staticFixed.poppler.override {
-    inherit fontconfig;
+  }));
+  pdf = split ((staticFixed.poppler.override {
+    inherit fontconfig freetype;
+    libjpeg = split staticFixed.libjpeg;
+    openjpeg = split staticFixed.openjpeg;
     # Intl is used by the disabled pdfsig utility, not the rendering library.
     libintl = null;
     minimal = true;
@@ -95,22 +107,19 @@ let
     introspectionSupport = false;
     utils = false;
   }).overrideAttrs (old: {
-    env.NIX_CFLAGS_COMPILE = sections;
     patches = (old.patches or []) ++ [ ./poppler-static-fonts.patch ];
-  });
+  }));
   office = import ./office-linux.nix { inherit pkgs musl; static = staticFixed; };
   # Static musl cannot load miniaudio's usual shared backend libraries.
-  alsa = staticFixed.alsa-lib.overrideAttrs (old: {
-    env = (old.env or {}) // { NIX_CFLAGS_COMPILE = sections; };
+  alsa = split (staticFixed.alsa-lib.overrideAttrs (old: {
     # Change the runtime default only; installation stays inside the Nix output.
     postConfigure = (old.postConfigure or "") + ''
       substituteInPlace include/config.h \
         --replace-fail "#define ALSA_CONFIG_DIR \"$out/share/alsa\"" \
                        '#define ALSA_CONFIG_DIR "/usr/share/alsa"'
     '';
-  });
-  pulse = staticFixed.libpulseaudio.overrideAttrs (old: {
-    env = (old.env or {}) // { NIX_CFLAGS_COMPILE = sections; };
+  }));
+  pulse = split (staticFixed.libpulseaudio.overrideAttrs (old: {
     # Upstream forces shared client libraries. Build only the client statically.
     meta = old.meta // { badPlatforms = []; };
     nativeBuildInputs = [ pkgs.meson pkgs.ninja pkgs.pkg-config pkgs.gettext pkgs.perl pkgs.m4 ];
@@ -136,7 +145,7 @@ let
       printf '\nRequires.private: sndfile\n' >> "$out/lib/pkgconfig/libpulse.pc"
     '';
     preFixup = "";
-  });
+  }));
   tls = voice.tls;
   archive = (staticFixed.libarchive.override { openssl = null; }).overrideAttrs (old: {
     buildInputs = (old.buildInputs or []) ++ [ staticFixed.nettle ];
@@ -147,17 +156,19 @@ let
     '';
   });
   # This is the target library only. Keep the host zstd used for the CA bundle.
-  zstd = staticFixed.zstd.overrideAttrs (old: {
+  zstd = split (staticFixed.zstd.overrideAttrs (old: {
     cmakeFlags = old.cmakeFlags ++ [
       "-DZSTD_BUILD_PROGRAMS=OFF"
       "-DCMAKE_PROJECT_zstd_INCLUDE=${./zstd-store.cmake}"
     ];
     preInstall = "";
     outputs = [ "out" "dev" ];
-    env = (old.env or {}) // { NIX_CFLAGS_COMPILE = sections; };
-  });
-  curl = (staticFixed.curlMinimal.override {
+  }));
+  curl = split ((staticFixed.curlMinimal.override {
     inherit zstd;
+    c-aresMinimal = split staticFixed.c-aresMinimal;
+    nghttp2 = split staticFixed.nghttp2;
+    libidn2 = split staticFixed.libidn2;
     opensslSupport = false;
     scpSupport = false;
     gssSupport = false;
@@ -169,7 +180,6 @@ let
     zstdSupport = true;
     c-aresSupport = true;
   }).overrideAttrs (old: {
-    env = (old.env or {}) // { NIX_CFLAGS_COMPILE = sections; };
     propagatedBuildInputs = old.propagatedBuildInputs ++ [ tls ];
     patches = (old.patches or []) ++ [ ./curl-mbedtls-write.patch ];
     # Keep curl's checked, nonblocking pipe wakeup on pre-eventfd/pipe2 kernels.
@@ -181,23 +191,24 @@ let
       "--without-ca-bundle"
       "--without-ca-path"
     ];
-  });
+  }));
   # Speex's MDF uses 2 x 480 samples; the path fitter rounds up to a power of
   # two. These FFTW 3.3.10 radices divide neither. Trim only the private
   # planner registrations, retaining all CPU variants for usable kernels.
+  # Speex only requests real-to-complex and complex-to-real DFTs, so the
+  # separate real-even/odd (sine/cosine) registrations are unused as well.
   echoFft = staticFixed.fftwFloat.overrideAttrs (old: {
     postPatch = (old.postPatch or "") + ''
+      sed -i '/X(reodft_conf_standard)(plnr);/d' api/configure.c
+      sed -i '/X(solvtab_exec)(X(solvtab_rdft_r2r), p);/d' rdft/conf.c
       sed -i -E '/SOLVTAB.*codelet_.*_(7|9|11|13|14|25)\)/d' \
         dft/scalar/codelets/codlist.c rdft/scalar/*/codlist.c {r,}dft/simd/common/codlist.c
     '';
   });
   voice = import ./voice-rtc.nix {
-    inherit pkgs;
+    inherit pkgs split;
     target = staticFixed // {
       speexdsp = staticFixed.speexdsp.override { fftw = echoFft; };
-      mbedtls = staticFixed.mbedtls.overrideAttrs (old: {
-        env = (old.env or {}) // { NIX_CFLAGS_COMPILE = sections; };
-      });
     };
   };
   residentVoice = musl.stdenv.hostPlatform.isx86_64;
@@ -216,6 +227,7 @@ let
     '';
   });
   terminalLibrary = source: musl.stdenv.mkDerivation ((import ./libvterm-source.nix { inherit pkgs; }) // {
+      env.NIX_CFLAGS_COMPILE = sections;
       nativeBuildInputs = [ musl.buildPackages.cmake musl.buildPackages.ninja ];
       cmakeFlags = [
         "-DSNAG_UNICODE_HEADER=${source}/src/unicode.h"
@@ -242,9 +254,13 @@ in {
     src = source;
     outputs = [ "out" "debug" ];
     nativeBuildInputs = [ musl.buildPackages.pkg-config ];
-    buildInputs = [ vterm staticFixed.libyaml staticFixed.jansson zstd curl av pdf staticFixed.libpng archive
-      staticFixed.libxml2 alsa pulse voice.rtc voice.juice voice.opus voice.srtp voice.speex
-      staticFixed.usrsctp tls ];
+    # Put the private builds first: otherwise transitive pkg-config paths
+    # (notably PulseAudio's) can select a second, unsplit copy at link time.
+    buildInputs = [
+      voice.sctp voice.opus (split staticFixed.bzip2) vterm
+      (split staticFixed.libyaml) (split staticFixed.jansson) zstd curl av pdf png
+      archive staticFixed.libxml2 alsa pulse voice.rtc voice.juice voice.srtp voice.speex tls
+    ];
     enableParallelBuilding = true;
     dontConfigure = true;
     dontStrip = true;

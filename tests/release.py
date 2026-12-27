@@ -685,6 +685,9 @@ print("PASS: standalone zstd covers both session writers and keeps host compress
 # The private FFTW planner must retain all factors of the echo transforms.
 echo_source = (root / "src/audio_device.c").read_text()
 block = int(re.search(r"#define SNAG_ECHO_FRAMES (\d+)", echo_source)[1])
+speex_patch = (root / "nix/speexdsp-path-fit.patch").read_text()
+assert set(re.findall(r"^\+.*?fftwf_plan_(\w+)\(", speex_patch, re.M)) == {
+    "dft_r2c_1d", "dft_c2r_1d"}
 radices = re.search(r"SOLVTAB.*codelet_.*?\(([0-9|]+)\)", linux)[1]
 for radix in map(int, radices.split("|")):
     assert (2 * block) % radix and radix & (radix - 1), radix
@@ -938,8 +941,8 @@ print("PASS: PDF system include paths preserve unrelated compiler flags")
 # retain the host Fontconfig configuration and host font directory fallback.
 assert 'pkgs.lib.hasPrefix "--with-default-fonts=" flag' in linux
 assert '"--with-default-fonts=/usr/share/fonts,/usr/local/share/fonts"' in linux
-pdf_recipe = linux.split("pdf = (staticFixed.poppler.override {", 1)[1].split("}).overrideAttrs", 1)[0]
-assert "inherit fontconfig;" in pdf_recipe
+pdf_recipe = linux.split("staticFixed.poppler.override {", 1)[1].split("}).overrideAttrs", 1)[0]
+assert "inherit fontconfig freetype;" in pdf_recipe
 print("PASS: portable PDF font fallback uses host directories")
 
 assert './fontconfig-macos-fallback.patch' in (root / 'nix/macos.nix').read_text()
@@ -948,7 +951,7 @@ print("PASS: macOS PDF ships native-font fallback and runtime regression coverag
 
 # Nixpkgs curlMinimal disables WebSockets unless explicitly requested. Realtime
 # voice uses the linked library, covered at runtime by test_provider_transport.
-curl_recipe = linux.split("curl = (staticFixed.curlMinimal.override {", 1)[1].split("}).overrideAttrs", 1)[0]
+curl_recipe = linux.split("staticFixed.curlMinimal.override {", 1)[1].split("}).overrideAttrs", 1)[0]
 assert "websocketSupport = true;" in curl_recipe
 # Static libcurl keeps the HTTP and realtime transports. HTTP_ONLY would
 # drop WebSockets; build tools and system curl must keep their own profiles.
@@ -2386,8 +2389,10 @@ assert 'substituteInPlace "$dev/lib/pkgconfig/libbrotlidec.pc"' in linux_brotli
 assert "'Requires.private: libbrotlicommon >= 1.1.0'" in linux_brotli
 assert "'Requires: libbrotlicommon >= 1.1.0'" in linux_brotli
 assert "libbrotlienc.pc" not in linux_brotli
-assert "freetype = staticFixed.freetype.override { inherit brotli; };" in linux
-assert "(staticFixed.fontconfig.override { inherit freetype; }).overrideAttrs" in linux
+freetype = linux.split("staticFixed.freetype.override {", 1)[1].split("}", 1)[0]
+assert "inherit brotli;" in freetype and "libpng = png;" in freetype
+fontconfig = linux.split("staticFixed.fontconfig.override {", 1)[1].split("}", 1)[0]
+assert "inherit freetype;" in fontconfig
 with tempfile.TemporaryDirectory(prefix="linux-static-brotli-", dir=root / "build") as tmp:
     tmp = Path(tmp)
     (tmp / "libbrotlicommon.pc").write_text(
