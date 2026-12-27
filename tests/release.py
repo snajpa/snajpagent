@@ -822,7 +822,8 @@ for family in families:
     assert family["attrs"]["id"] in " ".join(n["text"].lower() for n in columns)
 feature_rows = [n for n in nodes if n["tag"] == "tr" and matrix in n["parents"]
                 and any(p["tag"] == "tbody" for p in n["parents"])]
-assert len(feature_rows) == 6
+assert len(feature_rows) == 7
+assert any("Resident voice (experimental)" in row["text"] for row in feature_rows)
 for row in feature_rows:
     heading = [n for n in nodes if n["tag"] == "th" and n["parents"][-1] is row]
     cells = [n for n in nodes if n["tag"] == "td" and n["parents"][-1] is row]
