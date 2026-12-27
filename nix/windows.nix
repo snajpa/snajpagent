@@ -250,7 +250,7 @@ let
   ] [ iconv unistring ];
   networkLibraries = [ tls pthreads zlib brotli zstd cares nghttp2
                        iconv unistring idn2 ];
-  curl = (cmakeLibrary windows.curlMinimal [
+  curl = (cmakeLibrary windows.curlMinimal ((import ./curl-protocols.nix pkgs.lib).cmake ++ [
     "-DBUILD_STATIC_LIBS=ON" "-DBUILD_CURL_EXE=OFF" "-DCURL_BUILD_EVERYTHING=OFF"
     "-DCURL_USE_MBEDTLS=ON" "-DCURL_USE_OPENSSL=OFF" "-DCURL_USE_SCHANNEL=OFF"
     "-DCURL_DEFAULT_SSL_BACKEND=mbedtls" "-DENABLE_ARES=ON"
@@ -261,9 +261,8 @@ let
     "-DZLIB_USE_STATIC_LIBS=ON"
     "-DZLIB_LIBRARY=${zlib}/lib/libzs.a"
     "-DCURL_USE_LIBPSL=OFF" "-DCURL_USE_LIBSSH2=OFF" "-DCURL_USE_LIBSSH=OFF"
-    "-DCURL_DISABLE_LDAP=ON" "-DCURL_DISABLE_LDAPS=ON"
     "-DCURL_CA_BUNDLE=none" "-DCURL_CA_PATH=none"
-  ] networkLibraries).overrideAttrs (old: {
+  ]) networkLibraries).overrideAttrs (old: {
     patches = (old.patches or []) ++ [ ./curl-mbedtls-write.patch ] ++
       pkgs.lib.optional legacy ./curl-legacy-windows.patch;
   });

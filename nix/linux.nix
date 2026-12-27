@@ -164,7 +164,8 @@ let
     # Keep curl's checked, nonblocking pipe wakeup on pre-eventfd/pipe2 kernels.
     ac_cv_func_eventfd = "no";
     ac_cv_func_pipe2 = "no";
-    configureFlags = builtins.filter (flag: flag != "--without-ssl") old.configureFlags ++ [
+    configureFlags = builtins.filter (flag: flag != "--without-ssl") old.configureFlags
+      ++ (import ./curl-protocols.nix pkgs.lib).configure ++ [
       "--with-mbedtls=${pkgs.lib.getDev tls}"
       "--without-ca-bundle"
       "--without-ca-path"

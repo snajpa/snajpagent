@@ -934,7 +934,15 @@ print("PASS: macOS PDF ships native-font fallback and runtime regression coverag
 # voice uses the linked library, covered at runtime by test_provider_transport.
 curl_recipe = linux.split("curl = (staticFixed.curlMinimal.override {", 1)[1].split("}).overrideAttrs", 1)[0]
 assert "websocketSupport = true;" in curl_recipe
-print("PASS: portable Linux curl enables realtime WebSockets")
+# Static libcurl keeps the HTTP and realtime transports. HTTP_ONLY would
+# drop WebSockets; build tools and system curl must keep their own profiles.
+for platform in ("linux", "macos", "windows", "freebsd", "openbsd", "netbsd"):
+    recipe = (root / f"nix/{platform}.nix").read_text()
+    curl = recipe.split("  curl = ", 1)[1].split("  application = ", 1)[0]
+    assert "import ./curl-protocols.nix" in curl and "-DHTTP_ONLY=ON" not in curl, platform
+profile = (root / "nix/curl-protocols.nix").read_text()
+assert not re.search(r'"(http|https|ws|wss|websockets)"', profile)
+print("PASS: standalone curl retains HTTP and realtime WebSockets")
 
 # Static musl needs linked device clients rather than miniaudio's dlopen path.
 for flag in ("MA_NO_RUNTIME_LINKING", "MA_ENABLE_ONLY_SPECIFIC_BACKENDS",

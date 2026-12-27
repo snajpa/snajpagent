@@ -215,7 +215,10 @@ libavutil, libswresample, libswscale), Poppler, libpng, and miniaudio.
 Native subscription voice links libdatachannel and Opus
 through their C APIs. `RTC_CFLAGS`/`RTC_LIBS` select nonstandard installations.
 Portable builds use libjuice for ICE, plus DTLS and SRTP. BYOK uses libcurl
-WebSockets. `WITH_AUDIO_DEVICE=0` disables audio devices and native voice media.
+WebSockets. The production libcurl profile includes HTTP, HTTPS, WS and WSS
+for provider requests, MCP, realtime voice and updates. It keeps proxy, TLS,
+DNS, HTTP/2 and compression support. `WITH_AUDIO_DEVICE=0` disables audio
+devices and native voice media.
 Portable Linux voice and provider HTTPS share Mbed TLS with DTLS-SRTP enabled.
 libSRTP uses Mbed TLS's AES-GCM implementation; libarchive is built with Nettle
 cryptography. These libraries offer GPLv2-compatible license options for the
