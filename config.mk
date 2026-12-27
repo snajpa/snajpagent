@@ -39,13 +39,20 @@ endif
 override CPPFLAGS += -DSNAJPAGENT_VM=$(WITH_VM)
 VTERM_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags snajpagent-vterm)
 VTERM_LIBS ?= $(shell $(PKG_CONFIG) --libs snajpagent-vterm)
-WITH_SPICE ?= 0
+WITH_SPICE ?= 1
 ifeq ($(WITH_SPICE),1)
-SPICE_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags spice-client-glib-2.0 libpng)
-SPICE_LIBS ?= $(shell $(PKG_CONFIG) --libs spice-client-glib-2.0 libpng)
-# The protocol headers use zero-sized arrays in wire structures.
+# The console is always available. Use a host worker for standalone builds
+# and native builds without spice-gtk development files.
+PKG_CONFIG ?= pkg-config
+ifeq ($(origin SPICE_LIBS),undefined)
+SPICE_LIBS := $(shell $(PKG_CONFIG) --libs 'spice-client-glib-2.0 >= 0.39' 2>/dev/null)
+endif
+ifneq ($(strip $(SPICE_LIBS)),)
+SPICE_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags spice-client-glib-2.0)
+override CPPFLAGS += -DSNAJPAGENT_SPICE_LINKED=1
 override CPPFLAGS += $(patsubst -I%,-isystem %,$(SPICE_CFLAGS))
 override LDLIBS += $(SPICE_LIBS)
+endif
 else ifneq ($(WITH_SPICE),0)
 $(error WITH_SPICE must be 1 or 0)
 endif
@@ -80,6 +87,15 @@ $(error WITH_PDF must be 1 (linked PDF) or 0 (custom lean build))
 endif
 override CPPFLAGS += -DSNAJPAGENT_PDF=$(WITH_PDF)
 override LDLIBS += $(PDF_LIBS)
+ifeq ($(WITH_SPICE),1)
+ifeq ($(WITH_PDF),1)
+SPICE_PNG_CFLAGS = $(PDF_CFLAGS)
+else
+SPICE_PNG_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags libpng)
+SPICE_PNG_LIBS ?= $(shell $(PKG_CONFIG) --libs libpng)
+override LDLIBS += $(SPICE_PNG_LIBS)
+endif
+endif
 WITH_AUDIO_DEVICE ?= 0
 ifeq ($(WITH_AUDIO_DEVICE),1)
 RTC_CFLAGS ?=

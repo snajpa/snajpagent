@@ -115,6 +115,11 @@ COMMON_SRC += src/irc_address.c src/app_irc.c src/edit_history.c
 COMMON_SRC += src/vm.c src/web.c
 ifeq ($(WITH_SPICE),1)
 COMMON_SRC += src/spice.c
+ifneq ($(strip $(SPICE_LIBS)),)
+COMMON_SRC += src/spice_linked.c
+else
+COMMON_SRC += src/spice_host.c
+endif
 endif
 ifeq ($(WITH_VM),1)
 COMMON_SRC += src/app_sessions.c src/session_view.c src/vm_connection.c src/vm_report.c
@@ -202,6 +207,12 @@ src/web.o tests/.fixture-obj/src/web.o tests/.transport-obj/src/web.o: \
         build/web.html.inc build/web.js.inc
 
 src/vnc.o tests/.fixture-obj/src/vnc.o tests/.transport-obj/src/vnc.o: build/vnc.py.inc
+
+src/spice.o tests/.fixture-obj/src/spice.o tests/.transport-obj/src/spice.o: \
+        override CPPFLAGS += $(SPICE_PNG_CFLAGS)
+
+src/spice_host.o tests/.fixture-obj/src/spice_host.o tests/.transport-obj/src/spice_host.o: \
+        build/spice.py.inc
 
 build/%.inc: src/%
 	@mkdir -p build
@@ -570,7 +581,7 @@ check: $(BIN) $(TEST_BIN) build/voice-eval-driver
 	./tests/test_batch_poll
 	SNAJPAGENT_TEST_WITH_PDF=$(WITH_PDF) python3 tests/test_pdf.py ./$(BIN)
 ifeq ($(WITH_SPICE),1)
-	python3 tests/test_spice.py ./$(BIN)
+	SNAJPAGENT_TEST_SPICE_HOST=$(if $(strip $(SPICE_LIBS)),0,1) python3 tests/test_spice.py ./$(BIN)
 endif
 	python3 tests/test_top.py ./$(BIN)
 	python3 tests/test_session_catalog.py ./$(BIN)

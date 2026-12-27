@@ -236,8 +236,8 @@ for Mosh, tmux, queued downloads and reattachment.
   `snajpagent mcp list`, then inspect `snajpagent mcp tools SERVER`.
 - [Tool rules](design/io-rules.md) filter model calls. The first matching
   rule decides. See the [example policies](examples/io-rules/).
-- Build with `--with-spice` to control several VMs. Give the model their
-  private Unix socket paths. It can watch screen changes, send input, insert
+- The `spice` tool controls several VMs over private Unix sockets. Provide
+  the socket path for each VM. It can watch screen changes, send input, insert
   an ISO or share a dedicated folder (read-only by default). The provider
   receives screen images. See [SPICE setup](DEPENDENCIES.md#spice-console).
 

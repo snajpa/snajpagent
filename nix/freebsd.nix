@@ -431,6 +431,7 @@ in {
         # c-ares' pkg-config pthread flags must not pull in old static libthr.
         makeFlagsArray+=(
           'DEBUG=${if debug then "1" else "0"}'
+          'WITH_SPICE=1' 'SPICE_LIBS='
           'WITH_VM=1' 'WITH_AV=1' 'WITH_PDF=1'
           'WITH_AUDIO_DEVICE=1'
           ${pkgs.lib.optionalString (updateBase != "") "'UPDATE_BASE_URL=${updateBase}' 'UPDATE_TARGET=${updateTarget}'"}

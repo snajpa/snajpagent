@@ -135,6 +135,23 @@ class Console(unittest.TestCase):
             with self.assertRaises(BlockingIOError):
                 server.accept()
 
+    @unittest.skipUnless(os.environ.get('SNAJPAGENT_TEST_SPICE_HOST') == '1',
+                         'only standalone builds use the host worker')
+    def test_missing_worker(self):
+        from unittest.mock import patch
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind(str(self.socket))
+            server.listen(1)
+            server.setblocking(False)
+            with patch.dict(os.environ, PATH=str(self.root)):
+                request = self.run_calls([dict(action='connect', client='demo',
+                                               socket=str(self.socket)), dict(action='list')])
+            failure, clients = outputs(request[-1])
+            self.assertIn('Python 3', failure)
+            self.assertEqual(json.loads(clients), [])
+            with self.assertRaises(BlockingIOError):
+                server.accept()
+
     def test_stalled_server(self):
         def cpu():
             usage = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -151,8 +168,14 @@ class Console(unittest.TestCase):
             # In -e the input pump returns immediately. A one-second wait must sleep.
             self.assertLess(cpu() - before, 0.8)
             timeout, clients = outputs(requests[-1])
-            self.assertIn('timed out', timeout)
             self.assertEqual(json.loads(clients), [])
+            if not QEMU and 'worker unavailable' in timeout:
+                # Hosts without the runtime still run the schema, failure and
+                # read-only checks. The real QEMU lane always requires it.
+                import ctypes.util
+                if not ctypes.util.find_library('spice-client-glib-2.0'):
+                    self.skipTest('no system spice-client-glib runtime')
+            self.assertIn('timed out', timeout)
 
     def test_validation(self):
         cases = [

@@ -1,165 +1,32 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-#include "app_internal.h"
+#include "spice.h"
 #include "fs.h"
 #include "media.h"
 
 #include <limits.h>
 #include <png.h>
-#include <spice-client.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/un.h>
 #include <unistd.h>
 
-/* Primary display coordinates, with exclusive right and bottom edges. */
-struct rect {
-    int x, y, right, bottom;
-};
-
-struct snag_spice {
-    struct snag_spice *next;
-    char name[SNAG_CONFIG_PROVIDER_NAME_MAX + 1u];
-    char path[sizeof(((struct sockaddr_un *)0)->sun_path)];
-    dev_t device;
-    ino_t inode;
-    SpiceSession *session;
-    SpiceChannel *main, *display, *dav;
-    SpiceUsbDeviceManager *usb;
-    SpiceUsbDevice *cd;
-    char *iso, *folder;
-    bool writable;
-    SpiceInputsChannel *inputs;
-    bool ready, painted, lost;
-    int width, height;
-    unsigned char *rgb;
-    struct rect dirty;
-    uint64_t last_frame;
-};
-
-static void
-invalidate(SpiceChannel *channel, int x, int y, int w, int h, struct snag_spice *s)
-{
-    (void)channel;
-    if (x < 0 || y < 0 || w <= 0 || h <= 0 || w > INT_MAX - x || h > INT_MAX - y)
-        return;
-    s->painted = true;
-    struct rect *d = &s->dirty;
-    if (!d->right) {
-        *d = (struct rect){x, y, x + w, y + h};
-        return;
-    }
-    d->x = MIN(d->x, x);
-    d->y = MIN(d->y, y);
-    d->right = MAX(d->right, x + w);
-    d->bottom = MAX(d->bottom, y + h);
-}
-
-static void
-reset_primary(SpiceChannel *channel, struct snag_spice *s)
-{
-    (void)channel;
-    free(s->rgb);
-    s->rgb = NULL;
-    s->painted = false;
-    s->dirty = (struct rect){0};
-}
-
-static void
-unshare(struct snag_spice *s)
-{
-    g_object_set(s->session, "share-dir-ro", TRUE, "shared-dir", NULL, NULL);
-    g_clear_pointer(&s->folder, g_free);
-    s->writable = false;
-}
-
-static void
-channel_event(SpiceChannel *channel, SpiceChannelEvent event, struct snag_spice *s)
-{
-    if (event == SPICE_CHANNEL_OPENED) {
-        if (SPICE_IS_INPUTS_CHANNEL(channel)) s->ready = true;
-    } else if (channel == s->dav) {
-        if (s->folder && event != SPICE_CHANNEL_NONE) unshare(s);
-    } else if (event != SPICE_CHANNEL_NONE) {
-        s->lost = true;
-    }
-}
-
-static void
-new_channel(SpiceSession *session, SpiceChannel *channel, struct snag_spice *s)
-{
-    int id;
-    g_object_get(channel, "channel-id", &id, NULL);
-    if (SPICE_IS_WEBDAV_CHANNEL(channel)) {
-        /* Only a virtual root supports withdrawing the folder while keeping
-         * the port open. Older backends need a real path to create a server. */
-        if (s->dav) return;
-        GObject *server = NULL;
-        g_object_get(session, "webdav-server", &server, NULL);
-        if (!server) return;
-        g_object_unref(server);
-        s->dav = channel;
-        g_signal_connect(channel, "channel-event", G_CALLBACK(channel_event), s);
-        return;
-    }
-    if (id != 0) return;
-    if (SPICE_IS_MAIN_CHANNEL(channel)) {
-        s->main = channel;
-    } else if (SPICE_IS_INPUTS_CHANNEL(channel)) {
-        s->inputs = SPICE_INPUTS_CHANNEL(channel);
-    } else if (SPICE_IS_DISPLAY_CHANNEL(channel)) {
-        s->display = channel;
-        g_signal_connect(channel, "display-invalidate", G_CALLBACK(invalidate), s);
-        g_signal_connect(channel, "display-primary-destroy", G_CALLBACK(reset_primary), s);
-    } else {
-        return;
-    }
-    g_signal_connect(channel, "channel-event", G_CALLBACK(channel_event), s);
-    if (channel != s->main && !spice_channel_connect(channel)) s->lost = true;
-}
-
-static void
-remove_channel(SpiceSession *session, SpiceChannel *channel, struct snag_spice *s)
-{
-    (void)session;
-    g_signal_handlers_disconnect_by_data(channel, s);
-    if (channel == s->dav) {
-        s->dav = NULL;
-        if (s->folder) unshare(s);
-    }
-    if (channel == s->main || channel == s->display || (void *)channel == s->inputs)
-        s->lost = true;
-}
-
-void
-snag_spice_poll(void)
-{
-    /* A busy guest must still let the owner service its terminal and steering. */
-    uint64_t start = snag_monotonic_ms();
-    while (g_main_context_iteration(NULL, FALSE)) {
-        if (snag_monotonic_ms() - start >= 5u) break;
-    }
-}
+#define ELEMENTS(a) (sizeof(a) / sizeof((a)[0]))
+#ifndef MIN
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#endif
+#ifndef MAX
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#endif
 
 static void
 close_client(struct snag_spice **slot)
 {
     struct snag_spice *s = *slot;
     *slot = s->next;
-    GList *channels = spice_session_get_channels(s->session);
-    for (GList *p = channels; p; p = p->next)
-        g_signal_handlers_disconnect_by_data(p->data, s);
-    g_list_free(channels);
-    g_signal_handlers_disconnect_by_data(s->session, s);
-    if (s->usb) g_signal_handlers_disconnect_by_data(s->usb, s);
-    if (s->folder) unshare(s);
-    g_free(s->iso);
-    spice_session_disconnect(s->session);
-    g_object_unref(s->session);
-    /* spice_session_disconnect queues channel destruction as a GLib idle. */
-    snag_spice_poll();
-    g_main_context_release(g_main_context_default());
+    snag_spice_release(s);
+    free(s->iso);
+    free(s->folder);
     free(s->rgb);
     free(s);
 }
@@ -170,90 +37,48 @@ snag_spice_close(struct snag_spice **clients)
     while (*clients) close_client(clients);
 }
 
-/* Only the emulated CD belongs to this client. Never select a host USB device.
- * The manager owns the device from device-added through device-removed. */
-static void
-usb_added(SpiceUsbDeviceManager *usb, SpiceUsbDevice *device, struct snag_spice *s)
-{
-    if (spice_usb_device_manager_is_device_shared_cd(usb, device)) s->cd = device;
-}
-
-static void
-usb_removed(SpiceUsbDeviceManager *usb, SpiceUsbDevice *device, struct snag_spice *s)
-{
-    (void)usb;
-    if (s->cd != device) return;
-    s->cd = NULL;
-    g_clear_pointer(&s->iso, g_free);
-}
-
-static int
-usb_free(struct snag_spice *s)
-{
-    int slots = 0;
-    if (s->usb) g_object_get(s->usb, "free-channels", &slots, NULL);
-    return slots;
-}
-
 static const char *
 connect_console(struct app_state *app, const char *name, const char *path)
 {
+    if (!path || !snag_path_root_len(path)) return "connect needs an absolute Unix socket path.";
+#ifndef _WIN32
     struct stat st;
-    if (!path || *path != '/') return "connect needs an absolute Unix socket path.";
-    if (stat(path, &st) < 0 || !S_ISSOCK(st.st_mode)) {
+    if (stat(path, &st) < 0 || !S_ISSOCK(st.st_mode))
         return "SPICE socket missing or inaccessible. Check the path and permissions.";
-    }
+#endif
     for (struct snag_spice *s = app->spice; s; s = s->next) {
-        if (!strcmp(path, s->path) || (s->device == st.st_dev && s->inode == st.st_ino))
-            return "SPICE socket already in use. List clients to see its name.";
+        bool same = !strcmp(path, s->path);
+#ifndef _WIN32
+        same |= s->device == st.st_dev && s->inode == st.st_ino;
+#endif
+        if (same) return "SPICE socket already in use. List clients to see its name.";
     }
-    /* All sessions dispatch on the same thread. GLib allows nested acquisitions;
-     * each client releases its own acquisition when it closes. */
-    if (!g_main_context_acquire(g_main_context_default()))
-        return "SPICE is busy in another owner. Disconnect that console first.";
     struct snag_spice *s = calloc(1, sizeof(*s));
-    if (!s) {
-        g_main_context_release(g_main_context_default());
-        return "Out of memory opening SPICE.";
-    }
+    if (!s) return "Out of memory opening SPICE.";
+    s->owner = app;
     (void)snag_strcpy(s->name, sizeof(s->name), name);
     (void)snag_strcpy(s->path, sizeof(s->path), path);
+#ifndef _WIN32
     s->device = st.st_dev;
     s->inode = st.st_ino;
+#endif
+    const char *why = snag_spice_open(s);
+    if (why) {
+        free(s);
+        return why;
+    }
     s->next = app->spice;
     app->spice = s;
-    s->session = spice_session_new();
-    g_object_set(s->session, "unix-path", path, "proxy", "", "enable-audio", FALSE,
-        "shared-dir", NULL, "share-dir-ro", TRUE, "enable-smartcard", FALSE,
-        "gl-scanout", FALSE, "enable-usbredir", TRUE, NULL);
-    s->usb = spice_usb_device_manager_get(s->session, NULL);
-    if (s->usb) {
-        g_object_set(s->usb, "auto-connect", FALSE, NULL);
-        g_signal_connect(s->usb, "device-added", G_CALLBACK(usb_added), s);
-        g_signal_connect(s->usb, "device-removed", G_CALLBACK(usb_removed), s);
-    }
-    g_signal_connect(s->session, "channel-new", G_CALLBACK(new_channel), s);
-    g_signal_connect(s->session, "channel-destroy", G_CALLBACK(remove_channel), s);
-    if (!spice_session_connect(s->session)) s->lost = true;
     return NULL;
-}
-
-static bool
-primary(struct snag_spice *s, SpiceDisplayPrimary *surface)
-{
-    return s->display && s->painted &&
-           spice_display_channel_get_primary(s->display, 0, surface) && surface->data;
 }
 
 /* SPICE can invalidate a whole tile for one pixel. Compare just the damage
  * against the last delivered RGB image, ignoring unused alpha and row padding. */
 static int
-sample(struct snag_spice *s, const SpiceDisplayPrimary *p, bool full, int padding,
+sample(struct snag_spice *s, const struct spice_surface *p, bool full, int padding,
     struct rect *out)
 {
     int w = p->width, h = p->height;
-    if (p->format != SPICE_SURFACE_FMT_32_xRGB && p->format != SPICE_SURFACE_FMT_32_ARGB)
-        return -1;
     if (w < 1 || h < 1 || w > INT_MAX / 4 || p->stride < w * 4 ||
         (size_t)h > SNAG_MEDIA_FILE_MAX / (size_t)p->stride) return -1;
     if (!s->rgb || s->width != w || s->height != h) {
@@ -315,12 +140,10 @@ save_frame(int dir_fd, struct snag_spice *s, struct rect r, uint64_t elapsed,
     free(png);
     if (rc < 0) return -1;
     char note[320];
-    int mode;
-    g_object_get(s->main, "mouse-mode", &mode, NULL);
     (void)snprintf(note, sizeof(note),
         "VM %s +%llu ms; screen %dx%d; x=%d y=%d width=%d height=%d; pointer=%s; asset:%s",
         s->name, (unsigned long long)elapsed, s->width, s->height, r.x, r.y, w, h,
-        mode == SPICE_MOUSE_MODE_CLIENT ? "absolute" : "unavailable",
+        s->absolute ? "absolute" : "unavailable",
         snag_json_string(asset, "id"));
     if (json_array_append_new(parts,
             json_pack("{s:s,s:s}", "type", "input_text", "text", note)) < 0 ||
@@ -352,19 +175,25 @@ pump(struct app_state *app, unsigned int delay)
     return 0;
 }
 
+int
+snag_spice_wait(struct snag_spice *s, unsigned int delay)
+{
+    if (!s->interrupted) s->interrupted = pump(s->owner, delay);
+    return s->interrupted;
+}
+
 /* Prefer the least recently sampled client so a busy screen cannot starve
  * other consoles when the caller asks for just one frame across all of them. */
 static struct snag_spice *
 next_frame(struct snag_spice *head, bool all, uint64_t now, uint64_t interval,
-    SpiceDisplayPrimary *surface)
+    struct spice_surface *surface)
 {
     struct snag_spice *chosen = NULL;
     for (struct snag_spice *s = head; s; s = all ? s->next : NULL) {
         if (s->lost || (chosen && chosen->last_frame <= s->last_frame)) continue;
-        if (interval && !s->dirty.right && s->rgb) continue;
         if (now - s->last_frame < interval) continue;
-        SpiceDisplayPrimary p;
-        if (!primary(s, &p)) continue;
+        struct spice_surface p;
+        if (!snag_spice_primary(s, &p, !interval || !s->rgb)) continue;
         chosen = s;
         *surface = p;
     }
@@ -381,7 +210,7 @@ capture(struct app_state *app, struct snag_spice *head, const json_t *args, bool
     struct snag_spice *sampled[8];
     size_t count = 0;
     if (watch &&
-        (!snag_json_arg_uint(args, "frames", 1, 1, G_N_ELEMENTS(sampled), &frames, error,
+        (!snag_json_arg_uint(args, "frames", 1, 1, ELEMENTS(sampled), &frames, error,
                 sizeof(error)) ||
             !snag_json_arg_uint(args, "wait_ms", MIN(limit, 1000u), 0, limit, &wait, error,
                 sizeof(error)) ||
@@ -404,7 +233,7 @@ capture(struct app_state *app, struct snag_spice *head, const json_t *args, bool
             break;
         }
         uint64_t now = snag_monotonic_ms();
-        SpiceDisplayPrimary p;
+        struct spice_surface p;
         struct snag_spice *s;
         while (count < frames && (s = next_frame(head, all, now, interval, &p))) {
             struct rect crop;
@@ -492,7 +321,7 @@ key_code(const char *name)
         {"end", 0x14f}, {"down", 0x150}, {"pagedown", 0x151}, {"insert", 0x152},
         {"delete", 0x153}, {"f1", 59}, {"f2", 60}, {"f3", 61}, {"f4", 62}, {"f5", 63},
         {"f6", 64}, {"f7", 65}, {"f8", 66}, {"f9", 67}, {"f10", 68}, {"f11", 87}, {"f12", 88}};
-    for (size_t i = 0; i < G_N_ELEMENTS(keys); ++i) {
+    for (size_t i = 0; i < ELEMENTS(keys); ++i) {
         if (!strcmp(name, keys[i].name)) return keys[i].code;
     }
     if (!*name || name[1]) return 0;
@@ -501,40 +330,18 @@ key_code(const char *name)
     return shift ? 0 : code;
 }
 
-static const unsigned int modifiers[] = {29, 42, 56, 0x15b};
-
 static unsigned int
 chord(const char *name, unsigned int *mask)
 {
     static const char *const prefixes[] = {"ctrl+", "shift+", "alt+", "super+"};
     for (;;) {
         size_t i = 0;
-        while (i < G_N_ELEMENTS(prefixes) && !g_str_has_prefix(name, prefixes[i])) ++i;
-        if (i == G_N_ELEMENTS(prefixes)) return key_code(name);
+        while (i < ELEMENTS(prefixes) && strncmp(name, prefixes[i], strlen(prefixes[i]))) ++i;
+        if (i == ELEMENTS(prefixes)) return key_code(name);
         if (*mask & (1u << i)) return 0;
         *mask |= 1u << i;
         name += strlen(prefixes[i]);
     }
-}
-
-static void
-press(SpiceInputsChannel *inputs, unsigned int code, unsigned int mask)
-{
-    for (size_t i = 0; i < G_N_ELEMENTS(modifiers); ++i) {
-        if (mask & (1u << i)) spice_inputs_channel_key_press(inputs, modifiers[i]);
-    }
-    spice_inputs_channel_key_press_and_release(inputs, code);
-    for (size_t i = G_N_ELEMENTS(modifiers); i > 0; --i) {
-        if (mask & (1u << (i - 1))) spice_inputs_channel_key_release(inputs, modifiers[i - 1]);
-    }
-}
-
-static void
-flushed(GObject *source, GAsyncResult *result, void *data)
-{
-    (void)data;
-    gboolean ok = spice_channel_flush_finish(SPICE_CHANNEL(source), result, NULL);
-    g_object_set_data(source, "snag-flushed", GINT_TO_POINTER(ok ? 1 : -1));
 }
 
 static int
@@ -573,7 +380,7 @@ input(struct app_state *app, struct snag_spice *s, const json_t *args, const cha
             return reply(result, false, error);
         if (click) {
             static const char *const buttons[] = {"left", "middle", "right", "up", "down"};
-            for (size_t i = 0; i < G_N_ELEMENTS(buttons); ++i) {
+            for (size_t i = 0; i < ELEMENTS(buttons); ++i) {
                 if (!strcmp(name ? name : "left", buttons[i])) button = (int)i + 1;
             }
             if (!button) return reply(result, false, "Invalid mouse button.");
@@ -593,7 +400,7 @@ input(struct app_state *app, struct snag_spice *s, const json_t *args, const cha
         for (const char *p = text; *p; ++p) {
             bool shift;
             unsigned int key = character(*p, &shift);
-            press(s->inputs, key, shift ? 2u : 0u);
+            snag_spice_key(s, key, shift ? 2u : 0u);
             if (p[1]) {
                 interrupted = pump(app, 10u);
                 if (interrupted || s->lost || !s->rgb ||
@@ -601,127 +408,79 @@ input(struct app_state *app, struct snag_spice *s, const json_t *args, const cha
             }
         }
     } else if (code) {
-        press(s->inputs, code, mask);
+        snag_spice_key(s, code, mask);
     } else {
         if (x >= (uint64_t)s->width || y >= (uint64_t)s->height)
             return reply(result, false, "Coordinates outside the SPICE screen.");
-        int mode;
-        g_object_get(s->main, "mouse-mode", &mode, NULL);
-        if (mode != SPICE_MOUSE_MODE_CLIENT)
+        if (!s->absolute)
             return reply(result, false, "Absolute input unavailable. Enable a guest USB tablet.");
-        spice_inputs_channel_position(s->inputs, (int)x, (int)y, 0, 0);
-        if (button) {
-            spice_inputs_channel_button_press(s->inputs, button, 0);
-            spice_inputs_channel_button_release(s->inputs, button, 0);
-        }
+        snag_spice_pointer(s, (int)x, (int)y, button);
     }
-    g_object_set_data(G_OBJECT(s->inputs), "snag-flushed", NULL);
-    spice_channel_flush_async(SPICE_CHANNEL(s->inputs), NULL, flushed, NULL);
-    while (!s->lost) {
-        snag_spice_poll();
-        if (s->lost) break;
-        int state = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(s->inputs), "snag-flushed"));
-        if (state > 0) return reply(result, true, "SPICE input sent. Use watch to verify.");
-        if (state < 0 || snag_monotonic_ms() - start >= app->session.max_wait_ms) break;
-        interrupted = pump(app, 5u);
-        if (interrupted) break;
-    }
+    if (!s->lost && snag_spice_flush(s, start))
+        return reply(result, true, "SPICE input sent. Use watch to verify.");
 failed:
     s->lost = true;
     if (reply(result, false, "SPICE input incomplete; reconnect before retrying.") < 0)
         return -1;
-    return interrupted == 2 ? 2 : 0;
+    return interrupted == 2 || s->interrupted == 2 ? 2 : 0;
 }
 
 static int
 share_folder(struct snag_spice *s, const char *path, bool writable, json_t **result)
 {
     if (s->folder) return reply(result, false, "Use unshare before changing the folder.");
-    if (!s->dav) {
+    if (!s->webdav) {
         return reply(result, false, "No WebDAV channel. Check org.spice-space.webdav.0 and "
             "SPICE client WebDAV support.");
     }
-    s->folder = g_strdup(path);
-    s->writable = writable;
-    g_object_set(s->session, "shared-dir", path, "share-dir-ro", !writable, NULL);
-    if (!spice_channel_connect(s->dav)) {
-        unshare(s);
+    s->folder = snag_strdup_checked(path, SNAG_PATH_MAX_BYTES);
+    if (!s->folder) return -1;
+    if (!snag_spice_folder(s, path, writable)) {
+        free(s->folder);
+        s->folder = NULL;
         return reply(result, false, "Could not open the SPICE WebDAV channel.");
     }
+    s->writable = writable;
     return reply(result, true, writable ? "Offering read-write WebDAV folder. Check spice-webdavd "
         "in the guest." : "Offering read-only WebDAV folder. Check spice-webdavd in the guest.");
 }
 
-/* The manager outlives the async callback even if the owner cancels a call.
- * A cancelled or failed operation releases this client and its device. */
-static void
-cd_finished(GObject *source, GAsyncResult *res, void *data)
-{
-    SpiceUsbDeviceManager *usb = SPICE_USB_DEVICE_MANAGER(source);
-    bool ok = data ? spice_usb_device_manager_connect_device_finish(usb, res, NULL) :
-                     spice_usb_device_manager_disconnect_device_finish(usb, res, NULL);
-    g_object_set_data(source, "snag-cd", GINT_TO_POINTER(ok ? 1 : -1));
-}
-
 static int
-change_cd(struct app_state *app, struct snag_spice *s, const char *path, json_t **result)
+change_cd(struct snag_spice *s, const char *path, json_t **result)
 {
-    if (path && s->cd) return reply(result, false, "Use eject before inserting another ISO.");
-    if (!path && !s->cd) return reply(result, false, "No CD to eject.");
-    SpiceUsbDeviceManager *usb = s->usb;
-    if (path && !usb_free(s)) {
+    if (path && s->iso) return reply(result, false, "Use eject before inserting another ISO.");
+    if (!path && !s->iso) return reply(result, false, "No CD to eject.");
+    if (path && !s->slots) {
         return reply(result, false, "No free usbredir channel. Check USB redirection on the VM "
             "and the SPICE client.");
     }
-    g_object_set_data(G_OBJECT(usb), "snag-cd", NULL);
-    if (path) {
-        s->iso = g_strdup(path);
-        if (!spice_usb_device_manager_create_shared_cd_device(usb, s->iso, NULL)) {
-            g_clear_pointer(&s->iso, g_free);
-            return reply(result, false, "Cannot open the ISO as a USB CD.");
-        }
-    } else {
-        if (!spice_usb_device_manager_is_device_connected(usb, s->cd))
-            return reply(result, false, "CD already disconnected.");
-        spice_usb_device_manager_disconnect_device_async(usb, s->cd, NULL, cd_finished, NULL);
-    }
-    uint64_t start = snag_monotonic_ms();
-    bool created = false;
-    int interrupted = 0;
-    for (;;) {
-        snag_spice_poll();
-        if (s->lost) break;
-        if (path && !created && s->cd) {
-            if (!spice_usb_device_manager_can_redirect_device(usb, s->cd, NULL)) break;
-            spice_usb_device_manager_connect_device_async(usb, s->cd, NULL, cd_finished,
-                GINT_TO_POINTER(1));
-            created = true;
-        }
-        int state = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(usb), "snag-cd"));
-        if (state > 0) {
-            if (path && s->cd) return reply(result, true, "USB CD redirected. Verify in guest.");
-            if (!path && !s->cd) return reply(result, true, "USB CD ejected.");
-        }
-        if (state < 0 || snag_monotonic_ms() - start >= app->session.max_wait_ms) break;
-        interrupted = pump(app, 5u);
-        if (interrupted) break;
+    if (path && !(s->iso = snag_strdup_checked(path, SNAG_PATH_MAX_BYTES))) return -1;
+    if (snag_spice_cd(s, path)) {
+        if (path) return reply(result, true, "USB CD redirected. Verify in guest.");
+        free(s->iso);
+        s->iso = NULL;
+        return reply(result, true, "USB CD ejected.");
     }
     s->lost = true;
     if (reply(result, false, "CD operation incomplete. Client disconnected; reconnect.") < 0)
         return -1;
-    return interrupted == 2 ? 2 : 0;
+    return s->interrupted == 2 ? 2 : 0;
 }
 
 static int
-media(struct app_state *app, struct snag_spice *s, const json_t *args, const char *action,
+media(struct snag_spice *s, const json_t *args, const char *action,
     json_t **result)
 {
     if (snag_string_in(action, "unshare eject")) {
         if (!snag_json_exact_keys(args, "action client"))
             return reply(result, false, "Supply only action and client.");
-        if (!strcmp(action, "eject")) return change_cd(app, s, NULL, result);
+        if (!strcmp(action, "eject")) return change_cd(s, NULL, result);
         if (!s->folder) return reply(result, false, "No folder shared.");
-        unshare(s);
+        if (!snag_spice_folder(s, NULL, false))
+            return reply(result, false, "WebDAV channel closed.");
+        free(s->folder);
+        s->folder = NULL;
+        s->writable = false;
         return reply(result, true, "WebDAV folder withdrawn.");
     }
     bool share = !strcmp(action, "share"), writable;
@@ -748,7 +507,7 @@ media(struct app_state *app, struct snag_spice *s, const json_t *args, const cha
     if (!valid) return reply(result, false, "Use a canonical absolute path without symlinks: "
         "a dedicated directory for share or a regular ISO 9660/UDF image for insert.");
     if (share) return share_folder(s, path, writable, result);
-    return change_cd(app, s, path, result);
+    return change_cd(s, path, result);
 }
 
 static int
@@ -757,13 +516,11 @@ list_clients(struct snag_spice *head, json_t **result)
     json_t *clients = json_array();
     if (!clients) return -1;
     for (struct snag_spice *s = head; s; s = s->next) {
-        gboolean opened = FALSE;
-        if (s->dav) g_object_get(s->dav, "port-opened", &opened, NULL);
         json_t *entry = json_pack("{s:s,s:s,s:i,s:i,s:b,s:b,s:s?,s:b,s:i,s:s?}",
             "client", s->name, "socket", s->path, "width", s->rgb ? s->width : 0,
-            "height", s->rgb ? s->height : 0, "webdav", s->dav != NULL,
-            "guest_port_open", opened, "folder", s->folder, "writable", s->writable,
-            "usb_free", usb_free(s), "iso", s->iso);
+            "height", s->rgb ? s->height : 0, "webdav", s->webdav,
+            "guest_port_open", s->port, "folder", s->folder, "writable", s->writable,
+            "usb_free", s->slots, "iso", s->iso);
         if (json_array_append_new(clients, entry) < 0) {
             json_decref(clients);
             return -1;
@@ -790,6 +547,7 @@ snag_spice_tool(struct app_state *app, const struct snag_response_item *call, js
     if (app->spice) snag_spice_poll();
     struct snag_spice **slot = &app->spice;
     while (*slot) {
+        if (!(*slot)->lost) snag_spice_state(*slot);
         if ((*slot)->lost) close_client(slot);
         else slot = &(*slot)->next;
     }
@@ -812,7 +570,7 @@ snag_spice_tool(struct app_state *app, const struct snag_response_item *call, js
             return reply(result, false, error);
         if (*slot) return reply(result, false, "SPICE client name already in use.");
         const char *path = snag_json_bounded_string(json_object_get(args, "socket"),
-            sizeof(((struct sockaddr_un *)0)->sun_path) - 1u);
+            sizeof((*slot)->path) - 1u);
         const char *why = connect_console(app, name, path);
         if (why) return reply(result, false, why);
         int rc = capture(app, app->spice, args, false, false, result);
@@ -833,7 +591,7 @@ snag_spice_tool(struct app_state *app, const struct snag_response_item *call, js
         return reply(result, true, "SPICE disconnected.");
     }
     int rc = snag_string_in(action, "share unshare insert eject")
-        ? media(app, *slot, args, action, result)
+        ? media(*slot, args, action, result)
         : input(app, *slot, args, action, result);
     if ((*slot)->lost) close_client(slot);
     return rc;

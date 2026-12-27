@@ -46,10 +46,13 @@ result previews at level 2 and retained detail at level 3.
 
 ## SPICE console
 
-SPICE builds expose `spice` outside independent goal scope. Read-only dispatch
+The default build exposes `spice` outside independent goal scope. Read-only dispatch
 refuses every action. The model supplies a name and a private Unix socket to
 `connect`, which returns a full frame. `list` returns the owner's open clients.
-All clients share the owner's GLib event loop. Each has its own input channel,
+Directly linked clients share the owner's GLib event loop. Standalone builds
+run an embedded Python worker per connection. It loads the host SPICE library
+and dispatches GLib independently. The owner validates actions, bounds the
+worker replies and retains images. Each client has its own input channel,
 image baseline, pending changes and sample clock. `disconnect` releases the
 named client. Owner exit closes all clients. Replay uses retained images only.
 
@@ -59,7 +62,8 @@ and shares the frame and byte limits across the batch. Each image names its
 client. Input always needs one exact name. Missing or lost targets never fall
 back to a different console.
 
-Display invalidations expand a pending rectangle. At a sampling boundary the
+Linked clients merge invalidations into a pending rectangle. Workers flag a
+changed display and return its pixels when sampled. At a sampling boundary the
 client compares its pixels with the last delivered RGB frame, ignores unchanged
 repaints, and sends the bounding crop plus the requested margin. A replacement
 primary starts a full frame. `watch` returns up to eight frames in one tool

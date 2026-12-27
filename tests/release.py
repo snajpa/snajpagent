@@ -644,6 +644,12 @@ print("PASS: BSD Brotli log2 fallback retains its libm dependency")
 
 # GCC's 32-bit ARM specs can accept -static-pie but still choose a dynamic
 # loader/libc. Keep static library selection and omit PT_INTERP explicitly.
+# Static executables must expose the same tool even without host SPICE headers.
+for platform in ("linux", "macos", "windows", "freebsd", "netbsd", "openbsd"):
+    recipe = (root / f"nix/{platform}.nix").read_text()
+    assert "'WITH_SPICE=1'" in recipe and "'SPICE_LIBS='" in recipe, platform
+print("PASS: standalone recipes include the SPICE console and its host worker")
+
 linux = (root / "nix/linux.nix").read_text()
 link = next(line for line in linux.splitlines() if "'LDFLAGS=" in line)
 assert '-static-pie' in link

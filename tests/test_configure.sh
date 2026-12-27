@@ -121,6 +121,9 @@ for key in WITH_VM WITH_SPICE WITH_AV WITH_PDF WITH_AUDIO_DEVICE WITH_OFFICE WIT
 	grep -Fxq "$key ?= 0" "$tmp/config.mk" || fail "--minimal did not set $key=0"
 done
 grep -Fxq 'WITH_RESIDENT_VOICE = 0' "$tmp/config.mk" || fail '--minimal did not disable resident voice'
+check 'SPICE can be restored after minimal' 0 changed --minimal --with-spice
+grep -Fxq 'WITH_SPICE ?= 1' "$tmp/config.mk" || fail '--with-spice did not override --minimal'
+grep -Fxq 'WITH_VM ?= 0' "$tmp/config.mk" || fail '--with-spice restored the workspace'
 check 'workspace can be restored after minimal' 0 changed --minimal --with-vm
 grep -Fxq 'WITH_VM ?= 1' "$tmp/config.mk" || fail 'option after --minimal did not take effect'
 

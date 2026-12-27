@@ -4,8 +4,9 @@
 
 ## Unreleased
 
-- Build with `--with-spice` to let the model open multiple named VM consoles
-  on private Unix sockets. Send keys and clicks to one VM and watch one or
+- The `spice` tool is included by default. Standalone builds use Python 3
+  and the host spice-client-glib runtime when connecting. Open multiple named
+  VM consoles on private Unix sockets. Send keys and clicks to one VM and watch one or
   all screens for changed pixels with a configurable interval and margin.
   Each console can also present a read-only USB CD from an ISO and share a
   host folder over WebDAV. Folder writes require explicit opt-in.

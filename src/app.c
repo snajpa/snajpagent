@@ -255,7 +255,7 @@ service_attachment(struct app_state *app, bool external)
     }
 #endif
     if (transfer_rc < 0) return -1;
-#if SNAJPAGENT_SPICE
+#ifdef SNAJPAGENT_SPICE_LINKED
     if (app->spice) snag_spice_poll();
 #endif
     snag_mcp_poll(app->mcp);
@@ -4912,7 +4912,7 @@ again:;
     if (snag_app_flush_public(app, false) < 0) return -1;
     if (service_pager(app) < 0 || service_attachment(app, app->pager != NULL) < 0) return -1;
     if (app->pager && timeout_ms > 25u) timeout_ms = 25u;
-#if SNAJPAGENT_SPICE
+#ifdef SNAJPAGENT_SPICE_LINKED
     if (app->spice && timeout_ms > 25u) timeout_ms = 25u;
 #endif
     if (snag_mcp_watching(app->mcp) && timeout_ms > 100u) timeout_ms = 100u;
@@ -7456,7 +7456,7 @@ idle_poll_timeout(const struct app_state *app)
     int timeout =
         app->pager || app->audio || app->voice || app->networked || app->irc_background.len ? 25
                                                                                             : -1;
-#if SNAJPAGENT_SPICE
+#ifdef SNAJPAGENT_SPICE_LINKED
     if (app->spice && (timeout < 0 || timeout > 25)) timeout = 25;
 #endif
     if (snag_tools_pinned_busy() && (timeout < 0 || timeout > 25)) timeout = 25;

@@ -360,8 +360,8 @@ also needs a runpath on the test binaries, which the build recipe passes through
 `LDFLAGS`. No Nix derivation invokes it, and the app derivations set
 `dontConfigure` so stdenv's default phase cannot either: a sandbox probe would
 find no dependency and turn the modalities off. The production platform recipes enable Vim workspaces, audio and video
-processing, PDF support, device audio and Office commands explicitly. Native
-builds start with these optional features off until configured.
+processing, PDF support, device audio, SPICE and Office commands explicitly.
+Plain `make` includes SPICE. Run `./configure` for the workspace and media probes.
 
 Custom lean builds may set `WITH_AV=0`, `WITH_OFFICE=0`, or
 `WITH_AUDIO_DEVICE=0`; `WITH_PDF=0` also requires `WITH_OFFICE=0` because Office
@@ -467,21 +467,26 @@ satisfied by the subprocess adapters or the existing portable build recipes.
 
 ## SPICE console
 
-For a native POSIX build install the development packages for
-`spice-client-glib-2.0` (spice-gtk 0.39 or later) and `libpng` with the
-simplified write API. The client runs headless. Enable it explicitly:
+Normal builds and production recipes include the `spice` tool. Each connection
+needs a private Unix socket and spice-client-glib-2.0 (spice-gtk 0.39 or later)
+on the machine running the client. A graphical desktop is unnecessary.
 
-```sh
-./configure --minimal --with-spice
-make
-```
+- Native builds use pkg-config to link the installed development libraries
+  directly when available. `SPICE_CFLAGS` and `SPICE_LIBS` override discovery.
+- Standalone builds and hosts without those development files use an embedded
+  worker. Install Python 3 with `ctypes` and the spice-client-glib shared library
+  for that interpreter's architecture. The worker starts only on `connect`.
+  The console needs neither a Python package nor a separate script. Other
+  tools work without the SPICE runtime. Use `make SPICE_LIBS=` to exercise
+  this path on a development machine.
 
-Omit `--minimal` to include the usual workspace and media probes.
-`WITH_SPICE=1` selects the same feature at make time. `SPICE_CFLAGS` and
-`SPICE_LIBS` override pkg-config. Standalone release recipes leave it off.
-The model supplies the private socket path for each VM. See **SPICE VM
-console** and **SPICE installation media and shared folders** in the manual
-for the QEMU options, guest setup and examples.
+Both paths use libpng with simplified write support. For a smaller build,
+use `./configure --without-spice` or `make WITH_SPICE=0`. `--minimal` disables
+SPICE along with other features. `./configure --minimal --with-spice` keeps
+the console without the Vim workspace or media decoders.
+
+See **SPICE VM console** and **SPICE installation media and shared folders**
+in the manual for QEMU options, guest setup and examples.
 
 For ISO insertion, use a spice-gtk build with USB redirection and a free
 `usb-redir` device on the VM. For folders, use spice-gtk with WebDAV and

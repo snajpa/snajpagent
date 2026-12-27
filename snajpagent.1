@@ -7354,7 +7354,7 @@ write_file, edit_file, apply_patch.
 view_image, read_document, view_video, listen_audio, transcribe_audio,
 speak_text, voice_output, send_file, download_queue.
 .TP
-.B VM control (SPICE builds)
+.B VM control (default builds)
 spice. See SPICE VM console and SPICE installation media and shared folders.
 .TP
 .B Native MCP
@@ -7843,10 +7843,13 @@ Modification tools are declared in every turn. They execute only in an ordinary
 turn; a read-only attempt returns a terminal refusal and leaves target files
 unchanged.
 .SS SPICE VM console
-Build with
-.B \-\-with\-spice
-to let the model connect to multiple VM consoles from one session. The model
-supplies the Unix socket path on each connection. Limit the session owner's
+The default build lets the model connect to several VM consoles from one
+session. The model supplies the Unix socket path for each connection.
+Standalone builds start a private Python 3 worker on connect. Install Python 3
+with ctypes and the spice-client-glib-2.0 runtime (spice-gtk 0.39 or later)
+on the client host. Directly linked builds use the library without Python.
+.PP
+Limit the session owner's
 socket access to trusted VMs. Anyone with access to a ticketless socket can
 read the primary display and send keyboard and pointer events, including at
 the firmware or login screen. Screen images go into session media and to the
@@ -9613,11 +9616,13 @@ not parse this Makefile. Install a compiler, pkg-config and development files fo
 libcurl, Jansson, libyaml, zlib, and Zstandard through your platform's package tools.
 Vim mode also needs the patched snajpagent-vterm library; DEPENDENCIES.md describes
 its separate native build. Configure rejects incompatible terminal headers.
-For the optional headless VM console, install spice-client-glib-2.0 version
-0.35 or later and libpng with simplified write support, then run
-.B ./configure \-\-with\-spice
-before make. The default is
-.BR \-\-without\-spice .
+The default SPICE console needs libpng with simplified write support.
+If pkg-config finds spice-client-glib-2.0 version 0.39 or later, the native
+build links it directly. Otherwise it uses the host runtime on connect.
+Omit the tool with
+.B ./configure \-\-without\-spice
+or
+.BR "make WITH_SPICE=0" .
 For a console build without the Vim and media dependencies use
 .BR "./configure \-\-minimal \-\-with\-spice" .
 .PP

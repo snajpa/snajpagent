@@ -23,7 +23,7 @@ CXX=${CXX:-c++}
 HOST=
 DEBUG=0
 WITH_VM=1
-WITH_SPICE=0
+WITH_SPICE=1
 OFFICE_ROOT=/usr/lib/libreoffice
 manprefix_given=no
 office_root_given=no
@@ -44,10 +44,10 @@ usage: ./configure [options]
   --cxx=CXX               C++ compiler (default $CXX or c++; src/pdf.cpp needs it)
   --host=TRIPLE           cross target; uses TRIPLE-cc when available
   --debug                 debug build (DEBUG=1, default 0)
-  --minimal               disable the workspace, media, PDF, audio and Office;
+  --minimal               disable the workspace, SPICE, AV, PDF, audio and Office;
                           following options can re-enable individual features
-  --with-spice            include the headless SPICE console (spice-client-glib, libpng)
-  --without-spice         omit the SPICE console (default)
+  --with-spice            include the headless SPICE console (default)
+  --without-spice         omit the SPICE console
   --with-vm               include Vim workspace components (default)
   --without-vm            omit Vim workspace components
   --office-root=DIR       installed LibreOffice root (default /usr/lib/libreoffice)
@@ -250,10 +250,6 @@ EOF
 	if ! $CC ${CPPFLAGS:-} $vterm_cflags -c "$tmpd/vterm.c" -o "$tmpd/vterm.o" >/dev/null 2>&1; then
 		die 'the patched snajpagent-vterm dependency is required for Vim mode; see DEPENDENCIES.md or use --without-vm'
 	fi
-fi
-
-if [ "$WITH_SPICE" = 1 ] && ! pc_exists 'spice-client-glib-2.0 >= 0.39' libpng; then
-	die 'SPICE requires spice-client-glib-2.0 >= 0.39 and libpng development files'
 fi
 
 # --- linked audio/video (FFmpeg) ----------------------------------------

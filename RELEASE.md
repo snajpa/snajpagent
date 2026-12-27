@@ -97,6 +97,11 @@ still uses one Nix build job/core and isolated `build/matrix/<target>/` outputs;
 the load-aware scheduler does not omit implemented targets. Plain `make`
 remains host-only and does not build or publish a release.
 
+Include new features in normal builds and production recipes by default.
+Provide an explicit opt-out for custom builds. Describe runtime dependencies
+and check the feature in the delivered executables. Enabling a tool does not
+authorize it to access devices, connect to services or share files on startup.
+
 The Linux, macOS, Windows and BSD production recipes enable device audio.
 Check the actual application build flags and linked device/voice backends for
 each target; file decoding and provider audio routes alone do not satisfy the
@@ -162,11 +167,13 @@ Once a target has shipped it stays in the matrix; removal needs root0, no silent
 
 ### SPICE coverage for the next release
 
-The goal is full [SPICE console support](DEPENDENCIES.md#spice-console) on
-every production target across all tiers. SPICE is currently opt-in.
+Build [SPICE console support](DEPENDENCIES.md#spice-console) by default on
+all production targets across all tiers. Leave it enabled when a build host
+lacks SPICE development files: standalone builds use the host runtime when
+the user connects. Keep the explicit source-build opt-out for lean builds.
 
-For the next release, try building with SPICE on each target and report
-results as they come in. Distinguish what compiled from what worked in a
+For the next release, check each executable and report results as they
+come in. Distinguish what compiled from what worked in a
 guest: multiple consoles, timed screen updates, keyboard and pointer input,
 ISO boot and ejection, and read-only and writable WebDAV shares. Record
 untested features and blockers in [QUALIFICATION.md](QUALIFICATION.md).
