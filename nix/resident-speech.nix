@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-{ pkgs, source, target }:
+{ pkgs, source, target, fullLto ? false }:
 let
   lib = pkgs.lib;
   speechSource = lib.sourceByRegex source [
@@ -39,6 +39,7 @@ in assert builtins.elem target [
     runHook preBuild
     export CARGO_HOME="$TMPDIR/cargo-home"
     export CARGO_NET_OFFLINE=true
+    ${lib.optionalString fullLto "export CARGO_PROFILE_RELEASE_LTO=fat"}
     export CARGO_BUILD_JOBS="$NIX_BUILD_CORES"
     export MACOSX_DEPLOYMENT_TARGET=11.0
     cargo build --manifest-path native/speech/Cargo.toml --release --locked --offline \

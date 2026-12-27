@@ -167,7 +167,21 @@ let
       "--without-ca-path"
     ];
   });
-  voice = import ./voice-rtc.nix { inherit pkgs; target = staticFixed; };
+  # Speex's MDF uses 2 x 480 samples; the path fitter rounds up to a power of
+  # two. These FFTW 3.3.10 radices divide neither. Trim only the private
+  # planner registrations, retaining all CPU variants for usable kernels.
+  echoFft = staticFixed.fftwFloat.overrideAttrs (old: {
+    postPatch = (old.postPatch or "") + ''
+      sed -i -E '/SOLVTAB.*codelet_.*_(7|9|11|13|14|25)\)/d' \
+        dft/scalar/codelets/codlist.c rdft/scalar/*/codlist.c {r,}dft/simd/common/codlist.c
+    '';
+  });
+  voice = import ./voice-rtc.nix {
+    inherit pkgs;
+    target = staticFixed // {
+      speexdsp = staticFixed.speexdsp.override { fftw = echoFft; };
+    };
+  };
   residentVoice = musl.stdenv.hostPlatform.isx86_64;
   whisper = musl.stdenv.mkDerivation ((import ./whisper-source.nix { inherit pkgs; }) // {
     nativeBuildInputs = [ pkgs.cmake pkgs.ninja ];
@@ -202,6 +216,7 @@ in {
       speech = import ./resident-speech.nix {
         inherit pkgs source;
         target = "x86_64-unknown-linux-musl";
+        fullLto = !debug;
       };
     in musl.stdenv.mkDerivation {
     pname = packageName;

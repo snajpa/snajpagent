@@ -663,6 +663,14 @@ assert output_flags == ["--disable-encoders", "--enable-encoder=flac,png",
                         "--disable-muxers", "--enable-muxer=flac"]
 print("PASS: standalone media outputs cover both encoders and the FLAC container")
 
+# The private FFTW planner must retain all factors of the echo transforms.
+echo_source = (root / "src/audio_device.c").read_text()
+block = int(re.search(r"#define SNAG_ECHO_FRAMES (\d+)", echo_source)[1])
+radices = re.search(r"SOLVTAB.*codelet_.*?\(([0-9|]+)\)", linux)[1]
+for radix in map(int, radices.split("|")):
+    assert (2 * block) % radix and radix & (radix - 1), radix
+print("PASS: echo cancellation keeps kernels for the MDF window and power-of-two path fitter")
+
 link = next(line for line in linux.splitlines() if "'LDFLAGS=" in line)
 assert '-static-pie' in link
 assert 'musl.stdenv.hostPlatform.isAarch32' in link
