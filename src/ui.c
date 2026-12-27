@@ -158,6 +158,7 @@ struct snag_ui_display {
     struct snag_view_server *view;
     json_t *view_state;
     uint64_t audio_epoch, audio_presented;
+    unsigned int voice_state; /* 0 off, 1 starting, 2 live, 3 muted */
     struct snag_buf checkpoint_reply;
     char native_notice[256];
     char feedback[192];
@@ -2285,8 +2286,9 @@ view_state(struct snag_ui_display *display, const json_t *state)
         json_decref(copy);
         return -1;
     }
-    if (json_object_set_new(copy, "audio", json_pack("{s:s,s:b,s:[s,s],s:I}",
-            "label", display->term.audio_label, "dictating", display->term.dictating,
+    if (json_object_set_new(copy, "audio", json_pack("{s:i,s:s,s:b,s:[s,s],s:I}",
+            "voice", (int)display->voice_state, "label", display->term.audio_label,
+            "dictating", display->term.dictating,
             "captions", display->term.caption[0], display->term.caption[1],
             "epoch", (json_int_t)display->audio_epoch)) < 0 ||
         json_object_set_new(copy, "destinations",
@@ -2327,8 +2329,9 @@ view_audio(struct snag_ui_display *display)
     /* Microphone and caption changes leave the other immutable fields intact. */
     json_t *copy = json_copy(display->view_state);
     if (!copy) return -1;
-    if (json_object_set_new(copy, "audio", json_pack("{s:s,s:b,s:[s,s],s:I}",
-            "label", display->term.audio_label, "dictating", display->term.dictating,
+    if (json_object_set_new(copy, "audio", json_pack("{s:i,s:s,s:b,s:[s,s],s:I}",
+            "voice", (int)display->voice_state, "label", display->term.audio_label,
+            "dictating", display->term.dictating,
             "captions", display->term.caption[0], display->term.caption[1],
             "epoch", (json_int_t)display->audio_epoch)) < 0) {
         json_decref(copy);
@@ -2655,7 +2658,7 @@ apply_message(struct snag_ui_display *display, struct snag_ui_command *command, 
         return rc < 0 && (errno == EOVERFLOW || errno == EILSEQ) ? 1 : rc;
     }
     case SNAG_UI_AUDIO: {
-        bool voice = command->data.value == 2u;
+        bool voice = command->data.value >= 2u;
         if (command->text[0] && display->native &&
             !atomic_load(&display->runtime->session_attachment))
             return 1;
@@ -2670,6 +2673,7 @@ apply_message(struct snag_ui_display *display, struct snag_ui_command *command, 
             display->audio_presented = 0u;
             if (snag_term_audio(term, command->text, false) < 0) return -1;
             term->dictating = command->data.value == 1u;
+            display->voice_state = voice ? command->data.value - 1u : 0u;
             if (view_audio(display) < 0) return -1;
             uint64_t deadline = snag_monotonic_ms() + 5000u;
             while (display->audio_presented != display->audio_epoch) {
@@ -2677,6 +2681,7 @@ apply_message(struct snag_ui_display *display, struct snag_ui_command *command, 
                     atomic_load(&display->runtime->session_attachment) != generation ||
                     atomic_load(&display->runtime->exit_requested) ||
                     snag_monotonic_ms() >= deadline) {
+                    display->voice_state = 0u;
                     if (snag_term_audio(term, "", false) < 0 ||
                         view_audio(display) < 0) return -1;
                     return 1;
@@ -2690,6 +2695,7 @@ apply_message(struct snag_ui_display *display, struct snag_ui_command *command, 
             return 1;
         int rc = snag_term_audio(term, command->text, command->data.value == 1u);
         if (rc < 0) return errno == ENOTTY ? 1 : rc;
+        display->voice_state = voice ? command->data.value - 1u : 0u;
         return view_audio(display);
     }
     case SNAG_UI_CAPTION:
@@ -4200,6 +4206,14 @@ snag_ui_voice(struct snag_ui *ui, const char *label)
     struct snag_ui_command message = {.kind = SNAG_UI_AUDIO, .data.value = 2u};
     return snag_ui_send(
         ui, (struct snag_ui_command){.kind = message.kind, .data = message.data, .text = label});
+}
+
+/* Only the acknowledged mic event indicates actual capture or mute. */
+int
+snag_ui_voice_mic(struct snag_ui *ui, const char *label, bool muted)
+{
+    return snag_ui_send(ui, (struct snag_ui_command){.kind = SNAG_UI_AUDIO,
+        .data.value = muted ? 4u : 3u, .text = label});
 }
 
 int

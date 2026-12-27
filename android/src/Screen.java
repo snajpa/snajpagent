@@ -7,12 +7,25 @@ import org.json.JSONException;
 /** An immutable display snapshot. Share unchanged rows with the previous frame. */
 final class Screen {
     final String workspace;
-    final String[] titles;
+    final String[] titles, sessions;
+    final boolean[] attached, busy;
+    final int[] voice;
+    final int owner;
     final long[] ids;
     final int active, columns, cursorRow, cursorColumn;
     final boolean mouse, copy;
     final int[][] panes;
     final JSONArray[] lines;
+
+    String name(int i) {
+        if (sessions[i].isEmpty()) return titles[i];
+        return titles[i].equals("transcript") ? sessions[i].substring(0, 8) : titles[i];
+    }
+
+    String mic() {
+        if (owner < 0) return "Voice";
+        return voice[owner] == 3 ? "Muted" : voice[owner] == 2 ? "Live" : "Starting…";
+    }
 
     Screen(String line, Screen old) throws JSONException {
         JSONArray data = new JSONArray(line);
@@ -20,14 +33,24 @@ final class Screen {
         JSONArray tabs = data.getJSONArray(1);
         ids = new long[tabs.length()];
         titles = new String[ids.length];
-        int focus = 0;
+        sessions = new String[ids.length];
+        attached = new boolean[ids.length];
+        busy = new boolean[ids.length];
+        voice = new int[ids.length];
+        int focus = 0, mic = -1;
         for (int i = 0; i < ids.length; ++i) {
             JSONArray tab = tabs.getJSONArray(i);
             ids[i] = tab.getLong(0);
             titles[i] = tab.getString(1);
             if (tab.getInt(2) != 0) focus = i;
+            sessions[i] = tab.getString(3);
+            attached[i] = tab.getBoolean(4);
+            busy[i] = tab.getBoolean(5);
+            voice[i] = tab.getInt(6);
+            if (voice[i] != 0 && (mic < 0 || i == focus)) mic = i;
         }
         active = focus;
+        owner = mic;
         JSONArray grid = data.getJSONArray(2);
         int rows = grid.getInt(0);
         columns = grid.getInt(1);

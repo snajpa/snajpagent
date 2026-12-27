@@ -112,7 +112,8 @@ plain_value(const char *value)
 
 static int
 choose_provider(const struct snag_cli *cli, struct snag_config *config,
-    struct snag_provider_config *provider, bool *existing, char *error, size_t error_size)
+    struct snag_provider_config *provider, bool *existing, const char *endpoint,
+    char *error, size_t error_size)
 {
     char name[SNAG_CONFIG_PROVIDER_NAME_MAX + 1u];
     const struct snag_provider_config *found;
@@ -133,6 +134,9 @@ choose_provider(const struct snag_cli *cli, struct snag_config *config,
     found = snag_config_provider(config, selection);
     *existing = found != NULL;
     if (found) {
+        if (endpoint && (found->api_key.kind != SNAG_SECRET_NONE ||
+                strcmp(endpoint, found->base_url)))
+            return snag_errorf(error, error_size, "check the provider in Settings");
         *provider = *found;
         memset(&provider->api_key, 0, sizeof(provider->api_key));
         if (found->api_key.kind != SNAG_SECRET_NONE &&
@@ -144,7 +148,11 @@ choose_provider(const struct snag_cli *cli, struct snag_config *config,
         if (!snag_strcpy(provider->name, sizeof(provider->name), selection)) return -1;
         provider->auth = SNAG_AUTH_API_KEY;
         provider->native_compaction = false;
-        if (strcmp(selection, "codex") == 0) {
+        if (endpoint) {
+            provider->native_compaction = !strcmp(endpoint, SNAG_CHATGPT_BASE);
+            if (!snag_strcpy(provider->base_url, sizeof(provider->base_url), endpoint))
+                return snag_errorf(error, error_size, "invalid provider endpoint");
+        } else if (strcmp(selection, "codex") == 0) {
             provider->auth = SNAG_AUTH_CHATGPT;
             provider->native_compaction = true;
             (void)snag_strcpy(provider->base_url, sizeof(provider->base_url), SNAG_CHATGPT_BASE);
@@ -205,8 +213,8 @@ choose_provider(const struct snag_cli *cli, struct snag_config *config,
 
 static int
 acquire_login(const struct snag_cli *cli, struct snag_provider_config *provider,
-    const char *config_path, int root_fd, struct snag_auth_tokens *tokens, char *error,
-    size_t error_size)
+    const char *config_path, int root_fd, struct snag_auth_tokens *tokens,
+    snag_auth_code_fn show, char *error, size_t error_size)
 {
     char key[SNAG_CREDENTIAL_MAX + 1u];
     int rc;
@@ -234,9 +242,9 @@ acquire_login(const struct snag_cli *cli, struct snag_provider_config *provider,
         return rc;
     }
     if (provider->auth == SNAG_AUTH_META)
-        return snag_auth_device_meta(tokens, login_pump, error, error_size);
+        return snag_auth_device_meta(tokens, login_pump, show, error, error_size);
     if (provider->auth == SNAG_AUTH_CHATGPT)
-        return snag_auth_device(tokens, login_pump, error, error_size);
+        return snag_auth_device(tokens, login_pump, show, error, error_size);
     if (provider->api_key.kind != SNAG_SECRET_NONE)
         return snag_credential_resolve(&tokens->credential, &provider->api_key, error, error_size);
     rc = read_line("API key (hidden; blank selects a secret source): ", key, sizeof(key), true,
@@ -324,9 +332,28 @@ out:
     return rc;
 }
 
+/* Only the app service reads these private pipes. Never send tokens, secret
+ * source expressions or command output to the terminal or Android logs. */
 static int
-login_status(const struct snag_config *config, int root_fd, const char *selected, char *error,
-    size_t error_size)
+app_reply(json_t *row)
+{
+    char *line = row ? json_dumps(row, JSON_COMPACT) : NULL;
+    json_decref(row);
+    if (!line) return -1;
+    int rc = puts(line);
+    free(line);
+    return rc < 0 || fflush(stdout) ? -1 : 0;
+}
+
+static int
+app_code(const char *url, const char *code, bool confirm)
+{
+    return app_reply(json_pack("[s,s,b]", url, code, confirm));
+}
+
+static int
+login_status(const struct snag_config *config, int root_fd, const char *selected,
+    bool app, char *error, size_t error_size)
 {
     bool found = false;
     for (size_t i = 0; i < config->provider_count; ++i) {
@@ -336,32 +363,48 @@ login_status(const struct snag_config *config, int root_fd, const char *selected
         if (selected && strcmp(selected, provider->name)) continue;
         found = true;
         snag_auth_clear(&tokens);
+        const char *state = "config.ini";
         if (provider->api_key.kind != SNAG_SECRET_NONE) {
-            rc = snag_credential_resolve(&tokens.credential, &provider->api_key, error, error_size);
-            (void)printf("%s: %s (%s)\n", provider->name,
-                snag_secret_source_kind(&provider->api_key),
-                rc == 0 ? "available" : "missing or invalid");
+            if (!app) {
+                rc = snag_credential_resolve(&tokens.credential, &provider->api_key,
+                    error, error_size);
+                (void)printf("%s: %s (%s)\n", provider->name,
+                    snag_secret_source_kind(&provider->api_key),
+                    rc == 0 ? "available" : "missing or invalid");
+            }
         } else {
             rc = root_fd < 0 ? 1 : snag_auth_load(root_fd, provider, &tokens, error, error_size);
-            if (rc < 0) {
+            if (rc < 0 && !app) {
                 snag_auth_clear(&tokens);
                 return -1;
             }
-            (void)printf("%s: %s (%s)\n", provider->name, snag_auth_kind_name(provider->auth),
-                rc == 1 ? "not logged in"
+            state = rc < 0 ? "invalid login"
+                : rc == 1 ? "not logged in"
                 : (provider->auth == SNAG_AUTH_CHATGPT || provider->auth == SNAG_AUTH_META) &&
                         tokens.expires_at_ms <= snag_time_ms()
                     ? "expired; refresh on use"
-                    : "stored");
+                    : "stored";
+            if (!app) (void)printf("%s: %s (%s)\n", provider->name,
+                snag_auth_kind_name(provider->auth), state);
         }
         snag_auth_clear(&tokens);
+        if (app) {
+            bool primary = provider == snag_config_provider(config,
+                *config->provider ? config->provider : NULL);
+            const char *url = provider->base_url;
+            if (strpbrk(url, "@?#")) url = "";
+            if (app_reply(json_pack("[s,s,s,s,s]", provider->name,
+                    snag_auth_kind_name(provider->auth), url, state,
+                    primary ? config->model : "")) < 0) return -1;
+        }
     }
+    if (app) return 0;
     if (!found) snag_errorf(error, error_size, "provider is not configured");
     return found ? 0 : -1;
 }
 
-int
-snag_login_dispatch(const struct snag_cli *cli, bool *handled)
+static int
+login_run(const struct snag_cli *cli, bool *handled, char **app)
 {
     struct snag_config config;
     struct snag_store store;
@@ -406,12 +449,33 @@ snag_login_dispatch(const struct snag_cli *cli, bool *handled)
             snag_secret_source_free(&config.providers[i].api_key);
         config.provider_count = 0u;
     }
+    if (app && !strcmp(app[0], "audio")) {
+        struct snag_audio_config *audio = &config.audio;
+        if (!app[1]) {
+            rc = app_reply(json_pack("[s,s,s,b]", audio->provider, audio->realtime_model,
+                audio->voice, *audio->conversation_model != 0));
+            goto out;
+        }
+        if (*audio->conversation_model || (*app[1] && !snag_config_provider(&config, app[1])) ||
+            !snag_strcpy(audio->provider, sizeof(audio->provider), app[1]) ||
+            !snag_strcpy(audio->realtime_model, sizeof(audio->realtime_model), app[2]) ||
+            !snag_strcpy(audio->voice, sizeof(audio->voice), app[3])) goto out;
+        rc = snag_config_save_audio(path, audio, error, sizeof(error));
+        goto out;
+    }
+    if (app && !strcmp(app[0], "default")) {
+        if (!snag_config_provider(&config, cli->auth_provider) || !plain_value(cli->model) ||
+            strlen(cli->model) >= SNAG_CONFIG_MODEL_MAX) goto out;
+        rc = snag_config_save_model(path, false, cli->auth_provider, cli->model,
+            config.reasoning_effort, error, sizeof(error));
+        goto out;
+    }
     if (cli->auth_command == SNAG_CLI_LOGIN_STATUS || cli->auth_command == SNAG_CLI_LOGOUT) {
         root_fd = snag_open_read_security_at(-1, dotdir, true);
         if (root_fd < 0 && errno != ENOENT) goto out;
         if (cli->auth_command == SNAG_CLI_LOGIN_STATUS) {
-            rc = login_status(&config, root_fd, cli->auth_provider, error, sizeof(error)) < 0 ? 2
-                                                                                              : 0;
+            rc = login_status(&config, root_fd, cli->auth_provider, app != NULL,
+                error, sizeof(error));
         } else {
             const struct snag_provider_config *p =
                 snag_config_provider(&config, cli->auth_provider   ? cli->auth_provider
@@ -422,13 +486,14 @@ snag_login_dispatch(const struct snag_cli *cli, bool *handled)
                 goto out;
             }
             if (p->api_key.kind != SNAG_SECRET_NONE) {
+                if (app) goto out;
                 (void)printf(
                     "%s uses config-owned credentials; no stored login removed\n", p->name);
                 rc = 0;
             } else {
                 rc = root_fd < 0 ? 0
                                  : snag_auth_logout(root_fd, p, error, sizeof(error));
-                if (rc == 0) (void)printf("%s: stored login removed\n", p->name);
+                if (rc == 0 && !app) (void)printf("%s: stored login removed\n", p->name);
             }
         }
         goto out;
@@ -436,7 +501,9 @@ snag_login_dispatch(const struct snag_cli *cli, bool *handled)
     cancelled = 0;
     if (snag_shutdown_install(&shutdown, cancel_login, false) < 0) goto out;
     signals = true;
-    if (choose_provider(cli, &config, &provider, &existing, error, sizeof(error)) < 0) goto out;
+    if (choose_provider(cli, &config, &provider, &existing, app ? app[3] : NULL,
+            error, sizeof(error)) < 0)
+        goto out;
     if (first && !cli->model && !snag_isatty(STDIN_FILENO)) {
         snag_errorf(error, sizeof(error), "first noninteractive login needs -m MODEL before login");
         goto out;
@@ -455,8 +522,12 @@ snag_login_dispatch(const struct snag_cli *cli, bool *handled)
             }
         }
     }
-    if (acquire_login(cli, &provider, path, root_fd, &tokens, error, sizeof(error)) < 0) goto out;
-    if (first &&
+    /* The phone asks for a model ID, not a provider/model/effort selector. */
+    if (first && app && (!cli->model || !plain_value(cli->model) ||
+            !snag_strcpy(model, sizeof(model), cli->model))) goto out;
+    if (acquire_login(cli, &provider, path, root_fd, &tokens, app ? app_code : NULL,
+            error, sizeof(error)) < 0) goto out;
+    if (first && !app &&
         choose_model(cli, &config, &provider, &tokens, model, effort, error, sizeof(error)) < 0)
         goto out;
     if (cancelled) goto out;
@@ -477,8 +548,8 @@ snag_login_dispatch(const struct snag_cli *cli, bool *handled)
             char probe_error[256] = {0};
             int probe = snag_provider_native_compaction_probe(
                 &(struct snag_provider_connection){
-                    &config, &provider, &tokens.credential, NULL, NULL, NULL, NULL, 0, NULL, NULL,
-                    NULL, NULL},
+                    .config = &config, .provider = &provider, .credential = &tokens.credential,
+                    .pump = login_pump},
                 probe_model, probe_error, sizeof(probe_error));
             if (probe >= 0) provider.native_compaction = probe == 1;
             (void)fprintf(stderr, "%s: native compaction %s\n", provider.name,
@@ -487,7 +558,8 @@ snag_login_dispatch(const struct snag_cli *cli, bool *handled)
                              : "could not be verified; keeping the native_compaction setting");
         }
     }
-    if (snag_config_save_provider(path, cli->config_path == NULL, &provider, first ? model : NULL,
+    if (cancelled || snag_config_save_provider(path, cli->config_path == NULL, &provider,
+            first ? model : NULL,
             cli->effort ? cli->effort
             : effort[0] ? effort
                         : NULL,
@@ -521,4 +593,42 @@ out:
             stderr, "snajpagent: %s\n", error[0] ? error : "login cancelled or setup failed");
     }
     return rc == 0 ? 0 : 2;
+}
+
+int
+snag_login_dispatch(const struct snag_cli *cli, bool *handled)
+{
+    return login_run(cli, handled, NULL);
+}
+
+int
+snag_app_providers(int argc, char **argv)
+{
+    struct snag_cli cli;
+    bool handled;
+    snag_cli_init(&cli);
+    if ((argc == 1 && !strcmp(argv[0], "status")) ||
+        ((argc == 1 || argc == 4) && !strcmp(argv[0], "audio"))) {
+        cli.auth_command = SNAG_CLI_LOGIN_STATUS;
+        return login_run(&cli, &handled, argv);
+    }
+    if (argc < 2 || !snag_config_name_valid(argv[1])) return 2;
+    cli.auth_provider = argv[1];
+    if (argc == 2 && !strcmp(argv[0], "logout")) {
+        cli.auth_command = SNAG_CLI_LOGOUT;
+        return login_run(&cli, &handled, argv);
+    }
+    cli.auth_command = SNAG_CLI_LOGIN;
+    if (argc == 3 && !strcmp(argv[0], "default")) {
+        cli.model = argv[2];
+        return login_run(&cli, &handled, argv);
+    }
+    if (argc != 5 || strcmp(argv[0], "login") || !*argv[3]) return 2;
+    if (!strcmp(argv[2], "chatgpt")) cli.openai_device_auth = true;
+    else if (!strcmp(argv[2], "meta")) cli.meta_device_auth = true;
+    else if (!strcmp(argv[2], "codex_token")) cli.with_access_token = true;
+    else if (!strcmp(argv[2], "api_key")) cli.with_api_key = true;
+    else return 2;
+    if (*argv[4]) cli.model = argv[4];
+    return login_run(&cli, &handled, argv);
 }

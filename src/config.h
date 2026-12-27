@@ -275,6 +275,7 @@ char *snag_config_path(
     const char *explicit_path, const char *dotdir, char *error, size_t error_size);
 int snag_config_save_fallback(struct snag_config *config, const char *path, bool allow_create,
     const char *value, char *error, size_t error_size);
+int snag_config_save_audio(const char *, const struct snag_audio_config *, char *, size_t);
 int snag_config_save_model(const char *path, bool allow_create, const char *provider,
     const char *model, const char *effort, char *error, size_t error_size);
 int snag_config_save_model_context(struct snag_config *config, const char *path, bool allow_create,

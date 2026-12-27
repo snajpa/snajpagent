@@ -90,6 +90,25 @@ class Display(unittest.TestCase):
         self.send('key', ':qa\r')
         self.assertEqual(self.proc.wait(timeout=5), 0)
 
+    def test_session_switcher(self):
+        self.until(lambda: True)
+        self.assertEqual(self.tabs[0][3:], ['', False, False, 0])
+        self.send('new', 'plan | qa')  # Label, never an Ex command.
+        self.until(lambda: self.tabs[0][1] == 'plan | qa' and self.tabs[0][4])
+        first = self.tabs[0][3]
+        self.assertRegex(first, r'^[0-9a-f]{32}$')
+        self.send('new', 'investigate')
+        self.until(lambda: len(self.tabs) == 2 and self.tabs[1][4])
+        self.assertNotEqual(first, self.tabs[1][3])
+        self.send('action', first, '/voice on')  # Stale focus.
+        self.send('action', first, '/voice off|/exit')
+        self.send('focus', 1)
+        self.until(lambda: self.focus == 1)
+        self.assertEqual(self.tabs[0][3:], [first, True, False, 0])
+        self.send('action', first, '/voice off')
+        self.send('stop')
+        self.assertEqual(self.proc.wait(timeout=8), 0)
+
     def test_opt_in_web_mirror(self):
         self.until(lambda: True)
         self.send('resize', 28, 120, False)

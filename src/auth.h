@@ -6,6 +6,7 @@
 #include "credential.h"
 #include "snag_jansson.h"
 
+typedef int (*snag_auth_code_fn)(const char *url, const char *code, bool confirm);
 typedef int (*snag_auth_pump_fn)(void *, uint32_t);
 
 struct snag_auth_tokens {
@@ -43,11 +44,11 @@ int snag_auth_read(int root_fd, const struct snag_provider_config *provider, boo
 int snag_auth_access_token(struct snag_auth_tokens *tokens, const char *key, snag_auth_pump_fn pump,
     char *error, size_t error_size);
 int snag_auth_device(struct snag_auth_tokens *tokens, snag_auth_pump_fn pump,
-    char *error, size_t error_size);
+    snag_auth_code_fn show, char *error, size_t error_size);
 int snag_auth_refresh(struct snag_auth_tokens *tokens, snag_auth_pump_fn pump, void *opaque,
     char *error, size_t error_size);
 int snag_auth_device_meta(struct snag_auth_tokens *tokens, snag_auth_pump_fn pump,
-    char *error, size_t error_size);
+    snag_auth_code_fn show, char *error, size_t error_size);
 int snag_auth_refresh_meta(struct snag_auth_tokens *tokens, snag_auth_pump_fn pump, void *opaque,
     char *error, size_t error_size);
 int snag_auth_token_response_meta(

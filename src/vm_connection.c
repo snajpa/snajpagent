@@ -624,6 +624,23 @@ snag_vm_buffer_prepare(
     return prepare_input(buffer, source, window, queued, NULL, verbosity, echoed, local);
 }
 
+/* Toolbar actions share command admission and receipts with typed input, but
+ * leave even a partially composed prompt untouched. Never accept a chain. */
+static bool
+app_action(const char *text)
+{
+    return text && (!strcmp(text, "/configure") || !strcmp(text, "/voice on") ||
+        !strcmp(text, "/voice off") || !strcmp(text, "/voice mute") ||
+        !strcmp(text, "/voice unmute"));
+}
+
+int
+snag_vm_buffer_action(struct snag_vm_buffer *buffer, uint64_t window, const char *text)
+{
+    if (!app_action(text)) return snag_errno(EINVAL);
+    return prepare_input(buffer, buffer, window, false, text, 0u, false, false);
+}
+
 int
 snag_vm_buffer_upload(struct snag_vm_buffer *buffer, uint64_t window, bool directory)
 {
@@ -1618,7 +1635,8 @@ load_buffer(struct snag_vm_connection *connection, const json_t *row, bool legac
     bool literal = json_object_get(pending, "literal") != NULL;
     if ((queued && !json_is_true(json_object_get(pending, "queued"))) ||
         (literal && (origin || queued || !json_is_true(json_object_get(pending, "literal")) ||
-                        !text || (strcmp(text, "/receive") && strcmp(text, "/receive -d")))) ||
+                        !text || (strcmp(text, "/receive") && strcmp(text, "/receive -d") &&
+                                      !app_action(text)))) ||
         !snag_json_arg_keys(pending,
             literal  ? "id instance text literal"
             : queued ? origin ? "id instance text origin queued" : "id instance text queued"

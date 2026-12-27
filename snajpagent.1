@@ -200,16 +200,28 @@ lifetime. For a window with a background service, install the test APK:
 adb install \-r snajpagent.apk
 .fi
 .PP
-Open snajpagent and allow notifications. Tap the provider setup prompt to
-import a trusted UTF-8 config.ini (up to 64 KiB). Settings can run programs
-and direct traffic. The app uses its own home, credentials and environment.
-Keep the source file private. To replace the private copy, choose Import
-config.ini from the workspace menu and use
-.B /configure
-in open sessions. Choose New session or enter
+Open snajpagent and allow notifications. Tap Set up a provider, choose the
+provider and enter the full model ID for new sessions. Use an API key,
+Codex access token or device login. For device login, open the browser,
+approve the code and return. Choose Done. Tap + for a new session and
+enter an optional name, or use
 .BR ":new orbit" .
 .PP
-Tap + for another session picker. Tap a tab to focus its window. Use
+In the workspace menu, choose Settings, then Providers to add a provider,
+change the default model, log in or log out. Log out removes the stored
+login on this device. Existing sessions can retain access. Credentials
+marked config.ini come from the file. The app has its own home, credentials
+and environment. Text size changes the terminal font.
+.PP
+Under Settings, Import config.ini replaces the private configuration with
+a trusted UTF-8 file (up to 64 KiB). Settings can run programs and direct
+traffic. Keep the source file private. In each attached session, stop voice
+and choose Reload configuration to run
+.BR /configure .
+.PP
+Tap a tab to focus its window. Use the list at top left to switch between
+open sessions. Larger lists offer search. All sessions opens the workspace
+picker. New tab opens another picker. Use
 .B :sp
 or
 .B :vsp
@@ -225,17 +237,17 @@ with an import- prefix. Export file saves a regular file from that directory
 to a destination you choose. Export results before removing the app.
 The shell and tools run inside the app sandbox. For Office documents, import
 a PDF copy. The app starts without a web listener. Use :web on 0 to share
-the display, and use the CLI for :classic and interactive login.
+the display, and use the CLI for :classic.
 .PP
 Press Home to keep working through the foreground service. Tap its
-notification to return. For voice, configure a realtime provider, choose
-Microphone while the app is visible and grant access. Use
-.B /voice on
-in a session. Capture can continue after Home. Use
-.B /voice mute
-or
-.B /voice off
-to mute or stop. Enable the microphone again after a service restart.
+notification to return. Under Settings, Voice settings selects the realtime
+provider, model and voice. Defaults follow the session provider. In an
+attached session, tap Voice or the microphone icon and grant access to start
+.BR "/voice on" .
+The provider receives microphone audio and coding context. Switching tabs
+keeps voice in its session. Tap its name to return. Mute, Unmute and Voice
+off operate on that session and preserve drafts. Capture can continue after
+Home. Use Voice off in the notification to stop it.
 .PP
 Use :wqa to save and stop idle agents. Save & stop in the notification or
 menu runs :wqa! and can interrupt work. Use :qa to detach and end the

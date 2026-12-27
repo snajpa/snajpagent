@@ -1933,7 +1933,8 @@ append_missing_settings(struct snag_buf *out, const bool *seen, const char *cons
 {
     if (out->len && out->data[out->len - 1u] != '\n' && snag_buf_putc(out, '\n') < 0) return -1;
     for (size_t i = 0u; i < count; ++i)
-        if (!seen[i] && snag_buf_printf(out, "%s = %s\n", keys[i], values[i]) < 0) return -1;
+        if (!seen[i] && values[i] && snag_buf_printf(out, "%s = %s\n", keys[i], values[i]) < 0)
+            return -1;
     return 0;
 }
 
@@ -1996,8 +1997,9 @@ replace_settings(const struct snag_buf *input, struct snag_buf *output,
                     size_t ending = newline ? 1u + (content && line[content - 1u] == '\r') : 0u;
                     for (size_t i = 0u; i < count; ++i) {
                         if (strcmp(s, keys[i]) != 0) continue;
-                        if (snag_buf_printf(output, "%s = %s", s, values[i]) < 0 ||
-                            snag_buf_append(output, line + len - ending, ending) < 0)
+                        /* NULL restores an optional setting to its built-in default. */
+                        if (values[i] && (snag_buf_printf(output, "%s = %s", s, values[i]) < 0 ||
+                                snag_buf_append(output, line + len - ending, ending) < 0))
                             return -1;
                         seen[i] = replaced = true;
                         break;
@@ -2050,7 +2052,7 @@ static int
 save_config_settings(const char *path, bool allow_create, const char *provider, const char *model,
     const char *effort, const struct snag_provider_config *provider_config, uint64_t context_tokens,
     bool save_model, const char *fallback, const struct snag_top_settings *top,
-    char *error, size_t error_size)
+    const struct snag_audio_config *audio, char *error, size_t error_size)
 {
     snag_file_info before;
     snag_file_info current;
@@ -2071,7 +2073,7 @@ save_config_settings(const char *path, bool allow_create, const char *provider, 
     struct snag_buf input = {.max = SNAG_CONFIG_FILE_MAX + 1u};
     struct snag_buf output = {.max = SNAG_CONFIG_FILE_MAX};
     if (!snag_path_root_len(path) || strlen(path) > SNAG_CONFIG_PATH_MAX ||
-        (!top && !fallback && (!provider ||
+        (!top && !fallback && !audio && (!provider ||
         !*provider || strlen(provider) > SNAG_CONFIG_PROVIDER_NAME_MAX || !model ||
         (!provider_config && !*model) || strlen(model) >= SNAG_CONFIG_MODEL_MAX || !effort ||
         !*effort || strlen(effort) >= SNAG_CONFIG_EFFORT_MAX || strchr(provider, '\n') ||
@@ -2118,6 +2120,19 @@ save_config_settings(const char *path, bool allow_create, const char *provider, 
     const char *section = "agent";
     size_t count = 3u;
     char top_values[5][32];
+    if (audio) {
+        static const char *const audio_keys[] = {"provider", "realtime_model", "voice"};
+        section = "audio";
+        keys = audio_keys;
+        values[0] = *audio->provider ? audio->provider : NULL;
+        values[1] = *audio->realtime_model ? audio->realtime_model : NULL;
+        values[2] = *audio->voice ? audio->voice : NULL;
+        for (size_t i = 0u; i < count; ++i)
+            if (values[i] && strpbrk(values[i], "\n\r")) {
+                snag_fail(error, error_size, EINVAL, "invalid audio preferences");
+                goto out;
+            }
+    }
     if (top) {
         const long numbers[] = {
             top->delay_ms, top->sort, top->visible, top->color, top->extra_width};
@@ -2253,7 +2268,15 @@ snag_config_save_top(const char *path, const struct snag_top_settings *settings,
     char *error, size_t size)
 {
     return save_config_settings(path, true, NULL, NULL, NULL, NULL, 0u, false, NULL,
-        settings, error, size);
+        settings, NULL, error, size);
+}
+
+int
+snag_config_save_audio(const char *path, const struct snag_audio_config *audio,
+    char *error, size_t size)
+{
+    return save_config_settings(path, false, NULL, NULL, NULL, NULL, 0u, false, NULL,
+        NULL, audio, error, size);
 }
 
 int
@@ -2261,7 +2284,7 @@ snag_config_save_model(const char *path, bool allow_create, const char *provider
     const char *effort, char *error, size_t error_size)
 {
     return save_config_settings(
-        path, allow_create, provider, model, effort, NULL, 0u, false, NULL, NULL,
+        path, allow_create, provider, model, effort, NULL, 0u, false, NULL, NULL, NULL,
         error, error_size);
 }
 
@@ -2273,7 +2296,7 @@ snag_config_save_fallback(struct snag_config *config, const char *path, bool all
         strchr(value, '\n') || strchr(value, '\r'))
         return snag_fail(error, error_size, EINVAL, "invalid fallback model");
     if (save_config_settings(path, allow_create, config->provider, config->model,
-            config->reasoning_effort, NULL, 0u, false, value, NULL, error, error_size) < 0)
+            config->reasoning_effort, NULL, 0u, false, value, NULL, NULL, error, error_size) < 0)
         return -1;
     (void)snag_strcpy(config->fallback_model, sizeof(config->fallback_model), value);
     return 0;
@@ -2303,7 +2326,7 @@ save_context_settings(struct snag_config *config, const char *path, bool allow_c
     if (index == config->model_limit_count && grow_model_limits(config) < 0)
         return snag_errorf(error, error_size, "cannot allocate the context default");
     if (save_config_settings(path, allow_create, provider, model, effort ? effort : "default",
-            selected, tokens, effort != NULL, NULL, NULL, error, error_size) < 0)
+            selected, tokens, effort != NULL, NULL, NULL, NULL, error, error_size) < 0)
         return -1;
     struct snag_model_limit_config *limit = &config->model_limits[index];
     if (index == config->model_limit_count) {
@@ -2345,7 +2368,7 @@ snag_config_save_provider(const char *path, bool allow_create,
         return snag_errorf(error, error_size, "invalid provider settings");
     return save_config_settings(path, allow_create, provider->name,
         initial_model ? initial_model : "", effort ? effort : "default", provider,
-        0u, false, NULL, NULL,
+        0u, false, NULL, NULL, NULL,
         error, error_size);
 }
 

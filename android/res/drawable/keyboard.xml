@@ -1,0 +1,6 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="21dp" android:height="21dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#b3bec9" android:strokeWidth="1.8" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M2,5 H22 V19 H2 Z M6,9 h0.1 M10,9 h0.1 M14,9 h0.1 M18,9 h0.1 M6,12 h0.1 M10,12 h0.1 M14,12 h0.1 M18,12 h0.1 M8,15.5 H16" />
+</vector>

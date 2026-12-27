@@ -178,6 +178,7 @@ int snag_ui_insert_draft(struct snag_ui *, const char *);
 int snag_ui_audio(struct snag_ui *, const char *, bool);
 /* Acknowledged live-capture label, with normal keyboard submission enabled. */
 int snag_ui_voice(struct snag_ui *, const char *);
+int snag_ui_voice_mic(struct snag_ui *, const char *, bool muted);
 int snag_ui_caption(struct snag_ui *, unsigned int speaker, const char *);
 #ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
 /* Fixture injection into the keyboard action queue without replacing the draft.

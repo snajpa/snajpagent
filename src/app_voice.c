@@ -4085,9 +4085,10 @@ snag_app_voice_service(struct app_state *app)
             }
             if (!strcmp(type, "voice_muted")) {
                 bool mute = json_is_true(json_object_get(event, "muted"));
+                const char *label = mute ? "[VOICE MUTED; /voice unmute | off] "
+                                         : "[VOICE MIC ON; /voice mute | off] ";
                 if (mute == atomic_load(&v->muted) &&
-                    snag_ui_voice(&app->ui, mute ? "[VOICE MUTED; /voice unmute | off] "
-                                                 : "[VOICE MIC ON; /voice mute | off] ") < 0) {
+                    snag_ui_voice_mic(&app->ui, label, mute) < 0) {
                     json_decref(event);
                     goto failed;
                 }

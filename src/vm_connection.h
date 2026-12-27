@@ -88,6 +88,7 @@ int snag_vm_buffer_prepare(struct snag_vm_buffer *, struct snag_vm_buffer *sourc
     uint64_t window, bool queued, unsigned int verbosity, bool echoed, bool local);
 /* A workstation drop uses the existing terminal command receipt and keeps the draft. */
 int snag_vm_buffer_upload(struct snag_vm_buffer *, uint64_t window, bool directory);
+int snag_vm_buffer_action(struct snag_vm_buffer *, uint64_t window, const char *text);
 int snag_vm_buffer_send(struct snag_vm_buffer *);
 int snag_vm_buffer_recover(struct snag_vm_buffer *, struct snag_vm_buffer *target);
 void snag_vm_connection_detach(struct snag_vm_connection *);

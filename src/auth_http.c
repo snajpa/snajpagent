@@ -298,7 +298,7 @@ meta_form_first(struct snag_buf *body, const char *name, const char *value)
 
 int
 snag_auth_device(struct snag_auth_tokens *tokens, snag_auth_pump_fn pump,
-    char *error, size_t error_size)
+    snag_auth_code_fn show, char *error, size_t error_size)
 {
     json_t *request = NULL, *response = NULL, *code = NULL;
     char callback[4096];
@@ -341,7 +341,12 @@ snag_auth_device(struct snag_auth_tokens *tokens, snag_auth_pump_fn pump,
             if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') ||
                     (*p >= '0' && *p <= '9') || *p == '-'))
                 goto out;
-        (void)fprintf(stderr,
+        if (show) {
+            char page[SNAG_CONFIG_URL_MAX];
+            int n = snprintf(page, sizeof(page), "%s/codex/device", auth_issuer());
+            if (n < 0 || (size_t)n >= sizeof(page) || show(page, user_code, false) < 0)
+                goto out;
+        } else (void)fprintf(stderr,
             "Open %s/codex/device\nEnter code: %s\nWaiting for login (up to 15 minutes; Ctrl-C "
             "cancels)...\n",
             auth_issuer(), user_code);
@@ -555,7 +560,7 @@ out:
 
 int
 snag_auth_device_meta(struct snag_auth_tokens *tokens, snag_auth_pump_fn pump,
-    char *error, size_t error_size)
+    snag_auth_code_fn show, char *error, size_t error_size)
 {
     json_t *response = NULL, *polled = NULL;
     struct snag_buf body = {.max = AUTH_BODY_MAX};
@@ -588,20 +593,25 @@ snag_auth_device_meta(struct snag_auth_tokens *tokens, snag_auth_pump_fn pump,
     if (lifetime > 1800u) lifetime = 1800u;
     if (snag_json_integer_u64(response, "interval", &interval) < 0) interval = 5u;
     if (!interval || interval > 60u) interval = 5u;
-    (void)fprintf(stderr, "\nOpen this page to sign in:\n  %s\n",
-        meta_url_valid(uri_complete) ? uri_complete : uri);
-    if (meta_url_valid(uri_complete))
-        (void)fprintf(stderr, "Confirm this code matches:\n");
-    else
-        (void)fprintf(stderr, "Enter this code:\n");
-    (void)fprintf(stderr, "  %s\n\n", user_code);
-    minutes = (unsigned int)((lifetime + 59u) / 60u);
-    if (minutes == 1u)
-        (void)fprintf(
-            stderr, "Waiting for approval (link expires in 1 minute; Ctrl-C cancels)...\n");
-    else
-        (void)fprintf(stderr,
-            "Waiting for approval (link expires in %u minutes; Ctrl-C cancels)...\n", minutes);
+    if (show) {
+        bool confirm = meta_url_valid(uri_complete);
+        if (show(confirm ? uri_complete : uri, user_code, confirm) < 0) goto out;
+    } else {
+        (void)fprintf(stderr, "\nOpen this page to sign in:\n  %s\n",
+            meta_url_valid(uri_complete) ? uri_complete : uri);
+        if (meta_url_valid(uri_complete))
+            (void)fprintf(stderr, "Confirm this code matches:\n");
+        else
+            (void)fprintf(stderr, "Enter this code:\n");
+        (void)fprintf(stderr, "  %s\n\n", user_code);
+        minutes = (unsigned int)((lifetime + 59u) / 60u);
+        if (minutes == 1u)
+            (void)fprintf(
+                stderr, "Waiting for approval (link expires in 1 minute; Ctrl-C cancels)...\n");
+        else
+            (void)fprintf(stderr,
+                "Waiting for approval (link expires in %u minutes; Ctrl-C cancels)...\n", minutes);
+    }
     if (meta_form_first(&poll, "grant_type", META_DEVICE_GRANT) < 0 ||
         snag_auth_form_field(&poll, "device_code", device_code) < 0 ||
         snag_auth_form_field(&poll, "client_id", meta_client_id()) < 0)

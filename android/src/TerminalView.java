@@ -28,7 +28,8 @@ final class TerminalView extends View {
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint();
     private final TerminalActivity activity;
     private final GestureDetector gestures;
-    private final float cell, line, baseline, margin;
+    private float cell, line, baseline;
+    private final float margin;
     private Screen frame;
     private int rows, columns;
     private boolean wide, ctrl;
@@ -43,10 +44,7 @@ final class TerminalView extends View {
         setContentDescription("Workspace terminal");
         margin = parent.dp(7);
         text.setTypeface(Typeface.MONOSPACE);
-        text.setTextSize(13 * getResources().getDisplayMetrics().scaledDensity);
-        cell = text.measureText("M");
-        line = (float)Math.ceil(text.getFontSpacing() * 1.08f);
-        baseline = (line - text.descent() - text.ascent()) / 2;
+        textSize(parent.getPreferences(0).getInt("size", 13));
         gestures = new GestureDetector(parent, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent e) { scroll = 0; return true; }
             @Override public boolean onSingleTapUp(MotionEvent e) {
@@ -71,6 +69,15 @@ final class TerminalView extends View {
         });
     }
 
+    void textSize(int size) {
+        text.setTextSize(size * getResources().getDisplayMetrics().scaledDensity);
+        cell = text.measureText("M");
+        line = (float)Math.ceil(text.getFontSpacing() * 1.08f);
+        baseline = (line - text.descent() - text.ascent()) / 2;
+        geometry(getWidth(), getHeight());
+        invalidate();
+    }
+
     void show(Screen next) {
         if (next == null || !next.copy || frame == null || next.columns != frame.columns ||
             next.lines.length != frame.lines.length || next.ids[next.active] != frame.ids[frame.active])
@@ -81,6 +88,10 @@ final class TerminalView extends View {
     }
 
     @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
+        geometry(width, height);
+    }
+
+    private void geometry(int width, int height) {
         if (width <= 0 || height <= 0) return;
         columns = Math.max(1, Math.min(1024, (int)((width - 2 * margin) / cell)));
         rows = Math.max(1, Math.min(512, (int)((height - 2 * margin) / line)));

@@ -5637,6 +5637,13 @@ drain_input(struct vm *vm)
 }
 
 #ifndef _WIN32
+static int
+app_voice(const struct snag_vm_connection *c)
+{
+    return c && c->bound ?
+        (int)json_integer_value(json_object_get(json_object_get(c->state, "audio"), "voice")) : 0;
+}
+
 /* A key record is terminal input, never a service command. Tab operations
  * name stable window IDs and leave the old editor just like a mouse click. */
 static int
@@ -5665,6 +5672,38 @@ app_request(struct vm *vm, json_t *request)
         vm->dirty = true;
         return 0;
     }
+    if (!strcmp(op, "action")) {
+        const char *id = snag_json_bounded_string(arg, SNAG_ID_HEX_LEN);
+        const char *text = snag_json_bounded_string(json_array_get(request, 2u), 16u);
+        struct snag_vm_connection *c = id ? connection_for(vm, id, false) : NULL;
+        if (!text || !c || !c->bound || c->quitting || c->detaching) return 0;
+        bool start = !strcmp(text, "/voice on");
+        if (start || !strcmp(text, "/configure")) {
+            if (c != focused_connection(vm)) return 0;
+        } else if (!app_voice(c)) return 0;
+        if (start && app_voice(c)) return 0;
+        for (size_t i = 0u; i < vm->count; ++i) {
+            struct vm_window *window = &vm->windows[i];
+            if (strcmp(window->session_id, id) || !window->native) continue;
+            if (snag_vm_buffer_action(c->rollout, window->id, text) < 0) {
+                notice(vm, "Finish the pending command first");
+                return 0;
+            }
+            changed(vm);
+            if (save(vm, NULL) == 0 && snag_vm_buffer_send(c->rollout) < 0)
+                notice(vm, "Command retained; check :recover");
+            break;
+        }
+        return 0;
+    }
+    const char *name = NULL;
+    if (!strcmp(op, "new") && arg) {
+        name = snag_json_bounded_string(arg, SNAG_PATH_MAX_BYTES);
+        if (!name || (*name && !snag_session_name_valid(name))) {
+            notice(vm, "Invalid session name");
+            return 0;
+        }
+    }
     char text[64];
     if (!strcmp(op, "focus") && json_integer_value(arg) > 0) {
         (void)snprintf(text, sizeof(text), "focus %" PRIu64, (uint64_t)json_integer_value(arg));
@@ -5686,7 +5725,10 @@ app_request(struct vm *vm, json_t *request)
         if (vm->count == count) return 0;
         view(vm, VIEW_SESSIONS);
     }
-    if (strcmp(op, "tab")) command(vm, op, false);
+    if (name && *name) launch_owner(vm, NULL, name);
+    else if (strcmp(op, "tab")) command(vm, op, false);
+    if (vm->windows[vm->focus].kind == VIEW_SESSIONS &&
+        (!strcmp(op, "tab") || op == text)) refresh(vm);
     return 0;
 }
 
@@ -6992,9 +7034,13 @@ app_frame(struct vm *vm, size_t row, size_t column, bool visible)
         struct snag_vm_connection *c = connection_for(vm, window->session_id, false);
         const char *title = c ? snag_json_string(c->state, "name") : NULL;
         if (!title || !*title) title = view_names[window->kind];
+        bool attached = window->native && c && c->bound && !c->quitting && !c->detaching;
+        bool busy = c && json_is_true(json_object_get(c->state, "active"));
         if (snag_buf_printf(&out, "%s[%" PRIu64 ",", i ? "," : "", window->id) < 0 ||
             snag_json_append_string(&out, title, strlen(title)) < 0 ||
-            snag_buf_printf(&out, ",%d]", i == vm->focus) < 0) goto done;
+            snag_buf_printf(&out, ",%d,\"%s\",%s,%s,%d]", i == vm->focus,
+                window->session_id, attached ? "true" : "false", busy ? "true" : "false",
+                attached ? app_voice(c) : 0) < 0) goto done;
     }
     if (snag_buf_append(&out, "],", 2u) < 0 ||
         snag_grid_frame(&out, &vm->grid, &vm->panes, row, column, visible, vm->mouse, false) < 0 ||
@@ -7110,9 +7156,15 @@ draw(struct vm *vm)
         struct vm_window *window = NULL;
         for (size_t i = 0u; i < vm->count; ++i)
             if (vm->windows[i].id == native->window) window = &vm->windows[i];
-        if (!window || !window->native || window->native_offset ||
-            !window->rectangle.visible) continue;
+        if (!window || !window->native) continue;
         struct snag_vm_connection *connection = connection_for(vm, native->session, false);
+        /* The app frame also paints the voice owner and controls above other
+         * tabs. Only voice can use that presentation; keep the PTY fence. */
+        bool voice_bar = false;
+#ifndef _WIN32
+        voice_bar = vm->app && app_voice(connection);
+#endif
+        if (!voice_bar && (window->native_offset || !window->rectangle.visible)) continue;
         if (!connection || !connection->frontend_audio || connection->channel.output) {
             vm->dirty = true;
             continue;

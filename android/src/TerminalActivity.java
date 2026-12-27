@@ -19,7 +19,11 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
+import android.widget.ArrayAdapter;
+import android.widget.EditText;
 import android.widget.HorizontalScrollView;
+import android.widget.ListView;
+import android.widget.SearchView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
 import android.widget.TextView;
@@ -32,16 +36,23 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 
 public final class TerminalActivity extends Activity implements ServiceConnection {
     private static final int NOTICE = 1, AUDIO = 2, CONFIG = 3, IMPORT = 4, EXPORT = 5;
+    private static final int VOICE = 6;
     private static final int ACCENT = 0xff74dacc, MUTED = 0xffb3bec9, PANEL = 0xff192028;
     private TerminalService service;
     private TerminalView terminal;
     private LinearLayout tabs;
     private HorizontalScrollView strip;
-    private TextView ctrl, message, setup;
+    private TextView ctrl, message, setup, sessions, plus, mic, shortcut, mute, off, keyboard;
+    private LinearLayout dock;
+    private HorizontalScrollView bar;
+    private String pendingVoice;
+    private boolean typing;
     private String exportName;
     private Screen previous;
     private boolean bound, visible;
@@ -61,7 +72,7 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
         item.setTextSize(14);
         item.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         item.setTextColor(MUTED);
-        item.setMinWidth(dp(46));
+        item.setMinWidth(dp(48));
         item.setMaxWidth(dp(200));
         item.setSingleLine(true);
         item.setEllipsize(TextUtils.TruncateAt.END);
@@ -69,7 +80,7 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
         item.setGravity(Gravity.CENTER);
         item.setOnClickListener(v -> action.run());
         item.setBackgroundResource(android.R.drawable.list_selector_background);
-        parent.addView(item, -2, dp(46));
+        parent.addView(item, -2, dp(48));
         return item;
     }
 
@@ -83,19 +94,35 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
                 android.graphics.Insets edges = insets.getInsets(WindowInsets.Type.systemBars() |
                     WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 v.setPadding(edges.left, edges.top, edges.right, edges.bottom);
+                typing = insets.isVisible(WindowInsets.Type.ime());
+                controls(previous);
                 return WindowInsets.CONSUMED;
+            });
+        } else {
+            root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+                android.graphics.Rect visible = new android.graphics.Rect();
+                root.getWindowVisibleDisplayFrame(visible);
+                boolean ime = root.getRootView().getHeight() - visible.bottom > dp(100);
+                if (typing != ime) { typing = ime; controls(previous); }
             });
         }
         LinearLayout header = row();
+        sessions = button(header, "", this::switcher);
+        sessions.setCompoundDrawablesWithIntrinsicBounds(R.drawable.sessions, 0, 0, 0);
+        sessions.setContentDescription("Switch session");
         tabs = row();
         strip = new HorizontalScrollView(this);
         strip.setHorizontalScrollBarEnabled(false);
         strip.addView(tabs);
         header.addView(strip, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView plus = button(header, "+", () -> send("tab"));
-        plus.setContentDescription("New tab");
+        plus = button(header, "+", this::createSession);
+        plus.setContentDescription("New session");
         plus.setTextSize(24);
         plus.setTextColor(ACCENT);
+        shortcut = button(header, "", this::voice);
+        shortcut.setContentDescription("Voice on");
+        shortcut.setCompoundDrawablesWithIntrinsicBounds(R.drawable.mic, 0, 0, 0);
+        shortcut.getCompoundDrawables()[0].mutate().setTint(ACCENT);
         TextView menu = button(header, "⋮", () -> {});
         menu.setContentDescription("Workspace menu");
         menu.setTextSize(24);
@@ -105,8 +132,10 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
         setup.setBackgroundColor(0xff223638);
         setup.setTextColor(ACCENT);
         setup.setPadding(dp(12), dp(10), dp(12), dp(10));
-        setup.setText("Set up a provider: import config.ini…");
-        setup.setOnClickListener(v -> configure());
+        setup.setText("Set up a provider   ›");
+        setup.setMinHeight(dp(48));
+        setup.setGravity(Gravity.CENTER);
+        setup.setOnClickListener(v -> providers());
         root.addView(setup, -1, -2);
         if (state != null) exportName = state.getString("export");
         message = new TextView(this);
@@ -117,6 +146,26 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
         root.addView(message, -1, -2);
         terminal = new TerminalView(this);
         root.addView(terminal, new LinearLayout.LayoutParams(-1, 0, 1));
+        dock = row();
+        mic = button(dock, "Voice", this::voice);
+        mic.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1));
+        mic.setGravity(Gravity.CENTER_VERTICAL);
+        mic.setCompoundDrawablesWithIntrinsicBounds(R.drawable.mic, 0, 0, 0);
+        mic.setCompoundDrawablePadding(dp(9));
+        mic.setPadding(dp(16), 0, dp(6), 0);
+        mute = button(dock, "Mute", () -> {
+            Screen s = previous;
+            if (s != null && s.owner >= 0)
+                action(s.owner, s.voice[s.owner] == 3 ? "/voice unmute" : "/voice mute");
+        });
+        off = button(dock, "Voice off", () -> {
+            if (previous != null && previous.owner >= 0) action(previous.owner, "/voice off");
+        });
+        off.setTextColor(0xffff9a97);
+        keyboard = button(dock, "", () -> terminal.performClick());
+        keyboard.setContentDescription("Keyboard");
+        keyboard.setCompoundDrawablesWithIntrinsicBounds(R.drawable.keyboard, 0, 0, 0);
+        root.addView(dock, -1, -2);
         LinearLayout keys = row();
         button(keys, "Esc", () -> terminal.type("\033"));
         ctrl = button(keys, "Ctrl", () -> ctrl.setTextColor(terminal.toggleControl() ? ACCENT : MUTED));
@@ -131,13 +180,15 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
             TextView key = (TextView)keys.getChildAt(i);
             key.setPadding(dp(3), 0, dp(3), 0);
             key.setMinWidth(dp(38));
-            key.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(46), 1));
+            key.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(48), 1));
         }
-        HorizontalScrollView bar = new HorizontalScrollView(this);
+        bar = new HorizontalScrollView(this);
         bar.setBackgroundColor(PANEL);
         bar.setFillViewport(true);
         bar.addView(keys);
         root.addView(bar, -1, -2);
+        if (state != null) pendingVoice = state.getString("voice");
+        controls(null);
         setContentView(root);
         terminal.requestFocus();
         // Rotation can recreate a stopped Activity. Only an explicit launch starts work.
@@ -162,8 +213,7 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
     @Override protected void onStart() {
         super.onStart();
         visible = true;
-        setup.setVisibility(new File(getFilesDir(), ".snajpagent/config.ini").isFile()
-            ? View.GONE : View.VISIBLE);
+        setup.setVisibility(configured() ? View.GONE : View.VISIBLE);
         if (service != null) service.listen(this::draw);
     }
 
@@ -191,6 +241,31 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
 
     void releaseControl() { ctrl.setTextColor(MUTED); }
 
+    private void controls(Screen s) {
+        boolean live = s != null, active = live && s.owner >= 0;
+        sessions.setEnabled(live);
+        plus.setEnabled(live);
+        plus.setAlpha(live ? 1f : .35f);
+        shortcut.setVisibility(live && typing && !active && s.attached[s.active]
+            ? View.VISIBLE : View.GONE);
+        bar.setVisibility(live && typing ? View.VISIBLE : View.GONE);
+        dock.setVisibility(active || (live && !typing) ? View.VISIBLE : View.GONE);
+        mute.setVisibility(active && s.voice[s.owner] > 1 ? View.VISIBLE : View.GONE);
+        off.setVisibility(active ? View.VISIBLE : View.GONE);
+        keyboard.setVisibility(active ? View.GONE : View.VISIBLE);
+        if (!live) return;
+        boolean ready = active || s.attached[s.active];
+        mic.setVisibility(ready ? View.VISIBLE : View.INVISIBLE);
+        String label = active ? s.mic() + "  ·  " + s.name(s.owner) : "Voice";
+        mic.setText(label);
+        mic.setContentDescription(active ? label : "Voice on");
+        int color = active && s.voice[s.owner] != 2 ? 0xffffce80 : ACCENT;
+        mic.setTextColor(color);
+        mic.getCompoundDrawables()[0].mutate().setTint(color);
+        dock.setBackgroundColor(active ? 0xff173338 : PANEL);
+        if (active) mute.setText(s.voice[s.owner] == 3 ? "Unmute" : "Mute");
+    }
+
     private void draw() {
         Screen screen = service.screen();
         message.setVisibility(screen == null ? View.VISIBLE : View.GONE);
@@ -199,67 +274,227 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
             message.setText(service.status() + (service.running() ? "" : "\n\nTap to reopen."));
             tabs.removeAllViews();
             previous = null;
+            controls(null);
             return;
         }
-        if (previous != null && previous.active == screen.active &&
-            Arrays.equals(previous.ids, screen.ids) && Arrays.equals(previous.titles, screen.titles))
-            return;
+        Screen old = previous;
         previous = screen;
+        if (old != null && old.active == screen.active && Arrays.equals(old.ids, screen.ids) &&
+            Arrays.equals(old.titles, screen.titles) && Arrays.equals(old.busy, screen.busy) &&
+            Arrays.equals(old.sessions, screen.sessions) && Arrays.equals(old.voice, screen.voice) &&
+            Arrays.equals(old.attached, screen.attached)) return;
+        controls(screen);
+        boolean focus = old == null || old.ids[old.active] != screen.ids[screen.active] ||
+            !old.name(old.active).equals(screen.name(screen.active));
         tabs.removeAllViews();
         for (int i = 0; i < screen.ids.length; ++i) {
             long id = screen.ids[i];
-            String title = id + "  " + screen.titles[i];
-            TextView tab = button(tabs, title, () -> send("focus", id));
+            String title = id + "  " + screen.name(i);
+            String badge = screen.owner == i ? "  ◉" : screen.busy[i] ? "  •" : "";
+            TextView tab = button(tabs, title + badge, () -> focus(id));
+            tab.setContentDescription(title);
             if (i == screen.active) {
                 tab.setSelected(true);
                 tab.setTextColor(ACCENT);
                 tab.setBackgroundColor(0xff223638);
-                strip.post(() -> strip.smoothScrollTo(tab.getRight() - strip.getWidth(), 0));
+                if (focus) strip.post(() -> {
+                    if (tab.getParent() != tabs) return;
+                    int left = strip.getScrollX();
+                    if (tab.getLeft() < left) strip.scrollTo(tab.getLeft(), 0);
+                    else if (tab.getRight() > left + strip.getWidth())
+                        strip.scrollTo(tab.getRight() - strip.getWidth(), 0);
+                });
             }
         }
     }
 
+    private void focus(long id) {
+        Screen s = previous;
+        if (s != null && id != s.ids[s.active]) send("focus", id);
+    }
+
+    private static final class Entry {
+        final long id;
+        final String text;
+        Entry(Screen s, int i) {
+            id = s.ids[i];
+            String suffix = s.voice[i] != 0 ? "   ·   " + s.mic() : s.busy[i] ? "   •" : "";
+            text = id + "    " + s.name(i) + suffix;
+        }
+        @Override public String toString() { return text; }
+    }
+
+    private void switcher() {
+        Screen s = previous;
+        if (s == null) return;
+        LinkedHashMap<String, Entry> entries = new LinkedHashMap<>();
+        for (int i = 0; i < s.ids.length; ++i) {
+            String session = s.sessions[i];
+            if (!session.isEmpty() && (i == s.active || !entries.containsKey(session)))
+                entries.put(session, new Entry(s, i));
+        }
+        if (entries.isEmpty()) { allSessions(); return; }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        ListView list = new ListView(this);
+        list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
+        ArrayAdapter<Entry> rows = new ArrayAdapter<>(this,
+            android.R.layout.simple_list_item_single_choice, new ArrayList<>(entries.values()));
+        int at = rows.getPosition(entries.get(s.sessions[s.active]));
+        list.setAdapter(rows);
+        if (at >= 0) { list.setItemChecked(at, true); list.setSelection(Math.max(0, at - 2)); }
+        if (entries.size() > 6) {
+            SearchView search = new SearchView(this);
+            search.setIconifiedByDefault(false);
+            search.setQueryHint("Find session");
+            search.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
+                public boolean onQueryTextSubmit(String q) { return false; }
+                public boolean onQueryTextChange(String q) {
+                    list.clearChoices();
+                    rows.getFilter().filter(q);
+                    return true;
+                }
+            });
+            box.addView(search);
+        }
+        box.addView(list, new LinearLayout.LayoutParams(-1, -2, 1));
+        AlertDialog picker = new AlertDialog.Builder(this).setTitle("Sessions").setView(box)
+            .setNeutralButton("All sessions", (d, w) -> allSessions())
+            .setPositiveButton("New session", (d, w) -> createSession()).create();
+        list.setOnItemClickListener((parent, v, position, row) -> {
+            Entry selected = rows.getItem(position);
+            picker.dismiss();
+            if (selected != null) focus(selected.id);
+        });
+        picker.show();
+    }
+
+    private void allSessions() {
+        Screen s = previous;
+        if (s == null) return;
+        for (int i = 0; i < s.ids.length; ++i) {
+            if (s.sessions[i].isEmpty() && "sessions".equals(s.titles[i])) {
+                send("focus", s.ids[i]);
+                return;
+            }
+        }
+        send("tab");
+    }
+
+    private void createSession() {
+        if (!configured()) { providers(); return; }
+        EditText name = new EditText(this);
+        name.setSingleLine(true);
+        name.setHint("Name (optional)");
+        name.setContentDescription("Session name");
+        name.setInputType(android.text.InputType.TYPE_CLASS_TEXT |
+            android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        new AlertDialog.Builder(this).setTitle("New session").setView(name)
+            .setNegativeButton("Cancel", null).setPositiveButton("Create", (d, w) -> {
+                String value = name.getText().toString().trim();
+                if (value.isEmpty()) send("new");
+                else send("new", value);
+            }).show();
+    }
+
     private void menu(View anchor) {
         PopupMenu options = new PopupMenu(this, anchor);
-        boolean live = service != null && service.running();
-        String[] labels = {"New session", "Close tab", "Workspace help", "Paste", "Microphone…",
-            "Import file…", "Export file…", "Import config.ini…", live ? "Save & stop…" : "Start terminal"};
-        for (int i = 0; i < labels.length; ++i)
-            options.getMenu().add(0, i, i, labels[i]).setEnabled(live || i >= 5);
-        options.setOnMenuItemClickListener(item -> {
-            switch (item.getItemId()) {
-            case 0: send("new"); break;
-            case 1: send("close"); break;
-            case 2: send("help"); break;
-            case 3: terminal.paste(); break;
-            case 4: microphone(); break;
-            case 5: pick(IMPORT); break;
-            case 6: chooseExport(); break;
-            case 7: configure(); break;
-            case 8:
+        boolean live = previous != null;
+        if (live) {
+            options.getMenu().add("New tab").setOnMenuItemClickListener(i -> {
+                send("tab"); return true;
+            });
+            if (previous.ids.length > 1 && previous.active != previous.owner)
+                options.getMenu().add("Close tab").setOnMenuItemClickListener(i -> {
+                    send("close"); return true;
+                });
+            options.getMenu().add("Paste").setOnMenuItemClickListener(i -> {
+                terminal.paste(); return true;
+            });
+        }
+        options.getMenu().add("Import file…").setOnMenuItemClickListener(i -> {
+            pick(IMPORT); return true;
+        });
+        options.getMenu().add("Export file…").setOnMenuItemClickListener(i -> {
+            chooseExport(); return true;
+        });
+        options.getMenu().add("Settings").setOnMenuItemClickListener(i -> {
+            settings(); return true;
+        });
+        if (live) options.getMenu().add("Workspace help").setOnMenuItemClickListener(i -> {
+            send("help"); return true;
+        });
+        options.getMenu().add(live ? "Save & stop…" : "Start terminal")
+            .setOnMenuItemClickListener(i -> {
                 if (!live) start();
                 else new AlertDialog.Builder(this).setTitle("Save & stop?")
-                    .setMessage("Interrupt work and stop the agents in this workspace. " +
-                        "To keep working in the background, just press Home.")
-                    .setNegativeButton("Cancel", null).setPositiveButton("Stop", (d, w) -> send("stop"))
-                    .show();
-                break;
-            }
-            return true;
-        });
+                    .setMessage("Interrupt work and stop all sessions in this workspace?")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Stop", (d, w) -> send("stop")).show();
+                return true;
+            });
         options.show();
     }
 
-    private void microphone() {
+    private boolean configured() {
+        return new File(getFilesDir(), ".snajpagent/config.ini").isFile();
+    }
+
+    private void providers() { startActivity(new Intent(this, ProvidersActivity.class)); }
+
+    private void settings() {
+        Screen s = previous;
+        ArrayList<String> items = new ArrayList<>(Arrays.asList("Providers", "Text size",
+            "Import config.ini…"));
+        if (configured()) {
+            items.add("Voice settings");
+            if (s != null && s.attached[s.active] && s.owner != s.active)
+                items.add("Reload configuration");
+        }
+        new AlertDialog.Builder(this).setTitle("Settings")
+            .setItems(items.toArray(new String[0]), (dialog, i) -> {
+                if (i == 0) providers();
+                if (i == 1) {
+                    String[] sizes = {"11", "13", "15", "17", "19"};
+                    int size = getPreferences(MODE_PRIVATE).getInt("size", 13);
+                    new AlertDialog.Builder(this).setTitle("Text size")
+                        .setSingleChoiceItems(sizes, (size - 11) / 2, (d, index) -> {
+                            int value = Integer.parseInt(sizes[index]);
+                            getPreferences(MODE_PRIVATE).edit().putInt("size", value).apply();
+                            terminal.textSize(value);
+                            d.dismiss();
+                        }).show();
+                }
+                if (i == 2) configure();
+                if (i == 3) startActivityForResult(new Intent(this, ProvidersActivity.class)
+                    .putExtra(ProvidersActivity.VOICE, true), VOICE);
+                if (i == 4) send("action", s.sessions[s.active], "/configure");
+            }).show();
+    }
+
+    private void action(int index, String command) {
+        send("action", previous.sessions[index], command);
+    }
+
+    private void voice() {
+        Screen s = previous;
+        if (s == null) return;
+        if (s.owner >= 0) { focus(s.ids[s.owner]); return; }
+        if (!s.attached[s.active]) return;
+        pendingVoice = s.sessions[s.active];
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO);
         else microphoneReady();
     }
 
     private void microphoneReady() {
-        boolean ready = service != null && service.enableMicrophone();
-        Toast.makeText(this, ready ? "Use /voice on in a session. /voice off stops capture." :
-            "Microphone unavailable. Check the app’s permissions.", Toast.LENGTH_LONG).show();
+        String id = pendingVoice;
+        pendingVoice = null;
+        if (previous == null || previous.owner >= 0 || !previous.attached[previous.active] ||
+            !previous.sessions[previous.active].equals(id)) return;
+        if (service != null && visible && service.enableMicrophone()) send("action", id, "/voice on");
+        else Toast.makeText(this, "Check microphone permission in Android settings.",
+            Toast.LENGTH_LONG).show();
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
@@ -278,6 +513,7 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putString("export", exportName);
+        state.putString("voice", pendingVoice);
     }
 
     private void chooseExport() {
@@ -328,7 +564,12 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
 
     @Override protected void onActivityResult(int kind, int result, Intent data) {
         super.onActivityResult(kind, result, data);
-        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        if (result != RESULT_OK) return;
+        if (kind == VOICE) {
+            Toast.makeText(this, "Saved. Use /configure in open sessions.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (data == null || data.getData() == null) return;
         if (kind != CONFIG && kind != IMPORT && kind != EXPORT) return;
         String selected = exportName;
         if (!"content".equals(data.getData().getScheme())) return;

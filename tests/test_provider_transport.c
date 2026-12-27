@@ -5915,6 +5915,23 @@ cancel_device_poll(void *opaque, uint32_t wait_ms)
     return wait_ms ? 2 : 0;
 }
 
+static bool code_shown;
+
+static int
+show_device_code(const char *url, const char *code, bool confirm)
+{
+    assert(!code_shown);
+    if (confirm) {
+        assert(!strcmp(url, "https://auth.meta.com/oidc/device/?code=ABCD-1234"));
+        assert(!strcmp(code, "ABCD-1234"));
+    } else {
+        assert(strstr(url, "/codex/device"));
+        assert(!strcmp(code, "CODE-1234"));
+    }
+    code_shown = true;
+    return 0;
+}
+
 static void
 test_provider_auth(void)
 {
@@ -6015,9 +6032,11 @@ test_provider_auth(void)
         start_server(&server, (enum model_fixture)mode, false, "");
         assert(setenv("SNAJPAGENT_TEST_AUTH_BASE", server.endpoint, 1) == 0);
         error[0] = '\0';
+        code_shown = false;
         int rc = snag_auth_device(&tokens, mode == MODEL_AUTH_CANCEL ? cancel_device_poll : NULL,
-            error, sizeof(error));
+            mode == MODEL_AUTH_DEVICE ? show_device_code : NULL, error, sizeof(error));
         if (mode == MODEL_AUTH_DEVICE) {
+            assert(code_shown);
             assert(rc == 0);
             assert(strcmp(tokens.credential.value, "new-access") == 0);
             assert(strcmp(tokens.credential.account_id, "acct-test") == 0);
@@ -6129,8 +6148,11 @@ test_provider_auth(void)
         start_server(&server, (enum model_fixture)mode, false, "");
         assert(setenv("SNAJPAGENT_TEST_META_AUTH_BASE", server.endpoint, 1) == 0);
         memset(error, 0, sizeof(error));
-        int rc = snag_auth_device_meta(&tokens, NULL, error, sizeof(error));
+        code_shown = false;
+        int rc = snag_auth_device_meta(&tokens, NULL,
+            mode == MODEL_META_DEVICE ? show_device_code : NULL, error, sizeof(error));
         if (mode == MODEL_META_DEVICE) {
+            assert(code_shown);
             assert(rc == 0);
             assert(!strcmp(tokens.credential.value, "meta-access"));
             assert(!strcmp(tokens.refresh_token, "meta-refresh"));

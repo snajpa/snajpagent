@@ -8,6 +8,7 @@ Only synthetic credentials are used; these commands need no provider access.
 
 import json
 import os
+import socket
 from pathlib import Path
 import subprocess
 import sys
@@ -58,6 +59,90 @@ model = fixture-model
     def save(self, **changes):
         self.auth.write_text(json.dumps(dict(self.saved, **changes)), encoding='utf-8')
         self.auth.chmod(0o600)
+
+    @unittest.skipIf(os.name == 'nt' or 'WINEPREFIX' in os.environ, 'Android app home layout')
+    def test_app_provider_controls(self):
+        def app(*args, secret=None, ok=True):
+            env = dict(self.env, HOME=str(self.state.parent))
+            proc = subprocess.run([BINARY, '--internal-providers', *args], env=env,
+                                  input=secret or '', text=True, capture_output=True, timeout=6)
+            self.assertEqual(proc.returncode, 0 if ok else 2, proc.stderr[:120])
+            self.assertNotIn(TOKEN, proc.stdout + proc.stderr)
+            return [json.loads(row) for row in proc.stdout.splitlines()]
+
+        self.save()
+        rows = {r[0]: r[1:] for r in app('status')}
+        self.assertEqual(rows['codex'], ['chatgpt', BASE, 'stored', 'fixture-model'])
+        self.assertEqual(rows['openrouter'][2], 'stored')
+        app('logout', 'openrouter')
+        self.assertIn('not logged in', self.run_cli('login', 'status', 'openrouter').stdout)
+        app('login', 'openrouter', 'api_key', 'https://other.invalid', '', secret=TOKEN, ok=False)
+        app('login', 'openrouter', 'api_key', 'https://openrouter.ai/api/v1', '', secret=TOKEN)
+        app('default', 'openrouter', 'vendor/test')
+        self.assertIn('vendor/test', self.config.read_text())
+        app('default', 'codex', 'bad\n[agent]', ok=False)
+        self.assertEqual(app('audio'), [['', '', '', False]])
+        app('audio', 'openrouter', 'custom-realtime', 'custom-voice')
+        self.assertEqual(app('audio'), [['openrouter', 'custom-realtime', 'custom-voice', False]])
+        app('audio', 'invalid', '', '', ok=False)
+        app('audio', '', 'bad\n[agent]', '', ok=False)
+        app('audio', '', '', '')
+        self.assertEqual(app('audio'), [['', '', '', False]])
+        self.assertIn('vendor/test', self.config.read_text())
+        self.config.chmod(0o600)
+        with self.config.open('a') as f:
+            f.write('[provider imported]\napi_key = "' + TOKEN + '"\n')
+        self.assertEqual(dict((r[0], r[3]) for r in app('status'))['imported'], 'config.ini')
+        app('logout', 'imported', ok=False)
+        app('login', 'imported', 'api_key', 'https://api.openai.com', '', secret=TOKEN, ok=False)
+        app('logout', 'codex')
+        self.assertIn('not logged in', self.run_cli('login', 'status', 'codex').stdout)
+
+    @unittest.skipIf(os.name == 'nt' or 'WINEPREFIX' in os.environ, 'Android app home layout')
+    def test_app_model_id(self):
+        with tempfile.TemporaryDirectory() as root:
+            # Refuse the optional compaction probe locally. No external provider access.
+            args = [BINARY, '--internal-providers', 'login', 'test', 'api_key',
+                    'http://127.0.0.1:1/v1', 'vendor/test']
+            env = dict(self.env, HOME=str(Path(root).resolve()))
+            login = subprocess.run(args, input=TOKEN, text=True, env=env,
+                                   capture_output=True, timeout=6)
+            self.assertEqual(login.returncode, 0, login.stderr[:100])
+            text = (Path(root) / '.snajpagent' / 'config.ini').read_text()
+            self.assertIn('model = vendor/test', text)
+            self.assertNotIn(TOKEN, text + login.stdout + login.stderr)
+
+    @unittest.skipIf(os.name == 'nt' or 'WINEPREFIX' in os.environ, 'Android app cancellation')
+    def test_app_cancel_during_probe(self):
+        with tempfile.TemporaryDirectory() as root, socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            listener.settimeout(8)
+            listener.listen()
+            url = f'http://127.0.0.1:{listener.getsockname()[1]}/v1'
+            args = [BINARY, '--internal-providers', 'login', 'test', 'api_key', url, 'test-model']
+            with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, env=dict(self.env, HOME=root)) as proc:
+                try:
+                    proc.stdin.write(TOKEN.encode() + b'\n')
+                    proc.stdin.flush()
+                    with listener.accept()[0] as peer:
+                        peer.settimeout(4)
+                        self.assertIn(b'/responses/compact', peer.recv(8192))
+                        proc.terminate()  # Cancel while checking for native compaction support.
+                        time.sleep(.15)
+                        try:
+                            peer.sendall(b'HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n')
+                        except ConnectionError:
+                            pass
+                    out, err = proc.communicate(timeout=6)
+                    self.assertNotIn(TOKEN.encode(), out + err)
+                    self.assertEqual(proc.returncode, 2)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+            state = Path(root) / '.snajpagent'
+            self.assertFalse((state / 'config.ini').exists())
+            self.assertFalse(list((state / 'auth').glob('*.json')))
 
     def test_missing_auth_directory(self):
         for path in (self.state / 'auth').iterdir():

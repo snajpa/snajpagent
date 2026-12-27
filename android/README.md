@@ -13,12 +13,30 @@ its version on Android and still fail to start a workspace.
 1. Verify the checksums in the build directory. On your development device,
    install the test APK with `adb install -r snajpagent.apk`. Open **snajpagent**
    and allow notifications so you can return to the terminal or stop it.
-2. Tap **Set up a provider** and choose a trusted `config.ini` in the Android
-   picker. The app copies it into private storage as `~/.snajpagent/config.ini`.
-   See the example below. To change it later, use **⋮ → Import config.ini…**
-   and run `/configure` in open sessions.
-3. Choose **⋮ → New session**, or tap the terminal and enter `:new orbit`.
-   Type a prompt and press **Enter**. Use **Esc** to leave INSERT mode.
+2. Tap **Set up a provider**. Choose a provider and enter the model ID for
+   new sessions. Use the complete ID, including any `vendor/` prefix. Log in
+   with an API key, a Codex access token or a device code. For device login,
+   open the browser from the code screen, approve the code, then return to
+   the app. **Cancel** stops the pending request.
+3. Tap **Done**, then **+**. Give the session an optional name and tap
+   **Create**. Tap the terminal, type a prompt and press **Enter**. Use **Esc**
+   to leave INSERT mode.
+
+### Settings
+
+Open **⋮ → Settings**. **Text size** changes the terminal font immediately.
+
+- **Providers** lists each provider and the default model. Tap a provider
+  to set its default model for new sessions, log in or log out. **Log out**
+  removes the stored login on this device. Stop existing sessions that may
+  retain access. Manage credentials marked `config.ini` in the source file.
+- **Voice settings** selects a separate realtime provider or uses the session
+  provider. Leave the model and voice blank for the provider defaults.
+- **Import config.ini…** replaces the private `~/.snajpagent/config.ini`
+  with a trusted UTF-8 file (up to 64 KiB). Use this for advanced settings
+  or as an alternative to first login.
+- **Reload configuration** runs `/configure` in the current attached session.
+  Stop voice before reloading. Use `/model` to change the current model.
 
 Example for a Responses-compatible provider. Replace the URL, model and key
 with your own values. The app has its own environment, independent of the
@@ -37,8 +55,11 @@ api_key = "your-key"
 
 ### Work with tabs and files
 
-- Tap **+** for another session picker. Tap a tab to switch windows. Use
-  `:sp` or `:vsp` for splits. The app displays one window at a time until
+- Scroll the tab strip and tap a tab to switch windows. Tap the list at
+  top left to switch between open sessions. Larger lists include search.
+  **All sessions** opens the workspace picker for saved sessions. **New tab**
+  in the menu opens another picker. **+** starts a new session (`:new`).
+- Use `:sp` or `:vsp` for splits. The app displays one window at a time until
   the terminal is at least 600 dp wide and 12 rows high. Resize or hide the
   keyboard to see the split layout. **Close tab** keeps the agent running.
 - Tap to focus, swipe to scroll, and hold and drag to copy visible text
@@ -50,7 +71,7 @@ api_key = "your-key"
   then choose its destination. Changes to a copy leave the original intact.
 - For a browser mirror, use `:web on 0`, then `:web link`. Protect the link
   like a password. Use `:web off` to stop sharing. The app starts with the
-  listener off. Use the CLI for `:classic` and interactive provider login.
+  listener off. Use the CLI for `:classic`.
 
 ### Keep a session running
 
@@ -58,12 +79,14 @@ Press **Home**. The foreground service owns the workspace while the window
 is hidden. Tap the notification to return. Android can suspend networking or
 kill the process. The service does not start at boot or after a force stop.
 
-For voice, configure a realtime provider in `[audio]`. While the app is visible,
-choose **⋮ → Microphone…** and grant access. Start `/voice on` in a session.
-Capture can continue after Home. Use `/voice mute`, `/voice unmute` and
-`/voice off`. The notification's microphone label indicates that the service
-can use the microphone. Check `/voice` for the session state. Enable the
-microphone again after restarting the service.
+In an attached session, tap **Voice** or the microphone icon while typing.
+Grant microphone permission when prompted. Voice sends microphone audio and
+coding context to the configured provider. The bar shows the session name
+and the microphone state. Switch tabs to inspect other sessions. Tap the
+name to return. **Mute**, **Unmute** and **Voice off** act on the voice
+session and leave drafts intact. Capture can continue after Home; use
+**Voice off** in the notification to stop it. These controls use the same
+`/voice on`, `/voice mute`, `/voice unmute` and `/voice off` commands as the CLI.
 
 Use `:wqa` to save and stop when idle. **Save & stop** in the menu or
 notification interrupts active work (`:wqa!`). `:qa` detaches and ends the
@@ -89,8 +112,9 @@ use the app.
 
 ## Troubleshooting
 
-- **No model or missing key:** check the imported provider name, model and
-  credential. A reference such as `${OPENAI_API_KEY}` needs that variable in
+- **Microphone denied:** allow microphone access for snajpagent in Android
+  settings, return to the session and tap **Voice**.
+- **No model or missing key:** check **Settings → Providers** and the model ID. A reference such as `${OPENAI_API_KEY}` needs that variable in
   the app process. Import the corrected settings and start a new session.
 - **A command is missing:** the shell is `/system/bin/sh`. Tools run with
   the caller's permissions, installed programs and accessible paths. The APK
@@ -143,9 +167,12 @@ python3 -B tests/test_android.py --disposable-avd-no-audio emulator-5582 \
     --cli ./snajpagent-android-arm64 --apk build/android/snajpagent.apk
 ```
 
-The test uses local Responses and realtime fixtures, renders a PDF with
-system fonts, grants test permissions,
-resizes the display, captures screenshots under `build/android/screens`, then
-removes its files and APK and resets the display. It checks audio transport
-and controls with silent input. Listening quality, echo and power behavior
-need separate checks on hardware.
+The test uses local Responses and realtime fixtures and a synthetic key.
+It checks login, logout, settings, PDF rendering, the keyboard, file transfers,
+background commands, voice controls and session switching. It grants test
+permissions, resizes the display, forces Doze and force-stops the app. It
+captures screenshots under `build/android/screens`, then resets the display
+and removes its files and APK. The provider screen blocks screenshots.
+
+Silent emulator input tests audio transport. Check echo, routing, listening
+quality and extended background operation on hardware.

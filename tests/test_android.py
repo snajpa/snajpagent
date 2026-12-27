@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Opt-in end-to-end check on a disposable Android 16 AVD, without host audio."""
+"""Opt-in end-to-end check on a disposable Android ARM64 AVD, without host audio."""
 
 import argparse
 import contextlib
@@ -46,6 +46,9 @@ class Emulator:
             raise ValueError('requires enforcing SELinux')
         if self.shell('pm list packages ' + PACKAGE) or self.shell('ls -A /sdcard/Download'):
             raise ValueError('use a fresh test AVD without snajpagent or downloads')
+        self.api = int(self.shell('getprop ro.build.version.sdk'))
+        pages = self.shell('grep -m1 KernelPageSize /proc/self/smaps')
+        print('API', self.api, pages, flush=True)
         geometry = self.shell('wm size; wm density')
         if '1080x2400' not in geometry or '420' not in geometry or 'Override' in geometry:
             raise ValueError('use the documented phone resolution and density')
@@ -61,8 +64,12 @@ class Emulator:
         (self.output / (name + '.png')).write_bytes(self.adb('exec-out', 'screencap', '-p'))
 
     def ui(self):
-        data = self.shell(f'uiautomator dump --compressed {self.work}/view.xml >/dev/null && '
-                          f'cat {self.work}/view.xml')
+        # A picker or keyboard transition can leave no accessibility root.
+        # Never reuse a previous dump and tap an unrelated control.
+        path = self.work + '/view.xml'
+        data = wait(lambda: self.shell(f'rm -f {path}; uiautomator dump --compressed {path} '
+                                       f'>/dev/null; if test -s {path}; then cat {path}; fi'),
+                    'no accessibility tree')
         result = {}
         for item in ET.fromstring(data).iter('node'):
             bounds = [int(x) for x in re.findall(r'\d+', item.get('bounds'))]
@@ -86,6 +93,17 @@ class Emulator:
 
     def foreground(self):
         return 'isForeground=true' in self.shell('dumpsys activity services ' + PACKAGE)
+
+    def hide_keyboard(self):
+        if 'inputShown=true' in self.shell('dumpsys input_method') or 'Esc' in self.ui():
+            self.shell('input keyevent BACK; sleep .5')
+
+    def document(self, name):
+        self.tap(name)
+        # The API 30 DocumentsUI image can leave the row focused after a tap.
+        if self.api == 30 and name in self.ui():
+            self.shell('input keyevent DPAD_DOWN; input keyevent ENTER; sleep .6')
+        wait(lambda: 'Workspace menu' in self.ui(), 'picker did not return')
 
     def launch(self):
         self.shell('am start -W -n ' + PACKAGE + '/.TerminalActivity; sleep .5')
@@ -121,31 +139,147 @@ class Emulator:
         assert 'http://127.0.0.1:' in web, 'loopback browser terminal unavailable'
         print('PASS: CLI shell command, PTY and web listener', flush=True)
 
+    def providers(self, port):
+        def fill(label, value):
+            self.tap(label)
+            self.shell('input text ' + value + '; sleep .3')
+        self.tap('Set up a provider   ›')
+        self.tap('Custom')
+        fill('Provider name', 'loop')
+        fill('Base URL', f'http://127.0.0.1:{port}/v1')
+        fill('Model ID', 'host-model')
+        fill('API key', 'irc-ui-secret')
+        self.shell('input keyevent BACK; sleep .4')
+        assert 'irc-ui-secret' not in str(self.ui())
+        self.tap('Log in')
+        wait(lambda: any('host-model' in k and 'stored' in k for k in self.ui()),
+             'first login did not save model and key')
+        self.tap('loop')
+        self.tap('Default model')
+        self.tap('Model ID')
+        self.shell('input keyevent MOVE_END; input text 2; input keyevent BACK; sleep .4')
+        self.tap('Save')
+        wait(lambda: any('host-model2' in k for k in self.ui()), 'model did not change')
+        self.tap('loop')
+        self.tap('Log out')
+        self.tap('Log out')
+        wait(lambda: any('not logged in' in k for k in self.ui()), 'logout failed')
+        self.tap('loop')
+        self.tap('Log in')
+        fill('API key', 'irc-ui-secret')
+        self.shell('input keyevent BACK; sleep .4')
+        self.tap('Log in')
+        wait(lambda: any('stored' in k for k in self.ui()), 'login failed')
+        self.tap('Done')
+        print('PASS: first login, masked API key, default model, logout, login', flush=True)
+
+    def settings(self):
+        self.tap('Workspace menu')
+        self.tap('Settings')
+
+    def audio(self):
+        self.settings()
+        self.tap('Providers')
+        self.tap('vocal')
+        labels = self.ui()
+        assert 'Key from config.ini' in labels and 'Log out' not in labels
+        self.tap('Done')
+        self.settings()
+        self.tap('Voice settings')
+        self.tap('Session provider')
+        self.tap('vocal')
+        self.tap('Realtime model ID')
+        self.shell('input text gpt-realtime; input keyevent BACK; sleep .4')
+        self.tap('Save')
+        self.settings()
+        self.tap('Voice settings')
+        wait(lambda: {'vocal', 'gpt-realtime'} <= self.ui().keys(), 'voice settings lost')
+        assert 'Loading…' not in self.ui()
+        self.shot('audio')
+        self.tap('Done')
+        print('PASS: config-owned key, voice provider and realtime model', flush=True)
+
+    def restart(self):
+        previous = self.pids()
+        self.shell('input keyevent HOME; input keyevent SLEEP')
+        try:
+            self.shell('dumpsys battery unplug; dumpsys deviceidle force-idle; sleep 2')
+            assert 'IDLE' == self.shell('dumpsys deviceidle get deep')
+            assert self.foreground() and previous == self.pids()
+        finally:
+            self.shell('dumpsys deviceidle unforce; dumpsys battery reset; '
+                       'input keyevent WAKEUP; wm dismiss-keyguard; sleep .6')
+        self.launch()
+        assert previous == self.pids()
+        self.shell('am force-stop ' + PACKAGE)
+        wait(lambda: not self.foreground() and not self.pids(), 'force-stop left a child behind')
+        self.launch()
+        wait(lambda: '2  orbit' in self.ui() and len(self.pids()) >= 3, 'recovery failed')
+        assert self.foreground() and 'Voice off' not in self.ui()
+        print('PASS: screen off, forced Doze, wake, force-stop, explicit reopen', flush=True)
+
+    def new(self, tab, name):
+        self.tap('New session')
+        self.tap('Session name')
+        self.shell('input text ' + name + '; sleep .4')
+        self.tap('Create')
+        self.hide_keyboard()
+        wait(lambda: f'{tab}  {name}' in self.ui(), 'named session missing')
+
+    def swarm(self):
+        self.new(4, 'lead')
+        for index in range(1, 8):
+            self.shell('input keyevent ESCAPE; sleep .2')
+            self.enter(':vsp')
+            self.enter(':new agent' + str(index))
+        wait(lambda: '11  agent7' in self.ui(), 'swarm launch failed')
+        before = self.pids()
+        self.shell('wm density 510; sleep 1')
+        self.tap('Switch session')
+        self.shot('sessions')
+        self.tap('Find session')
+        self.shell('input text orbit; sleep .4')
+        self.tap('2    orbit')
+        self.hide_keyboard()
+        assert '2  orbit' in self.ui() and before == self.pids()
+        self.shot('narrow')
+        self.shell('wm density reset; sleep 1')
+        print('PASS: ten open sessions, search, switch without restarting owners', flush=True)
+
     def window(self, config, provider, realtime):
         self.adb('push', config, '/sdcard/Download/config.ini')
         self.launch()
         if 'Allow' in self.ui():
             self.tap('Allow')
-        self.tap('Set up a provider: import config.ini…')
+        self.providers(provider.port)
+        self.settings()
+        self.shot('settings')
+        self.tap('Import config.ini…')
         self.tap('Choose')
         if 'config.ini' not in self.ui():
             self.shell('input tap 72 122; sleep .5')
             self.tap('Downloads')
-        self.tap('config.ini')
+        if 'List view' in self.ui():
+            self.tap('List view')
+        self.document('config.ini')
+        self.audio()
         sample = config.parent / 'note.txt'
         sample.write_text('from-android-picker')
         self.adb('push', sample, '/sdcard/Download/note.txt')
         self.tap('Workspace menu')
         self.tap('Import file…')
-        self.tap('note.txt')
+        self.document('note.txt')
+        self.new(1, 'review')
+        self.tap('Workspace menu')
         self.tap('New tab')
         assert '2  sessions' in self.ui()
         # Exercise the soft keyboard on the English Pixel 6 AVD, including IME space.
         self.tap('Workspace terminal')
         self.tap(':')
+        # Android 17 adds a number row above the letters.
         self.shell('input tap 747 2029; input tap 273 1717; input tap 161 1715; '
                    'input tap 497 2188; input tap 910 1720; input tap 381 1720; '
-                   'input tap 649 2029; input tap 807 1720; input tap 478 1693; sleep .4')
+                   'input tap 649 2029; input tap 807 1720; input tap 478 1737; sleep .4')
         self.shot('new')
         self.tap('Enter')
         wait(lambda: '2  orbit' in self.ui(), 'session launch failed')
@@ -157,6 +291,7 @@ class Emulator:
         assert provider.finished.wait(8), 'no command result in background'
         assert self.foreground() and pids == self.pids()
         self.launch()
+        self.hide_keyboard()
         self.shot('phone')
         self.tap('Workspace menu')
         self.tap('Export file…')
@@ -166,31 +301,49 @@ class Emulator:
                                 'cat /sdcard/Download/answer.txt || true') == 'android-shell-ok',
              'wrong exported file')
         print('PASS: APK config, IME, tabs, file round trip and background PTY', flush=True)
-        self.tap('Workspace menu')
-        self.tap('Microphone…')
-        self.tap('While using the app')
+        self.hide_keyboard()
         self.enter('/voice devices')
-        self.enter('/voice on')
+        self.shell('input text aftervoice; sleep .4')
+        self.tap('Voice on')
+        if self.api >= 36:
+            deny = next(k for k in self.ui() if k.lower().replace('’', "'") == "don't allow")
+            self.tap(deny)
+            assert not realtime.calls and 'Voice off' not in self.ui()
+            self.tap('Voice on')
+        self.tap('While using the app' if self.api >= 30 else 'Allow')
         capture = wait(lambda: realtime.calls and realtime.calls[0], 'no voice connection')
         assert capture.wait(6), 'no AAudio input'
+        self.hide_keyboard()
+        self.tap('1  review')
+        self.hide_keyboard()
+        assert 'Live  ·  orbit' in self.ui()
         self.shot('voice')
+        self.tap('Live  ·  orbit')
+        self.hide_keyboard()
+        self.shot('owner')
+        self.tap('1  review')
         self.shell('input keyevent HOME; sleep .5')
         capture.clear()
         assert capture.wait(4), 'audio stopped in background'
         self.launch()
-        self.enter('/voice mute')
+        self.tap('Mute')
+        wait(lambda: 'Unmute' in self.ui(), 'mute not acknowledged')
         capture.clear()
         assert not capture.wait(1), 'audio while muted'
-        self.enter('/voice unmute')
+        self.tap('Unmute')
         assert capture.wait(4), 'audio did not resume'
-        self.enter('/voice off')
+        self.tap('Voice off')
+        wait(lambda: 'Voice off' not in self.ui(), 'voice still active')
+        self.hide_keyboard()
+        assert 'Voice on' in self.ui()
         capture.clear()
         assert not capture.wait(1), 'audio sent after voice off'
         # Android Binder may outlive the last AAudio context by ~13 seconds.
         time.sleep(18)
         assert pids == self.pids(), 'lost owner after audio teardown'
-        self.enter('aftervoice')
-        wait(lambda: provider.after.is_set(), 'no text response after voice teardown')
+        self.tap('2  orbit')
+        self.shell('input keyevent I; sleep .3; input keyevent ENTER')
+        wait(lambda: provider.after.is_set(), 'draft lost after switching or voice teardown')
         print('PASS: AAudio capture, Home, mute, unmute, teardown and reuse', flush=True)
         self.shell('input keyevent ESCAPE; sleep .5')
         self.enter(':sp')
@@ -200,6 +353,8 @@ class Emulator:
         self.shot('tablet')
         self.shell('wm size reset; wm density reset; sleep 2')
         self.tap('2  orbit')
+        self.hide_keyboard()
+        self.shell('input keyevent ESCAPE; sleep .4')
         self.enter(':wqa')
         wait(lambda: not self.foreground() and not self.pids(), 'owners after save and stop')
         self.shell('wm density 400; sleep 1')
@@ -208,6 +363,8 @@ class Emulator:
         self.tap('Workspace menu')
         self.tap('Start terminal')
         wait(lambda: '2  orbit' in self.ui() and len(self.pids()) >= 3, 'restore failed')
+        self.restart()
+        self.swarm()
         self.tap('Workspace menu')
         self.tap('Save & stop…')
         self.tap('Stop')
@@ -261,6 +418,8 @@ def main():
         provider.started = threading.Event()
         provider.finished = threading.Event()
         provider.after = threading.Event()
+        provider.runtime_compact_handler = lambda h, r: provider.reply(
+            h, b'{}', 'application/json', status=404)
         provider.runtime_handler = lambda *a: respond(provider, *a)
         realtime = cleanup.enter_context(http.server.ThreadingHTTPServer(
             ('127.0.0.1', 0), voice.Realtime))
@@ -276,8 +435,7 @@ def main():
         text = config.read_text().replace('${SNAJPAGENT_IRC_UI_KEY}', '"irc-ui-secret"')
         text = text.replace('color = never', 'color = always')
         config.write_text(text + f'\n[provider vocal]\nbase_url = http://127.0.0.1:'
-                          f'{realtime.server_port}/v1\napi_key = "voice-fixture"\n'
-                          '[audio]\nprovider = vocal\nrealtime_model = gpt-realtime\n')
+                          f'{realtime.server_port}/v1\napi_key = "voice-fixture"\n')
         device.shell('mkdir -m 700 ' + device.work)
         cleanup.callback(device.shell, 'rm -rf ' + device.work)
         device.cli(args.cli, config)
@@ -289,6 +447,8 @@ def main():
             device.window(config, provider, realtime)
         except Exception:
             device.shot('failure')
+            labels = list(device.ui())[:23]
+            print('UI:', ['[masked]' if 'secret' in k else k for k in labels], flush=True)
             raise
 
 

@@ -7,6 +7,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -34,7 +35,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** Activity lifetimes never own the terminal, its input queue or its delta base. */
 public final class TerminalService extends Service {
     private static final String CHANNEL = "workspace";
-    private static final String STOP = "stop";
+    private static final String STOP = "stop", OFF = "voice-off";
+    private boolean microphone;
+    private int shown;
+    private String voiceSession = "";
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService input = Executors.newSingleThreadExecutor();
     private final AtomicBoolean posted = new AtomicBoolean();
@@ -57,6 +61,17 @@ public final class TerminalService extends Service {
     boolean running() { return running; }
 
     private void refresh() {
+        Screen now = screen;
+        int voice = now == null || now.owner < 0 ? 0 : now.voice[now.owner];
+        String session = voice == 0 ? "" : now.sessions[now.owner];
+        if (running && !destroyed && (voice != shown || !session.equals(voiceSession))) {
+            try {
+                foreground(voice != 0 && microphone);
+            } catch (SecurityException e) {
+                if (voice != 0) send("action", now.sessions[now.owner], "/voice off");
+                foreground(false);
+            }
+        }
         if (listener != null) listener.run();
     }
 
@@ -68,16 +83,30 @@ public final class TerminalService extends Service {
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL,
             "Terminal sessions", NotificationManager.IMPORTANCE_LOW));
-        Notification note = new Notification.Builder(this, CHANNEL)
+        Screen now = screen;
+        int voice = now == null || now.owner < 0 ? 0 : now.voice[now.owner];
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.terminal).setContentTitle("snajpagent")
-            .setContentText(mic ? "Terminal running · microphone enabled" : "Terminal running")
+            .setContentText(voice != 0 ? "Voice · " + now.mic() : "Terminal running")
             .setVisibility(Notification.VISIBILITY_PRIVATE).setOngoing(true)
-            .setContentIntent(open).setOnlyAlertOnce(true)
-            .addAction(new Notification.Action.Builder(null, "Save & stop", stop).build()).build();
+            .setContentIntent(open).setOnlyAlertOnce(true);
+        if (voice != 0) {
+            PendingIntent off = PendingIntent.getService(this, 2,
+                new Intent(this, TerminalService.class).setAction(OFF).setData(
+                    android.net.Uri.fromParts("session", now.sessions[now.owner], null)),
+                PendingIntent.FLAG_IMMUTABLE);
+            builder.addAction(new Notification.Action.Builder(null, "Voice off", off).build());
+        }
+        Notification note = builder.addAction(new Notification.Action.Builder(
+            null, "Save & stop", stop).build()).build();
         int types = Build.VERSION.SDK_INT >= 34 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE : 0;
         if (mic && Build.VERSION.SDK_INT >= 30) types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
-        if (Build.VERSION.SDK_INT >= 29) startForeground(1, note, types);
+        if (running && microphone == mic) manager.notify(1, note);
+        else if (Build.VERSION.SDK_INT >= 29) startForeground(1, note, types);
         else startForeground(1, note);
+        microphone = mic;
+        shown = voice;
+        voiceSession = voice == 0 ? "" : now.sessions[now.owner];
     }
 
     boolean enableMicrophone() {
@@ -92,7 +121,11 @@ public final class TerminalService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && STOP.equals(intent.getAction())) {
+        if (intent != null && OFF.equals(intent.getAction())) {
+            if (running && intent.getData() != null)
+                send("action", intent.getData().getSchemeSpecificPart(), "/voice off");
+            else stopSelf();
+        } else if (intent != null && STOP.equals(intent.getAction())) {
             if (running) send("stop");
             else stopSelf();
         } else if (!running) {
@@ -106,25 +139,32 @@ public final class TerminalService extends Service {
         return START_NOT_STICKY;
     }
 
-    private Process start(String workspace) throws IOException, ErrnoException {
-        File home = getFilesDir().getCanonicalFile();
+    static ProcessBuilder command(Context context) throws IOException, ErrnoException {
+        File home = context.getFilesDir().getCanonicalFile();
         Os.chmod(home.getPath(), 0700);
         File work = new File(home, "work");
         if ((!work.mkdir() && !work.isDirectory()) || java.nio.file.Files.isSymbolicLink(work.toPath()))
             throw new IOException("work directory");
         Os.chmod(work.getPath(), 0700);
-        File executable = new File(getApplicationInfo().nativeLibraryDir, "libsnajpagent.so");
-        ProcessBuilder builder = new ProcessBuilder(executable.getPath(), "vm", "--internal-app");
+        File executable = new File(context.getApplicationInfo().nativeLibraryDir, "libsnajpagent.so");
+        ProcessBuilder builder = new ProcessBuilder(executable.getPath());
+        builder.directory(work);
+        builder.environment().put("HOME", home.getPath());
+        builder.environment().put("TMPDIR", context.getCacheDir().getCanonicalPath());
+        builder.environment().put("SHELL", "/system/bin/sh");
+        builder.environment().put("TERM", "xterm-256color");
+        builder.environment().put("LANG", "C.UTF-8");
+        return builder;
+    }
+
+    private Process start(String workspace) throws IOException, ErrnoException {
+        ProcessBuilder builder = command(this);
+        builder.command().add("vm");
+        builder.command().add("--internal-app");
         if (!workspace.isEmpty()) {
             builder.command().add("--resume");
             builder.command().add(workspace);
         }
-        builder.directory(work);
-        builder.environment().put("HOME", home.getPath());
-        builder.environment().put("TMPDIR", getCacheDir().getCanonicalPath());
-        builder.environment().put("SHELL", "/system/bin/sh");
-        builder.environment().put("TERM", "xterm-256color");
-        builder.environment().put("LANG", "C.UTF-8");
         return builder.start();
     }
 

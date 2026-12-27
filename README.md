@@ -340,6 +340,8 @@ and add that directory to PATH. Sessions start at home; describe your project's
 path when you launch. The [manual](https://agent.snajpa.net/manual.html#Getting_started)
 covers installation, ABI requirements and troubleshooting.
 For Android ARM64, see the [experimental CLI and terminal app](android/README.md).
+The app includes provider login, a session switcher and voice controls that
+stay with the conversation while you inspect other tabs.
 
 Official stable binaries update in the background and show a restart banner;
 `[agent] auto_update = false` opts out. Development debug binaries default to

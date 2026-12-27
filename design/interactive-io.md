@@ -43,7 +43,8 @@ The Android service starts the installed executable as `vm --internal-app`.
 Private pipes carry one JSON record per line. The service sends complete key
 sequences, dimensions, numeric focus IDs and fixed menu actions. Keys enter
 the existing Vim input decoder. The workspace sends its resume ID, window
-IDs and titles, focus, and the same changed grid rows used by the browser.
+IDs, titles, focus, session IDs, attachment, activity and voice state, plus
+the same changed grid rows used by the browser.
 The service applies every delta even while the activity is hidden. It can
 coalesce redraws because each published screen retains the unchanged rows.
 Starting or restoring this display opens no web listener. An explicit `:web`
@@ -54,6 +55,23 @@ only the focused window; drawing and mouse hit testing use the same placement.
 Resize changes visibility without changing window IDs, agents or drafts.
 The activity binds to the service on recreation. It can request a new terminal
 on launch or after a stop; a size change alone cannot start one.
+
+The switcher groups windows by session ID. Selecting a window uses its
+stable numeric ID. New session passes its optional label as data. Voice
+and configuration actions submit fixed literals through the workspace
+receipt path without replacing a draft. Start and reload require the
+focused session; mute, unmute and stop target the voice owner. Microphone
+acknowledgements distinguish starting, live and muted states. The app frame
+includes the owner and controls even over another tab. The native PTY paint
+fence still applies to hidden voice updates.
+
+The private provider activity runs the same executable with
+`--internal-providers`. Status reads login metadata without evaluating
+configuration-owned secrets. Login checks the displayed endpoint and reads
+keys and tokens from stdin. Device login sends only a verification URL,
+user code and confirmation flag over the private output pipe. The activity
+keeps login data out of terminal input, saved form state and Android logs.
+Model and voice edits use the existing validated configuration writer.
 
 Android session and audio endpoints use abstract Unix sockets with peer UID
 checks. Session addresses include the device and inode of the held private
