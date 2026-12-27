@@ -654,10 +654,12 @@ linux = (root / "nix/linux.nix").read_text()
 # The private FFmpeg build serves dynamic inputs but has a fixed output API.
 # Require a conscious recipe change if the adapter grows another output path.
 av_adapter = (root / "src/av.c").read_text()
-assert set(re.findall(r"avcodec_find_encoder\(AV_CODEC_ID_(\w+)\)", av_adapter)) == {"FLAC", "PNG"}
-assert re.findall(r'avformat_alloc_output_context2\([^,]+, NULL, "(\w+)", NULL\)',
-                  av_adapter) == ["flac"]
-assert "import ./ffmpeg-outputs.nix" in linux
+assert set(re.findall(r"avcodec_find_encoder\(([^)]+)\)", av_adapter)) == {
+    "AV_CODEC_ID_FLAC", "AV_CODEC_ID_PNG"}
+assert re.findall(r'avformat_alloc_output_context2\(([^)]+)\)', av_adapter) == [
+    '&format, NULL, "flac", NULL']
+for platform in ("linux", "macos"):
+    assert "import ./ffmpeg-outputs.nix" in (root / f"nix/{platform}.nix").read_text(), platform
 output_flags = re.findall(r'"(--[^"]+)"', (root / "nix/ffmpeg-outputs.nix").read_text())
 assert output_flags == ["--disable-encoders", "--enable-encoder=flac,png",
                         "--disable-muxers", "--enable-muxer=flac"]

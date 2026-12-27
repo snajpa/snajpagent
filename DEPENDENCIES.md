@@ -112,7 +112,8 @@ runtime and its dependencies still require portable packaging; these recipe
 inputs alone do not produce a complete distribution. `WITH_OFFICE=0` without
 `WITH_OFFICE_COMMANDS=1` supplies explicit unsupported-operation stubs for
 custom builds.
-The Linux FFmpeg build keeps the full input profile. It registers two encoders
+
+The Linux and macOS FFmpeg builds keep the full input profile and register only the encoders
 (PNG and FLAC) and one output container (FLAC), matching `src/av.c`. The
 static link drops unused functions and tables in the media, PDF and voice
 libraries. Linux x86-64, ARM64 and PPC64LE release builds pack relative
@@ -238,8 +239,8 @@ voice recipes apply the patches. Native builds need the same patched library.
 FFTW plans use `FFTW_ESTIMATE`; exhaustive planning would delay voice startup.
 The Linux portable build uses a private FFTW planner for the 960-sample echo
 window and power-of-two path fitting. It retains the scalar and SIMD kernels
-for those sizes. Linux x86-64 production builds use full Rust LTO for resident
-speech; development builds keep ThinLTO.
+for those sizes. Linux x86-64 and macOS production builds use full Rust LTO
+for resident speech; development builds keep ThinLTO.
 `AEC_CFLAGS`/`AEC_LIBS` select nonstandard paths; the default uses
 `speexdsp` pkg-config metadata. Portable recipes build SpeexDSP with the
 existing Autoconf builders and scalar DSP for the supported CPU baselines.
@@ -300,6 +301,8 @@ CLI programs, optional hardware frameworks and dependency autodetection are
 disabled. Intermediate NASM objects retain their local symbols: llvm-strip -x
 can corrupt their local-constant relocation indexes. The existing executable/dSYM
 packaging performs final stripping after linking; SIMD code remains enabled.
+Release links with ld64.lld fold identical functions where their addresses
+can be shared and keep debug records for folded symbols.
 Darwin archives use source-derived member names so C and architecture-specific
 objects with identical basenames remain distinct during dSYM generation.
 Miniaudio uses the existing CoreAudio/AudioToolbox route. Cross-builds

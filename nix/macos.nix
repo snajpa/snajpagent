@@ -190,7 +190,7 @@ let
     # Mach-O objects. Keep them intact; final executable/dSYM packaging strips.
     makeFlags = [ "ASMSTRIPFLAGS=" ];
     configurePlatforms = [];
-    configureFlags = [
+    configureFlags = (import ./ffmpeg-outputs.nix) ++ [
       "--enable-cross-compile" "--target-os=darwin" "--arch=${processor}"
       "--enable-static" "--disable-shared" "--enable-pic"
       "--disable-autodetect" "--disable-network" "--disable-programs" "--disable-doc"
@@ -352,9 +352,13 @@ in {
   application = { source, packageName, version, revision, debug ? false,
                   updateBase ? "", updateTarget ? "" }:
     let
+      # Fold identical functions only where address identity is unobservable.
+      # Keep the symbol records dsymutil needs for folded ranges.
+      fold = !debug && !legacyLoader;
       vterm = cmakeLibrary (import ./libvterm-source.nix { inherit pkgs; })
         [ "-DSNAG_UNICODE_HEADER=${source}/src/unicode.h" ] [];
       speech = import ./resident-speech.nix {
+        fullLto = !debug;
         inherit pkgs source;
         target = if arch == "arm64" then "aarch64-apple-darwin" else "x86_64-apple-darwin";
       };
@@ -398,8 +402,8 @@ in {
           'DSYMUTIL=${tools}/dsymutil'
           'GIT_HEAD=${revision}' 'BUILD_VERSION=${version}'
           'CPPFLAGS=-D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700 -D_DARWIN_C_SOURCE -Ibuild -DSNAJPAGENT_CA_BUNDLE=\"ca_bundle.inc\"'
-          'CFLAGS=-std=c11 ${if debug then "-Og -g -fno-omit-frame-pointer -Werror=unguarded-availability" else cflags + " -flto"} -Wall -Wextra -Wpedantic -Werror'
-          'LDFLAGS=${ldflags}${lib.optionalString legacyLoader " -Wl,-lto_library,${llvm.llvm.lib}/lib/libLTO.so"} ${lib.optionalString (!debug) "-flto -Wl,-object_path_lto,build/app-lto.o -Wl,-dead_strip -Wl,-dead_strip_dylibs"} -Wl,-pie'
+          'CFLAGS=-std=c11 ${if debug then "-Og -g -fno-omit-frame-pointer -Werror=unguarded-availability" else cflags + " -flto" + lib.optionalString fold " -faddrsig"} -Wall -Wextra -Wpedantic -Werror'
+          'LDFLAGS=${ldflags}${lib.optionalString legacyLoader " -Wl,-lto_library,${llvm.llvm.lib}/lib/libLTO.so"} ${lib.optionalString (!debug) "-flto -Wl,-object_path_lto,build/app-lto.o -Wl,-dead_strip -Wl,-dead_strip_dylibs"}${lib.optionalString fold " -Wl,--icf=safe,--keep-icf-stabs=1"} -Wl,-pie'
           "VTERM_CFLAGS=-I${vterm}/include"
           "VTERM_LIBS=${vterm}/lib/libsnajpagent-vterm.a"
           "YAML_CFLAGS=-I${libyaml}/include"
