@@ -110,7 +110,10 @@ class Console(unittest.TestCase):
         self.assertIn('client', params['properties'])
         self.assertIn('socket', params['properties'])
         self.assertIn('connect', params['properties']['action']['enum'])
-        self.assertIn('list', params['properties']['action']['enum'])
+        for action in ('list', 'insert', 'eject', 'share', 'unshare'):
+            self.assertIn(action, params['properties']['action']['enum'])
+        self.assertIn('path', params['properties'])
+        self.assertIn('writable', params['properties'])
         return requests
 
     def test_empty(self):
@@ -160,6 +163,8 @@ class Console(unittest.TestCase):
             (dict(action='watch', client='*', padding=-1), 'padding'),
             (dict(action='key', client='*', key='a'), 'client'),
             (dict(action='disconnect', client='*'), 'client'),
+            (dict(action='share', client='*', path=str(self.root)), 'client'),
+            (dict(action='insert', client='*', path=str(self.root)), 'client'),
             (dict(action='screen', client='absent'), 'connect'),
         ]
         requests = self.run_calls([call for call, _ in cases])
@@ -169,7 +174,7 @@ class Console(unittest.TestCase):
             self.assertIn(word, result)
         self.assertFalse(list(images(requests)))
 
-    def boot(self, name):
+    def boot(self, name, *, media=False):
         root = self.root / name
         root.mkdir(mode=0o700)
         path = root / 'display.sock'
@@ -181,10 +186,18 @@ class Console(unittest.TestCase):
         subprocess.run(['ld', '-m', 'elf_i386', '--oformat', 'binary', '-Ttext', '0x7c00',
                         '-o', boot, obj], check=True)
         self.assertEqual(boot.stat().st_size, 512)
+        devices = []
+        if media:
+            devices = ['-device', 'virtio-serial-pci',
+                       '-chardev', 'spiceport,id=dav,name=org.spice-space.webdav.0',
+                       '-device', 'virtserialport,chardev=dav,name=org.spice-space.webdav.0',
+                       '-device', 'qemu-xhci,id=xhci',
+                       '-chardev', 'spicevmc,id=redir,name=usbredir',
+                       '-device', 'usb-redir,bus=xhci.0,chardev=redir']
         qemu = subprocess.Popen([QEMU, '-nodefaults', '-machine', 'pc,accel=tcg', '-m', '32M',
                                  '-vga', 'std', '-display', 'none', '-nic', 'none', '-no-reboot',
                                  '-device', 'piix3-usb-uhci', '-device', 'usb-tablet',
-                                 '-qmp', 'unix:mon,server,nowait',
+                                 *devices, '-qmp', 'unix:mon,server,nowait',
                                  '-trace', 'enable=input_event_*,file=events',
                                  '-drive', f'if=floppy,format=raw,readonly=on,file={boot}',
                                  '-debugcon', 'file:ready', '-boot', 'a',
@@ -268,6 +281,72 @@ class Console(unittest.TestCase):
                     if p.is_file()]
         for image in frames:
             self.assertIn(image, retained)
+
+    @unittest.skipUnless(QEMU, 'set SNAJPAGENT_TEST_QEMU to a SPICE-enabled qemu-system-x86_64')
+    def test_media(self):
+        # Exercise the SPICE channels and lifecycle even without a guest OS.
+        first, _ = self.boot('one', media=True)
+        other, _ = self.boot('two')
+        folder = self.root / 'exchange'
+        folder.mkdir()
+        alias = self.root / 'alias'
+        alias.symlink_to(folder)
+        iso = self.root / 'cd.iso'
+        image = bytearray(2048 * 32)
+        image[2048 * 16:2048 * 16 + 7] = b'\x01CD001\x01'
+        iso.write_bytes(image)
+        calls = [
+            dict(action='connect', client='one', socket=str(first)),
+            dict(action='connect', client='two', socket=str(other)),
+            dict(action='list'),
+            dict(action='share', client='two', path=str(folder)),
+            dict(action='insert', client='two', path=str(iso)),
+            dict(action='share', client='one', path=str(alias)),
+            dict(action='share', client='one', path='/'),
+            dict(action='share', client='one', path=str(folder), writable='true'),
+            dict(action='insert', client='one', path=str(folder)),
+            dict(action='share', client='one', path=str(folder)),
+            dict(action='insert', client='one', path=str(iso)),
+            dict(action='list'),
+            dict(action='share', client='one', path=str(folder), writable=True),
+            dict(action='insert', client='one', path=str(iso)),
+            dict(action='unshare', client='one'),
+            dict(action='eject', client='one'),
+            dict(action='list'),
+            dict(action='share', client='one', path=str(folder), writable=True),
+            dict(action='insert', client='one', path=str(iso)),
+            dict(action='list'),
+            dict(action='disconnect', client='one'),
+            dict(action='screen', client='two'),
+        ]
+        results = outputs(self.run_calls(calls)[-1])
+
+        def state(index, client='one'):
+            return next(c for c in json.loads(results[index]) if c['client'] == client)
+
+        self.assertTrue(state(2)['webdav'])
+        self.assertIsNone(state(2)['folder'])
+        self.assertIsNone(state(2)['iso'])
+        self.assertEqual(state(2)['usb_free'], 1)
+        self.assertIn('WebDAV', results[3])
+        self.assertIn('usbredir', results[4])
+        for i in (5, 6, 8):
+            self.assertIn('path', results[i])
+        self.assertIn('writable', results[7])
+        self.assertIn('read-only', results[9])
+        self.assertIn('CD', results[10])
+        self.assertEqual(state(11)['folder'], str(folder))
+        self.assertFalse(state(11)['writable'])
+        self.assertEqual(state(11)['iso'], str(iso))
+        self.assertEqual(state(11)['usb_free'], 0)
+        self.assertEqual(state(11, 'two'), state(2, 'two'))
+        self.assertIn('unshare', results[12])
+        self.assertIn('eject', results[13])
+        self.assertEqual(state(16), state(2))
+        self.assertTrue(state(19)['writable'])
+        self.assertEqual(state(19)['iso'], str(iso))
+        self.assertEqual(iso.read_bytes(), image)
+        self.assertEqual(len(list(images(results[21]))), 1)
 
     @unittest.skipUnless(QEMU, 'set SNAJPAGENT_TEST_QEMU to a SPICE-enabled qemu-system-x86_64')
     def test_two_live_clients(self):
