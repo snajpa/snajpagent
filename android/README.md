@@ -143,7 +143,8 @@ python3 -B tests/test_android.py --disposable-avd-no-audio emulator-5582 \
     --cli ./snajpagent-android-arm64 --apk build/android/snajpagent.apk
 ```
 
-The test uses local Responses and realtime fixtures, grants test permissions,
+The test uses local Responses and realtime fixtures, renders a PDF with
+system fonts, grants test permissions,
 resizes the display, captures screenshots under `build/android/screens`, then
 removes its files and APK and resets the display. It checks audio transport
 and controls with silent input. Listening quality, echo and power behavior

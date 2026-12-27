@@ -12,7 +12,7 @@ import unittest
 from tmux_terminal import FakeResponses
 
 
-BINARY = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 else Path('./snajpagent').resolve()
+BINARY = Path(sys.argv.pop(1) if __name__ == '__main__' and len(sys.argv) > 1 else './snajpagent').resolve()
 WITH_PDF = os.environ.get('SNAJPAGENT_TEST_WITH_PDF', '1') != '0'
 
 

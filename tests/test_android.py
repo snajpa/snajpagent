@@ -5,6 +5,7 @@
 import argparse
 import contextlib
 import http.server
+import json
 import re
 import subprocess
 import tempfile
@@ -16,6 +17,7 @@ import zipfile
 from pathlib import Path
 
 import test_vm_voice as voice
+from test_pdf import contains_image, pdf_bytes
 from tmux_terminal import FakeResponses, write_irc_config
 
 PACKAGE = 'org.snajpagent.terminal'
@@ -96,6 +98,12 @@ class Emulator:
         print(self.shell(env + './snajpagent -V'), flush=True)
         answer = self.shell(env + './snajpagent -e --dotdir "$PWD" -- cli')
         assert 'shell verified' in answer, answer
+        document = config.with_name('page.pdf')
+        document.write_bytes(pdf_bytes())
+        self.adb('push', document, self.work + '/page.pdf')
+        answer = self.shell(env + './snajpagent -e --dotdir "$PWD" -- pdf 2>&1')
+        assert 'page verified' in answer and 'Fontconfig error:' not in answer, answer
+        print('PASS: CLI PDF text, page image and system font fallback', flush=True)
         # --internal-app uses pipes. Exercise a real controlling terminal too.
         command = env + 'stty rows 30 cols 80; exec ./snajpagent vm'
         with subprocess.Popen(['adb', '-s', self.serial, 'shell', '-tt', command],
@@ -211,14 +219,19 @@ def respond(provider, handler, request, sequence):
     prompt = provider.latest_user(request)
     outputs = [item.get('output', '') for item in request['input']
                if item.get('type') == 'function_call_output']
-    if prompt == 'aftervoice':
+    if prompt == 'pdf':
+        if not outputs:
+            body = provider.function_body(sequence, 'page', 'read_document', {'path': 'page.pdf'})
+        else:
+            assert 'Native PDF font fixture' in json.dumps(outputs[-1]) and contains_image(outputs[-1])
+            body = provider.response_body(sequence, 'PDF page verified.')
+    elif prompt == 'aftervoice':
         body = provider.response_body(sequence, 'Ready for another prompt.')
         provider.after.set()
     elif not outputs:
-        if prompt == 'background':
-            provider.started.set()
         cmd = 'printf android-shell-ok'
         if prompt == 'background':
+            provider.started.set()
             cmd = ('sleep 2; grep -q from-android-picker work/*-note.txt && '
                    'printf android-shell-ok | tee work/answer.txt')
         body = provider.function_body(sequence, f'cmd{sequence}', 'exec_command', {

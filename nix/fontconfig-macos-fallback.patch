@@ -1,4 +1,4 @@
-Use Darwin's existing font fallback when the implicit default file is absent.
+Use system fonts on Darwin and Android when the implicit default file is absent.
 Explicit configuration and malformed existing files retain their diagnostics.
 
 --- a/src/fcinit.c
@@ -7,8 +7,8 @@ Explicit configuration and malformed existing files retain their diagnostics.
  
      FcInitDebug();
  
-+#ifdef __APPLE__
-+    /* Standalone Darwin applications need no /etc/fonts installation. */
++#if defined(__APPLE__) || defined(__ANDROID__)
++    /* These applications do not require a separate fonts.conf. */
 +    const char *env_file = getenv ("FONTCONFIG_FILE");
 +    const char *env_path = getenv ("FONTCONFIG_PATH");
 +    if ((!env_file || !env_file[0]) && (!env_path || !env_path[0])) {
