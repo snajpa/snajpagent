@@ -592,6 +592,7 @@ endif
 	SNAJPAGENT_TEST_BIN=./tests/snajpagent-transport python3 tests/skills.py
 	SNAJPAGENT_TEST_BIN=./tests/snajpagent-transport python3 tests/test_work_context.py
 	SNAJPAGENT_TEST_BIN=./tests/snajpagent-transport python3 tests/test_running.py
+	SNAJPAGENT_TEST_BIN=./tests/snajpagent-transport python3 tests/test_remote_tools.py
 	python3 tests/test_cwd_recovery.py ./$(BIN)
 	./tests/test_credential
 	./tests/test_sse
