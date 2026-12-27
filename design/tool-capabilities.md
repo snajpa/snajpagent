@@ -32,12 +32,18 @@ result previews at level 2 and retained detail at level 3.
 
 ## SPICE console
 
-The optional `spice` tool uses one operator-selected Unix socket. Builds with
-SPICE advertise it when `[agent] spice_socket` is set, outside independent
-goal scope. Read-only dispatch refuses every action. The owner opens the
-console on `screen` and services the GLib main context while attached. One
-thread owns that context at a time. A socket change, disconnect or owner exit
-releases it. Resume requires a new `screen`; journal replay only reads assets.
+SPICE builds expose `spice` outside independent goal scope. Read-only dispatch
+refuses every action. The model supplies a name and a private Unix socket to
+`connect`, which returns a full frame. `list` returns the owner's open clients.
+All clients share the owner's GLib event loop. Each has its own input channel,
+image baseline, pending changes and sample clock. `disconnect` releases the
+named client. Owner exit closes all clients. Replay uses retained images only.
+
+`watch` accepts a single client name or `*` for all clients. The latter favors
+the least recently sampled eligible client, applies the interval per client
+and shares the frame and byte limits across the batch. Each image names its
+client. Input always needs one exact name. Missing or lost targets never fall
+back to a different console.
 
 Display invalidations expand a pending rectangle. At a sampling boundary the
 client compares its pixels with the last delivered RGB frame, ignores unchanged

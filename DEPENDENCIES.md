@@ -469,13 +469,14 @@ make
 Omit `--minimal` to include the usual workspace and media probes.
 `WITH_SPICE=1` selects the same feature at make time. `SPICE_CFLAGS` and
 `SPICE_LIBS` override pkg-config. Standalone release recipes leave it off.
-The manual's **SPICE VM console** section covers socket setup and access.
+The model supplies each VM's private Unix socket path when it connects. The
+manual's **SPICE VM console** section covers socket setup and access.
 
-`make check` runs the tool fixture when built with SPICE. To include a
-disposable VGA guest on Linux x86-64, set `SNAJPAGENT_TEST_QEMU` to a
+`make check` runs the tool fixture when built with SPICE. To include
+disposable VGA guests on Linux x86-64, set `SNAJPAGENT_TEST_QEMU` to a
 SPICE-enabled `qemu-system-x86_64` with TCG and input event tracing. The test
-assembles its own boot sector with GNU `as` and `ld` and uses a private socket,
-a read-only floppy image and no network device. Run it separately with:
+assembles a boot sector with GNU `as` and `ld`. Each VM uses its own private
+socket and read-only floppy image, with networking off. Run the tests with:
 
 ```sh
 SNAJPAGENT_TEST_QEMU=/usr/bin/qemu-system-x86_64 python3 tests/test_spice.py ./snajpagent

@@ -256,7 +256,7 @@ service_attachment(struct app_state *app, bool external)
 #endif
     if (transfer_rc < 0) return -1;
 #if SNAJPAGENT_SPICE
-    if (app->spice) snag_spice_poll(app->spice);
+    if (app->spice) snag_spice_poll();
 #endif
     snag_mcp_poll(app->mcp);
     if (snag_ui_view_state(&app->ui, &app->session) < 0) return -1;
@@ -3183,10 +3183,6 @@ reload_config(struct app_state *app, char *error, size_t error_size)
     if (!mcp_candidate) goto out;
     rc = apply_network(app, &candidate, error, error_size);
     if (rc != 0) goto out;
-#if SNAJPAGENT_SPICE
-    if (strcmp(candidate.spice_socket, app->config->spice_socket))
-        snag_spice_close(&app->spice);
-#endif
     snag_mcp_configure(app->mcp, mcp_candidate);
     mcp_candidate = NULL;
     snag_app_irc_summary_close(app);

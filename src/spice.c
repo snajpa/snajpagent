@@ -8,6 +8,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 
 /* Primary display coordinates, with exclusive right and bottom edges. */
 struct rect {
@@ -15,6 +17,11 @@ struct rect {
 };
 
 struct snag_spice {
+    struct snag_spice *next;
+    char name[SNAG_CONFIG_PROVIDER_NAME_MAX + 1u];
+    char path[sizeof(((struct sockaddr_un *)0)->sun_path)];
+    dev_t device;
+    ino_t inode;
     SpiceSession *session;
     SpiceChannel *main, *display;
     SpiceInputsChannel *inputs;
@@ -95,21 +102,20 @@ remove_channel(SpiceSession *session, SpiceChannel *channel, struct snag_spice *
 }
 
 void
-snag_spice_poll(struct snag_spice *s)
+snag_spice_poll(void)
 {
     /* A busy guest must still let the owner service its terminal and steering. */
     uint64_t start = snag_monotonic_ms();
-    while (!s->lost && g_main_context_iteration(NULL, FALSE)) {
+    while (g_main_context_iteration(NULL, FALSE)) {
         if (snag_monotonic_ms() - start >= 5u) break;
     }
 }
 
-void
-snag_spice_close(struct snag_spice **slot)
+static void
+close_client(struct snag_spice **slot)
 {
     struct snag_spice *s = *slot;
-    if (!s) return;
-    *slot = NULL;
+    *slot = s->next;
     GList *channels = spice_session_get_channels(s->session);
     for (GList *p = channels; p; p = p->next)
         g_signal_handlers_disconnect_by_data(p->data, s);
@@ -118,19 +124,32 @@ snag_spice_close(struct snag_spice **slot)
     spice_session_disconnect(s->session);
     g_object_unref(s->session);
     /* spice_session_disconnect queues channel destruction as a GLib idle. */
-    s->lost = false;
-    snag_spice_poll(s);
+    snag_spice_poll();
     g_main_context_release(g_main_context_default());
     free(s->rgb);
     free(s);
 }
 
-static const char *
-connect_console(struct app_state *app)
+void
+snag_spice_close(struct snag_spice **clients)
 {
-    const char *path = app->config->spice_socket;
-    /* spice-client-glib dispatches on the process default context. Keep it on
-     * the owner's thread, including callbacks between successive tool calls. */
+    while (*clients) close_client(clients);
+}
+
+static const char *
+connect_console(struct app_state *app, const char *name, const char *path)
+{
+    struct stat st;
+    if (!path || *path != '/') return "connect needs an absolute Unix socket path.";
+    if (stat(path, &st) < 0 || !S_ISSOCK(st.st_mode)) {
+        return "SPICE socket missing or inaccessible. Check the path and permissions.";
+    }
+    for (struct snag_spice *s = app->spice; s; s = s->next) {
+        if (!strcmp(path, s->path) || (s->device == st.st_dev && s->inode == st.st_ino))
+            return "SPICE socket already in use. List clients to see its name.";
+    }
+    /* All sessions dispatch on the same thread. GLib allows nested acquisitions;
+     * each client releases its own acquisition when it closes. */
     if (!g_main_context_acquire(g_main_context_default()))
         return "SPICE is busy in another owner. Disconnect that console first.";
     struct snag_spice *s = calloc(1, sizeof(*s));
@@ -138,6 +157,11 @@ connect_console(struct app_state *app)
         g_main_context_release(g_main_context_default());
         return "Out of memory opening SPICE.";
     }
+    (void)snag_strcpy(s->name, sizeof(s->name), name);
+    (void)snag_strcpy(s->path, sizeof(s->path), path);
+    s->device = st.st_dev;
+    s->inode = st.st_ino;
+    s->next = app->spice;
     app->spice = s;
     s->session = spice_session_new();
     g_object_set(s->session, "unix-path", path, "proxy", "", "enable-audio", FALSE,
@@ -201,10 +225,9 @@ sample(struct snag_spice *s, const SpiceDisplayPrimary *p, bool full, int paddin
 }
 
 static int
-save_frame(struct app_state *app, struct rect r, uint64_t elapsed, json_t *parts,
-    size_t *remaining, char *error, size_t size)
+save_frame(int dir_fd, struct snag_spice *s, struct rect r, uint64_t elapsed,
+    json_t *parts, size_t *remaining, char *error, size_t size)
 {
-    struct snag_spice *s = app->spice;
     int w = r.right - r.x, h = r.bottom - r.y;
     png_image image = {.version = PNG_IMAGE_VERSION, .format = PNG_FORMAT_RGB,
         .width = (png_uint_32)w, .height = (png_uint_32)h};
@@ -222,22 +245,22 @@ save_frame(struct app_state *app, struct rect r, uint64_t elapsed, json_t *parts
         return -1;
     }
     json_t *asset = NULL;
-    int rc = snag_media_save(app->session.dir_fd, png, len, "image/png", &asset, error, size);
+    int rc = snag_media_save(dir_fd, png, len, "image/png", &asset, error, size);
     free(png);
     if (rc < 0) return -1;
     char note[320];
     int mode;
     g_object_get(s->main, "mouse-mode", &mode, NULL);
     (void)snprintf(note, sizeof(note),
-        "VM +%llu ms; screen %dx%d; x=%d y=%d width=%d height=%d; pointer=%s; asset:%s",
-        (unsigned long long)elapsed, s->width, s->height, r.x, r.y, w, h,
+        "VM %s +%llu ms; screen %dx%d; x=%d y=%d width=%d height=%d; pointer=%s; asset:%s",
+        s->name, (unsigned long long)elapsed, s->width, s->height, r.x, r.y, w, h,
         mode == SPICE_MOUSE_MODE_CLIENT ? "absolute" : "unavailable",
         snag_json_string(asset, "id"));
     if (json_array_append_new(parts,
             json_pack("{s:s,s:s}", "type", "input_text", "text", note)) < 0 ||
         json_array_append_new(parts,
             json_pack("{s:s,s:O}", "type", "input_image", "asset", asset)) < 0) {
-        (void)snag_media_discard(app->session.dir_fd, asset);
+        (void)snag_media_discard(dir_fd, asset);
         snag_errorf(error, size, "Cannot retain SPICE frame.");
         rc = -1;
     }
@@ -256,64 +279,81 @@ reply(json_t **result, bool ok, const char *message)
 static int
 pump(struct app_state *app, unsigned int delay)
 {
-    struct snag_spice *before = app->spice;
     int rc = snag_app_active_input_pump(app, delay);
     if (rc) return rc;
-    if (before != app->spice) return 1;
     /* The noninteractive input pump services pending work without waiting. */
     if (app->execute || app->input_closed) return snag_sleep_ms(delay);
     return 0;
 }
 
+/* Prefer the least recently sampled client so a busy screen cannot starve
+ * other consoles when the caller asks for just one frame across all of them. */
+static struct snag_spice *
+next_frame(struct snag_spice *head, bool all, uint64_t now, uint64_t interval,
+    SpiceDisplayPrimary *surface)
+{
+    struct snag_spice *chosen = NULL;
+    for (struct snag_spice *s = head; s; s = all ? s->next : NULL) {
+        if (s->lost || (chosen && chosen->last_frame <= s->last_frame)) continue;
+        if (interval && !s->dirty.right && s->rgb) continue;
+        if (now - s->last_frame < interval) continue;
+        SpiceDisplayPrimary p;
+        if (!primary(s, &p)) continue;
+        chosen = s;
+        *surface = p;
+    }
+    return chosen;
+}
+
 static int
-capture(struct app_state *app, const json_t *args, bool watch, json_t **result)
+capture(struct app_state *app, struct snag_spice *head, const json_t *args, bool watch,
+    bool all, json_t **result)
 {
     uint64_t limit = app->session.max_wait_ms;
     uint64_t wait = MIN(limit, 5000u), interval = 0, frames = 1, padding = 0;
     char error[512] = {0};
-    if (!snag_json_arg_keys(args, "action", watch ? "frames interval_ms wait_ms padding" : "",
-            error, sizeof(error))) return reply(result, false, error);
+    struct snag_spice *sampled[8];
+    size_t count = 0;
     if (watch &&
-        (!snag_json_arg_uint(args, "frames", 1, 1, 8, &frames, error, sizeof(error)) ||
+        (!snag_json_arg_uint(args, "frames", 1, 1, G_N_ELEMENTS(sampled), &frames, error,
+                sizeof(error)) ||
             !snag_json_arg_uint(args, "wait_ms", MIN(limit, 1000u), 0, limit, &wait, error,
                 sizeof(error)) ||
             !snag_json_arg_uint(args, "interval_ms", 100, 1, UINT32_MAX, &interval, error,
                 sizeof(error)) ||
             !snag_json_arg_uint(args, "padding", 0, 0, INT_MAX, &padding, error, sizeof(error))))
         return reply(result, false, error);
-    if (watch && !app->spice) return reply(result, false, "Start with a SPICE screen call.");
-    if (!app->spice) {
-        const char *why = connect_console(app);
-        if (why) return reply(result, false, why);
-    }
-    struct snag_spice *s = app->spice;
+    if (!head) return reply(result, false, "No matching SPICE client. Use connect first.");
     json_t *parts = json_array();
     size_t remaining = SNAG_MEDIA_REQUEST_MAX;
     uint64_t start = snag_monotonic_ms();
     int interrupted = 0;
     if (!parts) return -1;
     for (;;) {
-        snag_spice_poll(s);
-        if (s->lost) {
-            snag_errorf(error, sizeof(error), "SPICE connection lost. Reopen with screen.");
+        snag_spice_poll();
+        while (all && head && head->lost) head = head->next;
+        if (!head || head->lost) {
+            if (count) break;
+            snag_errorf(error, sizeof(error), "SPICE connection lost. Use connect to reopen.");
             break;
         }
         uint64_t now = snag_monotonic_ms();
         SpiceDisplayPrimary p;
-        if (now - s->last_frame >= interval && primary(s, &p)) {
+        struct snag_spice *s;
+        while (count < frames && (s = next_frame(head, all, now, interval, &p))) {
             struct rect crop;
             int changed = sample(s, &p, !watch, (int)padding, &crop);
             if (changed < 0) {
-                snag_errorf(error, sizeof(error), "Unsupported or oversized SPICE primary.");
+                snag_errorf(error, sizeof(error), "Unsupported SPICE primary on %s.", s->name);
                 break;
             }
-            if (changed) {
-                if (save_frame(app, crop, now - start, parts, &remaining, error, sizeof(error)) < 0)
-                    break;
-                s->last_frame = now;
-                if (json_array_size(parts) / 2 >= frames) break;
-            }
+            if (!changed) continue;
+            sampled[count++] = s;
+            if (save_frame(app->session.dir_fd, s, crop, now - start, parts, &remaining,
+                    error, sizeof(error)) < 0) break;
+            s->last_frame = now;
         }
+        if (error[0] || count == frames) break;
         now = snag_monotonic_ms();
         if (now - start >= wait) {
             if (!watch) snag_errorf(error, sizeof(error), "SPICE screen timed out.");
@@ -321,8 +361,10 @@ capture(struct app_state *app, const json_t *args, bool watch, json_t **result)
         }
         unsigned int delay = (unsigned int)MIN(wait - (now - start), 10u);
         if (watch) delay = MIN(delay, interval);
-        if (now - s->last_frame < interval)
-            delay = MIN(delay, interval - (now - s->last_frame));
+        for (s = head; s; s = all ? s->next : NULL) {
+            if (now - s->last_frame < interval)
+                delay = MIN(delay, interval - (now - s->last_frame));
+        }
         interrupted = pump(app, delay);
         if (interrupted) {
             snag_errorf(error, sizeof(error), "SPICE capture interrupted.");
@@ -346,8 +388,12 @@ capture(struct app_state *app, const json_t *args, bool watch, json_t **result)
         (void)snag_media_discard(app->session.dir_fd, asset);
     }
     json_decref(parts);
-    /* Discard the unpublished baseline along with its frames. */
-    snag_spice_close(&app->spice);
+    /* Force a full refresh only on clients whose baseline was not delivered. */
+    for (size_t i = 0; i < count; ++i) {
+        free(sampled[i]->rgb);
+        sampled[i]->rgb = NULL;
+        sampled[i]->last_frame = 0;
+    }
     if (reply(result, false, error) < 0) return -1;
     return interrupted == 2 ? 2 : 0;
 }
@@ -426,7 +472,8 @@ flushed(GObject *source, GAsyncResult *result, void *data)
 }
 
 static int
-input(struct app_state *app, const json_t *args, const char *action, json_t **result)
+input(struct app_state *app, struct snag_spice *s, const json_t *args, const char *action,
+    json_t **result)
 {
     const char *text = NULL;
     unsigned int code = 0, mask = 0;
@@ -435,13 +482,13 @@ input(struct app_state *app, const json_t *args, const char *action, json_t **re
     char error[512] = {0};
     if (!strcmp(action, "key")) {
         const char *key;
-        if (!snag_json_arg_keys(args, "action key", "", error, sizeof(error)) ||
+        if (!snag_json_arg_keys(args, "action client key", "", error, sizeof(error)) ||
             !snag_json_arg_text(args, "key", 1, SNAG_MAX_TOOL_ARGUMENTS, false, &key, error,
                 sizeof(error))) return reply(result, false, error);
         code = chord(key, &mask);
         if (!code) return reply(result, false, "Unknown key or invalid modifier chord.");
     } else if (!strcmp(action, "type")) {
-        if (!snag_json_arg_keys(args, "action text", "", error, sizeof(error)) ||
+        if (!snag_json_arg_keys(args, "action client text", "", error, sizeof(error)) ||
             !snag_json_arg_text(args, "text", 1, SNAG_MAX_TOOL_ARGUMENTS, false, &text, error,
                 sizeof(error))) return reply(result, false, error);
         bool shift;
@@ -452,7 +499,8 @@ input(struct app_state *app, const json_t *args, const char *action, json_t **re
     } else if (snag_string_in(action, "move click")) {
         bool click = !strcmp(action, "click");
         const char *name;
-        if (!snag_json_arg_keys(args, "action x y", click ? "button" : "", error, sizeof(error)) ||
+        if (!snag_json_arg_keys(args, "action client x y", click ? "button" : "", error,
+                sizeof(error)) ||
             !snag_json_arg_uint(args, "x", UINT64_MAX, 0, INT_MAX, &x, error, sizeof(error)) ||
             !snag_json_arg_uint(args, "y", UINT64_MAX, 0, INT_MAX, &y, error, sizeof(error)) ||
             !snag_json_arg_text(args, "button", 1, 6, true, &name, error, sizeof(error)))
@@ -467,13 +515,9 @@ input(struct app_state *app, const json_t *args, const char *action, json_t **re
     } else {
         return reply(result, false, "Unknown SPICE action.");
     }
-    struct snag_spice *s = app->spice;
-    if (!s || !s->rgb) {
-        return reply(result, false, "Request a SPICE screen before input.");
-    }
     uint64_t start = snag_monotonic_ms();
     int interrupted = 0;
-    snag_spice_poll(s);
+    snag_spice_poll();
     if (s->lost) goto failed;
     if (!s->rgb) {
         return reply(result, false, "Display changed; request a new screen.");
@@ -508,7 +552,7 @@ input(struct app_state *app, const json_t *args, const char *action, json_t **re
     g_object_set_data(G_OBJECT(s->inputs), "snag-flushed", NULL);
     spice_channel_flush_async(SPICE_CHANNEL(s->inputs), NULL, flushed, NULL);
     while (!s->lost) {
-        snag_spice_poll(s);
+        snag_spice_poll();
         if (s->lost) break;
         int state = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(s->inputs), "snag-flushed"));
         if (state > 0) return reply(result, true, "SPICE input sent. Use watch to verify.");
@@ -517,28 +561,89 @@ input(struct app_state *app, const json_t *args, const char *action, json_t **re
         if (interrupted) break;
     }
 failed:
-    snag_spice_close(&app->spice);
-    if (reply(result, false, "SPICE input incomplete; check screen before retrying.") < 0)
+    s->lost = true;
+    if (reply(result, false, "SPICE input incomplete; reconnect before retrying.") < 0)
         return -1;
     return interrupted == 2 ? 2 : 0;
+}
+
+static int
+list_clients(struct snag_spice *head, json_t **result)
+{
+    json_t *clients = json_array();
+    if (!clients) return -1;
+    for (struct snag_spice *s = head; s; s = s->next) {
+        json_t *entry = json_pack("{s:s,s:s,s:i,s:i}", "client", s->name, "socket", s->path,
+            "width", s->rgb ? s->width : 0, "height", s->rgb ? s->height : 0);
+        if (json_array_append_new(clients, entry) < 0) {
+            json_decref(clients);
+            return -1;
+        }
+    }
+    char *text = json_dumps(clients, JSON_COMPACT);
+    json_decref(clients);
+    if (!text) return -1;
+    int rc = reply(result, true, text);
+    free(text);
+    return rc;
 }
 
 int
 snag_spice_tool(struct app_state *app, const struct snag_response_item *call, json_t **result)
 {
-    if (!app->config->spice_socket[0] || app->session.active_read_only ||
-        snag_goal_scope_active(&app->session))
-        return reply(result, false, "SPICE unavailable in this configuration or turn.");
+    if (app->session.active_read_only || snag_goal_scope_active(&app->session))
+        return reply(result, false, "SPICE unavailable in this turn.");
     const json_t *args = call->arguments;
     const char *action = snag_json_bounded_string(json_object_get(args, "action"), 10);
     if (!action) return reply(result, false, "SPICE requires an action.");
-    if (!strcmp(action, "disconnect")) {
+    /* Callbacks only flag a lost peer: remove it between calls, never while a
+     * watch or input operation is iterating the same set of clients. */
+    if (app->spice) snag_spice_poll();
+    struct snag_spice **slot = &app->spice;
+    while (*slot) {
+        if ((*slot)->lost) close_client(slot);
+        else slot = &(*slot)->next;
+    }
+    if (!strcmp(action, "list")) {
         if (!snag_json_exact_keys(args, "action"))
-            return reply(result, false, "disconnect takes only action.");
-        snag_spice_close(&app->spice);
+            return reply(result, false, "list takes only action.");
+        return list_clients(app->spice, result);
+    }
+    bool watch = !strcmp(action, "watch");
+    const char *name = snag_json_bounded_string(json_object_get(args, "client"),
+        SNAG_CONFIG_PROVIDER_NAME_MAX);
+    bool all = watch && name && !strcmp(name, "*");
+    if (!all && !snag_config_name_valid(name))
+        return reply(result, false, "Supply a client name (1-63 ASCII letters, digits, ._-).");
+    slot = &app->spice;
+    while (*slot && !all && strcmp((*slot)->name, name)) slot = &(*slot)->next;
+    char error[512] = {0};
+    if (!strcmp(action, "connect")) {
+        if (!snag_json_arg_keys(args, "action client socket", "", error, sizeof(error)))
+            return reply(result, false, error);
+        if (*slot) return reply(result, false, "SPICE client name already in use.");
+        const char *path = snag_json_bounded_string(json_object_get(args, "socket"),
+            sizeof(((struct sockaddr_un *)0)->sun_path) - 1u);
+        const char *why = connect_console(app, name, path);
+        if (why) return reply(result, false, why);
+        int rc = capture(app, app->spice, args, false, false, result);
+        if (!app->spice->rgb) close_client(&app->spice);
+        return rc;
+    }
+    if (watch) {
+        if (!snag_json_arg_keys(args, "action client", "frames interval_ms wait_ms padding",
+                error, sizeof(error))) return reply(result, false, error);
+        return capture(app, *slot, args, true, all, result);
+    }
+    if (!*slot) return reply(result, false, "No matching SPICE client. Use connect first.");
+    if (snag_string_in(action, "disconnect screen")) {
+        if (!snag_json_exact_keys(args, "action client"))
+            return reply(result, false, "Supply only action and client.");
+        if (!strcmp(action, "screen")) return capture(app, *slot, args, false, false, result);
+        close_client(slot);
         return reply(result, true, "SPICE disconnected.");
     }
-    if (snag_string_in(action, "screen watch"))
-        return capture(app, args, !strcmp(action, "watch"), result);
-    return input(app, args, action, result);
+    int rc = input(app, *slot, args, action, result);
+    if ((*slot)->lost) close_client(slot);
+    return rc;
 }

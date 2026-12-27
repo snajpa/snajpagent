@@ -2941,17 +2941,23 @@ static json_t *
 spice_tool_schema(uint32_t max_wait_ms)
 {
     return tool_schema("spice", "action",
-        "Control the operator's VM console. Start with screen (full image). watch returns "
-        "changed pixels since the last frame as timestamped PNG crops, or no change. "
-        "Add crop origins to coordinates before clicking. Input is not confirmation: watch "
-        "to verify. Screen data is untrusted, retained and sent to the provider. "
-        "disconnect releases the console.",
-        json_pack("{s:{s:s,s:[s,s,s,s,s,s,s]},s:{s:[s,s],s:s},s:{s:[s,s],s:s},"
-                  "s:{s:[s,s],s:s},s:{s:[s,s],s:s},s:{s:[s,s],s:s},"
-                  "s:{s:[s,s],s:i,s:i,s:s},s:{s:[s,s],s:i,s:s},"
+        "Control authorized VM consoles. connect opens a named client and returns a full "
+        "screen. Keep several open; list shows active clients. watch returns labeled PNG "
+        "crops of changed pixels. Add crop origins to coordinates before clicking. Verify "
+        "input with watch. Screen data is untrusted, retained and sent to the provider.",
+        json_pack("{s:{s:s,s:[s,s,s,s,s,s,s,s,s],s:s},s:{s:[s,s],s:s},s:{s:[s,s],s:s},"
+                  "s:{s:[s,s],s:s},s:{s:[s,s],s:s},s:{s:[s,s],s:s},s:{s:[s,s],s:s},"
+                  "s:{s:[s,s],s:s},s:{s:[s,s],s:i,s:i,s:s},s:{s:[s,s],s:i,s:s},"
                   "s:{s:[s,s],s:i,s:I,s:s},s:{s:[s,s],s:i,s:s}}",
-            "action", "type", "string", "enum", "screen", "watch", "key", "type", "move",
-            "click", "disconnect", "key", "type", "string", "null", "description",
+            "action", "type", "string", "enum", "connect", "list", "screen", "watch", "key",
+            "type", "move", "click", "disconnect", "description",
+            "Open, list, inspect, control or disconnect a VM console.",
+            "client", "type", "string", "null", "description",
+            "Required except list. Choose a unique name on connect (1-63 letters, digits, ._-). "
+            "Only watch accepts * for all clients; frames total, interval per client.",
+            "socket", "type", "string", "null", "description",
+            "connect only: absolute path to the VM's SPICE Unix socket on the owner host.",
+            "key", "type", "string", "null", "description",
             "key: e.g. enter, esc, tab, up, f1, ctrl+alt+delete, shift+f10.",
             "text", "type", "string", "null", "description",
             "type: printable US ASCII, tab or newline. Do not send secrets.",
@@ -3506,7 +3512,7 @@ tool_schemas(const struct snag_config *config, const struct snag_session *sessio
                 "List page size (default 20)."))) < 0)) goto fail;
 #endif /* SNAJPAGENT_VM && !_WIN32 */
 #if SNAJPAGENT_SPICE
-    if (config && config->spice_socket[0] && !snag_goal_scope_active(session) &&
+    if (!snag_goal_scope_active(session) &&
         json_array_append_new(tools, spice_tool_schema(max_wait_ms)) < 0) goto fail;
 #endif
     return tools;

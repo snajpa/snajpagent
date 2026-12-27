@@ -1037,12 +1037,6 @@ parse_setting(struct parse_state *state, const char *key, const char *value)
             SNAG_CONFIG_TOKEN_LIMIT_MAX}};
 
     if (state->section == SECTION_NONE || !*key || claim_key(state, key) < 0) goto invalid;
-#if SNAJPAGENT_SPICE
-    if (state->section == SECTION_AGENT && !strcmp(key, "spice_socket")) {
-        if (*value != '/') goto invalid;
-        return copy_value(config->spice_socket, sizeof(config->spice_socket), value);
-    }
-#endif
     if (state->section == SECTION_TOP) return top_setting(NULL, key, value) < 0 ? -1 : 0;
     for (size_t i = 0; i < sizeof(settings) / sizeof(settings[0]); ++i) {
         if (settings[i].section != state->section || strcmp(key, settings[i].key)) continue;

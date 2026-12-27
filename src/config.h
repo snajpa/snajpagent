@@ -10,9 +10,6 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
-#if SNAJPAGENT_SPICE
-#include <sys/un.h>
-#endif
 
 #define SNAG_MCP_CURRENT "2026-07-28"
 #define SNAG_MCP_LEGACY "2025-11-25"
@@ -204,9 +201,6 @@ struct snag_config {
     bool retry_auto;
     bool read_agents_md;
     bool allow_model_change;
-#if SNAJPAGENT_SPICE
-    char spice_socket[sizeof(((struct sockaddr_un *)0)->sun_path)];
-#endif
     bool auto_update;
     char update_url[SNAG_CONFIG_URL_MAX];
     struct snag_provider_config *providers;

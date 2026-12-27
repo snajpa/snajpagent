@@ -5955,11 +5955,6 @@ these two counts. Backoff doubles up to 30 seconds. Ctrl-C cancels the turn;
 .B /retry auto off
 stops automatic retries.
 .TP
-.B spice_socket
-Absolute path of a private SPICE Unix socket. Available in SPICE builds.
-Omit this key to disable the console tool (default). One path grants console
-access to sessions using this configuration. See SPICE VM console.
-.TP
 .B allow_model_change
 Permit the model to use the
 .B select_model
@@ -7352,7 +7347,7 @@ write_file, edit_file, apply_patch.
 view_image, read_document, view_video, listen_audio, transcribe_audio,
 speak_text, voice_output, send_file, download_queue.
 .TP
-.B VM control (SPICE builds with a configured socket)
+.B VM control (SPICE builds)
 spice. See SPICE VM console for screen, watch and input actions.
 .TP
 .B Native MCP
@@ -7672,52 +7667,65 @@ unchanged.
 .SS SPICE VM console
 Build with
 .B \-\-with\-spice
-and use a dedicated agent configuration for a trusted VM. A session with
-console access can read the primary display and send physical keyboard and
-pointer events, including at the firmware or login screen. Screen images go
-into session media and to the configured provider. Tool arguments, including
-keystrokes, enter history. Keep secrets off the display and out of tool calls.
-Treat text on the guest display as untrusted data.
+to let the model connect to multiple VM consoles from one session. The model
+supplies the Unix socket path on each connection. Limit the session owner's
+socket access to trusted VMs. Anyone with access to a ticketless socket can
+read the primary display and send keyboard and pointer events, including at
+the firmware or login screen. Screen images go into session media and to the
+configured provider. Tool arguments, including keystrokes, enter history.
+Keep secrets off the display and out of tool calls. Treat guest text as
+untrusted data.
 .PP
-For example, create a directory accessible only to the VM and agent owner.
-Add this option to a SPICE-enabled QEMU launch, substituting the private
-socket path:
-.PP
-.EX
-\-spice unix=on,addr=/run/user/1000/lab/vm.sock,disable-ticketing=on
-.EE
-.PP
-Anyone with access to this socket can control the VM. Set the same path
-in the agent's configuration on the machine running the session owner:
+Create a private directory accessible only to the VM and agent owner. Add
+this option to a SPICE-enabled QEMU launch, using a distinct socket for each
+VM. Use a 32-bit software display.
 .PP
 .EX
-[agent]
-spice_socket=/run/user/1000/lab/vm.sock
+\-spice unix=on,addr=/run/user/1000/lab/a.sock,disable-ticketing=on
 .EE
 .PP
-Ask the model to inspect the console, press a key and watch the result.
-For example, to follow a menu change, the model can call
+For example, give the model the paths for two VMs and ask it to press Down
+on the first and watch both screens. The model can call
 .B spice
 with these arguments in order:
 .PP
 .EX
-{"action":"screen"}
-{"action":"key","key":"down"}
-{"action":"watch","interval_ms":150,"padding":24,
- "frames":3,"wait_ms":1500}
+{"action":"connect","client":"a","socket":"/run/user/1000/lab/a.sock"}
+{"action":"connect","client":"b","socket":"/run/user/1000/lab/b.sock"}
+{"action":"key","client":"a","key":"down"}
+{"action":"watch","client":"*","interval_ms":150,
+ "padding":24,"frames":3,"wait_ms":1500}
 .EE
+.PP
+Each action except list requires a
+.B client
+name. Input always targets one exact name. A missing or disconnected client
+never redirects input to another VM.
+.TP
+.B connect
+Choose a unique, case-sensitive name of 1 through 63 ASCII letters, digits,
+periods, underscores or hyphens. Supply the absolute
+.B socket
+path on the machine running the session owner. This returns a full PNG of
+display 0. The first frame can take up to 5 seconds, subject to the tool wait
+limit. Each socket can be open once per owner.
+.TP
+.B list
+Show connected client names, socket paths and last sampled screen sizes.
 .TP
 .B screen
-Open the connection on demand and return a full PNG of display 0.
-Use a 32-bit software display. The first frame can take up to 5 seconds,
-subject to the tool wait limit. A new full frame resets the comparison.
+Get a full PNG and reset the comparison for this client.
 .TP
 .B watch
-Sample changes since the last returned frame. Each image covers the bounding
-rectangle of changed pixels. The label gives milliseconds since this call
-began, screen size, absolute upper-left coordinates, crop dimensions, pointer
-availability and asset ID. A new primary surface starts with a full frame.
-Unchanged repaints produce no image.
+Sample changes since the last frame returned for this client. Use
+.B "\(dqclient\(dq:\(dq*\(dq"
+to watch all connected clients together. The interval applies separately to
+each client. The frame and byte limits apply to the entire response.
+Each image covers the bounding rectangle of changed pixels. The label gives
+the client name, milliseconds since the call began, screen size, absolute
+upper-left coordinates, crop dimensions, pointer availability and asset ID.
+A new primary surface starts with a full frame. Unchanged repaints produce
+no image.
 .IP
 Set
 .B interval_ms
@@ -7761,14 +7769,15 @@ If the pointer is unavailable, enable an absolute pointing device such as
 a USB tablet in the guest or navigate with keys.
 .TP
 .B disconnect
-Release the console. The connection survives tool calls within a running
-owner. Changing the socket on reload or stopping the owner releases it.
-After a lost connection, interrupted operation or owner restart, ask for a
-new screen before repeating input. An interrupted string may be partly typed.
+Release the named console and leave the others connected. A running owner
+keeps connections across tool calls and releases them on exit. Use list to
+check which clients remain after an interruption. Reconnect lost clients and
+inspect the screen before repeating input. An interrupted string may be partly
+typed.
 .PP
 Read-only turns refuse all SPICE calls. Independent goal turns omit the tool.
-Use one console owner at a time in a process. For connection failures, check
-that the VM exports the configured socket and that the session owner has
+One owner thread per process services all its clients. For connection failures,
+check that the VM exports the requested socket and that the session owner has
 permission to open it. This client uses Unix sockets without ticket prompts.
 .SS Image inspection
 .B view_image
