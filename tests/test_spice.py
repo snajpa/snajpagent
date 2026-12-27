@@ -308,6 +308,8 @@ class Console(unittest.TestCase):
         folder.mkdir()
         alias = self.root / 'alias'
         alias.symlink_to(folder)
+        invalid = self.root / 'wrong.iso'
+        invalid.write_bytes(bytes(2048 * 32))
         iso = self.root / 'cd.iso'
         image = bytearray(2048 * 32)
         image[2048 * 16:2048 * 16 + 7] = b'\x01CD001\x01'
@@ -335,6 +337,9 @@ class Console(unittest.TestCase):
             dict(action='list'),
             dict(action='disconnect', client='one'),
             dict(action='screen', client='two'),
+            dict(action='connect', client='new', socket=str(first)),
+            dict(action='insert', client='new', path=str(invalid)),
+            dict(action='list'),
         ]
         results = outputs(self.run_calls(calls)[-1])
 
@@ -364,6 +369,8 @@ class Console(unittest.TestCase):
         self.assertEqual(state(19)['iso'], str(iso))
         self.assertEqual(iso.read_bytes(), image)
         self.assertEqual(len(list(images(results[21]))), 1)
+        self.assertIn('ISO', results[23])
+        self.assertEqual(state(24, 'new'), dict(state(2), client='new'))
 
     @unittest.skipUnless(QEMU and shutil.which('genisoimage'), 'needs QEMU and genisoimage')
     def test_boot_iso(self):
