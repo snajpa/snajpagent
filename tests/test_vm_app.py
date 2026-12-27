@@ -106,6 +106,10 @@ class Display(unittest.TestCase):
         self.until(lambda: self.focus == 1)
         self.assertEqual(self.tabs[0][3:], [first, True, False, 0])
         self.send('action', first, '/voice off')
+        self.send('close')
+        self.until(lambda: len(self.tabs) == 1 and self.focus == 2)
+        self.send('tab')  # All sessions after hiding an owner.
+        self.until(lambda: len(self.tabs) == 2 and self.tabs[1][1] == 'sessions')
         self.send('stop')
         self.assertEqual(self.proc.wait(timeout=8), 0)
 

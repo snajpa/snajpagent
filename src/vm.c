@@ -465,7 +465,8 @@ detach_unused(struct vm *vm)
 {
     native_unused(vm);
     for (struct snag_vm_connection *c = vm->connections; c; c = c->next) {
-        if (c->direct || connection_visible(vm, c)) continue;
+        /* The app's Save & stop must also reach sessions hidden by Close tab. */
+        if (c->direct || (vm->app && c->control) || connection_visible(vm, c)) continue;
         c->control = false;
         if (!c->detaching) snag_vm_connection_detach(c);
     }

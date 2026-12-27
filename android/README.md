@@ -61,7 +61,8 @@ api_key = "your-key"
   in the menu opens another picker. **+** starts a new session (`:new`).
 - Use `:sp` or `:vsp` for splits. The app displays one window at a time until
   the terminal is at least 600 dp wide and 12 rows high. Resize or hide the
-  keyboard to see the split layout. **Close tab** keeps the agent running.
+  keyboard to see the split layout. **Close tab** hides a session. The agent
+  keeps running until you stop it. Use **All sessions** to reopen it.
 - Tap to focus, swipe to scroll, and hold and drag to copy visible text
   unless `[terminal] clipboard = off`. Use **⋮ → Paste** for text. **Ctrl**
   applies to the next key. The shortcut row scrolls on narrow screens.
@@ -89,7 +90,8 @@ session and leave drafts intact. Capture can continue after Home; use
 `/voice on`, `/voice mute`, `/voice unmute` and `/voice off` commands as the CLI.
 
 Use `:wqa` to save and stop when idle. **Save & stop** in the menu or
-notification interrupts active work (`:wqa!`). `:qa` detaches and ends the
+notification interrupts active work (`:wqa!`), including sessions hidden
+with **Close tab**. `:qa` detaches and ends the
 foreground service. Choose **Start terminal** to reopen the saved workspace.
 
 ## Run the CLI

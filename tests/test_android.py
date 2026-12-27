@@ -229,10 +229,7 @@ class Emulator:
     def swarm(self):
         self.new(4, 'lead')
         for index in range(1, 8):
-            self.shell('input keyevent ESCAPE; sleep .2')
-            self.enter(':vsp')
-            self.enter(':new agent' + str(index))
-        wait(lambda: '11  agent7' in self.ui(), 'swarm launch failed')
+            self.new(index + 4, 'agent' + str(index))
         before = self.pids()
         self.shell('wm density 510; sleep 1')
         self.tap('Switch session')
@@ -245,6 +242,13 @@ class Emulator:
         self.shot('narrow')
         self.shell('wm density reset; sleep 1')
         print('PASS: ten open sessions, search, switch without restarting owners', flush=True)
+        # Close only the tab. Save & stop must still reach the hidden owner.
+        self.tap('Workspace menu')
+        self.tap('Close tab')
+        self.tap('Switch session')
+        assert not any('orbit' in k for k in self.ui())
+        self.tap('All sessions')
+        wait(lambda: '3  sessions' in self.ui(), 'picker not restored')
 
     def window(self, config, provider, realtime):
         self.adb('push', config, '/sdcard/Download/config.ini')

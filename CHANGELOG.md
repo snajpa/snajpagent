@@ -9,7 +9,8 @@
   running after Home. Use the Android picker to import and export files.
 - Switch between open Android sessions while voice stays with its session.
   Mute or stop it from any tab. Manage provider logins, the default model,
-  voice and text size in Settings.
+  voice and text size in Settings. Save & stop includes sessions hidden
+  with Close tab.
 - The `spice` tool is included by default. Standalone builds use Python 3
   and the host spice-client-glib runtime when connecting. Open multiple named
   VM consoles on private Unix sockets. Send keys and clicks to one VM and watch one or

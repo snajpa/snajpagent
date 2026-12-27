@@ -53,6 +53,8 @@ mirror shares the grid. The CLI owns terminal-only transitions such as `:classic
 The saved split tree owns every window. A narrow or short viewport places
 only the focused window; drawing and mouse hit testing use the same placement.
 Resize changes visibility without changing window IDs, agents or drafts.
+Closing an app tab releases its editor but keeps the workspace controller
+for Save & stop. Explicit :detach still releases control of a session.
 The activity binds to the service on recreation. It can request a new terminal
 on launch or after a stop; a size change alone cannot start one.
 
