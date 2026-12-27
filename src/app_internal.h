@@ -58,6 +58,9 @@ struct app_state {
     const char *program;
     struct snag_provider_transport provider_transport;
     struct snag_mcp *mcp;
+#if SNAJPAGENT_SPICE
+    struct snag_spice *spice;
+#endif
     bool retry_skill_binding;
     json_t *pinned_errors;
     /* Informational output from one command is shown in one pager invocation. */
@@ -293,6 +296,11 @@ int snag_app_voice_fixture_terminal(struct app_state *, struct snag_voice_socket
 int snag_app_voice_fixture_stop_connection(struct app_state *, struct snag_voice_socket *, bool);
 int snag_app_voice_fixture_frames(struct app_state *, struct snag_voice_socket *, const json_t *,
     snag_provider_pump_fn, void *);
+#endif
+#if SNAJPAGENT_SPICE
+void snag_spice_poll(struct snag_spice *);
+void snag_spice_close(struct snag_spice **);
+int snag_spice_tool(struct app_state *, const struct snag_response_item *, json_t **);
 #endif
 bool snag_app_shutdown(struct app_state *);
 int snag_app_queue_arm(struct app_state *, bool);

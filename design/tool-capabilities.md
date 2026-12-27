@@ -30,6 +30,24 @@ filtered to response chunks and turn completions. The shared tool renderer
 shows action and short target ID at level 1, then the normal argument and
 result previews at level 2 and retained detail at level 3.
 
+## SPICE console
+
+The optional `spice` tool uses one operator-selected Unix socket. Builds with
+SPICE advertise it when `[agent] spice_socket` is set, outside independent
+goal scope. Read-only dispatch refuses every action. The owner opens the
+console on `screen` and services the GLib main context while attached. One
+thread owns that context at a time. A socket change, disconnect or owner exit
+releases it. Resume requires a new `screen`; journal replay only reads assets.
+
+Display invalidations expand a pending rectangle. At a sampling boundary the
+client compares its pixels with the last delivered RGB frame, ignores unchanged
+repaints, and sends the bounding crop plus the requested margin. A replacement
+primary starts a full frame. `watch` returns up to eight frames in one tool
+result, following the video sampling budget and shared media byte limit.
+Changes between samples can cancel each other. Only requested observations
+create PNG assets. Input flush confirms transport, so the model checks the
+guest's response with `watch` or `screen`.
+
 ## Timer
 
 `timer` is an ordinary always-visible tool. Positive `delay_ms` and nonblank

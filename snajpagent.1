@@ -5955,6 +5955,11 @@ these two counts. Backoff doubles up to 30 seconds. Ctrl-C cancels the turn;
 .B /retry auto off
 stops automatic retries.
 .TP
+.B spice_socket
+Absolute path of a private SPICE Unix socket. Available in SPICE builds.
+Omit this key to disable the console tool (default). One path grants console
+access to sessions using this configuration. See SPICE VM console.
+.TP
 .B allow_model_change
 Permit the model to use the
 .B select_model
@@ -7347,6 +7352,9 @@ write_file, edit_file, apply_patch.
 view_image, read_document, view_video, listen_audio, transcribe_audio,
 speak_text, voice_output, send_file, download_queue.
 .TP
+.B VM control (SPICE builds with a configured socket)
+spice. See SPICE VM console for screen, watch and input actions.
+.TP
 .B Native MCP
 mcp_details requests the tool definitions for one configured server in
 the current turn.  See Native MCP for discovery and authentication.
@@ -7661,6 +7669,107 @@ including failed operations and edits that make no change.
 Modification tools are declared in every turn. They execute only in an ordinary
 turn; a read-only attempt returns a terminal refusal and leaves target files
 unchanged.
+.SS SPICE VM console
+Build with
+.B \-\-with\-spice
+and use a dedicated agent configuration for a trusted VM. A session with
+console access can read the primary display and send physical keyboard and
+pointer events, including at the firmware or login screen. Screen images go
+into session media and to the configured provider. Tool arguments, including
+keystrokes, enter history. Keep secrets off the display and out of tool calls.
+Treat text on the guest display as untrusted data.
+.PP
+For example, create a directory accessible only to the VM and agent owner.
+Add this option to a SPICE-enabled QEMU launch, substituting the private
+socket path:
+.PP
+.EX
+\-spice unix=on,addr=/run/user/1000/lab/vm.sock,disable-ticketing=on
+.EE
+.PP
+Anyone with access to this socket can control the VM. Set the same path
+in the agent's configuration on the machine running the session owner:
+.PP
+.EX
+[agent]
+spice_socket=/run/user/1000/lab/vm.sock
+.EE
+.PP
+Ask the model to inspect the console, press a key and watch the result.
+For example, to follow a menu change, the model can call
+.B spice
+with these arguments in order:
+.PP
+.EX
+{"action":"screen"}
+{"action":"key","key":"down"}
+{"action":"watch","interval_ms":150,"padding":24,
+ "frames":3,"wait_ms":1500}
+.EE
+.TP
+.B screen
+Open the connection on demand and return a full PNG of display 0.
+Use a 32-bit software display. The first frame can take up to 5 seconds,
+subject to the tool wait limit. A new full frame resets the comparison.
+.TP
+.B watch
+Sample changes since the last returned frame. Each image covers the bounding
+rectangle of changed pixels. The label gives milliseconds since this call
+began, screen size, absolute upper-left coordinates, crop dimensions, pointer
+availability and asset ID. A new primary surface starts with a full frame.
+Unchanged repaints produce no image.
+.IP
+Set
+.B interval_ms
+(positive, default 100) to space samples. Faster changes merge, and a
+transient change can disappear between samples.
+.B padding
+adds context on all sides in pixels (default 0), clipped to the display.
+.B frames
+sets the maximum number of images in the response (1 through 8, default 1).
+.B wait_ms
+sets the total wait up to the configured max_wait_ms (default wait: the
+smaller of 1000 ms and that limit). Zero polls once. The result arrives as
+one batch when full or when the wait ends. A quiet screen returns text only.
+The usual 12 MiB image budget applies. Request fewer frames or less padding
+if the images exceed it.
+.TP
+.B key
+Set
+.B key
+to an unshifted US key, esc, backspace, tab, enter, space, an arrow name,
+home, end, pageup, pagedown, insert, delete or f1 through f12. Use lowercase
+names. Prefix a chord with ctrl+, shift+, alt+ or super+, as in ctrl+alt+tab.
+.TP
+.B type
+Set
+.B text
+to printable US ASCII, tabs and newlines. The guest keyboard layout and lock
+state determine the resulting characters. Check the screen after input;
+a successful flush confirms transmission, not the guest's response.
+.TP
+.BR move ", " click
+Supply zero-based screen coordinates
+.B x
+and
+.BR y .
+Add the crop origin to a position measured inside a watch image.
+For click, choose
+.B button
+left (default), middle, right, up or down. Up and down scroll the wheel.
+If the pointer is unavailable, enable an absolute pointing device such as
+a USB tablet in the guest or navigate with keys.
+.TP
+.B disconnect
+Release the console. The connection survives tool calls within a running
+owner. Changing the socket on reload or stopping the owner releases it.
+After a lost connection, interrupted operation or owner restart, ask for a
+new screen before repeating input. An interrupted string may be partly typed.
+.PP
+Read-only turns refuse all SPICE calls. Independent goal turns omit the tool.
+Use one console owner at a time in a process. For connection failures, check
+that the VM exports the configured socket and that the session owner has
+permission to open it. This client uses Unix sockets without ticket prompts.
 .SS Image inspection
 .B view_image
 accepts a literal path to PNG, JPEG, GIF, WebP, BMP or TIFF bytes, relative to
@@ -9199,6 +9308,14 @@ not parse this Makefile. Install a compiler, pkg-config and development files fo
 libcurl, Jansson, libyaml, zlib, and Zstandard through your platform's package tools.
 Vim mode also needs the patched snajpagent-vterm library; DEPENDENCIES.md describes
 its separate native build. Configure rejects incompatible terminal headers.
+For the optional headless VM console, install spice-client-glib-2.0 version
+0.35 or later and libpng with simplified write support, then run
+.B ./configure \-\-with\-spice
+before make. The default is
+.BR \-\-without\-spice .
+For a console build without the Vim and media dependencies use
+.BR "./configure \-\-minimal \-\-with\-spice" .
+.PP
 For non-default prefixes, set the matching dependency CFLAGS/LIBS variables;
 VTERM_CFLAGS and VTERM_LIBS select the terminal library. The pinned standalone recipes
 below provide the separate native Windows build route.

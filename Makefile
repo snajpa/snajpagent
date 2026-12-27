@@ -113,6 +113,9 @@ COMMON_SRC += src/store_convert.c src/send.c
 COMMON_SRC += src/mcp.c src/mcp_http.c src/mcp_catalog.c src/mcp_snapshot.c src/mcp_auth.c src/mcp_cli.c
 COMMON_SRC += src/irc_address.c src/app_irc.c src/edit_history.c
 COMMON_SRC += src/vm.c src/web.c
+ifeq ($(WITH_SPICE),1)
+COMMON_SRC += src/spice.c
+endif
 ifeq ($(WITH_VM),1)
 COMMON_SRC += src/app_sessions.c src/session_view.c src/vm_connection.c src/vm_report.c
 COMMON_SRC += src/vm_editor.c src/vm_selection.c src/vm_navigation.c
@@ -564,6 +567,9 @@ check: $(BIN) $(TEST_BIN) build/voice-eval-driver
 	./tests/test_ui_input
 	./tests/test_batch_poll
 	SNAJPAGENT_TEST_WITH_PDF=$(WITH_PDF) python3 tests/test_pdf.py ./$(BIN)
+ifeq ($(WITH_SPICE),1)
+	python3 tests/test_spice.py ./$(BIN)
+endif
 	python3 tests/test_top.py ./$(BIN)
 	python3 tests/test_session_catalog.py ./$(BIN)
 	python3 tests/test_session_listing.py ./$(BIN)

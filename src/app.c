@@ -255,6 +255,9 @@ service_attachment(struct app_state *app, bool external)
     }
 #endif
     if (transfer_rc < 0) return -1;
+#if SNAJPAGENT_SPICE
+    if (app->spice) snag_spice_poll(app->spice);
+#endif
     snag_mcp_poll(app->mcp);
     if (snag_ui_view_state(&app->ui, &app->session) < 0) return -1;
     if (snag_app_voice_attachment_service(app) < 0) return -1;
@@ -3180,6 +3183,10 @@ reload_config(struct app_state *app, char *error, size_t error_size)
     if (!mcp_candidate) goto out;
     rc = apply_network(app, &candidate, error, error_size);
     if (rc != 0) goto out;
+#if SNAJPAGENT_SPICE
+    if (strcmp(candidate.spice_socket, app->config->spice_socket))
+        snag_spice_close(&app->spice);
+#endif
     snag_mcp_configure(app->mcp, mcp_candidate);
     mcp_candidate = NULL;
     snag_app_irc_summary_close(app);
@@ -4909,6 +4916,9 @@ again:;
     if (snag_app_flush_public(app, false) < 0) return -1;
     if (service_pager(app) < 0 || service_attachment(app, app->pager != NULL) < 0) return -1;
     if (app->pager && timeout_ms > 25u) timeout_ms = 25u;
+#if SNAJPAGENT_SPICE
+    if (app->spice && timeout_ms > 25u) timeout_ms = 25u;
+#endif
     if (snag_mcp_watching(app->mcp) && timeout_ms > 100u) timeout_ms = 100u;
     if (snag_app_shutdown(app) || (app->interrupt_requested && !leaving)) {
         snag_app_audio_close(app);
@@ -7450,6 +7460,9 @@ idle_poll_timeout(const struct app_state *app)
     int timeout =
         app->pager || app->audio || app->voice || app->networked || app->irc_background.len ? 25
                                                                                             : -1;
+#if SNAJPAGENT_SPICE
+    if (app->spice && (timeout < 0 || timeout > 25)) timeout = 25;
+#endif
     if (snag_tools_pinned_busy() && (timeout < 0 || timeout > 25)) timeout = 25;
     if (app->transfer && (timeout < 0 || timeout > 50)) timeout = 50;
     if (snag_mcp_watching(app->mcp) && (timeout < 0 || timeout > 100)) timeout = 100;
@@ -8428,6 +8441,9 @@ out:
     snag_instructions_free(&app.turn_instructions);
     snag_model_cache_free(&app.model_cache);
     json_decref(app.draft_content);
+#if SNAJPAGENT_SPICE
+    snag_spice_close(&app.spice);
+#endif
     snag_mcp_close(app.mcp);
     snag_session_close(&app.session);
     snag_store_close(&app.store);

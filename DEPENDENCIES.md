@@ -361,7 +361,6 @@ runtime: they take the commanded engine (`WITH_OFFICE=0` with
 installed on the target, verified before use and reported when absent.
 Historical closure descriptions below apply to the builds they describe.
 
-
 This repository intentionally does **not** vendor third-party implementation
 source. Ordinary native builds use first-party source plus platform/POSIX
 interfaces, system libcurl, and system Jansson. That source policy is machine-checked
@@ -455,6 +454,32 @@ an OS security sandbox or a guarantee against defects in third-party parsers.
 Default desktop releases must link in and enable all modalities; build-time
 modularity is for custom lean builds. That requirement has **not** yet been
 satisfied by the subprocess adapters or the existing portable build recipes.
+
+## SPICE console
+
+For a native POSIX build install the development packages for
+`spice-client-glib-2.0` (spice-gtk 0.35 or later) and `libpng` with the
+simplified write API. The client runs headless. Enable it explicitly:
+
+```sh
+./configure --minimal --with-spice
+make
+```
+
+Omit `--minimal` to include the usual workspace and media probes.
+`WITH_SPICE=1` selects the same feature at make time. `SPICE_CFLAGS` and
+`SPICE_LIBS` override pkg-config. Standalone release recipes leave it off.
+The manual's **SPICE VM console** section covers socket setup and access.
+
+`make check` runs the tool fixture when built with SPICE. To include a
+disposable VGA guest on Linux x86-64, set `SNAJPAGENT_TEST_QEMU` to a
+SPICE-enabled `qemu-system-x86_64` with TCG and input event tracing. The test
+assembles its own boot sector with GNU `as` and `ld` and uses a private socket,
+a read-only floppy image and no network device. Run it separately with:
+
+```sh
+SNAJPAGENT_TEST_QEMU=/usr/bin/qemu-system-x86_64 python3 tests/test_spice.py ./snajpagent
+```
 
 ## Self-contained Linux builds
 

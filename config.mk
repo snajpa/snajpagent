@@ -39,6 +39,17 @@ endif
 override CPPFLAGS += -DSNAJPAGENT_VM=$(WITH_VM)
 VTERM_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags snajpagent-vterm)
 VTERM_LIBS ?= $(shell $(PKG_CONFIG) --libs snajpagent-vterm)
+WITH_SPICE ?= 0
+ifeq ($(WITH_SPICE),1)
+SPICE_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags spice-client-glib-2.0 libpng)
+SPICE_LIBS ?= $(shell $(PKG_CONFIG) --libs spice-client-glib-2.0 libpng)
+# The protocol headers use zero-sized arrays in wire structures.
+override CPPFLAGS += $(patsubst -I%,-isystem %,$(SPICE_CFLAGS))
+override LDLIBS += $(SPICE_LIBS)
+else ifneq ($(WITH_SPICE),0)
+$(error WITH_SPICE must be 1 or 0)
+endif
+override CPPFLAGS += -DSNAJPAGENT_SPICE=$(WITH_SPICE)
 WITH_AV ?= 0
 ifeq ($(WITH_AV),1)
 AV_CFLAGS ?= $(shell pkg-config --cflags libavformat libavcodec libavutil libswresample libswscale)

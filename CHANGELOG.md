@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Add an optional headless SPICE client for VM consoles. Inspect the primary
+  display, send keys and clicks, and request timed crops of changed pixels
+  with a configurable margin. Enable it with `--with-spice` and an `[agent]`
+  `spice_socket` pointing to a private Unix socket.
 - Resume Vim session panes at live output on POSIX. Reattach running agents
   and restart stopped ones once per session, including after `:wqa`. Saved
   keystrokes remain available through `:recover` while the editor accepts new input.

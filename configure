@@ -23,6 +23,7 @@ CXX=${CXX:-c++}
 HOST=
 DEBUG=0
 WITH_VM=1
+WITH_SPICE=0
 OFFICE_ROOT=/usr/lib/libreoffice
 manprefix_given=no
 office_root_given=no
@@ -45,6 +46,8 @@ usage: ./configure [options]
   --debug                 debug build (DEBUG=1, default 0)
   --minimal               disable the workspace, media, PDF, audio and Office;
                           following options can re-enable individual features
+  --with-spice            include the headless SPICE console (spice-client-glib, libpng)
+  --without-spice         omit the SPICE console (default)
   --with-vm               include Vim workspace components (default)
   --without-vm            omit Vim workspace components
   --office-root=DIR       installed LibreOffice root (default /usr/lib/libreoffice)
@@ -101,8 +104,10 @@ for arg in "$@"; do
 		--host=*) HOST=${arg#*=} ;;
 		--debug) DEBUG=1 ;;
 		--minimal)
-			WITH_VM=0; want_av=off; want_pdf=off; want_audio=off
+			WITH_VM=0; WITH_SPICE=0; want_av=off; want_pdf=off; want_audio=off
 			want_office=off; want_commands=off ;;
+		--with-spice) WITH_SPICE=1 ;;
+		--without-spice) WITH_SPICE=0 ;;
 		--with-vm) WITH_VM=1 ;;
 		--without-vm) WITH_VM=0 ;;
 		--office-root=*) OFFICE_ROOT=${arg#*=}; office_root_given=yes ;;
@@ -247,6 +252,10 @@ EOF
 	fi
 fi
 
+if [ "$WITH_SPICE" = 1 ] && ! pc_exists 'spice-client-glib-2.0 >= 0.35' libpng; then
+	die 'SPICE requires spice-client-glib-2.0 >= 0.35 and libpng development files'
+fi
+
 # --- linked audio/video (FFmpeg) ----------------------------------------
 WITH_AV=0
 av_note='not found'
@@ -388,6 +397,7 @@ set_key CC "$CC"
 set_key CXX "$CXX"
 set_key DEBUG "$DEBUG"
 set_key WITH_VM "$WITH_VM"
+set_key WITH_SPICE "$WITH_SPICE"
 set_key WITH_AV "$WITH_AV"
 set_key WITH_PDF "$WITH_PDF"
 set_key HAVE_POPPLER_NEW_API "$HAVE_POPPLER_NEW_API"
@@ -406,6 +416,7 @@ set_key WITH_OFFICE_COMMANDS "$WITH_OFFICE_COMMANDS"
 
 printf 'configure: C compiler %s; pkg-config %s\n' "$CC" "$have_pc"
 printf 'configure: vm=%s\n' "$WITH_VM"
+printf 'configure: spice=%s\n' "$WITH_SPICE"
 printf 'configure: av=%s (%s)\n' "$WITH_AV" "$av_note"
 printf 'configure: pdf=%s (%s; API generation %s; substream API %s)\n' "$WITH_PDF" "$pdf_note" "$HAVE_POPPLER_NEW_API" "$HAVE_POPPLER_SUBSTREAM_UNIQUE_PTR"
 printf 'configure: audio-device=%s (%s)\n' "$WITH_AUDIO_DEVICE" "$audio_note"

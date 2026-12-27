@@ -763,6 +763,9 @@ snag_app_tool_run(struct app_state *app, const struct snag_response_item *call,
     if (call && call->name &&
         (!strcmp(call->name, "read_document") || !strcmp(call->name, "view_video") ||
             !strcmp(call->name, "view_image") || !strcmp(call->name, "listen_audio") ||
+#if SNAJPAGENT_SPICE
+            !strcmp(call->name, "spice") ||
+#endif
             !strcmp(call->name, "transcribe_audio") ||
             (!app->session.active_read_only && !strcmp(call->name, "speak_text")))) {
         struct snag_secret_set secrets = {0};
@@ -774,6 +777,10 @@ snag_app_tool_run(struct app_state *app, const struct snag_response_item *call,
             else if (!strcmp(call->name, "view_video"))
                 rc = snag_tools_video(call, &app->session, snag_app_active_input_pump, app,
                     video_transcribe, result);
+#if SNAJPAGENT_SPICE
+            else if (!strcmp(call->name, "spice"))
+                rc = snag_spice_tool(app, call, result);
+#endif
             else if (!strcmp(call->name, "view_image"))
                 rc = snag_tools_image(call, &app->session, snag_app_active_input_pump, app, result);
             else
