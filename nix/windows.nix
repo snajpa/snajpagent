@@ -2,6 +2,7 @@
 { pkgs, windows ? pkgs.pkgsCross.mingwW64, winver ? "0x0601" }:
 let
   miniaudio = import ./miniaudio-source.nix { inherit pkgs; };
+  sections = "-ffunction-sections -fdata-sections";
   legacy = builtins.elem winver [ "0x0500" "0x0501" "0x0502" ];
   arch = if windows.stdenv.hostPlatform.isAarch64 then "arm64"
     else if windows.stdenv.hostPlatform.isx86_32 then "i686" else "x86_64";
@@ -30,6 +31,7 @@ let
       buildInputs = dependencies ++ [ threads ];
       strictDeps = true;
       enableParallelBuilding = true;
+      NIX_CFLAGS_COMPILE = sections;
       cmakeBuildType = "MinSizeRel";
       preConfigure = ''
         cmakeFlagsArray+=("-DCMAKE_C_FLAGS=-D_WIN32_WINNT=${winver} -DWINVER=${winver}")
@@ -53,7 +55,7 @@ let
       buildInputs = dependencies ++ [ threads ];
       strictDeps = true;
       enableParallelBuilding = true;
-      env.CFLAGS = "-Os -g -D_WIN32_WINNT=${winver} -DWINVER=${winver}"
+      env.CFLAGS = "-Os -g ${sections} -D_WIN32_WINNT=${winver} -DWINVER=${winver}"
         + pkgs.lib.optionalString windows.stdenv.cc.isClang " -pthread";
       configureFlags = [ "--disable-shared" "--enable-static"
                          "--disable-dependency-tracking" ] ++ flags;
@@ -190,7 +192,8 @@ let
     meta = old.meta // { broken = false; };
     patches = (old.patches or []) ++ pkgs.lib.optional legacy ./ffmpeg-legacy-windows.patch;
     propagatedBuildInputs = (old.propagatedBuildInputs or []) ++ [ pthreads ];
-    configureFlags = old.configureFlags ++ [
+    configureFlags = old.configureFlags ++ (import ./ffmpeg-outputs.nix) ++ [
+      "--extra-cflags=-ffunction-sections" "--extra-cflags=-fdata-sections"
       "--disable-autodetect" "--disable-w32threads" "--enable-pthreads"
     ];
     env = (old.env or {}) // { CFLAGS = "-Os -D_WIN32_WINNT=${winver} -DWINVER=${winver}"; };
@@ -308,7 +311,7 @@ in {
         'GIT_HEAD=${revision}' 'BUILD_VERSION=${version}'
         'CPPFLAGS=-D_WIN32_WINNT=${winver} -DWINVER=${winver} -Ibuild -DSNAJPAGENT_CA_BUNDLE=\"ca_bundle.inc\"${pkgs.lib.optionalString (pty != null) " -DSNAG_LEGACY_PTY -nostdinc++ -isystem ${pkgs.lib.getDev pty.cxx}/include/c++/v1"}'
         'CFLAGS=-std=c11 ${if debug then "-Og -g -fno-omit-frame-pointer" else "-Os -g -flto -ffunction-sections -fdata-sections"} -Wall -Wextra -Wpedantic -Werror'
-        'LDFLAGS=-static -municode ${pkgs.lib.optionalString (!debug) "-flto"} -Wl,--gc-sections${pkgs.lib.optionalString legacy ",--major-os-version,5,--minor-os-version,${if arch == "x86_64" then "2" else "0"},--major-subsystem-version,5,--minor-subsystem-version,${if arch == "x86_64" then "2" else "0"}"}'
+        'LDFLAGS=-static -municode ${pkgs.lib.optionalString (!debug) "-flto"} -Wl,--gc-sections${pkgs.lib.optionalString (!debug && windows.stdenv.cc.isClang) ",--icf=safe"}${pkgs.lib.optionalString legacy ",--major-os-version,5,--minor-os-version,${if arch == "x86_64" then "2" else "0"},--major-subsystem-version,5,--minor-subsystem-version,${if arch == "x86_64" then "2" else "0"}"}'
         "VTERM_CFLAGS=-I${vterm}/include"
         "VTERM_LIBS=${vterm}/lib/libsnajpagent-vterm.a"
         "YAML_CFLAGS=-I${libyaml}/include -DYAML_DECLARE_STATIC"
