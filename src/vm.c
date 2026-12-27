@@ -276,6 +276,13 @@ static void native_reconcile_step(struct vm *);
 static void attach(struct vm *, const char *);
 static int draw(struct vm *);
 
+static void
+leave_composer(struct vm *vm)
+{
+    vm->composer = false;
+    vm->insert = VM_NORMAL;
+}
+
 static struct vm_native *
 pane_editor(struct vm *vm, const struct vm_window *window)
 {
@@ -990,7 +997,7 @@ state_restore(struct vm *vm, const json_t *state, char *error, size_t size)
         }
     }
     (void)buffer_catalog(vm);
-    vm->composer = vm->insert = false;
+    leave_composer(vm);
     vm->quit_all = false;
     vm->quit_window = 0u;
     vm->skip_exit_save = false;
@@ -1432,7 +1439,7 @@ search(struct vm *vm, const char *query, bool reverse, bool command_input)
          * Keep the owner and selected route; INSERT reopens its actual frontend. */
         window->native = false;
         window->follow = false;
-        vm->composer = vm->insert = false;
+        leave_composer(vm);
         native_unused(vm);
     }
     if (query && *query) {
@@ -1475,7 +1482,7 @@ search(struct vm *vm, const char *query, bool reverse, bool command_input)
     vm->scan.load = LOAD_NONE;
     window->load = LOAD_NONE;
     window->follow = false;
-    vm->composer = vm->insert = false;
+    leave_composer(vm);
     search_notice(vm, "Searching… Ctrl-C cancels");
     changed(vm);
 }
@@ -1697,7 +1704,7 @@ close_window(struct vm *vm)
         for (size_t i = 0u; i < vm->count; ++i)
             if (vm->windows[i].id == sibling) vm->focus = i;
     }
-    vm->composer = vm->insert = false;
+    leave_composer(vm);
     detach_unused(vm);
     changed(vm);
 }
@@ -1734,7 +1741,7 @@ view(struct vm *vm, enum view_kind kind)
     window->selected_id[0] = 0;
     free(window->filter);
     window->filter = NULL;
-    vm->composer = vm->insert = false;
+    leave_composer(vm);
     changed(vm);
 }
 
@@ -2946,7 +2953,7 @@ detach_session(struct vm *vm)
     native_unused(vm);
     connection->control = false;
     snag_vm_connection_detach(connection);
-    vm->composer = vm->insert = false;
+    leave_composer(vm);
     vm->quit_window = 0u;
     vm->skip_exit_save = false;
     notice(vm, connection->quitting ? "Detached from pending session shutdown" :
@@ -3080,7 +3087,7 @@ window_command(struct vm *vm, unsigned int key)
     else if (key == 'w') {
         cancel_search(vm);
         vm->focus = (vm->focus + 1u) % vm->count;
-        vm->composer = vm->insert = false;
+        leave_composer(vm);
         changed(vm);
     }
     else if (key == 'h' || key == 'j' || key == 'k' || key == 'l') focus_direction(vm, key);
@@ -3204,7 +3211,7 @@ command_single(struct vm *vm, const char *text, bool remote)
             cancel_search(vm);
             if (vm->focus != index) notice(vm, "");
             vm->focus = index;
-            vm->composer = vm->insert = false;
+            leave_composer(vm);
             changed(vm);
         }
     } else if (!strcmp(word, "wincmd")) {
@@ -3273,7 +3280,7 @@ command_single(struct vm *vm, const char *text, bool remote)
             struct vm_window *window = &vm->windows[vm->focus];
             memcpy(window->report_selector, rest, strlen(rest) + 1u);
             window->report_catalog = window->report_open_pending = true;
-            vm->composer = vm->insert = false;
+            leave_composer(vm);
             notice(vm, "Reading retained report catalogue");
         }
     } else if (!strcmp(word, "history")) {
@@ -3731,7 +3738,7 @@ submit_draft(struct vm *vm, bool queued)
             notice(vm, "Cannot clear search command draft");
             return;
         }
-        vm->composer = vm->insert = false;
+        leave_composer(vm);
         if (entry) {
             vm->mode = '/';
             vm->search_command = true;
@@ -4226,7 +4233,7 @@ composer_key(struct vm *vm, const struct snag_vm_input_event *event)
         vm->insert = VM_INSERT;
         notice(vm, "INSERT  Enter: submit  Ctrl-J: newline  Esc: NORMAL");
     } else if (result == SNAG_VM_EDIT_NORMAL) {
-        vm->insert = false;
+        vm->insert = VM_NORMAL;
         notice(vm, "NORMAL composer  Tab: transcript  i: insert");
     } else if (result == SNAG_VM_EDIT_SUBMIT) submit_draft(vm, false);
     else if (result == SNAG_VM_EDIT_QUEUE) {
@@ -4239,7 +4246,8 @@ composer_key(struct vm *vm, const struct snag_vm_input_event *event)
             notice(vm, "Cancellation requested; waiting...");
     } else if (result == SNAG_VM_EDIT_VIEW) {
         buffer_cycle(vm, c->editor.input->view_reverse);
-        vm->composer = vm->insert = controlled(focused_connection(vm));
+        vm->composer = controlled(focused_connection(vm));
+        vm->insert = vm->composer ? VM_INSERT : VM_NORMAL;
     } else if (result == SNAG_VM_EDIT_UPLOAD) upload(vm, c->editor.upload_directory);
     else if (result == SNAG_VM_EDIT_EXIT) quit_sessions(vm, false, true, QUIT_EXPLICIT);
     else if (result == SNAG_VM_EDIT_CENTER) vm->windows[vm->focus].center_composer = true;
@@ -4841,7 +4849,8 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
             if (!wheel && snag_vm_terminal_mouse(terminal)) {
                 vm->focus = i;
                 vm->mode = vm->prefix = 0;
-                vm->composer = vm->insert = VM_INSERT;
+                vm->composer = true;
+                vm->insert = VM_INSERT;
                 vm->mouse_window = window->id;
                 vm->mouse_down = !event->release;
                 changed(vm);
@@ -4851,7 +4860,8 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
                 if (!dragging) {
                     vm->focus = i;
                     vm->mode = vm->prefix = 0;
-                    vm->composer = vm->insert = VM_INSERT;
+                    vm->composer = true;
+                    vm->insert = VM_INSERT;
                     window->native_anchor = window->native_cursor = at;
                     window->native_width = r->columns;
                     window->native_select = false;
@@ -4861,7 +4871,7 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
                     window->native_cursor = at;
                     window->native_select = true;
                     window->follow = false;
-                    vm->insert = vm->composer = false;
+                    leave_composer(vm);
                     if (event->release) {
                         vm->mouse_down = false;
                         if (!vm->web_input && vm->config.terminal_clipboard != SNAG_CLIP_OFF &&
@@ -4913,7 +4923,7 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
             }
             vm->focus = i;
             window->report_open_pending = false;
-            vm->composer = vm->insert = false;
+            leave_composer(vm);
             vm->mode = 0;
             vm->prefix = 0;
             changed(vm);
@@ -4923,7 +4933,8 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
             struct snag_vm_connection *connection = focused_connection(vm);
             if (window->kind == VIEW_TRANSCRIPT && snag_vm_buffer_writable(buffer) &&
                 controlled(connection)) {
-                vm->composer = vm->insert = VM_INSERT;
+                vm->composer = true;
+                vm->insert = VM_INSERT;
                 notice(vm, "INSERT  Enter: submit  Ctrl-J: newline  Esc: NORMAL");
             }
             if (vm->insert && window->composer_rows && event->row >= window->composer_row &&
@@ -4950,7 +4961,7 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
             if (index >= count) index = count ? count - 1u : 0u;
             if (snag_vm_document_row(window->document, index, &row) < 0) return 0;
             if (dragging && !vm->mouse_select) {
-                vm->composer = vm->insert = false;
+                leave_composer(vm);
                 visual_begin(vm, SNAG_VM_SELECT_CHAR);
                 vm->mouse_select = true;
             }
@@ -5104,7 +5115,8 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
         if (!vm->reg.length) { notice(vm, "Register is empty"); return 0; }
         struct snag_vm_input_event paste = {.kind = SNAG_VM_PASTE_BEGIN,
             .wire = (const unsigned char *)"\033[200~", .wire_length = 6u};
-        vm->composer = vm->insert = VM_INSERT;
+        vm->composer = true;
+        vm->insert = VM_INSERT;
         vm->windows[vm->focus].native_select = false;
         vm->windows[vm->focus].native_offset = 0u;
         vm->windows[vm->focus].follow = true;
@@ -5122,7 +5134,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
         paste = (struct snag_vm_input_event){.kind = SNAG_VM_PASTE_END,
             .wire = (const unsigned char *)"\033[201~", .wire_length = 6u};
         int rc = input_event(vm, &paste);
-        vm->insert = vm->composer = false;
+        leave_composer(vm);
         return rc;
     }
     if (terminal && !vm->mode && !vm->prefix && !vm->insert &&
@@ -5141,7 +5153,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
             .wire = request, .wire_length = sizeof(request) - 1u};
         vm->insert = VM_INSERT;
         int rc = input_event(vm, &undo);
-        vm->insert = false;
+        vm->insert = VM_NORMAL;
         if (rc < 0) return rc;
         struct vm_native *selected = pane_editor(vm, window);
         /* A following Ex command can save immediately. Complete the local
@@ -5165,7 +5177,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
                 native_checkpoint_until(vm, native, snag_monotonic_ms() + 500u) < 0 &&
                 native->pending_input.len)
                 notice(vm, "Retained frontend input; use :recover before :attach");
-            vm->insert = vm->composer = false;
+            leave_composer(vm);
             vm->windows[vm->focus].native_select = false;
             vm->dirty = true;
             return 0;
@@ -5215,7 +5227,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
                     break;
                 }
             }
-            vm->insert = vm->composer = false;
+            leave_composer(vm);
             vm->windows[vm->focus].native_select = false;
             vm->dirty = true;
             return 0;
@@ -5256,7 +5268,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
             }
             return 0;
         }
-        if (window_key && event->key == 'w') vm->insert = vm->composer = false;
+        if (window_key && event->key == 'w') leave_composer(vm);
     }
     if (event->kind == SNAG_VM_RAW) return 0;
     if (event->kind == SNAG_VM_KEY && event->key == 'c' &&
@@ -5556,7 +5568,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
         if (key == SNAG_VM_KEY_TAB && window->kind == VIEW_TRANSCRIPT) {
             vm->composer = !vm->composer;
             (void)connection_for(vm, window->session_id, true);
-            vm->insert = false;
+            vm->insert = VM_NORMAL;
             changed(vm);
         } else if ((key == 'n' || key == 'N') && document_view(window)) {
             search(vm, NULL, key == 'n' ? vm->search_reverse : !vm->search_reverse, false);
@@ -5923,7 +5935,7 @@ native_reconcile_step(struct vm *vm)
             }
         }
         vm->windows[pane].native = false;
-        if (pane == vm->focus) vm->composer = vm->insert = false;
+        if (pane == vm->focus) leave_composer(vm);
         /* Input from a refused attempt is review-only. A later successful
          * attachment must never receive it, especially a queued Enter. */
         if (native->pending_input.len) {
@@ -7524,7 +7536,7 @@ classic_run(struct vm *vm)
         if (!stopped && enter_screen(vm, false) < 0) return -1;
         memset(&vm->input, 0, sizeof(vm->input));
         vm->prefix = vm->mode = 0;
-        vm->composer = vm->insert = false;
+        leave_composer(vm);
         changed(vm);
         if (save(vm, NULL) < 0) return -1;
         if (!stopped) notice(vm, error[0] ? error : "Returned from classic attachment");
@@ -7588,7 +7600,7 @@ interactive(struct vm *vm)
             attach(vm, "");
             vm->focus = focus;
             if (i == focus && !vm->windows[i].native) {
-                vm->composer = vm->insert = false;
+                leave_composer(vm);
                 continue;
             }
             vm->insert = insert;
@@ -7627,7 +7639,7 @@ interactive(struct vm *vm)
                 (vm->insert == VM_ATTACHING && !editor) ||
                 (editor && (native_disconnected(editor) ||
                     (editor->terminal && !controlled(focused_connection(vm)))))) {
-                vm->composer = vm->insert = false;
+                leave_composer(vm);
                 vm->dirty = true;
             }
         }
