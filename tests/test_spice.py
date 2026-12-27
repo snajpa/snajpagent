@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import resource
+import shutil
 import socket
 import struct
 import subprocess
@@ -125,9 +126,12 @@ class Console(unittest.TestCase):
             server.bind(str(self.socket))
             server.listen(1)
             server.setblocking(False)
-            calls = [dict(action='connect', client='demo', socket=str(self.socket))]
+            calls = [dict(action='connect', client='demo', socket=str(self.socket)),
+                     dict(action='share', client='demo', path=str(self.root), writable=True),
+                     dict(action='insert', client='demo', path=str(self.root / 'test.iso'))]
             requests = self.run_calls(calls, read_only=True)
-            self.assertIn('read-only', outputs(requests[-1])[0])
+            for result in outputs(requests[-1]):
+                self.assertIn('read-only', result)
             with self.assertRaises(BlockingIOError):
                 server.accept()
 
@@ -174,7 +178,7 @@ class Console(unittest.TestCase):
             self.assertIn(word, result)
         self.assertFalse(list(images(requests)))
 
-    def boot(self, name, *, media=False):
+    def boot(self, name, *, media=False, optical=False):
         root = self.root / name
         root.mkdir(mode=0o700)
         path = root / 'display.sock'
@@ -190,17 +194,29 @@ class Console(unittest.TestCase):
         if media:
             devices = ['-device', 'virtio-serial-pci',
                        '-chardev', 'spiceport,id=dav,name=org.spice-space.webdav.0',
-                       '-device', 'virtserialport,chardev=dav,name=org.spice-space.webdav.0',
-                       '-device', 'qemu-xhci,id=xhci',
-                       '-chardev', 'spicevmc,id=redir,name=usbredir',
-                       '-device', 'usb-redir,bus=xhci.0,chardev=redir']
+                       '-device', 'virtserialport,chardev=dav,name=org.spice-space.webdav.0']
+        if media or optical:
+            redir = 'usb-redir,bus=xhci.0,chardev=redir'
+            devices += ['-device', 'qemu-xhci,id=xhci',
+                        '-chardev', 'spicevmc,id=redir,name=usbredir',
+                        '-device', redir + (',bootindex=1' if optical else '')]
+        if optical:
+            # Start at the firmware with no boot medium. Only the redirected
+            # ISO can run the boot sector and write the debug port receipt.
+            cd = root / 'cd'
+            cd.mkdir()
+            (cd / 'boot.img').write_bytes(boot.read_bytes().ljust(2048, b'\0'))
+            subprocess.run(['genisoimage', '-quiet', '-b', 'boot.img', '-no-emul-boot',
+                            '-boot-load-size', '4', '-o', 'boot.iso', cd], cwd=root, check=True)
+        else:
+            devices += ['-no-reboot', '-boot', 'a',
+                        '-drive', f'if=floppy,format=raw,readonly=on,file={boot}']
         qemu = subprocess.Popen([QEMU, '-nodefaults', '-machine', 'pc,accel=tcg', '-m', '32M',
-                                 '-vga', 'std', '-display', 'none', '-nic', 'none', '-no-reboot',
+                                 '-vga', 'std', '-display', 'none', '-nic', 'none',
                                  '-device', 'piix3-usb-uhci', '-device', 'usb-tablet',
                                  *devices, '-qmp', 'unix:mon,server,nowait',
                                  '-trace', 'enable=input_event_*,file=events',
-                                 '-drive', f'if=floppy,format=raw,readonly=on,file={boot}',
-                                 '-debugcon', 'file:ready', '-boot', 'a',
+                                 '-debugcon', 'file:ready',
                                  '-spice', f'unix=on,addr={path},'
                                  'disable-ticketing=on,streaming-video=off'], cwd=root,
                                 stdin=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -218,7 +234,8 @@ class Console(unittest.TestCase):
 
         self.addCleanup(stop)
         deadline = time.monotonic() + 10
-        while not (root / 'ready').exists() or not (root / 'ready').stat().st_size:
+        while not (root / 'mon').exists() or (not optical and
+                (not (root / 'ready').exists() or not (root / 'ready').stat().st_size)):
             self.assertIsNone(qemu.poll(), 'QEMU failed to start')
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.02)
@@ -347,6 +364,20 @@ class Console(unittest.TestCase):
         self.assertEqual(state(19)['iso'], str(iso))
         self.assertEqual(iso.read_bytes(), image)
         self.assertEqual(len(list(images(results[21]))), 1)
+
+    @unittest.skipUnless(QEMU and shutil.which('genisoimage'), 'needs QEMU and genisoimage')
+    def test_boot_iso(self):
+        path, _ = self.boot('optical', optical=True)
+        calls = [dict(action='connect', socket=str(path)),
+                 dict(action='watch', frames=8, interval_ms=200, wait_ms=1400),
+                 dict(action='insert', path=str(path.parent / 'boot.iso')),
+                 dict(action='screen'),
+                 dict(action='key', key='ctrl+alt+delete'),
+                 dict(action='watch', frames=8, interval_ms=450, wait_ms=4500)]
+        results = outputs(self.run_calls([dict(call, client='boot') for call in calls])[-1])
+        self.assertIn('CD redirected', results[2])
+        self.assertIn('input sent', results[4])
+        self.assertEqual((path.parent / 'ready').read_bytes(), b'\x01')
 
     @unittest.skipUnless(QEMU, 'set SNAJPAGENT_TEST_QEMU to a SPICE-enabled qemu-system-x86_64')
     def test_two_live_clients(self):
