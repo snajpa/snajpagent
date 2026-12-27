@@ -162,7 +162,7 @@ class PortabilityTests(unittest.TestCase):
             alias.symlink_to(physical, target_is_directory=True)
             (root / 'tests').mkdir()
             environment = dict(os.environ, TMPDIR=str(alias))
-            for name in ('MAKEFLAGS', 'MFLAGS', 'MAKEOVERRIDES'):
+            for name in ('MAKEFLAGS', 'MFLAGS', 'MAKEOVERRIDES', 'MAKELEVEL'):
                 environment.pop(name, None)
             for target in ('check', 'tests'):
                 with self.subTest(target=target):
