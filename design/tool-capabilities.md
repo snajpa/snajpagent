@@ -54,6 +54,16 @@ Changes between samples can cancel each other. Only requested observations
 create PNG assets. Input flush confirms transport, so the model checks the
 guest's response with `watch` or `screen`.
 
+Each named client owns its ISO and folder. `insert` redirects one emulated
+USB CD from a regular image. USB auto-connect stays off. `eject` and a
+guest-initiated removal release the CD. `share` opens WebDAV only after
+selecting an explicit folder, overriding the library's public-directory
+default. `unshare` clears the backing directory and resets read-only mode.
+`list` distinguishes channel availability and guest port state from the
+requested share. Verify file access in the guest. Disconnect releases the
+media; replay never reopens host paths. Raw USB disks belong to the VM's
+hardware configuration.
+
 ## Timer
 
 `timer` is an ordinary always-visible tool. Positive `delay_ms` and nonblank

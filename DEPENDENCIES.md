@@ -458,7 +458,7 @@ satisfied by the subprocess adapters or the existing portable build recipes.
 ## SPICE console
 
 For a native POSIX build install the development packages for
-`spice-client-glib-2.0` (spice-gtk 0.35 or later) and `libpng` with the
+`spice-client-glib-2.0` (spice-gtk 0.39 or later) and `libpng` with the
 simplified write API. The client runs headless. Enable it explicitly:
 
 ```sh
@@ -469,14 +469,25 @@ make
 Omit `--minimal` to include the usual workspace and media probes.
 `WITH_SPICE=1` selects the same feature at make time. `SPICE_CFLAGS` and
 `SPICE_LIBS` override pkg-config. Standalone release recipes leave it off.
-The model supplies each VM's private Unix socket path when it connects. The
-manual's **SPICE VM console** section covers socket setup and access.
+The model supplies the private socket path for each VM. See **SPICE VM
+console** and **SPICE installation media and shared folders** in the manual
+for the QEMU options, guest setup and examples.
 
-`make check` runs the tool fixture when built with SPICE. To include
-disposable VGA guests on Linux x86-64, set `SNAJPAGENT_TEST_QEMU` to a
-SPICE-enabled `qemu-system-x86_64` with TCG and input event tracing. The test
-assembles a boot sector with GNU `as` and `ld`. Each VM uses its own private
-socket and read-only floppy image, with networking off. Run the tests with:
+For ISO insertion, use a spice-gtk build with USB redirection and a free
+`usb-redir` device on the VM. For folders, use spice-gtk with WebDAV and
+phodav virtual directories (phodav 2.5 or later). The guest needs a
+`org.spice-space.webdav.0` virtio port and `spice-webdavd`. The console
+works independently of those channels. Run the `spice` tool's `list` action
+to check each connection.
+
+`make check` runs the tool fixture when built with SPICE. For the disposable
+VM tests on Linux x86-64, set `SNAJPAGENT_TEST_QEMU` to a SPICE-enabled
+`qemu-system-x86_64` with TCG, input event tracing, USB redirection and
+SPICE ports. Use a client with both media features. The tests assemble a
+boot sector with GNU `as` and `ld` and use private sockets with networking
+off. With `genisoimage` installed, the optical boot test starts without a
+floppy or disk and checks that the guest runs from the redirected ISO.
+Run the tests separately with:
 
 ```sh
 SNAJPAGENT_TEST_QEMU=/usr/bin/qemu-system-x86_64 python3 tests/test_spice.py ./snajpagent

@@ -7,6 +7,8 @@
 - Build with `--with-spice` to let the model open multiple named VM consoles
   on private Unix sockets. Send keys and clicks to one VM and watch one or
   all screens for changed pixels with a configurable interval and margin.
+  Each console can also present a read-only USB CD from an ISO and share a
+  host folder over WebDAV. Folder writes require explicit opt-in.
 - Resume Vim session panes at live output on POSIX. Reattach running agents
   and restart stopped ones once per session, including after `:wqa`. Saved
   keystrokes remain available through `:recover` while the editor accepts new input.

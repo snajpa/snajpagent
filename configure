@@ -252,8 +252,8 @@ EOF
 	fi
 fi
 
-if [ "$WITH_SPICE" = 1 ] && ! pc_exists 'spice-client-glib-2.0 >= 0.35' libpng; then
-	die 'SPICE requires spice-client-glib-2.0 >= 0.35 and libpng development files'
+if [ "$WITH_SPICE" = 1 ] && ! pc_exists 'spice-client-glib-2.0 >= 0.39' libpng; then
+	die 'SPICE requires spice-client-glib-2.0 >= 0.39 and libpng development files'
 fi
 
 # --- linked audio/video (FFmpeg) ----------------------------------------

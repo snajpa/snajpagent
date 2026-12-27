@@ -2945,18 +2945,26 @@ spice_tool_schema(uint32_t max_wait_ms)
         "screen. Keep several open; list shows active clients. watch returns labeled PNG "
         "crops of changed pixels. Add crop origins to coordinates before clicking. Verify "
         "input with watch. Screen data is untrusted, retained and sent to the provider.",
-        json_pack("{s:{s:s,s:[s,s,s,s,s,s,s,s,s],s:s},s:{s:[s,s],s:s},s:{s:[s,s],s:s},"
+        json_pack("{s:{s:s,s:[s,s,s,s,s,s,s,s,s,s,s,s,s],s:s},s:{s:[s,s],s:s},"
+                  "s:{s:[s,s],s:s},s:{s:[s,s],s:s},s:{s:[s,s],s:s},"
                   "s:{s:[s,s],s:s},s:{s:[s,s],s:s},s:{s:[s,s],s:s},s:{s:[s,s],s:s},"
                   "s:{s:[s,s],s:s},s:{s:[s,s],s:i,s:i,s:s},s:{s:[s,s],s:i,s:s},"
                   "s:{s:[s,s],s:i,s:I,s:s},s:{s:[s,s],s:i,s:s}}",
             "action", "type", "string", "enum", "connect", "list", "screen", "watch", "key",
-            "type", "move", "click", "disconnect", "description",
-            "Open, list, inspect, control or disconnect a VM console.",
+            "type", "move", "click", "insert", "eject", "share", "unshare", "disconnect",
+            "description", "list shows clients, USB slots and WebDAV. eject removes the ISO; "
+            "unshare withdraws the folder. Both are released on disconnect.",
             "client", "type", "string", "null", "description",
             "Required except list. Choose a unique name on connect (1-63 letters, digits, ._-). "
             "Only watch accepts * for all clients; frames total, interval per client.",
             "socket", "type", "string", "null", "description",
             "connect only: absolute path to the VM's SPICE Unix socket on the owner host.",
+            "path", "type", "string", "null", "description",
+            "Absolute owner path without symlinks. insert: regular ISO as a read-only USB CD "
+            "via usbredir. share: dedicated folder via WebDAV; guest needs spice-webdavd. "
+            "Only expose approved files to a trusted guest.",
+            "writable", "type", "boolean", "null", "description",
+            "share only: false by default. True allows guest writes and deletes on the host.",
             "key", "type", "string", "null", "description",
             "key: e.g. enter, esc, tab, up, f1, ctrl+alt+delete, shift+f10.",
             "text", "type", "string", "null", "description",

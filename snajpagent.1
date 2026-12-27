@@ -7348,7 +7348,7 @@ view_image, read_document, view_video, listen_audio, transcribe_audio,
 speak_text, voice_output, send_file, download_queue.
 .TP
 .B VM control (SPICE builds)
-spice. See SPICE VM console for screen, watch and input actions.
+spice. See SPICE VM console and SPICE installation media and shared folders.
 .TP
 .B Native MCP
 mcp_details requests the tool definitions for one configured server in
@@ -7711,7 +7711,8 @@ display 0. The first frame can take up to 5 seconds, subject to the tool wait
 limit. Each socket can be open once per owner.
 .TP
 .B list
-Show connected client names, socket paths and last sampled screen sizes.
+Show connected client names, socket paths, last sampled screen sizes,
+media paths, WebDAV status and the number of free USB redirection channels.
 .TP
 .B screen
 Get a full PNG and reset the comparison for this client.
@@ -7769,8 +7770,9 @@ If the pointer is unavailable, enable an absolute pointing device such as
 a USB tablet in the guest or navigate with keys.
 .TP
 .B disconnect
-Release the named console and leave the others connected. A running owner
-keeps connections across tool calls and releases them on exit. Use list to
+Release the named console, including its redirected CD and shared folder.
+Other clients stay connected. A running owner keeps connections across
+tool calls and releases them on exit. Use list to
 check which clients remain after an interruption. Reconnect lost clients and
 inspect the screen before repeating input. An interrupted string may be partly
 typed.
@@ -7779,6 +7781,121 @@ Read-only turns refuse all SPICE calls. Independent goal turns omit the tool.
 One owner thread per process services all its clients. For connection failures,
 check that the VM exports the requested socket and that the session owner has
 permission to open it. This client uses Unix sockets without ticket prompts.
+.SS SPICE installation media and shared folders
+Use one named client per VM. Check
+.B list
+for the available channels before attaching media. Both
+.B insert
+and
+.B share
+take a canonical absolute
+.B path
+on the session owner's machine. Choose the real path without symlinks,
+dot components or a trailing slash. Keep the owner running while the VM
+uses its media. Unmount media in the guest before removing it.
+.PP
+.B Boot from an ISO.
+Add a USB controller and a SPICE redirection slot to the QEMU options.
+Reuse an existing controller if available. The following example gives the
+redirected device first place in the firmware boot order:
+.PP
+.EX
+\-device qemu-xhci,id=xhci
+\-chardev spicevmc,id=redir,name=usbredir
+\-device usb-redir,bus=xhci.0,chardev=redir,bootindex=1
+.EE
+.PP
+When
+.B usb_free
+is positive, ask the model to insert a regular ISO file as a read-only USB
+CD. The client checks for an ISO 9660 or UDF identifier in sector 16.
+Select the CD in the guest boot menu. If firmware has already scanned
+for devices, restart the guest when safe. The client never resets the VM
+on insertion. Example tool calls at insertion and after installation:
+.PP
+.EX
+{"action":"insert","client":"a","path":"/srv/lab/install.iso"}
+{"action":"eject","client":"a"}
+.EE
+.PP
+Each client takes one ISO at a time. Use
+.B eject
+before replacing it. The
+.B iso
+field reports the current image. Check the guest to confirm it can read the
+CD. If a CD operation is interrupted, check list and reconnect if needed.
+.PP
+.B Present a flash drive.
+For a USB disk image, configure QEMU on the VM host. With the xHCI
+controller above, these options present a raw file as a read-only USB stick:
+.PP
+.EX
+\-drive if=none,id=stick,format=raw,readonly=on,file=/srv/lab/stick.img
+\-device usb-storage,bus=xhci.0,drive=stick
+.EE
+.PP
+This disk stays attached across console disconnects. For a physical stick
+on a Linux VM host, unmount it on the host, verify the current bus and
+device address with
+.B lsusb
+and use QEMU's
+.B usb-host
+device with the matching
+.B hostbus
+and
+.B hostaddr
+values. For a stick on a separate client machine, use
+.BR remote-viewer 's
+USB device selection menu to redirect it through a free USB slot. The guest
+can modify the real drive. The agent's SPICE tool leaves physical USB devices
+alone.
+.PP
+.B Exchange files with a running guest.
+Add a virtio serial controller if needed, plus the WebDAV port pair:
+.PP
+.EX
+\-device virtio-serial-pci
+\-chardev spiceport,id=dav,name=org.spice-space.webdav.0
+\-device virtserialport,chardev=dav,name=org.spice-space.webdav.0
+.EE
+.PP
+Run
+.B spice-webdavd
+in the guest. Use a dedicated directory containing only files approved for
+that guest. Keep links to other files, secrets and mount points out of the
+share. Keep the path stable while sharing. Only share with a trusted VM.
+The guest can read the whole tree.
+.PP
+.EX
+{"action":"share","client":"a","path":"/srv/lab/exchange"}
+{"action":"list"}
+.EE
+.PP
+.B webdav
+reports whether the client has a usable channel.
+.B guest_port_open
+reports whether the guest has opened the port. It can remain true after
+unsharing. Check
+.B folder
+for the exported path and
+.B writable
+for its mode. In a Linux guest running the daemon on port 9843, open
+.B http://127.0.0.1:9843/
+with a WebDAV client. This loopback address belongs to the guest.
+.PP
+The folder is read-only by default. To let the guest create, change or
+delete host files, use a separate exchange directory and explicitly request
+write access. Withdraw the old folder before changing the path or mode:
+.PP
+.EX
+{"action":"unshare","client":"a"}
+{"action":"share","client":"a","path":"/srv/lab/out","writable":true}
+.EE
+.PP
+Use
+.B unshare
+when finished. The guest keeps any copies already made. A disconnect or
+owner exit releases both kinds of SPICE media; reconnecting starts empty.
 .SS Image inspection
 .B view_image
 accepts a literal path to PNG, JPEG, GIF, WebP, BMP or TIFF bytes, relative to
