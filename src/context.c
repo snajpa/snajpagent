@@ -2992,7 +2992,7 @@ remote_schema(json_t *tools, const struct snag_config *config, uint32_t wait, co
     json_t *names = json_array();
     struct snag_buf note = {.max = SNAG_MAX_EVENT_LINE};
     bool wg = !strcmp(name, "wireguard");
-    bool irc = !strcmp(name, "ssh_irc");
+    bool routing = !strcmp(name, "route");
     bool desktop = !strcmp(name, "vnc");
     int rc = -1;
     if (!names || !props || snag_buf_printf(&note, "Configured endpoint.") < 0) goto out;
@@ -3013,12 +3013,24 @@ remote_schema(json_t *tools, const struct snag_config *config, uint32_t wait, co
                 goto out;
         } else {
             if (!snag_json_string(profile, "user")) continue;
-            if (irc) {
-                int local = (int)json_integer_value(json_object_get(profile, "irc_local"));
-                int remote = (int)json_integer_value(json_object_get(profile, "irc_remote"));
-                if (!local) continue;
-                if (snag_buf_printf(&note, " %s: local %d, remote %d.", alias, local, remote) < 0)
-                    goto out;
+            if (routing) {
+                json_t *services = json_object_get(profile, "services");
+                if (!json_object_size(services)) continue;
+                if (snag_buf_printf(&note, " %s:", alias) < 0) goto out;
+                for (void *item = json_object_iter(services); item;
+                    item = json_object_iter_next(services, item)) {
+                    const json_t *service = json_object_iter_value(item);
+                    const char *key = json_object_iter_key(item);
+                    if (!json_object_get(service, "local")) {
+                        if (snag_buf_printf(&note, " %s (Unix socket);", key) < 0) goto out;
+                        continue;
+                    }
+                    int local = (int)json_integer_value(json_object_get(service, "local"));
+                    int remote = (int)json_integer_value(json_object_get(service, "remote"));
+                    bool back = json_is_true(json_object_get(service, "reverse"));
+                    if (snag_buf_printf(&note, " %s (local %d %s remote %d);", key,
+                            local, back ? "<-" : "->", remote) < 0) goto out;
+                }
             }
         }
         if (json_array_append_new(names, json_string(alias)) < 0) goto out;
@@ -3030,7 +3042,8 @@ remote_schema(json_t *tools, const struct snag_config *config, uint32_t wait, co
     if (snag_buf_terminate(&note) < 0 || snag_json_set_new(props, "endpoint",
             json_pack("{s:s,s:O,s:s}", "type", "string", "enum", names, "description",
                 (char *)note.data)) < 0) goto out;
-    if (!desktop && !irc && snag_json_set_new(props, "yield_ms",
+    if (!desktop && !routing && strcmp(name, "ssh_tunnel") &&
+        snag_json_set_new(props, "yield_ms",
             json_pack("{s:[s,s],s:i,s:I,s:s}", "type", "integer", "null", "minimum", 0,
                 "maximum", (json_int_t)wait, "description", "Wait in ms; 0 returns promptly. "
                 "Collect running handles with write_stdin.")) < 0) goto out;
@@ -3058,14 +3071,20 @@ remote_schemas(json_t *tools, const struct snag_config *config, uint32_t wait)
                 "enum", "upload", "download", "local", "type", "string", "description",
                 "Absolute path on this host.", "remote", "type", "string", "description",
                 "Absolute path on the SSH host, no globs.")) < 0 ||
-        remote_schema(tools, config, wait, "ssh_irc", "endpoint role",
-            "Open an SSH connection between configured IRC loopback ports. Local client: "
-            "start this, then irc_connect to 127.0.0.1:local. Local server: irc_host on "
-            "127.0.0.1:local first, then start this for the remote client. Returns a session "
-            "job ID, not proof of readiness. Use irc_state to check the connection and "
-            "running_commands show or stop by ID. No restart on resume.",
-            json_pack("{s:{s:s,s:[s,s],s:s}}", "role", "type", "string", "enum", "client",
-                "server", "description", "This machine's IRC role.")) < 0 ||
+        remote_schema(tools, config, wait, "ssh_tunnel", "endpoint action",
+            "Open, inspect or close one session SSH connection. ssh_exec, scp and SSH VNC "
+            "share it. Use route for configured services. Closing drops all its listeners. "
+            "WireGuard is independent: use the configured tunnel IP as SSH destination.",
+            json_pack("{s:{s:s,s:[s,s,s]}}", "action", "type", "string", "enum",
+                "open", "status", "close")) < 0 ||
+        remote_schema(tools, config, wait, "route", "endpoint service action",
+            "Add or remove one configured service on an open ssh_tunnel. TCP listeners are "
+            "loopback: -> connects a local client, <- serves a remote client. Unix listeners "
+            "return a local socket path for e.g. spice connect. Check the service separately. "
+            "Direct WireGuard services use their interface addresses without SSH.",
+            json_pack("{s:{s:s,s:[s,s]},s:{s:s,s:s}}", "action", "type", "string", "enum",
+                "add", "remove", "service", "type", "string", "description",
+                "Configured service name from the selected endpoint.")) < 0 ||
         remote_schema(tools, config, wait, "wireguard", "endpoint role action",
             "Manage a local WireGuard profile. Client initiates; server listens. Up and down "
             "change host networking beyond this session; their output is private. "

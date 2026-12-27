@@ -294,6 +294,9 @@ snag_mcp_http(struct snag_mcp_server *server, const char *url, const char *metho
     if (snag_http_init() != CURLE_OK || !(easy = curl_easy_init()) ||
         !(multi = curl_multi_init()) || snag_http_trust(easy) != CURLE_OK)
         goto done;
+    if (!strcmp(url, snag_mcp_string(server->config, "url")) &&
+        snag_http_route(easy, snag_mcp_string(server->config, "route"),
+            snag_mcp_string(server->config, "route_socket")) != CURLE_OK) goto done;
     if (configure_http(easy, &t, url, method, body, headers, timeout) < 0) goto done;
     if (curl_multi_add_handle(multi, easy) != CURLM_OK) goto done;
     int running = 1;
@@ -590,6 +593,8 @@ snag_mcp_watch_start(struct snag_mcp_server *server)
     }
     if (snag_http_init() != CURLE_OK || !(watch->easy = curl_easy_init()) ||
         !(watch->multi = curl_multi_init()) || snag_http_trust(watch->easy) != CURLE_OK ||
+        snag_http_route(watch->easy, snag_mcp_string(server->config, "route"),
+            snag_mcp_string(server->config, "route_socket")) != CURLE_OK ||
         configure_http(watch->easy, &watch->transfer, snag_mcp_string(server->config, "url"),
             server->legacy ? "GET" : "POST", watch->body, watch->headers, 0u) < 0 ||
         curl_multi_add_handle(watch->multi, watch->easy) != CURLM_OK) goto fail;

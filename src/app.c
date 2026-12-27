@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "app_internal.h"
+#include "tools_remote.h"
 #include "commands.h"
 #include "store_internal.h"
 #include "http.h"
@@ -150,6 +151,23 @@ snag_app_shutdown(struct app_state *app)
     app->input_closed = true;
     return true;
 }
+
+#ifndef _WIN32
+static int
+connection_wait(void *opaque, unsigned int delay)
+{
+    struct app_state *app = opaque;
+    if (delay) (void)snag_sleep_ms(delay);
+    return snag_app_shutdown(app) || snag_ui_leaving(&app->ui);
+}
+
+static int
+connection_notice(void *opaque, const char *message)
+{
+    struct app_state *app = opaque;
+    return snag_ui_text(&app->ui, SNAG_UI_WARNING, message);
+}
+#endif
 
 /* Owned by run_tracked_turn; never retained in app or session state. */
 static int
@@ -3135,6 +3153,12 @@ reload_config(struct app_state *app, char *error, size_t error_size)
     if (snag_config_load(&candidate, app->config_allow_create ? NULL : app->config_path,
             app->store.root_path, error, error_size) < 0)
         goto out;
+    if ((app->config->tunnels && !json_equal(app->config->remotes, candidate.remotes)) ||
+        ((candidate.connect || app->config->connect) &&
+            !json_equal(candidate.connect, app->config->connect))) {
+        snag_errorf(error, error_size, "Restart to change startup connections or live tunnels");
+        goto out;
+    }
     file_network = candidate.irc;
     merge_file_network(app, &candidate);
     if (snag_irc_normalize(&candidate, error, error_size) < 0) goto out;
@@ -3179,6 +3203,10 @@ reload_config(struct app_state *app, char *error, size_t error_size)
     candidate.mcp_credentials = app->config->mcp_credentials
         ? json_deep_copy(app->config->mcp_credentials) : json_array();
     if (!candidate.mcp_credentials) goto out;
+#ifndef _WIN32
+    candidate.tunnels = app->config->tunnels;
+    if (snag_remote_bind(&candidate, false, error, error_size) < 0) goto out;
+#endif
     mcp_candidate = snag_mcp_open(app->store.root_fd, &candidate);
     if (!mcp_candidate) goto out;
     rc = apply_network(app, &candidate, error, error_size);
@@ -8161,6 +8189,20 @@ run_owner(const struct snag_cli *cli, const char *program, struct snag_session_p
     if (snag_auth_config_open(app.store.root_fd, &config, error, sizeof(error)) < 0) {
         goto invalid;
     }
+    if (config.connect && !cli->list) {
+#ifndef _WIN32
+        int connected = snag_remote_connect(&config, connection_wait, connection_notice, &app,
+            error, sizeof(error));
+        if (connected < 0) goto invalid;
+        if (connected > 0) {
+            rc = 130;
+            goto out;
+        }
+#else
+        invalid_message = "Startup connections require a POSIX host";
+        goto invalid;
+#endif
+    }
     app.mcp = snag_mcp_open(app.store.root_fd, &config);
     if (!app.mcp) goto fail;
     if (cli->update_model_cache) {
@@ -8441,6 +8483,9 @@ out:
     snag_spice_close(&app.spice);
 #endif
     snag_mcp_close(app.mcp);
+#ifndef _WIN32
+    snag_remote_close(&config);
+#endif
     snag_session_close(&app.session);
     snag_store_close(&app.store);
     snag_auth_config_close(&config);

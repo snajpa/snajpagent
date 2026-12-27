@@ -3,8 +3,10 @@
 # Implementation status
 
 On POSIX, `remotes.json` enables client tools for SSH, SCP and VNC,
-loopback SSH jobs for IRC, and local WireGuard profile controls in either
-role. They use host utilities and an optional Python environment. The
+shared SSH tunnels with named loopback and Unix socket routes, and local
+WireGuard profile controls in either role. Each session can open configured
+connections before dialing its provider or MCP servers. These tools use host
+utilities and an optional Python environment. The
 `remote` terminal CLI remains separate. See *Configured machines* in snajpagent(1).
 
 Current source retains multiple independent persistent goals and model timers.

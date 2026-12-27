@@ -1543,6 +1543,7 @@ provider_request_setup(struct provider_ctx *ctx, const struct snag_credential *c
     /* Keep HTTP/1.1 for gateways which reset HTTP/2 Responses streams. The
      * owner's multi handle retains compatible connections between exchanges. */
     if (snag_http_provider_trust(ctx->curl, ctx->provider->ca_bundle) != CURLE_OK ||
+        snag_http_route(ctx->curl, ctx->provider->route, ctx->provider->route_socket) != CURLE_OK ||
         curl_easy_setopt(ctx->curl, CURLOPT_URL, endpoint) != CURLE_OK ||
         curl_easy_setopt(ctx->curl, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1) !=
             CURLE_OK ||
@@ -2574,6 +2575,7 @@ voice_connect(const struct snag_provider_config *provider, const struct snag_cre
 #endif
     CURL *curl = voice->curl;
     if (snag_http_provider_trust(curl, provider->ca_bundle) != CURLE_OK ||
+        snag_http_route(curl, provider->route, provider->route_socket) != CURLE_OK ||
         curl_easy_setopt(curl, CURLOPT_URL, url) != CURLE_OK ||
         curl_easy_setopt(curl, CURLOPT_CONNECT_ONLY, 2L) != CURLE_OK ||
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, voice->headers) != CURLE_OK ||

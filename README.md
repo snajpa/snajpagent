@@ -163,7 +163,11 @@ reserves Ctrl-W, press F2 followed by the window key. See the
 On POSIX, name trusted machines in the active dotdir’s `remotes.json`.
 Ask the agent to check a WireGuard profile, run a command over SSH, copy a
 file with SCP or use a VNC desktop. A desktop capture goes to the model
-provider. See [Configured machines](https://agent.snajpa.net/manual.html#Configured_machines)
+provider. Use `ssh_tunnel` to open a shared connection and `route` to add
+or remove named services. In `config.ini`, `connect = desk/vm` under `[tool]`
+opens a console route at startup. `route = desk/catalog` under an MCP server
+or provider opens a private socket before its first request.
+See [Configured machines](https://agent.snajpa.net/manual.html#Configured_machines)
 for credentials and a complete example.
 
 ## Work together

@@ -189,6 +189,7 @@ snag_config_free(struct snag_config *config)
     snag_rules_free(config->rules);
     json_decref(config->skills_roots);
     json_decref(config->remotes);
+    json_decref(config->connect);
     free(config->remote_root);
     json_decref(config->mcp_servers);
     for (size_t i = 0u; i < json_array_size(config->mcp_credentials); ++i) {
@@ -701,7 +702,7 @@ claim_key(struct parse_state *state, const char *key)
 {
     /* Keys live through parse_file: borrowed text or canonical alias literals. */
     if ((state->section == SECTION_IRC && strcmp(key, "client") == 0) ||
-        (state->section == SECTION_TOOL && strcmp(key, "secret") == 0))
+        (state->section == SECTION_TOOL && snag_string_in(key, "secret connect")))
         return 0;
     for (size_t i = 0; i < sizeof(state->seen_keys) / sizeof(state->seen_keys[0]); ++i) {
         if (!state->seen_keys[i]) {
@@ -826,7 +827,7 @@ parse_mcp(struct parse_state *state, const char *key, const char *value)
             if (!name || !*name) goto invalid;
         }
     } else if (snag_string_in(key,
-        "url resource issuer client_id client_secret scope identity redirect_uri")) {
+        "url route resource issuer client_id client_secret scope identity redirect_uri")) {
         if (!*value) return snag_errno(EINVAL);
         if (!strcmp(key, "client_secret")) {
             struct snag_secret_source source = {0};
@@ -1111,6 +1112,8 @@ parse_setting(struct parse_state *state, const char *key, const char *value)
             }
             return parse_u32(value, 0, 4000000u, &provider->auto_compact_input_tokens);
         }
+        if (!strcmp(key, "route"))
+            return *value ? copy_value(provider->route, sizeof(provider->route), value) : -1;
         if (!strcmp(key, "base_url"))
             return copy_base_url(provider->base_url, sizeof(provider->base_url), value);
         if (!strcmp(key, "api_key"))
@@ -1163,6 +1166,13 @@ parse_setting(struct parse_state *state, const char *key, const char *value)
         }
         break;
     case SECTION_TOOL:
+        if (!strcmp(key, "connect")) {
+            if (!*value) goto invalid;
+            if (!config->connect) config->connect = json_array();
+            if (!config->connect || json_array_append_new(config->connect, json_string(value)) < 0)
+                return -1;
+            return 0;
+        }
         if (!strcmp(key, "shell")) {
             if (!snag_path_root_len(value)) goto invalid;
             char *copy = snag_strdup_checked(value, SNAG_CONFIG_PATH_MAX);
@@ -1670,6 +1680,35 @@ remote_name(const char *s)
 }
 
 static bool
+remote_port(const json_t *value)
+{
+    return json_is_integer(value) && json_integer_value(value) > 0 &&
+        json_integer_value(value) <= 65535;
+}
+
+static bool
+remote_services(json_t *services)
+{
+    if (!json_is_object(services)) return false;
+    for (void *it = json_object_iter(services); it; it = json_object_iter_next(services, it)) {
+        const json_t *service = json_object_iter_value(it);
+        if (!remote_name(json_object_iter_key(it))) return false;
+        const char *path = snag_json_string(service, "socket");
+        if (path) {
+            if (json_object_size(service) != 1u || *path != '/' || strpbrk(path, ":\\\r\n"))
+                return false;
+        } else if (json_object_size(service) == 1u) {
+            if (!remote_port(json_object_get(service, "remote"))) return false;
+        } else if (!snag_json_arg_keys(service, "local remote", "reverse", NULL, 0u) ||
+            !remote_port(json_object_get(service, "local")) ||
+            !remote_port(json_object_get(service, "remote")) ||
+            (json_object_get(service, "reverse") &&
+                !json_is_boolean(json_object_get(service, "reverse")))) return false;
+    }
+    return true;
+}
+
+static bool
 remote_valid(const json_t *profile)
 {
     const char *host = snag_json_string(profile, "host");
@@ -1677,14 +1716,15 @@ remote_valid(const json_t *profile)
     const char *client = snag_json_string(profile, "wg_client");
     const char *server = snag_json_string(profile, "wg_server");
     if (!snag_json_arg_keys(profile, "", "host user port identity irc_local irc_remote "
-            "vnc_port vnc_user vnc_direct wg_client wg_server", NULL, 0u)) return false;
+            "vnc_port vnc_user vnc_direct wg_client wg_server services", NULL, 0u)) return false;
     for (void *it = json_object_iter((json_t *)profile); it;
         it = json_object_iter_next((json_t *)profile, it)) {
         const char *key = json_object_iter_key(it);
         json_t *value = json_object_iter_value(it);
         if (snag_string_in(key, "port irc_local irc_remote vnc_port")) {
-            if (!json_is_integer(value) || json_integer_value(value) < 1 ||
-                json_integer_value(value) > 65535) return false;
+            if (!remote_port(value)) return false;
+        } else if (!strcmp(key, "services")) {
+            if (!user || !remote_services(value)) return false;
         } else if (!strcmp(key, "vnc_direct")) {
             if (!json_is_boolean(value)) return false;
         } else {
@@ -1715,6 +1755,25 @@ remote_valid(const json_t *profile)
     return user != NULL;
 }
 
+/* Expand the original two-port setting into two ordinary named routes. */
+static bool
+expand_irc(json_t *profile)
+{
+    json_t *local = json_object_get(profile, "irc_local");
+    if (!local) return true;
+    json_t *remote = json_object_get(profile, "irc_remote");
+    json_t *services = json_object_get(profile, "services");
+    if (!services) {
+        if (json_object_set_new(profile, "services", json_object()) < 0) return false;
+        services = json_object_get(profile, "services");
+    }
+    return !json_object_get(services, "irc-client") && !json_object_get(services, "irc-server") &&
+        !json_object_set_new(services, "irc-client",
+            json_pack("{s:O,s:O}", "local", local, "remote", remote)) &&
+        !json_object_set_new(services, "irc-server",
+            json_pack("{s:O,s:O,s:b}", "local", local, "remote", remote, "reverse", 1));
+}
+
 static int
 load_remotes(struct snag_config *config, const char *dotdir, char *error, size_t size)
 {
@@ -1731,7 +1790,8 @@ load_remotes(struct snag_config *config, const char *dotdir, char *error, size_t
         for (void *it = valid ? json_object_iter(profiles) : NULL; it;
             it = json_object_iter_next(profiles, it)) {
             if (!remote_name(json_object_iter_key(it)) ||
-                !remote_valid(json_object_iter_value(it))) {
+                !remote_valid(json_object_iter_value(it)) ||
+                !expand_irc(json_object_iter_value(it))) {
                 valid = false;
                 break;
             }
@@ -1772,6 +1832,26 @@ snag_config_load(struct snag_config *config, const char *explicit_path, const ch
         path, explicit_path != NULL, &text, &file_stat, &private_file, NULL, error, error_size);
     if (read_rc < 0) goto out;
     if (read_rc == 0 && parse_file(config, (char *)text.data, error, error_size) < 0) goto out;
+    /* Explicit prerequisites (e.g. WireGuard) always precede URL routes. */
+    for (size_t i = 0; i < config->provider_count; ++i) {
+        const char *route = config->providers[i].route;
+        if (!*route) continue;
+        if (!config->connect) config->connect = json_array();
+        if (!config->connect || json_array_append_new(config->connect, json_string(route)) < 0)
+            goto out;
+    }
+    for (void *it = json_object_iter(config->mcp_servers); it;
+        it = json_object_iter_next(config->mcp_servers, it)) {
+        const json_t *server = json_object_iter_value(it);
+        json_t *route = json_object_get(server, "route");
+        if (!route || json_is_false(json_object_get(server, "enabled"))) continue;
+        if (!config->connect) config->connect = json_array();
+        if (!config->connect || json_array_append(config->connect, route) < 0) goto out;
+    }
+    if (config->connect && !private_file) {
+        snag_errorf(error, error_size, "Startup connections require an owner-only config");
+        goto out;
+    }
     rc = validate_config(config, read_rc != 0 || private_file, error, error_size);
     if (rc == 0 && dotdir) {
         rc = load_remotes(config, dotdir, error, error_size);

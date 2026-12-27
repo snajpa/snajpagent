@@ -3,7 +3,6 @@
 #include "fs.h"
 #include "json.h"
 #include "tools.h"
-#include "tools_remote.h"
 #include "term.h"
 
 #include <errno.h>
@@ -93,7 +92,6 @@ snag_app_running_snapshot(struct app_state *app)
 
 static int
 start_job(struct app_state *app, const json_t *job, bool resuming,
-    const struct snag_response_item *irc,
     const struct snag_credential *credential, char *error, size_t size)
 {
     const char *id = snag_json_string(job, "id");
@@ -105,7 +103,7 @@ start_job(struct app_state *app, const json_t *job, bool resuming,
     if (snag_tools_pinned_start(id,
             snag_json_string(job, resuming ? "on_resume" : "command"),
             snag_json_string(job, "workdir"), snag_json_string(job, "shell"), fds,
-            app->config, credential, irc, error, size) == 0) return 0;
+            app->config, credential, error, size) == 0) return 0;
 failed:
     for (unsigned int s = 0u; s < 2u; ++s)
         if (fds[s] >= 0) close(fds[s]);
@@ -123,7 +121,7 @@ snag_app_running_resume(struct app_state *app)
         const json_t *job = json_array_get(app->session.pinned_commands, i);
         char error[256] = {0};
         if (!resume_enabled(job)) continue;
-        if (start_job(app, job, true, NULL, NULL, error, sizeof(error)) < 0 &&
+        if (start_job(app, job, true, NULL, error, sizeof(error)) < 0 &&
             snag_ui_text(&app->ui, SNAG_UI_WARNING, error) < 0) return -1;
     }
     return snag_app_running_snapshot(app);
@@ -225,22 +223,7 @@ snag_app_running_tool(struct app_state *app, const struct snag_response_item *ca
     const char *hook = NULL, *workdir = NULL, *data = NULL;
     bool eof = false;
     *result = NULL;
-    const struct snag_response_item *irc = !strcmp(call->name, "ssh_irc") ? call : NULL;
-    if (irc) {
-        if (!snag_remote_arguments(irc, error, size)) goto refused;
-        const char *endpoint = snag_json_string(irc->arguments, "endpoint");
-        const json_t *profile = json_object_get(app->config->remotes, endpoint);
-        if (!json_object_get(profile, "irc_local")) {
-            snag_errorf(error, size, "IRC ports are not configured for this endpoint");
-            goto refused;
-        }
-        /* Store an inert label. Only this call can supply the native SSH argv;
-         * resume has no command hook and cannot reopen the connection. */
-        name = !strcmp(snag_json_string(irc->arguments, "role"), "server") ?
-            "ssh_irc server" : "ssh_irc client";
-        command = endpoint;
-        action = "start";
-    } else if (!snag_json_arg_keys(call->arguments, "action",
+    if (!snag_json_arg_keys(call->arguments, "action",
             "id name command on_resume workdir data eof", error, size) ||
         !snag_json_arg_text(call->arguments, "action", 1u, 8u, false, &action, error, size) ||
         !snag_json_arg_text(call->arguments, "id", 1u, 128u, true, &id, error, size) ||
@@ -299,7 +282,7 @@ snag_app_running_tool(struct app_state *app, const struct snag_response_item *ca
             json_decref(job);
             return -1;
         }
-        rc = start_job(app, job, false, irc, credential, error, size);
+        rc = start_job(app, job, false, credential, error, size);
         json_t *state = job_state(app, job);
         json_decref(job);
         *result = result_value(state, rc == 0);

@@ -12,7 +12,9 @@
   host folder over WebDAV. Folder writes require explicit opt-in.
 - Configure named POSIX endpoints for SSH commands, SCP transfers, WireGuard
   client and server profiles, and VNC desktops. Connect IRC in either direction
-  over SSH or use the WireGuard addresses directly.
+  over SSH or use the WireGuard addresses directly. Share one SSH login across
+  commands, desktops, IRC, providers and MCP servers. Select services by name
+  with `route` and open required connections at startup from the active config.
 - In Vim NORMAL mode, `i`, `Insert`, `a`, `I` and `A` attach the running
   session before entering INSERT. `A` appends at line end on the first
   attachment, too. The pane stays in NORMAL if attachment fails.

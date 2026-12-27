@@ -7342,7 +7342,7 @@ exec_command, write_stdin, read_tool_output, set_command_shell, running_commands
 See Pinned PTY jobs for restart behavior.
 .TP
 .B Configured machines
-ssh_exec, scp, wireguard, ssh_irc, vnc. Each appears for configured endpoints.
+ssh_exec, scp, wireguard, ssh_tunnel, route, vnc. Each appears for configured endpoints.
 .TP
 .B Filesystem exploration
 list_files, read_file, grep.
@@ -7495,7 +7495,13 @@ For example, to reach a workstation at its WireGuard address:
       "host": "10.20.0.2", "user": "operator",
       "identity": "/home/me/.ssh/desk_ed25519",
       "vnc_port": 5900, "vnc_user": "operator",
-      "irc_local": 7100, "irc_remote": 7200,
+      "services": {
+        "chat": {"local": 7100, "remote": 7200},
+        "host": {"local": 7100, "remote": 7200, "reverse": true},
+        "vm": {"socket": "/run/user/1000/console.sock"},
+        "model": {"remote": 8080},
+        "catalog": {"remote": 8081}
+      },
       "wg_client": "deskout", "wg_server": "deskin"
     }
   }
@@ -7504,9 +7510,9 @@ For example, to reach a workstation at its WireGuard address:
 The file holds up to 64 KiB of JSON. Use unique names starting with a
 letter or digit, followed by letters, digits, periods, underscores or
 hyphens. The model sees applicable names in each tool's endpoint list,
-including available roles, IRC ports and desktop transport where relevant.
+including available roles, services and desktop transport where relevant.
 Omit unused fields. Specify ports as integers from 1 to 65535.
-All five tools require a writable turn. Treat these tools as granting the
+Machine tools require a writable turn. Treat these tools as granting the
 model the account's permissions. Machine names select settings for these
 tools; ordinary command and file access still apply. Protect the dotdir,
 PATH and tools from other users. Keep secrets out of arguments and prompts:
@@ -7534,7 +7540,7 @@ field. The client also reads the launching user's ~/.ssh/known_hosts and
 ~/.ssh/known_hosts2 and retains OpenSSH's system trust files. It refuses
 unknown keys and never enrolls or updates keys. Verify a replacement with
 the administrator before changing a trust file. These checks cover commands,
-file copies, SSH desktop connections and IRC forwarding.
+file copies, SSH desktop connections and service forwarding.
 .PP
 .B ssh_exec
 requires endpoint and command. The remote shell interprets the command
@@ -7588,26 +7594,96 @@ Status runs wg show for that interface and reports each peer public key
 and last handshake time in Unix seconds. Zero means no handshake yet.
 Send traffic to the configured peer to initiate a handshake. Use
 read_tool_output to page long status results.
+.SS "Share an SSH connection"
+The model opens one connection with
+.B ssh_tunnel
+(action=open, endpoint=desk). Until it closes, ssh_exec, scp and SSH VNC
+on desk share that login. Use action=status to see open and listeners.
+Use action=close when finished. The session owner closes SSH on exit.
+Opening a connection requires OpenSSH multiplexing and the same verified
+host keys as a single command. When a shared link dies, reopen it and add
+its routes again. Check delivery before retrying an interrupted operation.
+.PP
+Use
+.B route
+with action=add or remove, endpoint=desk and a name from services. For
+example, add chat and vm on the same connection. Removing chat leaves vm
+available. The returned listeners object maps active services to addresses
+or socket paths. A listener confirms forwarding setup; check the application
+at the other end separately. Only the operator's configured services on
+these two machines are available. Choose among these service definitions:
+.IP \(bu 2
+local and remote: TCP from local loopback to remote loopback. Add
+reverse=true to listen on the SSH machine and reach the local service.
+.IP \(bu 2
+remote alone: a private local Unix socket to a remote loopback TCP port.
+Each session gets its own directory, so a second session can use the same
+configuration without competing for a local port.
+.IP \(bu 2
+socket: a private local Unix socket to the specified absolute Unix socket
+on the SSH machine. Allow Unix socket forwarding there. For vm, pass the
+returned path as socket to spice with action=connect and a client name on
+a build with SPICE support. Disconnect the console before removing its route.
+.SS "Connect at startup"
+The selected configuration file controls which connections each new or
+resumed session opens. Set mode 600. For example, with the desk entry above:
+.PP
+.nf
+  [tool]
+  connect = wireguard:desk/client
+  connect = desk/vm
+
+  [provider lab]
+  base_url = https://model.example.test/v1
+  route = desk/model
+  api_key = ${LAB_KEY}
+
+  [mcp inventory]
+  url = https://inventory.example.test/mcp
+  route = desk/catalog
+.fi
+.PP
+Merge these keys into your existing sections. Select lab as the provider
+and replace the example URLs with the names the services expect. Repeat
+connect in dependency order. Use wireguard:desk/server for the listening
+profile, desk for SSH alone, or desk/service for SSH plus a listener. Omit
+the WireGuard entry for an existing system tunnel. An active interface
+is reused. WireGuard belongs to the host and stays up after session exit.
+Use WireGuard addresses and the profile's AllowedIPs to reach services
+directly. For SSH over WireGuard use the peer's tunnel address as host.
+.PP
+Provider and MCP route entries automatically request their listeners after
+explicit connect entries, before the first request. Use a private socket
+service (remote alone or socket). The HTTP client keeps the URL, Host header
+and TLS identity. It bypasses environment proxies for that request and fails
+if the listener is unavailable. Use the original service's trust settings.
+The MCP route covers the configured server URL, including tool discovery,
+calls and subscriptions. Separate authorization endpoints use their own
+network paths. The MCP tools command also starts configured connections.
+.PP
+Invalid names stop startup. Connection failures retry with increasing delays
+up to eight seconds until success or Ctrl-C. This waits for the tunnel and
+listeners; application login and request retries are separate. A fixed TCP
+port in use will keep retrying. Use private sockets for concurrent sessions.
+The model cannot remove a required listener or close its SSH connection.
+Restart to change startup connections. Routes added by the model last only
+until removed or the owner exits.
 .SS "IRC over WireGuard or SSH"
 For WireGuard, use irc_host on the local tunnel address and irc_connect on
 the other machine with that address and port. Restrict access to trusted
-peers. For SSH, configure both irc_local and irc_remote. Keep the SSH
-server's GatewayPorts set to no or clientspecified so that a remote
-listener stays on loopback. Permit only the intended ports. Other users
-of either machine can reach its loopback listener. IRC has no built-in
-authentication or encryption.
+peers. For SSH, open desk and choose one direction:
+.IP \(bu 2
+Join an existing room on the SSH machine's 127.0.0.1:7200: add chat,
+then use irc_connect on 127.0.0.1:7100.
+.IP \(bu 2
+Host here: use irc_host on 127.0.0.1:7100, add host and connect the other
+machine's client to 127.0.0.1:7200. The SSH client runs here in both cases.
 .PP
-.B ssh_irc
-requires endpoint and role. Use role=client to join a room hosted on the
-SSH machine's 127.0.0.1:7200 in this example. Start the job, then use
-irc_connect on 127.0.0.1:7100. For role=server, first use irc_host on
-127.0.0.1:7100. Start the job, then connect the other machine's client to
-127.0.0.1:7200. The SSH client runs here in both cases.
-.PP
-Save the returned job ID. Use running_commands show for launch errors and
-irc_state to verify joined members. The session owner keeps SSH alive across
-turns. Disconnect the IRC endpoint before using running_commands stop with
-the job ID. A new owner must open a new connection after resume.
+Use irc_state to check membership. Keep the SSH server's GatewayPorts set
+to no or clientspecified so that a remote listener stays on loopback. Permit
+only the intended ports. Other users of either machine can reach its loopback
+listener. IRC has no built-in authentication or encryption. Existing profiles
+with irc_local and irc_remote supply the service names irc-client and irc-server.
 .SS "VNC desktop client"
 Enable Screen Sharing or an existing VNC service on the other machine. Set
 vnc_port to its port. The client uses SSH to the service on that machine's

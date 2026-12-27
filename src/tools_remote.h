@@ -5,6 +5,13 @@
 #include "tools.h"
 
 struct snag_child;
+char **snag_tools_environment(const struct snag_config *);
+int snag_remote_connect(struct snag_config *, snag_tool_pump_fn, int (*)(void *, const char *),
+    void *, char *, size_t);
+int snag_remote_bind(struct snag_config *, bool, char *, size_t);
+void snag_remote_close(struct snag_config *);
+int snag_remote_route(struct snag_config *, const struct snag_response_item *, snag_tool_pump_fn,
+    void *, json_t **);
 bool snag_remote_arguments(const struct snag_response_item *, char *, size_t);
 int snag_remote_start(struct snag_child *, const struct snag_response_item *,
     const struct snag_config *, char **, char *, size_t);

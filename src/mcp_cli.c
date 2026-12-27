@@ -4,6 +4,7 @@
 #include "cli.h"
 #include "store.h"
 #include "term_host.h"
+#include "tools_remote.h"
 
 #include <signal.h>
 #include <stdio.h>
@@ -27,6 +28,15 @@ pump(void *opaque, uint32_t wait_ms)
     return wait_ms && snag_sleep_ms(wait_ms) < 0 ? 2 : 0;
 }
 
+#ifndef _WIN32
+static int
+connection_notice(void *opaque, const char *message)
+{
+    (void)opaque;
+    return fprintf(stderr, "%s\n", message);
+}
+#endif
+
 int
 snag_mcp_cli(const struct snag_cli *cli)
 {
@@ -48,13 +58,25 @@ snag_mcp_cli(const struct snag_cli *cli)
     }
     dotdir = snag_app_dotdir(cli->dotdir, error, sizeof(error));
     if (!dotdir || snag_config_load(&config, cli->config_path, dotdir, error, sizeof(error)) < 0 ||
-        snag_store_open(&store, dotdir, error, sizeof(error)) < 0 ||
-        !(client = snag_mcp_open(store.root_fd, &config))) goto done;
+        snag_store_open(&store, dotdir, error, sizeof(error)) < 0) goto done;
     cancelled = 0;
     if (snag_shutdown_install(&shutdown, cancel, false) < 0) goto done;
     signals = true;
     const char *verb = cli->mcp_argc ? cli->mcp_argv[0] : "list";
     const char *name = cli->mcp_argc == 2 ? cli->mcp_argv[1] : "";
+#ifndef _WIN32
+    if (config.connect && snag_string_in(verb, "tools status reload login logout") &&
+        json_object_get(config.mcp_servers, name)) {
+        int connected = snag_remote_connect(&config, pump, connection_notice, NULL, error,
+            sizeof(error));
+        if (connected) {
+            if (connected > 0) rc = 130;
+            goto done;
+        }
+    }
+#endif
+    client = snag_mcp_open(store.root_fd, &config);
+    if (!client) goto done;
     struct snag_mcp_server *server = NULL;
     for (size_t i = 0u; i < client->count; ++i)
         if (!strcmp(client->servers[i].name, name)) server = &client->servers[i];
@@ -103,6 +125,9 @@ snag_mcp_cli(const struct snag_cli *cli)
 done:
     if (signals) snag_shutdown_detach(&shutdown);
     snag_mcp_close(client);
+#ifndef _WIN32
+    snag_remote_close(&config);
+#endif
     snag_store_close(&store);
     snag_config_free(&config);
     snag_buf_free(&report);

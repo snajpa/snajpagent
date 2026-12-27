@@ -365,8 +365,8 @@ remove_env_entry(const char *entry, const struct snag_config *config)
     return false;
 }
 
-static char **
-filtered_environment(const struct snag_config *config)
+char **
+snag_tools_environment(const struct snag_config *config)
 {
     size_t kept = 0;
     char **env = snag_environment_entries();
@@ -889,7 +889,7 @@ start_command(const char *handle, const char *command, const struct snag_respons
         size_t len = strlen(proc->secrets.values[i]);
         if (len > proc->max_secret) proc->max_secret = len;
     }
-    env = filtered_environment(config);
+    env = snag_tools_environment(config);
     if (!env) {
         snag_errorf(error, error_size, "cannot allocate tool environment");
         goto out;
@@ -1277,8 +1277,7 @@ snag_tools_run(const struct snag_response_item *call, const struct snag_config *
 int
 snag_tools_pinned_start(const char *id, const char *command, const char *workdir,
     const char *shell, const int fds[2], const struct snag_config *config,
-    const struct snag_credential *credential, const struct snag_response_item *irc,
-    char *error, size_t size)
+    const struct snag_credential *credential, char *error, size_t size)
 {
     size_t used = 0u;
     for (size_t i = 0u; i < process_capacity; ++i)
@@ -1294,7 +1293,7 @@ snag_tools_pinned_start(const char *id, const char *command, const char *workdir
     }
     struct snag_output_limit limit = {.bytes = config->tool_output_bytes,
         .requested_bytes = config->tool_output_bytes};
-    if (start_command(id, command, irc, workdir, irc ? "" : NULL, 0u, limit, !irc,
+    if (start_command(id, command, NULL, workdir, NULL, 0u, limit, true,
             config, shell, credential, error, size) < 0) return -1;
     struct managed_process *proc = find_process(id);
     proc->pinned = true;

@@ -114,6 +114,8 @@ struct snag_provider_config {
      * transport slot instead of a developer item. */
     bool leading_instructions;
     char base_url[SNAG_CONFIG_URL_MAX];
+    char route[SNAG_CONFIG_URL_MAX];
+    char route_socket[108]; /* Private per-owner Unix listener, never a URL rewrite. */
     char ca_bundle[SNAG_CONFIG_PATH_MAX];
     struct snag_secret_source api_key;
     /* Borrowed runtime snapshot; the session owner controls its lifetime. */
@@ -230,7 +232,8 @@ struct snag_config {
     uint32_t display_output_bytes;
     uint32_t output_cache_bytes;
     struct snag_rules *rules;
-    json_t *remotes;
+    json_t *remotes, *connect;
+    struct snag_tunnel *tunnels; /* Session-owned, never shared between loaded configs. */
     char *remote_root;
     json_t *skills_roots; /* NULL selects only dotdir/skills; [] disables lookup. */
     json_t *mcp_servers; /* Named native MCP configurations. */

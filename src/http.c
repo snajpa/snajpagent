@@ -77,3 +77,14 @@ snag_http_trust(CURL *curl)
     return CURLE_OK;
 #endif
 }
+
+/* Keep the URL, Host header, SNI, and certificate checks. A configured route
+ * must fail closed even in clients which haven't opened a session. */
+CURLcode
+snag_http_route(CURL *curl, const char *route, const char *socket)
+{
+    if (!route || !*route) return CURLE_OK;
+    if (!socket || *socket != '/') return CURLE_COULDNT_CONNECT;
+    CURLcode rc = curl_easy_setopt(curl, CURLOPT_PROXY, "");
+    return rc == CURLE_OK ? curl_easy_setopt(curl, CURLOPT_UNIX_SOCKET_PATH, socket) : rc;
+}

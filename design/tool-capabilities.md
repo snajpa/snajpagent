@@ -23,12 +23,15 @@ runtime, invalid process handles, and configured tool rules.
 
 On POSIX the operator enables machine tools in the active dotdir’s
 `remotes.json`. Each schema lists only aliases with that capability.
-Read-only turns see the same schemas and reject all five calls before launch.
+Read-only turns see the same schemas and reject machine calls before launch.
 
 `ssh_exec`, `scp` and `wireguard` share ordinary command admission, handles,
 output paging, cancellation and replay. WireGuard profile changes discard
-both streams before journaling to protect key material. `ssh_irc` uses a
-pinned job with no resume hook. Its ID stays valid across turns. `vnc` uses
+both streams before journaling to protect key material. `ssh_tunnel` owns one
+OpenSSH master per session and endpoint. `route` adds or removes configured
+listeners on that master. Both use host argument vectors directly. Startup
+connections and provider and MCP routes use the same state. Private Unix
+sockets carry HTTP with the original URL and TLS identity. `vnc` uses
 the bounded helper runner and returns screens through the image asset path.
 All SSH connections use the same host trust and public key policy. The
 terminal wrapper `snajpagent remote` owns a separate interactive transport.
