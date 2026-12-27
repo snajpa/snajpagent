@@ -1614,9 +1614,9 @@ item_by_field(json_t *items, const char *key, const char *value)
 }
 
 #if SNAJPAGENT_VM && !defined(_WIN32)
-#define BASE_TOOL_COUNT 42u
+#define BASE_TOOL_COUNT (42u + SNAJPAGENT_SPICE)
 #else
-#define BASE_TOOL_COUNT 40u
+#define BASE_TOOL_COUNT (40u + SNAJPAGENT_SPICE)
 #endif
 
 static json_t *
@@ -1627,6 +1627,7 @@ assert_optional_tool_contract(json_t *tool)
     } order[] = {{"exec_command", "command"}, {"write_stdin", "handle"},
         {"read_tool_output", "handle stream"}, {"running_commands", "action"},
         {"sessions", "action"}, {"vim_workspace", "action"}, {"set_command_shell", "path"},
+        {"spice", "action"},
         {"apply_patch", "patch"}, {"create_goal", "objective"}, {"update_goal", "action"},
         {"irc_send", "text"}, {"irc_state", ""}, {"irc_topic", "topic"}, {"irc_nick", "nick"},
         {"get_cwd", ""}, {"cd", "path"}, {"work_context", "action"},
@@ -1926,6 +1927,7 @@ test_read_only_and_queue_controllers(struct snag_store *store, const char *temp)
                 "irc_sleep", "irc_compact", "create_goal", "update_goal", "timer",
                 "defer_steering"};
             assert(json_array_size(ts) == BASE_TOOL_COUNT + config.allow_model_change);
+            assert((item_by_field(ts, "name", "spice") != NULL) == SNAJPAGENT_SPICE);
 #if SNAJPAGENT_VM && !defined(_WIN32)
             assert(item_by_field(ts, "name", "sessions"));
             assert(item_by_field(ts, "name", "vim_workspace"));

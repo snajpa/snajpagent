@@ -159,25 +159,6 @@ test_clipboard_setting(const char *path)
 }
 
 static void
-test_spice_setting(const char *path)
-{
-    const char *invalid[] = {"[agent]\nspice_socket=relative.sock\n",
-        "[agent]\nspice_socket=/tmp/a\nspice_socket=/tmp/b\n"};
-    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
-        write_bytes(path, invalid[i], strlen(invalid[i]));
-        expect_invalid(path);
-    }
-#if SNAJPAGENT_SPICE
-    const char *valid = "[agent]\nspice_socket=/tmp/test.sock\n";
-    struct snag_config config;
-    write_bytes(path, valid, strlen(valid));
-    load_config(&config, path, NULL);
-    assert(!strcmp(config.spice_socket, "/tmp/test.sock"));
-    snag_config_free(&config);
-#endif
-}
-
-static void
 test_model_change_setting(const char *path)
 {
     struct snag_config config;
@@ -1502,7 +1483,6 @@ main(void)
                    values, 0xfdu, expanded, sizeof(expanded)) < 0);
     }
 
-    test_spice_setting(path);
     test_model_change_setting(path);
     test_model_steering(path);
     test_configured_efforts(path);

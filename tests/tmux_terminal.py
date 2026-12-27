@@ -79,6 +79,8 @@ NATIVE_FUNCTION_NAMES = {
     "create_goal", "update_goal", "timer", "defer_steering",
     "get_cwd", "cd", "work_context", "skills", "running_commands",
 }
+if os.environ.get("SNAJPAGENT_TEST_WITH_SPICE") == "1":
+    NATIVE_FUNCTION_NAMES.add("spice")
 
 
 def read_events(dotdir):
