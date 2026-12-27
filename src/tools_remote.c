@@ -373,8 +373,11 @@ http_socket(struct snag_config *config, const char *entry, bool validate)
 {
     const char *name = strchr(entry, '/');
     if (!name || name == entry) return NULL;
-    char *alias = strndup(entry, (size_t)(name - entry));
+    size_t length = (size_t)(name - entry);
+    char *alias = malloc(length + 1u);
     if (!alias) return NULL;
+    memcpy(alias, entry, length);
+    alias[length] = '\0';
     const json_t *profile = json_object_get(config->remotes, alias);
     const json_t *service = json_object_get(json_object_get(profile, "services"), ++name);
     struct snag_tunnel *t = *find_tunnel(config, alias);

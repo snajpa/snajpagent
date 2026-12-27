@@ -89,6 +89,11 @@ class PortabilityTests(unittest.TestCase):
             result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_route_lookup_uses_legacy_bsd_string_api(self):
+        # FreeBSD 5.1, NetBSD 2.0 and OpenBSD 3.5 lack strndup.
+        source = (ROOT / 'src/tools_remote.c').read_text()
+        self.assertNotRegex(source, r'\bstrndup\s*\(')
+
     def test_runtime_curl_patch_does_not_modify_build_tools(self):
         overlay = (ROOT / 'nix/source-mirrors.nix').read_text()
         self.assertNotIn('curl-mbedtls-write.patch', overlay)
