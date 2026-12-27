@@ -33,7 +33,8 @@ keeps its separate pinned toolchain.
 The shell includes the native C/C++ toolchain, GNU make, pkg-config, CMake,
 Ninja, Rust/Cargo, Python, Git, tmux, ps, less and manual formatters. It supplies
 Jansson, libyaml, zlib, Zstandard, curl, FFmpeg, Poppler, PNG, archive/XML
-libraries and the patched `snajpagent-vterm` terminal library.
+libraries and the patched `snajpagent-vterm` terminal library. It includes
+spice-gtk, spice-protocol and GLib for the directly linked SPICE console.
 
 Audio development uses the repository's patched miniaudio, libdatachannel,
 SpeexDSP and Whisper inputs, plus Opus and the ICE/DTLS/SRTP libraries.

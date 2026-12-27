@@ -36,6 +36,7 @@ let
   libraries = [
     pkgs.jansson pkgs.libyaml pkgs.zlib pkgs.zstd pkgs.curl
     pkgs.ffmpeg-headless pkgs.poppler pkgs.libpng pkgs.libarchive pkgs.libxml2
+    pkgs.spice-gtk pkgs.spice-protocol pkgs.glib
     terminal voice.rtc voice.juice voice.tls voice.srtp voice.speex voice.opus pkgs.usrsctp
   ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.alsa-lib pkgs.libpulseaudio ];
   tools = [

@@ -56,7 +56,8 @@ class NixDevelopment(unittest.TestCase):
         header = (Path(miniaudio.group(1)) / "miniaudio.h").read_text()
         self.assertRegex(header, r"#define MA_VERSION_REVISION\s+23\b")
         result = subprocess.run(["pkg-config", "--exists", "snajpagent-vterm", "speexdsp",
-                                 "libavformat", "poppler", "yaml-0.1", "libzstd"],
+                                 "libavformat", "poppler", "yaml-0.1", "libzstd",
+                                 "spice-client-glib-2.0 >= 0.39", "libpng"],
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 

@@ -4,9 +4,10 @@ set -eu
 
 # Require the selected dependencies so configure cannot silently reduce coverage.
 ./configure --debug --require-av --require-pdf --require-audio-device
-for setting in WITH_VM WITH_AV WITH_PDF WITH_AUDIO_DEVICE; do
+for setting in WITH_VM WITH_SPICE WITH_AV WITH_PDF WITH_AUDIO_DEVICE; do
     grep -Eq "^$setting [?:]?= 1$" config.mk
 done
+pkg-config --exists 'spice-client-glib-2.0 >= 0.39' libpng
 test "$WITH_RESIDENT_VOICE" = 1
 test -r "$RESIDENT_SPEECH_LIB"
 make -j"${NIX_BUILD_CORES:-2}" BUILD_VERSION=nix-development \
