@@ -84,8 +84,9 @@ static const char *const help_rows[] = {
     "COMMAND-LINE: Tab/Shift-Tab complete commands and options; Enter executes",
     ":attach [ID]: control a running owner    o/:history SESSION: read-only",
     ":classic [SESSION]: use its full terminal; /s d returns to this workspace",
-    "i/a/I/A: edit prompt    Esc: NORMAL    Enter: submit    Ctrl-J: newline",
-    "INSERT Tab: complete /commands or @nicknames; queue an active draft",
+    "i or Insert: attach and type    a: after cursor    I: first nonblank    A: line end",
+    "INSERT needs control. :session resumes a stopped session. Esc: NORMAL    Enter: submit",
+    "Ctrl-J: newline    INSERT Tab: complete /commands or @nicknames; queue an active draft",
     "INSERT Ctrl-P/Ctrl-N: prompt history    Ctrl-R: reverse search",
     "Composer: h/j/k/l w/b/e 0/^/$ gg/G; counts multiply (2d3w deletes six words).",
     "gj/gk: wrapped rows    H/M/L: visible rows    zz: center    Ctrl-U/D/B/F: pages",
@@ -150,6 +151,8 @@ struct vm_native {
     struct snag_buf retained, pending_input;
     json_t *selection, *pending_actions, *unrouted_text;
     bool recover_input, pending_paste, authoritative, ready, unrouted;
+    /* Keep editor positioning separate from recoverable draft bytes. */
+    unsigned char insert_move;
     uint64_t window, serial, acknowledged, revision, state_revision, feedback_sequence;
     uint64_t audio_sent, audio_ready, audio_forwarded, audio_generation;
     char frontend_id[SNAG_ID_HEX_LEN + 1u], audio_instance[SNAG_ID_HEX_LEN + 1u];
@@ -194,6 +197,10 @@ struct vm_read {
     enum history_load load;
     bool automatic;
 };
+
+/* Typeahead goes only to the requesting pane while the owner and editor
+ * handshake. Escape and focus changes cancel entry into INSERT. */
+enum insert_state { VM_NORMAL, VM_INSERT, VM_ATTACHING };
 
 struct vm {
     struct snag_web *web;
@@ -246,7 +253,8 @@ struct vm {
     char message[512];
     int output;
     bool dirty, save_dirty, buffers_dirty, meaningful, quit, suspend, entering, paste_failed;
-    bool composer, insert, quit_all, detach_suspend, command_failed, skip_exit_save;
+    enum insert_state insert;
+    bool composer, quit_all, detach_suspend, command_failed, skip_exit_save;
     bool classic_pending, classic_ready, classic_uncertain, resume_panes;
     bool mouse, mouse_reported, mouse_down, mouse_select, mouse_follow, unfocused;
     uint64_t mouse_window;
@@ -268,14 +276,21 @@ static void native_reconcile_step(struct vm *);
 static void attach(struct vm *, const char *);
 static int draw(struct vm *);
 
-static struct snag_vm_terminal *
-native_for(struct vm *vm, const struct vm_window *window)
+static struct vm_native *
+pane_editor(struct vm *vm, const struct vm_window *window)
 {
     if (!window->native) return NULL;
     for (struct vm_native *native = vm->native; native; native = native->next)
         if (native->window == window->id && !strcmp(native->session, window->session_id))
-            return native->terminal;
+            return native;
     return NULL;
+}
+
+static struct snag_vm_terminal *
+native_for(struct vm *vm, const struct vm_window *window)
+{
+    struct vm_native *native = pane_editor(vm, window);
+    return native ? native->terminal : NULL;
 }
 
 static bool
@@ -389,6 +404,20 @@ static struct snag_vm_buffer *
 focused_buffer(struct vm *vm)
 {
     return window_buffer(vm, &vm->windows[vm->focus]);
+}
+
+static bool
+controlled(const struct snag_vm_connection *c)
+{
+    return c && c->bound && !c->detaching && !c->quitting;
+}
+
+static struct snag_vm_terminal *
+input_terminal(struct vm *vm, const struct vm_window *window)
+{
+    struct vm_native *native = pane_editor(vm, window);
+    if (!native || !native->ready || native_disconnected(native)) return NULL;
+    return controlled(connection_for(vm, window->session_id, false)) ? native->terminal : NULL;
 }
 
 static struct snag_vm_buffer *
@@ -1103,7 +1132,7 @@ native_checkpoint_until(struct vm *vm, struct vm_native *native, uint64_t deadli
     }
     /* Finish an in-flight frame and its retained input before ordering the
      * checkpoint. Unknown private input must not reach an older editor. */
-    while (!native->ready || native->pending_input.len) {
+    while (!native->ready || native->insert_move || native->pending_input.len) {
         if (stopped || snag_monotonic_ms() >= deadline)
             return snag_errno(stopped ? EINTR : ETIMEDOUT);
         if (!c->bound || !snag_view_channel_opened(&native->channel))
@@ -1112,7 +1141,7 @@ native_checkpoint_until(struct vm *vm, struct vm_native *native, uint64_t deadli
         if (native_broker_step(vm, native) < 0 || native_step(vm, native) < 0) return -1;
         /* Retained input waits for an actual first paint, including its audio
          * acknowledgement. Keep that paint progressing during this checkpoint. */
-        if (native->ready && native->pending_input.len && c->frontend_audio &&
+        if (native->ready && c->frontend_audio &&
             !native->audio_forwarded && draw(vm) < 0) return -1;
         struct pollfd fd[] = {{c->channel.fd, POLLIN |
             (c->channel.output ? POLLOUT : 0), 0}, {native->channel.fd, POLLIN |
@@ -2120,9 +2149,7 @@ attach(struct vm *vm, const char *selector)
     }
     if (snag_session_host_supported()) {
         window->native = true;
-        struct vm_native *native = vm->native;
-        while (native && (native->window != window->id ||
-            strcmp(native->session, window->session_id))) native = native->next;
+        struct vm_native *native = pane_editor(vm, window);
         if (!native) {
             native = calloc(1u, sizeof(*native));
             if (!native) {
@@ -2137,9 +2164,16 @@ attach(struct vm *vm, const char *selector)
             native->next = vm->native;
             vm->native = native;
         }
+        struct snag_vm_connection *c = connection_for(vm, window->session_id, true);
+        if (!c || c->detaching || c->quitting) {
+            window->native = false;
+            command_error(vm, "Session controller unavailable");
+            return;
+        }
         /* A replacement editor must not replay keys (including Enter) that
          * were queued while the previous editor was disconnected. */
-        if (native_disconnected(native) &&
+        bool disconnected = native_disconnected(native) || (native->terminal && !c->bound);
+        if (disconnected &&
             (native->pending_input.len || json_array_size(native->pending_actions)))
             native->recover_input = true;
         if (native->recover_input) {
@@ -2150,13 +2184,12 @@ attach(struct vm *vm, const char *selector)
         }
         if (window->launch) {
             native->phase = NATIVE_RECONCILE;
-            vm->composer = vm->insert = true;
+            vm->composer = true;
+            vm->insert = VM_ATTACHING;
             notice(vm, "Starting owner; frontend input is retained until it is ready");
             changed(vm);
             return;
         }
-        struct snag_vm_connection *c = connection_for(vm, window->session_id, true);
-        if (!c) { command_error(vm, "Cannot retain session controller"); return; }
         if ((!c->control || !snag_view_channel_opened(&c->channel) ||
                 (c->hello && !c->bound && !c->deadline)) &&
             snag_vm_connection_open(c, &vm->store, true) < 0) {
@@ -2164,7 +2197,7 @@ attach(struct vm *vm, const char *selector)
             command_error(vm, c->message);
             return;
         }
-        if (native_disconnected(native)) {
+        if (disconnected) {
             snag_view_channel_close(&native->channel);
             snag_vm_terminal_free(native->terminal);
             native->terminal = NULL;
@@ -2172,16 +2205,18 @@ attach(struct vm *vm, const char *selector)
             native->serial = native->acknowledged = 0u;
             native->revision = native->feedback_sequence = 0u;
             native->frontend_id[0] = 0;
-            native->phase = NATIVE_READY;
+            native->phase = NATIVE_RECONCILE;
         }
         if (!native->terminal && native->phase != NATIVE_READY) {
             native->phase = NATIVE_RECONCILE;
-            vm->composer = vm->insert = true;
+            vm->composer = true;
+            vm->insert = VM_ATTACHING;
             notice(vm, "");
             changed(vm);
             return;
         }
         if (!native->terminal) {
+            window->native = false;
 #ifndef _WIN32
             int pair[2];
             if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) < 0) {
@@ -2201,20 +2236,21 @@ attach(struct vm *vm, const char *selector)
             (void)close(pair[1]);
             if (!native->terminal) {
                 (void)close(pair[0]);
-                window->native = false;
                 command_error(vm, "Cannot start standalone frontend");
                 return;
             }
             snag_view_channel_init(&native->channel, pair[0]);
             native->phase = NATIVE_TERMINAL;
+            window->native = true;
 #else
             command_error(vm, "Private frontend unavailable on this platform");
             return;
 #endif
         }
         window->load = LOAD_NONE;
-        vm->composer = vm->insert = true;
-        notice(vm, "INSERT  Esc: window navigation; :q leaves this pane");
+        vm->composer = true;
+        vm->insert = native->ready ? VM_INSERT : VM_ATTACHING;
+        notice(vm, "");
         changed(vm);
         return;
     }
@@ -2343,14 +2379,15 @@ launch_result(struct vm *vm, struct vm_launch *job, const char *id, const char *
         vm->windows[i].launch = 0u;
         if (!id) continue;
         size_t focus = vm->focus;
-        bool composer = vm->composer, insert = vm->insert;
+        bool composer = vm->composer;
+        enum insert_state insert = vm->insert;
         bool editing = vm->windows[i].native;
         vm->focus = i;
         if (job->direct) (void)open_history(vm, id);
         else if (editing && !strcmp(vm->windows[i].session_id, id)) attach(vm, "");
         else attach(vm, id);
         vm->focus = focus;
-        if (focus != i || editing) {
+        if (focus != i || (editing && vm->windows[i].native)) {
             vm->composer = composer;
             vm->insert = insert;
         }
@@ -2589,7 +2626,8 @@ native_recover(struct vm *vm)
             n->authoritative = n->ready = false;
             n->revision = UINT64_MAX;
         }
-        vm->composer = vm->insert = !window->native;
+        vm->composer = !window->native;
+        vm->insert = VM_NORMAL;
         changed(vm);
         if (save(vm, NULL) == 0)
             notice(vm, "Frontend input recovered as unsent text; review before submitting");
@@ -2631,7 +2669,8 @@ classic_recover(struct vm *vm)
             snag_buf_reset(&vm->classic.bytes);
             vm->classic.session[0] = 0;
             vm->classic_uncertain = false;
-            vm->composer = vm->insert = true;
+            vm->composer = true;
+            vm->insert = VM_NORMAL;
             changed(vm);
             notice(vm, "Classic input recovered as unsent draft; review it before submitting");
             (void)save(vm, NULL);
@@ -3732,6 +3771,15 @@ submit_draft(struct vm *vm, bool queued)
     }
 }
 
+static struct snag_vm_input_event
+insert_move(unsigned char key)
+{
+    const char *request = key == 'I' ? "\033[9005;1~" :
+        key == 'A' ? "\033[9005;2~" : "\033[9005;3~";
+    return (struct snag_vm_input_event){.kind = SNAG_VM_RAW,
+        .wire = (const unsigned char *)request, .wire_length = strlen(request)};
+}
+
 static int
 native_broker_step(struct vm *vm, struct vm_native *native)
 {
@@ -3781,6 +3829,8 @@ native_broker_step(struct vm *vm, struct vm_native *native)
             serial == native->serial) {
             native->acknowledged = serial;
             native->ready = true;
+            if (vm->insert == VM_ATTACHING && pane_editor(vm, &vm->windows[vm->focus]) == native)
+                vm->insert = VM_INSERT;
             uint64_t audio;
             if (snag_json_integer_u64(message, "audio", &audio) == 0 &&
                 audio == native->audio_sent) {
@@ -3851,7 +3901,8 @@ native_broker_step(struct vm *vm, struct vm_native *native)
                         struct vm_window *window = &vm->windows[i];
                         if (window->id != native->window) continue;
                         size_t focus = vm->focus;
-                        bool insert = vm->insert, composer = vm->composer;
+                        bool composer = vm->composer;
+                        enum insert_state insert = vm->insert;
                         char mode = vm->mode;
                         vm->focus = i;
                         window->native = false;
@@ -4049,7 +4100,8 @@ native_broker_step(struct vm *vm, struct vm_native *native)
         if (rc < 0) return -1;
         native->revision = c->revision;
     }
-    if (!vm->detach_deadline && native->ready && native->pending_input.len &&
+    if (!vm->detach_deadline && native->ready &&
+        (native->insert_move || native->pending_input.len) &&
         (!c->frontend_audio || native->audio_forwarded)) {
         /* A new split can retain input before its frontend exists. Transfer
          * editor ownership here too, before that first input changes a draft. */
@@ -4065,6 +4117,13 @@ native_broker_step(struct vm *vm, struct vm_native *native)
             native->ready = false;
             native->revision = UINT64_MAX;
             return 0;
+        }
+        if (native->insert_move) {
+            struct snag_vm_input_event move = insert_move(native->insert_move);
+            if (snag_vm_terminal_input(native->terminal, &move) < 0) return -1;
+            native->insert_move = 0u;
+            native->authoritative = true;
+            if (!native->pending_input.len) return 0;
         }
         struct snag_vm_input_event event = {
             .kind = native->pending_paste ? SNAG_VM_PASTE_BEGIN : SNAG_VM_RAW,
@@ -4143,6 +4202,14 @@ composer_key(struct vm *vm, const struct snag_vm_input_event *event)
 {
     struct snag_vm_buffer *c = focused_buffer(vm);
     if (!vm->composer || !snag_vm_buffer_writable(c)) return false;
+    if (!controlled(c->connection) && (vm->insert || c->editor.operator == 'c' ||
+        (event->kind == SNAG_VM_TEXT && event->length == 1u &&
+            strchr("coOiIaA", event->text[0])))) {
+        snag_vm_editor_normal(c, false);
+        vm->insert = VM_NORMAL;
+        notice(vm, "Attach a running session before editing; :session resumes a stopped one");
+        return true;
+    }
     const struct snag_vm_rectangle *r = &vm->windows[vm->focus].rectangle;
     enum snag_vm_edit_result result = snag_vm_editor_key(c, &vm->reg, event,
         vm->insert, r->columns, vm->windows[vm->focus].composer_rows,
@@ -4156,7 +4223,7 @@ composer_key(struct vm *vm, const struct snag_vm_input_event *event)
         notice(vm, errno == ENOTSUP ? "Unsupported composer command" :
             "Cannot edit draft: invalid text, count or input limit reached");
     } else if (result == SNAG_VM_EDIT_INSERT) {
-        vm->insert = true;
+        vm->insert = VM_INSERT;
         notice(vm, "INSERT  Enter: submit  Ctrl-J: newline  Esc: NORMAL");
     } else if (result == SNAG_VM_EDIT_NORMAL) {
         vm->insert = false;
@@ -4172,7 +4239,7 @@ composer_key(struct vm *vm, const struct snag_vm_input_event *event)
             notice(vm, "Cancellation requested; waiting...");
     } else if (result == SNAG_VM_EDIT_VIEW) {
         buffer_cycle(vm, c->editor.input->view_reverse);
-        vm->composer = vm->insert = true;
+        vm->composer = vm->insert = controlled(focused_connection(vm));
     } else if (result == SNAG_VM_EDIT_UPLOAD) upload(vm, c->editor.upload_directory);
     else if (result == SNAG_VM_EDIT_EXIT) quit_sessions(vm, false, true, QUIT_EXPLICIT);
     else if (result == SNAG_VM_EDIT_CENTER) vm->windows[vm->focus].center_composer = true;
@@ -4627,11 +4694,16 @@ queue_input(struct vm *vm, const struct snag_vm_input_event *event)
         notice(vm, "Pending input exceeds the input limit; operation canceled");
         return 0;
     }
-    struct vm_pending_input *pending = malloc(sizeof(*pending) + event->length);
+    struct vm_pending_input *pending = malloc(sizeof(*pending) + event->length +
+        event->wire_length);
     if (!pending) return -1;
     *pending = (struct vm_pending_input){.event = *event, .charge = charge};
-    pending->event.wire = NULL;
-    pending->event.wire_length = 0u;
+    /* A queued INSERT can switch from history to the standalone editor.
+     * It needs the original wire bytes, including paste delimiters. */
+    if (event->wire_length) {
+        pending->event.wire = pending->text + event->length;
+        memcpy(pending->text + event->length, event->wire, event->wire_length);
+    }
     if (event->length) {
         memcpy(pending->text, event->text, event->length);
         pending->event.text = pending->text;
@@ -4746,7 +4818,8 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
             if (window->id != vm->mouse_window) continue;
         } else if (event->row < r->row || event->row - r->row >= r->rows ||
             event->column < r->column || event->column - r->column >= r->columns) continue;
-        struct snag_vm_terminal *terminal = native_for(vm, window);
+        struct snag_vm_terminal *terminal = input_terminal(vm, window);
+        if (window->native && !terminal) return 0;
         if (terminal) {
             if (wheel && !snag_vm_terminal_mouse(terminal)) {
                 size_t count = snag_vm_terminal_history_rows(terminal);
@@ -4768,7 +4841,7 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
             if (!wheel && snag_vm_terminal_mouse(terminal)) {
                 vm->focus = i;
                 vm->mode = vm->prefix = 0;
-                vm->insert = vm->composer = true;
+                vm->composer = vm->insert = VM_INSERT;
                 vm->mouse_window = window->id;
                 vm->mouse_down = !event->release;
                 changed(vm);
@@ -4778,7 +4851,7 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
                 if (!dragging) {
                     vm->focus = i;
                     vm->mode = vm->prefix = 0;
-                    vm->insert = vm->composer = true;
+                    vm->composer = vm->insert = VM_INSERT;
                     window->native_anchor = window->native_cursor = at;
                     window->native_width = r->columns;
                     window->native_select = false;
@@ -4849,14 +4922,12 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
             struct snag_vm_buffer *buffer = focused_buffer(vm);
             struct snag_vm_connection *connection = focused_connection(vm);
             if (window->kind == VIEW_TRANSCRIPT && snag_vm_buffer_writable(buffer) &&
-                connection && connection->bound) {
-                vm->composer = vm->insert = true;
+                controlled(connection)) {
+                vm->composer = vm->insert = VM_INSERT;
                 notice(vm, "INSERT  Enter: submit  Ctrl-J: newline  Esc: NORMAL");
             }
-            if (window->composer_rows && event->row >= window->composer_row &&
-                event->row - window->composer_row < window->composer_rows &&
-                snag_vm_buffer_writable(buffer)) {
-                vm->composer = vm->insert = true;
+            if (vm->insert && window->composer_rows && event->row >= window->composer_row &&
+                event->row - window->composer_row < window->composer_rows) {
                 mouse_composer(vm, window, event->row, event->column);
                 changed(vm);
                 return 0;
@@ -4957,9 +5028,8 @@ static int
 input_event(void *opaque, const struct snag_vm_input_event *event)
 {
     struct vm *vm = opaque;
-    struct snag_vm_terminal *terminal = native_for(vm, &vm->windows[vm->focus]);
-    for (struct vm_native *n = vm->native; n; n = n->next)
-        if (n->terminal == terminal && !n->ready) terminal = NULL;
+    struct vm_window *window = &vm->windows[vm->focus];
+    struct snag_vm_terminal *terminal = input_terminal(vm, window);
     if (event->kind == SNAG_VM_TERMINAL_REPLY) {
         bool consumed = snag_clipboard_send_input(vm->clipboard.send, event->text,
             event->length, snag_monotonic_ms());
@@ -4994,6 +5064,13 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
         int rc = input_event(vm, &escape);
         return rc ? rc : input_event(vm, &next);
     }
+    if (event->kind == SNAG_VM_KEY && event->key == SNAG_VM_KEY_INSERT &&
+        !event->modifiers && !vm->mode && !vm->insert && !vm->prefix &&
+        vm->windows[vm->focus].kind == VIEW_TRANSCRIPT) {
+        struct snag_vm_input_event insert = {.kind = SNAG_VM_TEXT,
+            .text = (const unsigned char *)"i", .length = 1u};
+        return input_event(vm, &insert);
+    }
     /* Pending report navigation belongs to that report, not its old live pane. */
     if (event->kind != SNAG_VM_MOUSE && event->kind != SNAG_VM_RAW &&
         !vm->mode && !vm->composer && vm->prefix != 'w' && document_input_pending(vm)) {
@@ -5027,7 +5104,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
         if (!vm->reg.length) { notice(vm, "Register is empty"); return 0; }
         struct snag_vm_input_event paste = {.kind = SNAG_VM_PASTE_BEGIN,
             .wire = (const unsigned char *)"\033[200~", .wire_length = 6u};
-        vm->insert = vm->composer = true;
+        vm->composer = vm->insert = VM_INSERT;
         vm->windows[vm->focus].native_select = false;
         vm->windows[vm->focus].native_offset = 0u;
         vm->windows[vm->focus].follow = true;
@@ -5054,7 +5131,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
         notice(vm, "Select terminal text before copying; register retained");
         return 0;
     }
-    if (vm->windows[vm->focus].native && !vm->mode && !vm->prefix && !vm->insert &&
+    if (window->native && !vm->mode && !vm->prefix && !vm->insert &&
         ((event->kind == SNAG_VM_TEXT && event->length == 1u && event->text[0] == 'u') ||
         (event->kind == SNAG_VM_KEY && event->key == 'r' &&
             (event->modifiers & SNAG_VM_CTRL)))) {
@@ -5062,14 +5139,11 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
         if (event->modifiers & SNAG_VM_CTRL) request[7] = '2';
         struct snag_vm_input_event undo = {.kind = SNAG_VM_RAW,
             .wire = request, .wire_length = sizeof(request) - 1u};
-        vm->insert = true;
+        vm->insert = VM_INSERT;
         int rc = input_event(vm, &undo);
         vm->insert = false;
         if (rc < 0) return rc;
-        struct vm_native *selected = vm->native;
-        while (selected && (selected->window != vm->windows[vm->focus].id ||
-            strcmp(selected->session, vm->windows[vm->focus].session_id)))
-            selected = selected->next;
+        struct vm_native *selected = pane_editor(vm, window);
         /* A following Ex command can save immediately. Complete the local
          * frontend operation before that command snapshots the shared draft. */
         if (!selected || native_checkpoint(vm, selected) < 0) {
@@ -5079,55 +5153,30 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
         changed(vm);
         return 0;
     }
-    if (vm->windows[vm->focus].native && !vm->mode && !vm->prefix && !vm->insert &&
-        event->kind == SNAG_VM_TEXT && event->length == 1u &&
-        strchr("iIaA", event->text[0])) {
-        vm->insert = vm->composer = true;
-        vm->windows[vm->focus].native_offset = 0u;
-        vm->windows[vm->focus].follow = true;
-        vm->windows[vm->focus].native_select = false;
-        vm->dirty = true;
-        if (event->text[0] != 'i') {
-            unsigned char request[] = "\033[9005;1~";
-            request[7] = event->text[0] == 'I' ? '1' : event->text[0] == 'A' ? '2' : '3';
-            struct snag_vm_input_event move = {.kind = SNAG_VM_RAW,
-                .wire = request, .wire_length = sizeof(request) - 1u};
-            return input_event(vm, &move);
-        }
-        return 0;
-    }
-    if (!terminal && vm->windows[vm->focus].native && !vm->mode && !vm->prefix) {
+    if (!terminal && window->native && !vm->mode && !vm->prefix) {
         bool control = (event->modifiers & SNAG_VM_CTRL) != 0u;
         bool escape = event->kind == SNAG_VM_KEY &&
             (event->key == SNAG_VM_KEY_ESCAPE || (control && event->key == '['));
         bool window_key = event->kind == SNAG_VM_KEY && control &&
             (event->key == 'w' || event->key == 'z');
+        struct vm_native *native = pane_editor(vm, window);
         if (escape) {
-            for (struct vm_native *native = vm->native; native; native = native->next) {
-                if (native->window != vm->windows[vm->focus].id ||
-                    vm->windows[vm->focus].launch || !native->pending_input.len) continue;
-                if (native_checkpoint_until(vm, native, snag_monotonic_ms() + 500u) < 0 &&
-                    native->pending_input.len)
-                    notice(vm, "Retained frontend input; use :recover before :attach");
-                break;
-            }
+            if (native && !window->launch && (native->pending_input.len || native->insert_move) &&
+                native_checkpoint_until(vm, native, snag_monotonic_ms() + 500u) < 0 &&
+                native->pending_input.len)
+                notice(vm, "Retained frontend input; use :recover before :attach");
             vm->insert = vm->composer = false;
             vm->windows[vm->focus].native_select = false;
             vm->dirty = true;
             return 0;
         }
         if (vm->insert && !window_key && event->kind != SNAG_VM_MOUSE) {
-            struct vm_native *native = vm->native;
-            while (native && native->window != vm->windows[vm->focus].id)
-                native = native->next;
             /* A split and its first input can share one terminal read. Create
              * the new pane before retaining bytes, rather than waiting for the
              * next outer-loop lifecycle pass. */
             if (!native) {
                 attach(vm, "");
-                native = vm->native;
-                while (native && native->window != vm->windows[vm->focus].id)
-                    native = native->next;
+                native = pane_editor(vm, window);
             }
             if (!native || snag_buf_append(&native->pending_input,
                 event->wire, event->wire_length) < 0) {
@@ -5138,7 +5187,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
             if (event->kind == SNAG_VM_PASTE_END || (event->kind == SNAG_VM_KEY &&
                 event->key == 'c' && control)) native->pending_paste = false;
             changed(vm);
-            notice(vm, "INSERT  Input retained until the standalone frontend is ready");
+            notice(vm, "Input retained until the standalone frontend is ready");
             return 0;
         }
     }
@@ -5172,8 +5221,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
             return 0;
         }
         if (vm->insert && !window_key && event->kind != SNAG_VM_MOUSE) {
-            struct vm_native *selected = vm->native;
-            while (selected && selected->terminal != terminal) selected = selected->next;
+            struct vm_native *selected = pane_editor(vm, window);
             struct snag_vm_buffer *buffer = focused_buffer(vm);
             bool retained_undo = buffer && buffer->native_history &&
                 (json_array_size(json_object_get(buffer->native_history, "undo")) ||
@@ -5238,7 +5286,43 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
         } else return queue_input(vm, event);
         if (control && event->key == 'c' && !vm->windows[vm->focus].visual.kind) return 0;
     }
-    struct vm_window *window = &vm->windows[vm->focus];
+    if (!vm->mode && !vm->prefix && !vm->insert && window->kind == VIEW_TRANSCRIPT &&
+        !window->visual.kind && event->kind == SNAG_VM_TEXT && event->length == 1u &&
+        strchr("iIaA", event->text[0])) {
+        struct snag_vm_buffer *buffer = focused_buffer(vm);
+        if (!snag_vm_buffer_writable(buffer)) {
+            notice(vm, "Read-only conversation");
+            return 0;
+        }
+        struct snag_vm_connection *c = buffer->connection;
+        if (controlled(c) && !window->native && (vm->composer || c->direct)) {
+            vm->composer = true;
+            (void)composer_key(vm, event);
+            return 0;
+        }
+        if (!terminal) {
+            attach(vm, "");
+            if (!window->native) {
+                if (!c->bound) c->control = false;
+                vm->insert = VM_NORMAL;
+                return 0;
+            }
+        } else vm->insert = VM_INSERT;
+        vm->composer = true;
+        window->native_offset = 0u;
+        window->follow = true;
+        window->native_select = false;
+        vm->dirty = true;
+        if (event->text[0] != 'i') {
+            if (vm->insert == VM_ATTACHING) {
+                pane_editor(vm, window)->insert_move = event->text[0];
+                return 0;
+            }
+            struct snag_vm_input_event move = insert_move(event->text[0]);
+            return input_event(vm, &move);
+        }
+        return 0;
+    }
     if (event->kind == SNAG_VM_KEY && event->key == SNAG_VM_KEY_UPLOAD) {
         upload(vm, false);
         return 0;
@@ -5474,17 +5558,6 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
             (void)connection_for(vm, window->session_id, true);
             vm->insert = false;
             changed(vm);
-        } else if ((key == 'i' || key == 'a' || key == 'I' || key == 'A') &&
-            window->kind == VIEW_TRANSCRIPT) {
-            if (snag_session_host_supported()) {
-                attach(vm, "");
-                if (window->native) return 0;
-            }
-            struct snag_vm_connection *c = connection_for(vm, window->session_id, true);
-            if (c) {
-                vm->composer = true;
-                (void)composer_key(vm, event);
-            }
         } else if ((key == 'n' || key == 'N') && document_view(window)) {
             search(vm, NULL, key == 'n' ? vm->search_reverse : !vm->search_reverse, false);
         } else if (key == 'G') {
@@ -5849,12 +5922,20 @@ native_reconcile_step(struct vm *vm)
                 continue;
             }
         }
-        for (size_t i = 0u; i < vm->count; ++i) {
-            if (strcmp(vm->windows[i].session_id, native->session)) continue;
-            vm->windows[i].native = false;
-            if (i == vm->focus) vm->composer = vm->insert = false;
+        vm->windows[pane].native = false;
+        if (pane == vm->focus) vm->composer = vm->insert = false;
+        /* Input from a refused attempt is review-only. A later successful
+         * attachment must never receive it, especially a queued Enter. */
+        if (native->pending_input.len) {
+            native->retained.max = SIZE_MAX;
+            if (snag_buf_append(&native->retained, native->pending_input.data,
+                    native->pending_input.len) < 0) native->recover_input = true;
+            else snag_buf_reset(&native->pending_input);
         }
+        native->insert_move = 0u;
+        native->pending_paste = false;
         native->phase = NATIVE_TERMINAL;
+        if (c && !c->bound) c->control = false;
         command_error(vm, error);
         changed(vm);
     }
@@ -5935,7 +6016,8 @@ connections_step(struct vm *vm)
                         notice(vm, "Conversation unchanged; editor checkpoint unavailable");
                 }
                 if (selected && origin && checkpointed && !source->draft.len) {
-                    bool composer = vm->composer, insert = vm->insert;
+                    bool composer = vm->composer;
+                    enum insert_state insert = vm->insert;
                     bool native_window = window->native;
                     if (native_window && c == source->connection) {
                         for (struct vm_native *native = vm->native; native; native = native->next) {
@@ -6375,7 +6457,7 @@ row_styles(struct vm *vm, const struct snag_vm_rectangle *rectangle, size_t scre
 static const char *
 input_mode(const struct vm *vm, const struct vm_window *window)
 {
-    return vm->mode ? "COMMAND-LINE" : vm->insert ? "INSERT" :
+    return vm->mode ? "COMMAND-LINE" : vm->insert == VM_INSERT ? "INSERT" :
         window->visual.kind == SNAG_VM_SELECT_LINE ? "VISUAL LINE" :
         window->visual.kind == SNAG_VM_SELECT_BLOCK ? "VISUAL BLOCK" :
         window->visual.kind ? "VISUAL" : "NORMAL";
@@ -7043,7 +7125,8 @@ collect(struct vm *vm, struct vm_read *read)
                     if (*prefix && matches > 1u) notice(vm, "Ambiguous report ID");
                     else {
                         size_t focus = vm->focus;
-                        bool composer = vm->composer, insert = vm->insert;
+                        bool composer = vm->composer;
+                        enum insert_state insert = vm->insert;
                         vm->focus = i;
                         open_report(vm, c, selected);
                         vm->focus = focus;
@@ -7492,19 +7575,22 @@ interactive(struct vm *vm)
         for (size_t i = 0u; i < vm->count; ++i) {
             if (vm->classic_pending || vm->detach_deadline ||
                 !vm->windows[i].native || native_for(vm, &vm->windows[i])) continue;
-            struct vm_native *native = vm->native;
-            while (native && (native->window != vm->windows[i].id ||
-                strcmp(native->session, vm->windows[i].session_id))) native = native->next;
+            struct vm_native *native = pane_editor(vm, &vm->windows[i]);
             /* An existing reconciliation owns its attachment attempt. Retrying
              * here could erase a refusal and acquire control without user input. */
             if (native && native->phase != NATIVE_READY) continue;
             size_t focus = vm->focus;
-            bool insert = vm->insert, composer = vm->composer;
+            bool composer = vm->composer;
+            enum insert_state insert = vm->insert;
             char message[sizeof(vm->message)];
             memcpy(message, vm->message, sizeof(message));
             vm->focus = i;
             attach(vm, "");
             vm->focus = focus;
+            if (i == focus && !vm->windows[i].native) {
+                vm->composer = vm->insert = false;
+                continue;
+            }
             vm->insert = insert;
             vm->composer = composer;
             memcpy(vm->message, message, sizeof(message));
@@ -7532,6 +7618,17 @@ interactive(struct vm *vm)
                  * must end that generation even while the independent owner lives. */
                 struct snag_vm_connection *connection = connection_for(vm, native->session, false);
                 if (connection) snag_vm_connection_close(connection);
+            }
+        }
+        if (vm->insert) {
+            struct vm_window *window = &vm->windows[vm->focus];
+            struct vm_native *editor = pane_editor(vm, window);
+            if ((vm->insert == VM_INSERT && !controlled(focused_connection(vm))) ||
+                (vm->insert == VM_ATTACHING && !editor) ||
+                (editor && (native_disconnected(editor) ||
+                    (editor->terminal && !controlled(focused_connection(vm)))))) {
+                vm->composer = vm->insert = false;
+                vm->dirty = true;
             }
         }
         stage = "classic handoff";

@@ -184,8 +184,9 @@ class ClipboardTests(unittest.TestCase):
         child.finish()
 
     def test_composer_delete_is_internal_and_explicit_yank_copies(self):
-        _, child = self.open_text()
-        child.write(b'iword remainder\x1b')
+        journal, child = self.open_text()
+        child.controlled_history(self, journal)
+        child.write(b'\tiword remainder\x1b')
         time.sleep(.06)
         child.repaint_until(b'NORMAL composer')
         child.write(b'0dw')
@@ -195,7 +196,7 @@ class ClipboardTests(unittest.TestCase):
         self.assertNotIn(b'\x1b]52;', child.output)
         child.write(b'yy')
         self.assertEqual(self.copies(child), [b'remainder\n'])
-        child.finish()
+        child.finish('wqa!')
 
     def test_cancel_during_negotiation_preserves_register(self):
         _, child = self.open_text()
@@ -392,14 +393,15 @@ class ClipboardTests(unittest.TestCase):
         self.assertNotIn(b'\x1b]52;', child.output)
 
     def test_late_private_replies_are_inert_in_composer(self):
-        _, child = self.open_text()
-        child.write(b'i\x1b[>12345S\x1b[>9003;1;2;3;4;5;6;7;8cplain\x1b')
+        journal, child = self.open_text()
+        child.controlled_history(self, journal)
+        child.write(b'\ti\x1b[>12345S\x1b[>9003;1;2;3;4;5;6;7;8cplain\x1b')
         time.sleep(.06)
         child.command('workspace name replies')
         rows = self.wait_snapshot(lambda rows: rows and next(iter(rows.values()))['name'] == 'replies')
         self.assertEqual(rollout(next(iter(rows.values()))['state']['buffers'][0])['draft'], 'plain')
         self.assertNotIn(b'\x1b]52;', child.output)
-        child.finish()
+        child.finish('wqa!')
 
 
 if __name__ == '__main__':

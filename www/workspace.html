@@ -27,13 +27,16 @@
     <h2 id="split">Open two sessions</h2>
     <pre><code>snajpagent vm -N review</code></pre>
     <ol>
-      <li>Pick a session or choose <strong>New session</strong>. Press <kbd>i</kbd> to type in it.</li>
+      <li>Pick a session or choose <strong>New session</strong>. Press <kbd>i</kbd> to type at the draft cursor or <kbd>A</kbd> to append at the end of the line.</li>
       <li>Press <kbd>Esc</kbd> for NORMAL mode. Enter <code>:vsplit</code> to open a second view of that session.</li>
       <li>In the new pane, use <code>:new tests</code> to start another agent, or <code>:attach ID</code> to show a running one.</li>
     </ol>
     <p>Click a pane or press <kbd>Ctrl-W</kbd> followed by <kbd>h</kbd>,
       <kbd>j</kbd>, <kbd>k</kbd> or <kbd>l</kbd> to move left, down, up or right.
       The separators mark the active pane. Use <code>:help</code> for all keys.</p>
+    <p>In a view-only pane, <kbd>i</kbd> and <kbd>A</kbd> attach the running
+      session first. The pane stays in NORMAL until it has control. Use
+      <code>:session</code> to resume a stopped session.</p>
     <p>If another terminal controls the session, detach there with
       <code>/s d</code> first. To move it from a different workspace,
       use <code>:session detach</code> in the old pane. Then retry the attachment.</p>

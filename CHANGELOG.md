@@ -12,6 +12,9 @@
 - Configure named POSIX endpoints for SSH commands, SCP transfers, WireGuard
   client and server profiles, and VNC desktops. Connect IRC in either direction
   over SSH or use the WireGuard addresses directly.
+- In Vim NORMAL mode, `i`, `Insert`, `a`, `I` and `A` attach the running
+  session before entering INSERT. `A` appends at line end on the first
+  attachment, too. The pane stays in NORMAL if attachment fails.
 - Resume Vim session panes at live output on POSIX. Reattach running agents
   and restart stopped ones once per session, including after `:wqa`. Saved
   keystrokes remain available through `:recover` while the editor accepts new input.

@@ -21,8 +21,8 @@ class EditorTests(unittest.TestCase):
         frontend.WorkspaceTests.setUp(self)
         self.journal = self.seed_session()
         self.child = self.start('-N', 'editor')
-        self.child.command('history ' + self.journal.parent.name)
-        self.child.until(b'history')
+        self.child.controlled_history(self, self.journal)
+        self.child.write(b'\t')
         self.check_number = 0
 
     def check(self, text, cursor=None):
@@ -187,9 +187,7 @@ class EditorTests(unittest.TestCase):
         other, = (p.parent.name for p in journal_paths(self.root / 'state')
                   if p.parent.name != self.journal.parent.name)
         self.child.command('history ' + other)
-        self.child.write(b'i')
-        self.escape()
-        self.child.write(b'p')
+        self.child.write(b'\tp')
         self.check('first ')
         buffers = next(iter(self.snapshots().values()))['state']['buffers']
         self.assertEqual(next(rollout(x)['draft'] for x in buffers if x['session'] == self.journal.parent.name),
@@ -217,7 +215,7 @@ class EditorTests(unittest.TestCase):
 
     def test_mouse_focus_cancels_pending_operator(self):
         self.seed('first second')
-        self.child.write(b'0d\x1b[<0;1;1M\x1b[<0;1;1m\tl')
+        self.child.write(b'0d\x1b[<0;1;1M\x1b[<0;1;1m\x1bl')
         self.check('first second', 1)
 
     def test_window_positions_centering_and_end_column(self):

@@ -104,6 +104,26 @@ def current_rows(child):
             for y, line in cells.items()}
 
 
+def owner_pids(state):
+    # Only fixture owners have this exact private dotdir in their bootstrap argv.
+    return [int(row.split(None, 1)[0]) for row in subprocess.check_output(
+        ['ps', '-axww', '-o', 'pid=', '-o', 'command='], text=True).splitlines()
+        if '--internal-session-owner ' + str(state) + ' ' in row]
+
+
+def stop_owners(state):
+    for pid in owner_pids(state):
+        try:
+            os.kill(pid, signal.SIGCONT)
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    deadline = time.monotonic() + 5
+    while owner_pids(state) and time.monotonic() < deadline:
+        time.sleep(.02)
+    assert not owner_pids(state), 'fixture owner did not exit'
+
+
 class Terminal:
     def __init__(self, root, args=(), rows=12, columns=100, transport=(), extra_env=None,
                  subcommand='vm'):
@@ -201,6 +221,14 @@ class Terminal:
             self.read(max(0, min(repaint, deadline) - now))
         if marker not in self.output:
             raise AssertionError((marker, bytes(self.output[-5000:])))
+
+    def controlled_history(self, case, journal):
+        """Use the legacy composer with a live controller, as required for INSERT."""
+        case.addCleanup(stop_owners, self.root / 'state')
+        self.command('session ' + journal.parent.name)
+        self.attached()
+        self.command('history')
+        self.repaint_until(b'Attached  i: edit prompt')
 
     def attached(self, timeout=5):
         """Wait for a controlled session surface, including older frontends."""

@@ -110,8 +110,10 @@ of sessions and conversations. With Vim support enabled:
 snajpagent vm -N review
 ```
 
-Choose a session. Press `i` for input and Escape for navigation. Type Ex
-commands in NORMAL mode:
+Choose a session. Press `i` to type at the draft cursor or `A` to append at
+the end of the line. Both keys attach a running session first. If another
+terminal has control, the pane stays in NORMAL. Press Escape for navigation.
+Type Ex commands in NORMAL mode:
 
 | Command | Effect |
 | --- | --- |

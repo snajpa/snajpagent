@@ -74,21 +74,22 @@ class SearchTests(unittest.TestCase):
     def test_slash_command_echo_and_entry_never_submit(self):
         text = 'local-search-marker\n' + 'padding\n' * 20 + 'tail-marker'
         journal, child = self.open_text(text)
+        child.controlled_history(self, journal)
         before = journal.read_bytes()
-        found = self.search(child, b'i/search local-search-marker\r')
+        found = self.search(child, b'\ti/search local-search-marker\r')
         self.assertIn('command › /search local-search-marker'.encode(), child.output)
         self.assertEqual(found['byte'], 0)
-        child.write(b'i/search\r')
+        child.write(b'\ti/search\r')
         child.repaint_until(b'command')
         child.write(b'tail-marker\r')
         child.repaint_until(b'Match')
         found = self.search(child,
-                            b'i\x1b[200~/search local-search-marker\npadding\x1b[201~\r')
+                            b'\ti\x1b[200~/search local-search-marker\npadding\x1b[201~\r')
         self.assertEqual(found['byte'], 0)
         self.assertEqual(journal.read_bytes(), before)
         state = self.save(child)
         self.assertTrue(all(not buffer.get('draft') for buffer in state.get('buffers', [])))
-        child.finish()
+        child.finish('wqa!')
 
     def test_search_other_source_page_and_obsolete_scan(self):
         text = 'first-page-marker\n' + 'padding\n' * 700000 + 'tail-marker'

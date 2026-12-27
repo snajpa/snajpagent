@@ -1360,6 +1360,53 @@ class ControlTests(unittest.TestCase):
         self.escape(child)
         child.finish('workspace detach')
 
+    def test_insert_keys_attach_then_position_the_live_draft(self):
+        child = self.start('-N', 'insert-positions')
+        child.command('history ' + self.owner.sid)
+        child.repaint_until(b'view only')
+        for key, expected in ((b'A', '  abc!\nnext'), (b'i', '  a!bc\nnext'),
+                              (b'I', '  !abc\nnext'), (b'a', '  ab!c\nnext'),
+                              (b'\x1b[2~', '  a!bc\nnext')):
+            with self.subTest(key=key):
+                peer = self.owner.view(bind=True)
+                peer.replace_draft(peer.draft()['revision'], '  abc\nnext', cursor=3)
+                peer.send(type='detach', generation=peer.generation)
+                peer.until('detached')
+                peer.close()
+                child.write(key + b'!')
+                child.repaint_until(b'INSERT')
+                self.owner.status('attached')
+                self.wait_synced(expected)
+                child.command('detach')
+                child.repaint_until(b'Detached; owner continues')
+                self.owner.status('detached')
+        self.assertEqual(self.inputs(), [])
+        child.finish()
+
+    def test_refused_insert_stays_normal_and_never_replays_typeahead(self):
+        peer = self.owner.view(bind=True)
+        self.addCleanup(peer.close)
+        child = self.start('-N', 'insert-refused', columns=160)
+        child.command('history ' + self.owner.sid)
+        child.repaint_until(b'view only')
+        os.kill(self.owner.owner, signal.SIGSTOP)
+        try:
+            child.write(b'Ado not submit\r')
+            child.repaint_until(b'NORMAL  Input retained until')
+            self.assertNotIn(b'INSERT', child.output)
+        finally:
+            os.kill(self.owner.owner, signal.SIGCONT)
+        child.repaint_until(b'already has a controller')
+        self.assertTrue(frontend.current_rows(child)[child.rows - 1].startswith('NORMAL'))
+        self.assertEqual(peer.draft()['text'], '')
+        peer.send(type='detach', generation=peer.generation)
+        peer.until('detached')
+        child.write(b'ifresh')
+        child.repaint_until(b'INSERT')
+        self.wait_synced('fresh')
+        self.assertEqual(self.inputs(), [])
+        child.finish()
+
     def test_uppercase_i_enters_composer_from_history(self):
         child = self.start('-N', 'insert-start')
         child.command('attach ' + self.owner.sid)

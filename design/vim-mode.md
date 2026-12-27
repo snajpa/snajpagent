@@ -1687,10 +1687,16 @@ commands report briefly and leave the buffer unchanged.
 | `gg`, `G`, `[count]G` | Beginning, live tail, or one-based logical line. A distant numbered line may require cancellable scanning. |
 | `Ctrl-U`, `Ctrl-D`, `Ctrl-B`, `Ctrl-F` | Half-page and full-page movement. |
 | `H M L`, `zz` | Top/middle/bottom visible position; center the cursor. |
-| `i`, `a`, `I`, `A` from transcript | Enter composer INSERT before/after its remembered cursor, at first nonblank, or at line end. |
+| `i` or `Insert`, `a`, `I`, `A` from transcript | Attach the running session and enter INSERT at the draft cursor, after it, at first nonblank, or at line end. |
 | `Esc`, `Ctrl-[` | Leave INSERT/visual/command entry for NORMAL; preserve draft text. |
 | `Tab` in NORMAL | Switch focus between transcript and composer. |
 | `Ctrl-L` | Force a complete redraw from the current semantic state. |
+
+INSERT requires control of a writable conversation. Keep the pane in NORMAL
+while attaching and until the editor has the owner's draft. Apply the requested
+cursor placement before the first typed character. On refusal, keep queued
+text for explicit `:recover` only. Losing control returns the pane to NORMAL.
+Stored history needs an explicit `:session` to start its owner.
 
 In composer NORMAL, support the same applicable motions plus `i a I A o O`,
 `x`, `d`/`c`/`y` with supported motions, `dd`, `cc`, `yy`, `p`/`P`, `u` and `Ctrl-R`.

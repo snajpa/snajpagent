@@ -56,15 +56,17 @@ class NavigationTests(unittest.TestCase):
 
     def test_fast_copy_paste_and_queued_bracketed_paste(self):
         journal, child = self.open_text('first line\n' + 'padding\n' * 15 + 'tail-marker')
+        child.controlled_history(self, journal)
         before = journal.read_bytes()
         child.write(b'3ggvlyP')
         self.assert_draft(child, 'fi')
         child.write(b'u\t3ggi\x1b[200~:qa\nnot a command\x1b[201~\x1b')
         time.sleep(.06)
-        child.repaint_until(b'NORMAL composer')
+        child.repaint_until(b'not a command')
+        child.repaint_until(b'NORMAL')
         self.assert_draft(child, ':qa\nnot a command')
         self.assertEqual(journal.read_bytes(), before)
-        child.finish()
+        child.finish('wqa!')
 
     def test_cancel_restores_cursor_and_previous_register(self):
         _, child = self.open_text('first line\n' + 'padding\n' * 15 + 'tail-marker')

@@ -2984,7 +2984,7 @@ opens and controls an existing workspace-capable owner. With no operand,
 share one controller; splits displaying the same conversation share its draft
 and undo history. Different conversations keep separate drafts.
 .PP
-If the editor disconnects, press Escape. If the pane reports retained input,
+If the editor disconnects, the pane returns to NORMAL. If it reports retained input,
 use :recover in that pane before :attach. Review the recovered draft before
 sending it. Once the editor reconnects, retry the split.
 :detach releases control for all those views and preserves
@@ -2992,7 +2992,7 @@ the running owner. In NORMAL, Ctrl-C requests the owner's ordinary turn interrup
 The session prompt shows the provider, model, effort and activity reported by
 its owner. Workspace session and conversation prefixes preserve that full prompt
 while typing, placing the cursor and searching input history. A live session
-opened for viewing says "view only; :attach"; use :attach to control it and i to type.
+opened for viewing says "view only; :attach". Press i to attach and type.
 Stored history says "stored; :session"; :session starts that session again.
 .PP
 The workspace command line names the current mode:
@@ -3011,9 +3011,13 @@ creates a vertical split, splits its current window horizontally and saves the
 workspace. A later command may repeat the colon. Tab completes the current
 command after a separator while preserving earlier commands.
 .PP
-Click an attached writable pane, or press i, a, I or A in a transcript, to enter
-the composer in INSERT. The keys insert before or after the remembered cursor,
-at the first nonblank character, or at the end of its logical line. INSERT accepts
+In a transcript, press i or the Insert key to type at the remembered draft cursor.
+Press a to type after it, I to start at the first nonblank character or A to
+append at the end of the logical line. Each key attaches the running session
+first. The pane stays in NORMAL until it has control and the editor is ready.
+If attachment fails, use :recover to review any retained input as unsent text.
+.PP
+Clicking an attached writable pane also enters INSERT. INSERT accepts
 text, literal bracketed paste, arrows, Home/End and Backspace/Delete.
 .PP
 In FOLLOW, the prompt follows the displayed output. Multiline drafts use the
@@ -9166,9 +9170,10 @@ Add --no-web to the resume command to return to the terminal. For example,
 run snajpagent --no-web --resume ID or snajpagent vm --no-web --resume NAME.
 .TP
 .B An agent is visible but will not accept input.
-Check which pane has focus.  Press i to enter INSERT.  If another terminal
+Check which pane has focus.  Press i to attach and enter INSERT.  If another terminal
 controls the session, use /s d there.  In another workspace, release the
-session with :session detach.  Retry :attach in the intended pane.
+session with :session detach.  Press i again in the intended pane.
+For stored history, use :session to resume the agent.
 .TP
 .B The microphone is busy or stopped after a reload.
 Run /voice off in the original session.  Muting keeps its reservation.

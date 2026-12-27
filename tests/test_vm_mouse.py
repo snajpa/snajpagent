@@ -185,9 +185,11 @@ class MouseTests(unittest.TestCase):
 
     def test_click_composer_inserts_at_wrapped_unicode_cell(self):
         journal, child = self.open_text('history-marker\n' + 'padding\n' * 15 + 'tail-marker')
+        child.controlled_history(self, journal)
+        child.repaint_until(b'tail-marker')
         before = journal.read_bytes()
         draft = 'draft-界é\nsecond-line'
-        child.write(b'i\x1b[200~' + draft.encode() + b'\x1b[201~')
+        child.write(b'\ti\x1b[200~' + draft.encode() + b'\x1b[201~')
         row, column = position(child, 'draft-')
         mouse(child, row, column + 7)  # Second cell of the wide character.
         mouse(child, row, column + 7, release=True)
@@ -197,7 +199,7 @@ class MouseTests(unittest.TestCase):
         state = self.save(child)
         self.assertEqual(rollout(state['buffers'][0])['draft'], 'draft-X界é\nsecond-line')
         self.assertEqual(journal.read_bytes(), before)
-        child.finish()
+        child.finish('wqa!')
 
     def test_tab_and_escaped_control_hits_use_source_bytes(self):
         text = '\tcell-hit\x1b after\n' + 'padding\n' * 15 + 'tail-marker'

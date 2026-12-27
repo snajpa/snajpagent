@@ -43,29 +43,10 @@ class LaunchTests(unittest.TestCase):
         self.config.write_text(self.config.read_text().replace('${SNAJPAGENT_IRC_UI_KEY}',
                                                               '"irc-ui-secret"'))
         self.config.chmod(0o600)
-        self.addCleanup(self.stop_owners)
-
-    def stop_owners(self):
-        # Only fixture owners have this exact private dotdir in their bootstrap argv.
-        rows = subprocess.check_output(['ps', '-axww', '-o', 'pid=', '-o', 'command='],
-                                       text=True)
-        for row in rows.splitlines():
-            fields = row.strip().split(None, 1)
-            if len(fields) == 2 and '--internal-session-owner ' + str(self.state) + ' ' in fields[1]:
-                try:
-                    os.kill(int(fields[0]), signal.SIGCONT)
-                    os.kill(int(fields[0]), signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-        deadline = time.monotonic() + 5
-        while self.owner_pids() and time.monotonic() < deadline:
-            time.sleep(.02)
-        self.assertEqual(self.owner_pids(), [])
+        self.addCleanup(frontend.stop_owners, self.state)
 
     def owner_pids(self):
-        return [int(row.split(None, 1)[0]) for row in subprocess.check_output(
-            ['ps', '-axww', '-o', 'pid=', '-o', 'command='], text=True).splitlines()
-            if '--internal-session-owner ' + str(self.state) + ' ' in row]
+        return frontend.owner_pids(self.state)
 
     def start(self, *args, **kwargs):
         child = frontend.WorkspaceTests.start(self, *args, **kwargs)
@@ -158,6 +139,25 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
             time.sleep(.01)
         self.assertTrue(path.exists(), path)
         return json.loads(path.read_text())
+
+    def test_insert_cannot_edit_or_start_a_stored_session(self):
+        journal = self.seed()
+        before = journal.read_bytes()
+        child = self.start('-N', 'insert-unavailable', columns=160)
+        child.command('history ' + journal.parent.name)
+        child.repaint_until(b'launch-answer-marker')
+        for key in (b'i', b'a', b'I', b'A', b'\x1b[2~', b'\ti'):
+            child.write(key)
+            child.repaint_until(b'NORMAL  Owner attachment unavailable')
+            self.assertNotIn(b'INSERT', child.output)
+            child.command('wa', escape=False)
+            child.repaint_until(b'Workspace saved')
+            state = next(iter(self.snapshots().values()))['state']
+            self.assertFalse(state['windows'][0]['native'])
+            self.assertEqual(rollout(state['buffers'][0])['draft'], '')
+        self.assertEqual(self.owner_pids(), [])
+        self.assertEqual(journal.read_bytes(), before)
+        child.finish()
 
     def test_stored_session_typeahead_waits_for_startup(self):
         journal = self.seed()
@@ -271,6 +271,22 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         self.assertEqual(existing.read_bytes(), before)
         self.assertEqual(len(self.owner_pids()), 1)
         child.finish('wqa!')
+
+    def test_insert_ends_when_the_owner_exits(self):
+        child = self.start('-N', 'lost-control')
+        child.command('new temporary')
+        journal = self.ready(child)
+        child.write(b'iunsent')
+        child.repaint_until(b'unsent')
+        child.repaint_until(b'INSERT')
+        pid, = self.owner_pids()
+        os.kill(pid, signal.SIGKILL)
+        self.status(journal.parent.name, 'stored')
+        child.repaint_until(b'NORMAL')
+        child.write(b'A')
+        child.repaint_until(b'NORMAL  Owner attachment unavailable')
+        self.assertEqual(self.owner_pids(), [])
+        child.finish()
 
     def test_workspace_save_and_exit_after_an_owner_dies(self):
         child = self.start('-N', 'one-stopped', columns=180)
