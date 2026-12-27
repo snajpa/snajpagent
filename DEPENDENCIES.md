@@ -41,8 +41,10 @@ offline session block compression and direct reads of optimized history. Ordinar
 appends remain uncompressed. Native builds use the `libzstd` pkg-config entry;
 install `libzstd-dev`/`libzstd-devel` or supply target `ZSTD_CFLAGS` and `ZSTD_LIBS`.
 Production recipes explicitly link the pinned static library already present in
-the network closure. Compression uses the stable Zstandard frame and streaming
-APIs; no compressor executable or vendored codec is included in first-party code.
+the network closure. Both session writers use level 3 without workers. The
+private library keeps the fast and double-fast compressors and the full set of
+decoders for session history, HTTP responses and the embedded CA bundle. The
+build host uses its own full Zstandard executable to compress that bundle.
 
 ## Optional Vim workspace
 

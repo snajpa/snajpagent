@@ -666,6 +666,22 @@ assert output_flags == ["--disable-encoders", "--enable-encoder=flac,png",
                         "--disable-muxers", "--enable-muxer=flac"]
 print("PASS: standalone media outputs cover both encoders and the FLAC container")
 
+# The target zstd keeps the level-3 compressor and the complete decoder.
+# Review its profile before adding another compression API, level or workers.
+zstd_users = "\n".join(p.read_text() for p in (root / "src").glob("*.c")
+                       if b"ZSTD_" in p.read_bytes())
+assert sorted(re.findall(r"\bZSTD_(compress\w*|CCtx_\w+)\s*\(", zstd_users)) == [
+    "CCtx_setParameter", "compress", "compressBound", "compressStream2"]
+assert re.search(r"ZSTD_compress\([^;]+,\s*3\);", zstd_users)
+assert re.search(r"ZSTD_CCtx_setParameter\([^;]+,\s*ZSTD_c_compressionLevel,\s*3\)", zstd_users)
+for platform in ("linux", "macos", "windows", "freebsd", "openbsd", "netbsd"):
+    recipe = (root / f"nix/{platform}.nix").read_text()
+    assert "-DCMAKE_PROJECT_zstd_INCLUDE=${./zstd-store.cmake}" in recipe, platform
+    assert "${pkgs.zstd}/bin/zstd -q -19" in recipe, platform
+profile = (root / "nix/zstd-store.cmake").read_text()
+assert "ZSTD_EXCLUDE_DFAST" not in profile and "DECOMPRESS" not in profile
+print("PASS: standalone zstd covers both session writers and keeps host compression separate")
+
 # The private FFTW planner must retain all factors of the echo transforms.
 echo_source = (root / "src/audio_device.c").read_text()
 block = int(re.search(r"#define SNAG_ECHO_FRAMES (\d+)", echo_source)[1])

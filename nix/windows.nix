@@ -202,6 +202,7 @@ let
   zstd = (cmakeLibrary windows.zstd [
     "-DZSTD_BUILD_SHARED=OFF" "-DZSTD_BUILD_STATIC=ON"
     "-DZSTD_BUILD_PROGRAMS=OFF" "-DZSTD_BUILD_TESTS=OFF"
+    "-DCMAKE_PROJECT_zstd_INCLUDE=${./zstd-store.cmake}"
   ] []).overrideAttrs (_: { cmakeDir = "../build/cmake"; });
   cares = (cmakeLibrary windows.c-ares ([
     "-DCARES_SHARED=OFF" "-DCARES_STATIC=ON"

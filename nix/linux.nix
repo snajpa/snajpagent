@@ -146,7 +146,18 @@ let
         -e 's|-llzo2|-L${pkgs.lib.getLib staticFixed.lzo}/lib -llzo2|'
     '';
   });
+  # This is the target library only. Keep the host zstd used for the CA bundle.
+  zstd = staticFixed.zstd.overrideAttrs (old: {
+    cmakeFlags = old.cmakeFlags ++ [
+      "-DZSTD_BUILD_PROGRAMS=OFF"
+      "-DCMAKE_PROJECT_zstd_INCLUDE=${./zstd-store.cmake}"
+    ];
+    preInstall = "";
+    outputs = [ "out" "dev" ];
+    env = (old.env or {}) // { NIX_CFLAGS_COMPILE = sections; };
+  });
   curl = (staticFixed.curlMinimal.override {
+    inherit zstd;
     opensslSupport = false;
     scpSupport = false;
     gssSupport = false;
@@ -231,7 +242,7 @@ in {
     src = source;
     outputs = [ "out" "debug" ];
     nativeBuildInputs = [ musl.buildPackages.pkg-config ];
-    buildInputs = [ vterm staticFixed.libyaml staticFixed.jansson staticFixed.zstd curl av pdf staticFixed.libpng archive
+    buildInputs = [ vterm staticFixed.libyaml staticFixed.jansson zstd curl av pdf staticFixed.libpng archive
       staticFixed.libxml2 alsa pulse voice.rtc voice.juice voice.opus voice.srtp voice.speex
       staticFixed.usrsctp tls ];
     enableParallelBuilding = true;
