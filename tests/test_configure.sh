@@ -110,7 +110,7 @@ check 'workspace is included explicitly' 0 either --with-vm --without-av --witho
 grep -q '^WITH_VM ?= 1$' "$tmp/config.mk" || fail '--with-vm was not recorded'
 
 check 'minimal profile resets even preceding requirements' 0 changed \
-	--with-vm --with-av --with-pdf --with-audio-device --with-office --minimal
+	--with-vm --with-spice --with-av --with-pdf --with-audio-device --with-office --minimal
 cmp -s "$tmp/once.mk" "$tmp/config.mk" || fail '--minimal differs from explicit feature disables'
 for key in WITH_VM WITH_AV WITH_PDF WITH_AUDIO_DEVICE WITH_OFFICE WITH_OFFICE_COMMANDS; do
 	grep -Fxq "$key ?= 0" "$tmp/config.mk" || fail "--minimal did not set $key=0"

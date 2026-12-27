@@ -12,6 +12,8 @@ _start:
     mov $0xa000, %ax
     mov %ax, %es
     cld
+    mov $1, %al
+    out %al, $0xe9
 key:
     xor %ax, %ax
     int $0x16
@@ -32,6 +34,27 @@ wait_tick:
     call paint
     jmp key
 next:
+    cmp $'c', %al
+    jne third
+    /* Faster than the selected watch interval. Start at the top left. */
+    xor %si, %si
+burst:
+    mov %si, %di
+    call paint
+    xor %ah, %ah
+    int $0x1a
+    mov %dx, %bx
+pause:
+    xor %ah, %ah
+    int $0x1a
+    sub %bx, %dx
+    cmp $2, %dx
+    jb pause
+    add $8, %si
+    cmp $96, %si
+    jb burst
+    jmp key
+third:
     cmp $'b', %al
     jne key
     mov $(320*100+80), %di
