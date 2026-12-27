@@ -103,7 +103,7 @@ LIVE_WORKSPACE ?= $(CURDIR)
 LIVE_RESULT_ROOT ?=
 TMUX_TEST_ROOT ?= $(CURDIR)/build/tmux-test
 PLATFORM_SRC = src/base64.c src/base.c src/platform.c src/term_host.c src/tmux.c src/session_host.c src/session_relay.c src/session_client.c src/wake.c src/net.c src/process_host.c src/metrics.c
-COMMON_SRC = $(PLATFORM_SRC) src/config.c src/rules.c src/secret_source.c src/credential.c src/auth.c src/auth_http.c src/login.c src/secret.c src/instructions.c src/skills.c src/skills_manage.c src/skills_cli.c src/app_skills.c src/json.c src/wire.c src/context.c src/provider_retry.c src/http.c src/update.c src/provider.c src/model_cache.c src/tools.c src/tools_read.c src/irc.c src/irc_runtime.c src/sse.c src/responses.c src/turn.c src/store.c src/store_record.c src/store_checkpoint.c src/irc_event.c src/store_lookup.c src/store_lifecycle.c src/tools_patch.c src/tools_write.c src/history.c src/history_view.c src/term.c src/render.c src/render_prepare.c src/cli.c src/ui.c src/app_events.c src/app_irc_attention.c src/app_stream.c src/app_lifecycle.c src/app_compact.c src/app_provider.c src/top.c src/app.c
+COMMON_SRC = $(PLATFORM_SRC) src/config.c src/rules.c src/secret_source.c src/credential.c src/auth.c src/auth_http.c src/login.c src/secret.c src/instructions.c src/skills.c src/skills_manage.c src/skills_cli.c src/app_skills.c src/json.c src/wire.c src/context.c src/provider_retry.c src/http.c src/update.c src/provider.c src/model_cache.c src/tools.c src/tools_remote.c src/vnc.c src/tools_read.c src/irc.c src/irc_runtime.c src/sse.c src/responses.c src/turn.c src/store.c src/store_record.c src/store_checkpoint.c src/irc_event.c src/store_lookup.c src/store_lifecycle.c src/tools_patch.c src/tools_write.c src/history.c src/history_view.c src/term.c src/render.c src/render_prepare.c src/cli.c src/ui.c src/app_events.c src/app_irc_attention.c src/app_stream.c src/app_lifecycle.c src/app_compact.c src/app_provider.c src/top.c src/app.c
 COMMON_SRC += src/convert.c src/tools_media.c src/media.c src/tools_document.c src/tools_audio.c src/app_media.c src/app_upload.c src/app_audio.c src/av.c src/pcm.c src/audio_device.c src/office.c src/office_package.c src/office_confine.c src/office_sheet.c src/voice.c src/voice_rtc.c src/app_voice.c
 COMMON_SRC += src/upload_wire.c src/upload_md5.c src/screen_wire.c src/upload.c src/remote.c
 COMMON_SRC += src/clipboard.c src/clipboard_transfer.c
@@ -149,7 +149,7 @@ COMMON_SRC += $(BINARY_RUNTIME_SRC)
 COMMON_SRC += src/store_binary_context.c
 COMMON_SRC += src/work_context.c src/app_work_context.c src/app_running.c
 COMMON_OBJ = $(COMMON_SRC:.c=.o) $(PDF_OBJ) $(AUDIO_DEVICE_OBJ)
-HEADERS = src/tmux.h src/session_host.h src/session_relay.h src/session_client.h src/snajpagent.h src/base.h src/fs.h src/term_host.h src/wake.h src/net.h src/config.h src/secret_source.h src/credential.h src/auth.h src/login.h src/secret.h src/instructions.h src/json.h src/snag_jansson.h src/snag_jansson_abi.h src/wire.h src/context.h src/provider_retry.h src/http.h src/update.h src/provider.h src/model_cache.h src/tools.h src/process_host.h src/tools_patch.h src/irc.h src/irc_internal.h src/sse.h src/responses.h src/turn.h src/store.h src/store_internal.h src/store_record.h src/term.h src/render.h src/cli.h src/app.h src/app_internal.h src/metrics.h src/top.h src/ui.h src/history.h src/history_view.h src/vm_reader.h src/vm_grid.h src/unicode.h src/unicode_tables.inc src/base64.h src/convert.h src/media.h src/rules.h src/tools_write.h src/tools_file.h
+HEADERS = src/tmux.h src/session_host.h src/session_relay.h src/session_client.h src/snajpagent.h src/base.h src/fs.h src/term_host.h src/wake.h src/net.h src/config.h src/secret_source.h src/credential.h src/auth.h src/login.h src/secret.h src/instructions.h src/json.h src/snag_jansson.h src/snag_jansson_abi.h src/wire.h src/context.h src/provider_retry.h src/http.h src/update.h src/provider.h src/model_cache.h src/tools.h src/tools_remote.h src/process_host.h src/tools_patch.h src/irc.h src/irc_internal.h src/sse.h src/responses.h src/turn.h src/store.h src/store_internal.h src/store_record.h src/term.h src/render.h src/cli.h src/app.h src/app_internal.h src/metrics.h src/top.h src/ui.h src/history.h src/history_view.h src/vm_reader.h src/vm_grid.h src/unicode.h src/unicode_tables.inc src/base64.h src/convert.h src/media.h src/rules.h src/tools_write.h src/tools_file.h
 DEPFLAGS = -MMD -MP
 HEADERS += src/session_view.h src/vm_connection.h src/vm_report.h
 HEADERS += src/vm_editor.h src/vm_selection.h src/vm_navigation.h
@@ -201,7 +201,9 @@ all: $(BIN)
 src/web.o tests/.fixture-obj/src/web.o tests/.transport-obj/src/web.o: \
         build/web.html.inc build/web.js.inc
 
-build/web.%.inc: src/web.%
+src/vnc.o tests/.fixture-obj/src/vnc.o tests/.transport-obj/src/vnc.o: build/vnc.py.inc
+
+build/%.inc: src/%
 	@mkdir -p build
 	@set -e; temp=$@.$$$$; trap 'rm -f "$$temp" "$$temp.out"' 0 1 2 3 15; \
 		od -An -v -tu1 $< > "$$temp"; \
@@ -411,7 +413,7 @@ tests/test_render: $(PLATFORM_SRC) src/json.c src/wire.c src/secret_source.c src
 
 tests/test_turn: $(PLATFORM_SRC) src/json.c src/media.c src/turn.c src/tools_read.c tests/test_turn.c $(HEADERS)
 
-tests/test_tools: $(PLATFORM_SRC) src/json.c src/wire.c src/credential.c src/secret.c src/config.c src/rules.c src/secret_source.c src/media.c src/turn.c src/tools.c src/convert.c src/tools_read.c src/tools_patch.c tests/test_tools.c $(HEADERS)
+tests/test_tools: $(PLATFORM_SRC) src/json.c src/wire.c src/credential.c src/secret.c src/config.c src/rules.c src/secret_source.c src/media.c src/turn.c src/tools.c src/tools_remote.c src/convert.c src/tools_read.c src/tools_patch.c tests/test_tools.c $(HEADERS)
 
 tests/test_store: tests/fixture_store_binary.h $(PLATFORM_SRC) src/json.c src/instructions.c src/media.c src/turn.c src/store.c src/store_record.c src/store_checkpoint.c src/irc_event.c src/store_lookup.c src/store_lifecycle.c src/store_binary.c src/store_binary_event.c src/store_binary_legacy.c src/store_binary_replay.c src/store_binary_import.c src/store_binary_producer.c src/store_binary_sources.c tests/test_store.c tests/test_store_binary.c tests/test_store_binary_receipt.c tests/test_store_binary_receipts_find.c src/store_binary_wire.c src/store_binary_wire.h tests/test_store_binary_wire.c tests/test_store_binary_tail.c tests/test_store_binary_event.c tests/test_store_binary_legacy.c tests/test_store_binary_replay.c src/store_binary_import.h src/store_binary_replay.h src/store_binary.h src/store_binary_event.h src/store_binary_legacy.h $(HEADERS) src/store_binary_checkpoint.c src/store_binary_checkpoint.h src/store_binary_checkpoint_text.c tests/test_store_binary_checkpoint.c tests/test_store_binary_controls.c tests/test_store_binary_texts.c src/store_binary_checkpoint_calls.c tests/test_store_binary_calls.c src/store_binary_checkpoint_processes.c tests/test_store_binary_processes.c src/store_binary_checkpoint_inputs.c tests/test_store_binary_inputs.c src/store_binary_checkpoint_payloads.c tests/test_store_binary_payloads.c src/store_binary_checkpoint_core.c tests/test_store_binary_core.c src/store_binary_checkpoint_provider.c
 

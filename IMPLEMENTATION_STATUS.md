@@ -2,6 +2,11 @@
 
 # Implementation status
 
+On POSIX, `remotes.json` enables client tools for SSH, SCP and VNC,
+loopback SSH jobs for IRC, and local WireGuard profile controls in either
+role. They use host utilities and an optional Python environment. The
+`remote` terminal CLI remains separate. See *Configured machines* in snajpagent(1).
+
 Current source retains multiple independent persistent goals and model timers.
 `/goal` lists every state; pause/resume without an ID apply to all unfinished
 goals, and model lifecycle calls target individual IDs. Continuation runs while

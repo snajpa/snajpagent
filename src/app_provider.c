@@ -7,6 +7,7 @@
 #include "provider.h"
 #include "secret.h"
 #include "tools.h"
+#include "tools_remote.h"
 #include "tools_write.h"
 #include "wire.h"
 
@@ -751,7 +752,7 @@ snag_app_tool_run(struct app_state *app, const struct snag_response_item *call,
         return snag_app_voice_output(app, call, result, error, error_size);
     if (call && call->name && !strcmp(call->name, "list_goals"))
         return snag_app_goal_list(app, call, result, error, error_size);
-    if (call && call->name && !strcmp(call->name, "running_commands"))
+    if (call && call->name && snag_string_in(call->name, "running_commands ssh_irc"))
         return snag_app_running_tool(app, call, credential, result, error, error_size);
     if (call && call->name && !strcmp(call->name, "skills"))
         return snag_app_skills_tool(app, call, result, error, error_size);
@@ -767,11 +768,14 @@ snag_app_tool_run(struct app_state *app, const struct snag_response_item *call,
             !strcmp(call->name, "spice") ||
 #endif
             !strcmp(call->name, "transcribe_audio") ||
-            (!app->session.active_read_only && !strcmp(call->name, "speak_text")))) {
+            (!app->session.active_read_only && snag_string_in(call->name, "speak_text vnc")))) {
         struct snag_secret_set secrets = {0};
         int rc = snag_secret_set_build(&secrets, app->config, credential, error, error_size);
         if (!rc) {
-            if (!strcmp(call->name, "read_document"))
+            if (!strcmp(call->name, "vnc"))
+                rc = snag_vnc(call, app->config, &app->session, snag_app_active_input_pump, app,
+                    snag_ui_wake_fd(&app->ui), result);
+            else if (!strcmp(call->name, "read_document"))
                 rc = snag_tools_document(call, &app->session, snag_app_active_input_pump, app,
                     snag_ui_wake_fd(&app->ui), result);
             else if (!strcmp(call->name, "view_video"))

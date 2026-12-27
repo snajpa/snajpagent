@@ -19,6 +19,20 @@ still visible; side-effecting calls receive the existing read-only refusal. The
 same rule applies to missing credentials, unavailable audio routes, absent IRC
 runtime, invalid process handles, and configured tool rules.
 
+## Configured machines
+
+On POSIX the operator enables machine tools in the active dotdir’s
+`remotes.json`. Each schema lists only aliases with that capability.
+Read-only turns see the same schemas and reject all five calls before launch.
+
+`ssh_exec`, `scp` and `wireguard` share ordinary command admission, handles,
+output paging, cancellation and replay. WireGuard profile changes discard
+both streams before journaling to protect key material. `ssh_irc` uses a
+pinned job with no resume hook. Its ID stays valid across turns. `vnc` uses
+the bounded helper runner and returns screens through the image asset path.
+All SSH connections use the same host trust and public key policy. The
+terminal wrapper `snajpagent remote` owns a separate interactive transport.
+
 ## Local session and workspace control
 
 POSIX builds with Vim support offer `sessions` and `vim_workspace` outside

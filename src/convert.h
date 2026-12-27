@@ -4,6 +4,11 @@
 #include "base.h"
 #include "wake.h"
 
+/* Only fixed host utilities in absolute PATH entries. */
+char *snag_find_program(const char *);
+/* Bounded desktop decoder; preserve the virtualenv path and SSH agent socket. */
+int snag_capture_desktop(const char *const *, const char *, struct snag_buf *,
+    int (*)(void *, unsigned int), void *, snag_wake_fd, char *, size_t);
 /* argv[0] is a fixed converter name, found only in absolute PATH directories.
  * No shell, inherited credentials, stdin, unbounded output, or background jobs. */
 int snag_convert(const char *const *argv, const char *workdir,

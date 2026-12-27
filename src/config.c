@@ -5,6 +5,7 @@
 #include "snajpagent.h"
 #include "rules.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdbool.h>
@@ -187,6 +188,8 @@ snag_config_free(struct snag_config *config)
 {
     snag_rules_free(config->rules);
     json_decref(config->skills_roots);
+    json_decref(config->remotes);
+    free(config->remote_root);
     json_decref(config->mcp_servers);
     for (size_t i = 0u; i < json_array_size(config->mcp_credentials); ++i) {
         json_t *value = json_array_get(config->mcp_credentials, i);
@@ -1657,6 +1660,96 @@ validate_config(struct snag_config *config, bool private_file, char *error, size
     return 0;
 }
 
+static bool
+remote_name(const char *s)
+{
+    if (!s || !isalnum((unsigned char)*s)) return false;
+    for (; *s; ++s)
+        if (!isalnum((unsigned char)*s) && !strchr("_.-", *s)) return false;
+    return true;
+}
+
+static bool
+remote_valid(const json_t *profile)
+{
+    const char *host = snag_json_string(profile, "host");
+    const char *user = snag_json_string(profile, "user");
+    const char *client = snag_json_string(profile, "wg_client");
+    const char *server = snag_json_string(profile, "wg_server");
+    if (!snag_json_arg_keys(profile, "", "host user port identity irc_local irc_remote "
+            "vnc_port vnc_user vnc_direct wg_client wg_server", NULL, 0u)) return false;
+    for (void *it = json_object_iter((json_t *)profile); it;
+        it = json_object_iter_next((json_t *)profile, it)) {
+        const char *key = json_object_iter_key(it);
+        json_t *value = json_object_iter_value(it);
+        if (snag_string_in(key, "port irc_local irc_remote vnc_port")) {
+            if (!json_is_integer(value) || json_integer_value(value) < 1 ||
+                json_integer_value(value) > 65535) return false;
+        } else if (!strcmp(key, "vnc_direct")) {
+            if (!json_is_boolean(value)) return false;
+        } else {
+            const char *text = snag_json_bounded_string(value, SNAG_PATH_MAX_BYTES);
+            if (!text || strpbrk(text, "\r\n")) return false;
+            if (!strcmp(key, "identity") && *text != '/') return false;
+        }
+    }
+    if ((client && (!remote_name(client) || strlen(client) > 15u ||
+            snag_string_in(client, "all interfaces"))) ||
+        (server && (!remote_name(server) || strlen(server) > 15u ||
+            snag_string_in(server, "all interfaces"))) ||
+        (client && server && !strcmp(client, server))) return false;
+    if (!host) return (client || server) && json_object_size(profile) ==
+        (size_t)(!!client + !!server);
+    if (!remote_name(host) && (!strchr(host, ':') ||
+            strspn(host, "0123456789ABCDEFabcdef:.") != strlen(host))) return false;
+    if (user && !remote_name(user)) return false;
+    if (!user && (json_object_get(profile, "irc_local") || json_object_get(profile, "identity") ||
+            json_object_get(profile, "port"))) return false;
+    if (!json_object_get(profile, "vnc_port") &&
+        (json_object_get(profile, "vnc_user") || json_object_get(profile, "vnc_direct")))
+        return false;
+    if (!!json_object_get(profile, "irc_local") != !!json_object_get(profile, "irc_remote"))
+        return false;
+    if (json_is_true(json_object_get(profile, "vnc_direct")))
+        return json_object_get(profile, "vnc_port") != NULL;
+    return user != NULL;
+}
+
+static int
+load_remotes(struct snag_config *config, const char *dotdir, char *error, size_t size)
+{
+    char *path = snag_path_join(dotdir, "remotes.json");
+    struct snag_buf text = {.max = SNAG_CONFIG_FILE_MAX + 1u};
+    bool private_file = false;
+    if (!path) return -1;
+    int rc = read_config(path, false, &text, NULL, &private_file, NULL, error, size);
+    free(path);
+    if (rc == 0) {
+        json_t *profiles = snag_json_load_strict(text.data, text.len, SNAG_CONFIG_FILE_MAX,
+            NULL, 0u);
+        bool valid = private_file && json_is_object(profiles);
+        for (void *it = valid ? json_object_iter(profiles) : NULL; it;
+            it = json_object_iter_next(profiles, it)) {
+            if (!remote_name(json_object_iter_key(it)) ||
+                !remote_valid(json_object_iter_value(it))) {
+                valid = false;
+                break;
+            }
+        }
+        if (!valid) {
+            json_decref(profiles);
+            rc = snag_errorf(error, size,
+                "remotes.json must be an owner-only object of valid named endpoints");
+        } else {
+            config->remotes = profiles;
+            config->remote_root = snag_realpath(dotdir);
+            if (!config->remote_root) rc = -1;
+        }
+    }
+    snag_buf_free(&text);
+    return rc < 0 ? -1 : 0;
+}
+
 int
 snag_config_load(struct snag_config *config, const char *explicit_path, const char *dotdir,
     char *error, size_t error_size)
@@ -1681,6 +1774,7 @@ snag_config_load(struct snag_config *config, const char *explicit_path, const ch
     if (read_rc == 0 && parse_file(config, (char *)text.data, error, error_size) < 0) goto out;
     rc = validate_config(config, read_rc != 0 || private_file, error, error_size);
     if (rc == 0 && dotdir) {
+        rc = load_remotes(config, dotdir, error, error_size);
         for (size_t i = 0u; i < config->provider_count; ++i) {
             struct snag_provider_config *provider = &config->providers[i];
             int n = snprintf(provider->ca_bundle, sizeof(provider->ca_bundle),

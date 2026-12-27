@@ -9,6 +9,9 @@
   all screens for changed pixels with a configurable interval and margin.
   Each console can also present a read-only USB CD from an ISO and share a
   host folder over WebDAV. Folder writes require explicit opt-in.
+- Configure named POSIX endpoints for SSH commands, SCP transfers, WireGuard
+  client and server profiles, and VNC desktops. Connect IRC in either direction
+  over SSH or use the WireGuard addresses directly.
 - Resume Vim session panes at live output on POSIX. Reattach running agents
   and restart stopped ones once per session, including after `:wqa`. Saved
   keystrokes remain available through `:recover` while the editor accepts new input.

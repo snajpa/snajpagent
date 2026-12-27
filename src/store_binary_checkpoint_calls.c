@@ -321,7 +321,7 @@ snag_binary_checkpoint_process_source_read(int fd, const struct snag_binary_anch
             &call, 1u) < 0)
             goto done;
         if (strcmp(action, call.action_sha256) || !*call.process_handle ||
-            (strcmp(call.tool_name, "exec_command") &&
+            (!snag_process_start_tool(call.tool_name) &&
              (!state->legacy_journal || strcmp(call.tool_name, "write_stdin"))) ||
             (*source->handle && strcmp(source->handle, call.process_handle))) {
             snag_errno(EINVAL);

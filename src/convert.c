@@ -7,8 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-static char *
-find_converter(const char *name)
+char *
+snag_find_program(const char *name)
 {
     char *path = snag_environment("PATH"), *found = NULL;
 #ifdef _WIN32
@@ -43,12 +43,14 @@ find_converter(const char *name)
     return found;
 }
 
+enum helper { CONVERTER, INTERNAL, DESKTOP };
+
 static int
 convert_run(const char *const *argv, const char *workdir, struct snag_buf *output,
-    bool internal, int (*pump)(void *, unsigned int), void *opaque,
+    enum helper kind, int (*pump)(void *, unsigned int), void *opaque,
     snag_wake_fd wake, char *error, size_t error_size)
 {
-    char *executable = NULL, *environment[10] = {0};
+    char *executable = NULL, *environment[11] = {0};
     const char *args[64];
     size_t argc = 0, envc = 0, original = output->len;
     struct snag_child child;
@@ -64,19 +66,23 @@ convert_run(const char *const *argv, const char *workdir, struct snag_buf *outpu
         ++argc;
     }
     if (!argc || argv[argc] || !workdir || !*argv[0] ||
-        (!internal && (strchr(argv[0], '/') || strchr(argv[0], '\\'))) ||
+        (kind == CONVERTER && (strchr(argv[0], '/') || strchr(argv[0], '\\'))) ||
         output->max > 32u * 1024u * 1024u) {
         snag_errorf(error, error_size, "invalid bounded conversion request");
         goto out;
     }
     args[argc] = NULL;
-    executable = internal ? snag_realpath(argv[0]) : find_converter(argv[0]);
+    /* Keep a virtual environment's interpreter path; realpath loses its packages. */
+    if (kind == DESKTOP) executable = snag_strdup_checked(argv[0], SNAG_PATH_MAX_BYTES);
+    else if (kind == INTERNAL) executable = snag_realpath(argv[0]);
+    else executable = snag_find_program(argv[0]);
     if (!executable) {
         snag_errorf(error, error_size, "Converter %s is not installed in PATH", argv[0]);
         goto out;
     }
     args[0] = executable;
-    const char *inherit[] = {"PATH", "SystemRoot", "WINDIR", NULL};
+    const char *inherit[] = {"PATH", "SystemRoot", "WINDIR",
+        kind == DESKTOP ? "SSH_AUTH_SOCK" : NULL, NULL};
     for (size_t i = 0; inherit[i]; ++i) {
         char *value = snag_environment(inherit[i]);
         if (!value) continue;
@@ -177,10 +183,17 @@ out:
 }
 
 int
+snag_capture_desktop(const char *const *argv, const char *dir, struct snag_buf *out,
+    int (*pump)(void *, unsigned int), void *opaque, snag_wake_fd wake, char *error, size_t size)
+{
+    return convert_run(argv, dir, out, DESKTOP, pump, opaque, wake, error, size);
+}
+
+int
 snag_convert_internal(const char *const *argv, const char *dir, struct snag_buf *out,
     int (*pump)(void *, unsigned int), void *opaque, snag_wake_fd wake, char *error, size_t size)
 {
-    return convert_run(argv, dir, out, true, pump, opaque, wake, error, size);
+    return convert_run(argv, dir, out, INTERNAL, pump, opaque, wake, error, size);
 }
 
 int
@@ -188,5 +201,5 @@ snag_convert(const char *const *argv, const char *workdir, struct snag_buf *outp
     int (*pump)(void *, unsigned int), void *opaque, snag_wake_fd wake, char *error,
     size_t error_size)
 {
-    return convert_run(argv, workdir, output, false, pump, opaque, wake, error, error_size);
+    return convert_run(argv, workdir, output, CONVERTER, pump, opaque, wake, error, error_size);
 }

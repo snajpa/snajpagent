@@ -11,6 +11,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#define SNAG_TOOL_COMMAND_MAX (256u * 1024u)
+
 /* Return 0 for a completed tool result, 2 for user cancellation with *result set,
  * and -1 only when the host adapter itself failed before a factual result could
  * be constructed. */
@@ -51,7 +53,8 @@ void snag_tools_close_all(bool user_interrupt);
 void snag_tools_shutdown(void);
 
 int snag_tools_pinned_start(const char *, const char *, const char *, const char *,
-    const int[2], const struct snag_config *, const struct snag_credential *, char *, size_t);
+    const int[2], const struct snag_config *, const struct snag_credential *,
+    const struct snag_response_item *, char *, size_t);
 json_t *snag_tools_pinned_state(const char *);
 int snag_tools_pinned_flush(const char *, char *, size_t);
 void snag_tools_signal(const char *);

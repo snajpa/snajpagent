@@ -2,6 +2,7 @@
 #include "tools.h"
 #include "fs.h"
 #include "process_host.h"
+#include "tools_remote.h"
 
 #include "tools_patch.h"
 
@@ -26,7 +27,6 @@
 #define O_CLOEXEC 0
 #endif
 
-#define SNAG_TOOL_COMMAND_MAX (256u * 1024u)
 #define SNAG_TOOL_STDIN_MAX (1024u * 1024u)
 #define SNAG_TOOL_IO_CHUNK 4096u
 #define SNAG_TOOL_POLL_MS 50u
@@ -48,6 +48,8 @@ struct managed_process {
     char handle[SNAG_ID_HEX_LEN + 1u];
     struct snag_child child;
     bool pinned;
+    bool private_output;
+    bool keep_monitor;
     bool stdin_open;
     bool child_done;
     bool output_incomplete;
@@ -605,6 +607,8 @@ process_read(struct managed_process *proc, unsigned int stream, char *error, siz
     unsigned char bytes[SNAG_TOOL_IO_CHUNK];
     ssize_t n = snag_child_read(&proc->child, stream, bytes, sizeof(bytes));
     if (n > 0) {
+        /* wg-quick can echo profile lines, keys or hooks even on failure. */
+        if (proc->private_output) return 0;
         if (snag_buf_append(&output->pending, bytes, (size_t)n) < 0 ||
             redact_output(proc, stream, false, error, error_size) < 0)
             return -1;
@@ -796,7 +800,9 @@ snag_tools_collect(
         /* Keep the exited leader unreaped until collection: its PID/group
          * cannot be reused while draining descendants or closing the job. */
         if (!proc->child.reaped) {
-            snag_child_signal(&proc->child, SNAG_CHILD_KILL);
+            /* wg-quick up owns a background route monitor until wg-quick down. */
+            if (!proc->keep_monitor || proc->closing)
+                snag_child_signal(&proc->child, SNAG_CHILD_KILL);
             if (snag_child_reap(&proc->child) < 0) goto out;
         }
         reason = proc->output_incomplete ? "output_drain_timeout" : NULL;
@@ -856,7 +862,8 @@ snag_tools_collected(const char *handle)
 }
 
 static int
-start_command(const char *handle, const char *command, const char *workdir, const char *stdin_text,
+start_command(const char *handle, const char *command, const struct snag_response_item *remote,
+    const char *workdir, const char *stdin_text,
     uint32_t timeout_ms, struct snag_output_limit output_limit, bool pty,
     const struct snag_config *config, const char *shell,
     const struct snag_credential *credential, char *error, size_t error_size)
@@ -887,7 +894,16 @@ start_command(const char *handle, const char *command, const char *workdir, cons
         snag_errorf(error, error_size, "cannot allocate tool environment");
         goto out;
     }
-    if (snag_child_spawn(&proc->child, shell, command, workdir, env, pty) < 0) {
+    if (remote) {
+        if (snag_remote_start(&proc->child, remote, config, env, error, error_size) < 0) goto out;
+        if (!strcmp(remote->name, "wireguard")) {
+            const char *action = snag_json_string(remote->arguments, "action");
+            proc->private_output = strcmp(action, "status") != 0;
+#ifdef __APPLE__
+            proc->keep_monitor = !strcmp(action, "up");
+#endif
+        }
+    } else if (snag_child_spawn(&proc->child, shell, command, workdir, env, pty) < 0) {
         snag_errorf(error, error_size, "cannot start tool process: %s", strerror(errno));
         goto out;
     }
@@ -940,19 +956,20 @@ command_args(const struct snag_response_item *call, const struct snag_config *co
     uint32_t tool_output_bytes =
         execution ? execution->tool_output_bytes : config->tool_output_bytes;
     memset(args, 0, sizeof(*args));
-    args->exec = !strcmp(call->name, "exec_command");
-    const char *command =
-        args->exec ? snag_json_arg_name(call->arguments, "command", "cmd", error, size) : "handle";
+    args->exec = snag_process_start_tool(call->name);
+    bool remote = args->exec && strcmp(call->name, "exec_command");
+    const char *command = args->exec && !remote ?
+        snag_json_arg_name(call->arguments, "command", "cmd", error, size) : "handle";
     const char *yield =
         snag_json_arg_name(call->arguments, "yield_ms", "yield_time_ms", error, size);
     if (!command || !yield || (!args->exec && strcmp(call->name, "write_stdin")) ||
-        !snag_json_arg_keys(call->arguments, command,
-            args->exec
+        !(remote ? snag_remote_arguments(call, error, size) :
+          snag_json_arg_keys(call->arguments, command, args->exec
                 ? "command cmd workdir stdin pty yield_ms yield_time_ms timeout_ms "
                   "max_output_bytes max_output_tokens max_output_approx_tokens"
                 : "data eof terminate yield_ms yield_time_ms max_output_bytes max_output_tokens "
                   "max_output_approx_tokens",
-            error, size) ||
+            error, size)) ||
         !json_u32_member(call->arguments, yield,
             default_yield_ms < max_wait_ms ? default_yield_ms : max_wait_ms, 0u, max_wait_ms,
             &args->yield, error, size) ||
@@ -962,6 +979,12 @@ command_args(const struct snag_response_item *call, const struct snag_config *co
         return -1;
     if (args->exec) {
         args->handle = call->call_id;
+        if (remote) {
+            args->input = "";
+            args->timeout = default_timeout_ms;
+            args->workdir = cwd;
+            return snag_hex_is_lower(args->handle, SNAG_ID_HEX_LEN) ? 0 : -1;
+        }
         if (!snag_json_arg_text(call->arguments, command, 0u, SNAG_TOOL_COMMAND_MAX, false,
                 &args->command, error, size) ||
             !snag_json_arg_text(call->arguments, "workdir", 1u, SNAG_PATH_MAX_BYTES, true,
@@ -1094,8 +1117,9 @@ tools_start(const struct snag_response_item *call, const struct snag_config *con
         return -1;
     }
     if (args.exec) {
-        int started = start_command(args.handle, args.command, args.workdir, args.input,
-            args.timeout, args.limit, args.pty, config, shell, credential, error, error_size);
+        int started = start_command(args.handle, args.command, args.command ? NULL : call,
+            args.workdir, args.input, args.timeout, args.limit, args.pty, config, shell,
+            credential, error, error_size);
         free(args.owned_workdir);
         if (started < 0) {
             *result =
@@ -1149,7 +1173,7 @@ snag_tools_attach_output_limit(const struct snag_response_item *call,
     struct snag_output_limit limit;
 
     if (!call || !call->name || !result || json_object_get(result, "max_output_tokens") ||
-        (!snag_string_in(call->name, "exec_command write_stdin")))
+        (!snag_process_start_tool(call->name) && strcmp(call->name, "write_stdin")))
         return 0;
     if (!snag_tools_output_limit(call->arguments, tool_output_bytes, calibration, &limit, NULL, 0u))
         limit = (struct snag_output_limit){.bytes = tool_output_bytes};
@@ -1253,7 +1277,8 @@ snag_tools_run(const struct snag_response_item *call, const struct snag_config *
 int
 snag_tools_pinned_start(const char *id, const char *command, const char *workdir,
     const char *shell, const int fds[2], const struct snag_config *config,
-    const struct snag_credential *credential, char *error, size_t size)
+    const struct snag_credential *credential, const struct snag_response_item *irc,
+    char *error, size_t size)
 {
     size_t used = 0u;
     for (size_t i = 0u; i < process_capacity; ++i)
@@ -1269,7 +1294,7 @@ snag_tools_pinned_start(const char *id, const char *command, const char *workdir
     }
     struct snag_output_limit limit = {.bytes = config->tool_output_bytes,
         .requested_bytes = config->tool_output_bytes};
-    if (start_command(id, command, workdir, NULL, 0u, limit, true,
+    if (start_command(id, command, irc, workdir, irc ? "" : NULL, 0u, limit, !irc,
             config, shell, credential, error, size) < 0) return -1;
     struct managed_process *proc = find_process(id);
     proc->pinned = true;

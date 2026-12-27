@@ -2,6 +2,16 @@
 
 # Dependency and vendoring inventory
 
+## Optional machine tools
+
+POSIX installations use host OpenSSH (`ssh`, `scp` with SFTP), `wg` and
+`wg-quick` from absolute PATH entries for configured endpoints. VNC runs
+the embedded client with the active dotdir’s `vnc/bin/python` in isolated
+mode. The operator installs AsyncVNC 1.3.0 (RFB and Apple authentication)
+and Pillow (PNG). AsyncVNC brings NumPy, cryptography and keysymdef.
+These packages remain external to the executable and build environment.
+See *Configured machines* in snajpagent(1).
+
 ## Native Nix development
 
 `nix develop` and classic `nix-shell` use the same checked-in `flake.lock`,

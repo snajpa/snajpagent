@@ -2984,6 +2984,112 @@ spice_tool_schema(uint32_t max_wait_ms)
 }
 #endif /* SNAJPAGENT_SPICE */
 
+#ifndef _WIN32
+static int
+remote_schema(json_t *tools, const struct snag_config *config, uint32_t wait, const char *name,
+    const char *required, const char *description, json_t *props)
+{
+    json_t *names = json_array();
+    struct snag_buf note = {.max = SNAG_MAX_EVENT_LINE};
+    bool wg = !strcmp(name, "wireguard");
+    bool irc = !strcmp(name, "ssh_irc");
+    bool desktop = !strcmp(name, "vnc");
+    int rc = -1;
+    if (!names || !props || snag_buf_printf(&note, "Configured endpoint.") < 0) goto out;
+    for (void *it = json_object_iter(config->remotes); it;
+        it = json_object_iter_next(config->remotes, it)) {
+        const json_t *profile = json_object_iter_value(it);
+        const char *alias = json_object_iter_key(it);
+        if (wg) {
+            bool client = json_object_get(profile, "wg_client") != NULL;
+            bool server = json_object_get(profile, "wg_server") != NULL;
+            if (!client && !server) continue;
+            if (snag_buf_printf(&note, " %s: %s.", alias,
+                    client && server ? "both" : client ? "client" : "server") < 0) goto out;
+        } else if (desktop) {
+            if (!json_object_get(profile, "vnc_port")) continue;
+            if (snag_buf_printf(&note, " %s: %s.", alias,
+                    json_is_true(json_object_get(profile, "vnc_direct")) ? "direct" : "SSH") < 0)
+                goto out;
+        } else {
+            if (!snag_json_string(profile, "user")) continue;
+            if (irc) {
+                int local = (int)json_integer_value(json_object_get(profile, "irc_local"));
+                int remote = (int)json_integer_value(json_object_get(profile, "irc_remote"));
+                if (!local) continue;
+                if (snag_buf_printf(&note, " %s: local %d, remote %d.", alias, local, remote) < 0)
+                    goto out;
+            }
+        }
+        if (json_array_append_new(names, json_string(alias)) < 0) goto out;
+    }
+    if (!json_array_size(names)) {
+        rc = 0;
+        goto out;
+    }
+    if (snag_buf_terminate(&note) < 0 || snag_json_set_new(props, "endpoint",
+            json_pack("{s:s,s:O,s:s}", "type", "string", "enum", names, "description",
+                (char *)note.data)) < 0) goto out;
+    if (!desktop && !irc && snag_json_set_new(props, "yield_ms",
+            json_pack("{s:[s,s],s:i,s:I,s:s}", "type", "integer", "null", "minimum", 0,
+                "maximum", (json_int_t)wait, "description", "Wait in ms; 0 returns promptly. "
+                "Collect running handles with write_stdin.")) < 0) goto out;
+    rc = json_array_append_new(tools, tool_schema(name, required, description, json_incref(props)));
+out:
+    snag_buf_free(&note);
+    json_decref(props);
+    json_decref(names);
+    return rc;
+}
+
+static int
+remote_schemas(json_t *tools, const struct snag_config *config, uint32_t wait)
+{
+    if (!config || !json_object_size(config->remotes)) return 0;
+    return remote_schema(tools, config, wait, "ssh_exec", "endpoint command",
+        "Run one command on the named SSH host. Uses a pinned server key and the configured "
+        "client key or agent. No prompts or stdin. Never put secrets in arguments.",
+        json_pack("{s:{s:s,s:s}}", "command", "type", "string", "description",
+            "Shell command interpreted on the remote host, up to 262144 UTF-8 bytes.")) < 0 ||
+        remote_schema(tools, config, wait, "scp", "endpoint direction local remote",
+            "Copy a file over SSH. Upload sends local to remote. Download does the reverse. "
+            "An existing destination may be overwritten.",
+            json_pack("{s:{s:s,s:[s,s]},s:{s:s,s:s},s:{s:s,s:s}}", "direction", "type", "string",
+                "enum", "upload", "download", "local", "type", "string", "description",
+                "Absolute path on this host.", "remote", "type", "string", "description",
+                "Absolute path on the SSH host, no globs.")) < 0 ||
+        remote_schema(tools, config, wait, "ssh_irc", "endpoint role",
+            "Open an SSH connection between configured IRC loopback ports. Local client: "
+            "start this, then irc_connect to 127.0.0.1:local. Local server: irc_host on "
+            "127.0.0.1:local first, then start this for the remote client. Returns a session "
+            "job ID, not proof of readiness. Use irc_state to check the connection and "
+            "running_commands show or stop by ID. No restart on resume.",
+            json_pack("{s:{s:s,s:[s,s],s:s}}", "role", "type", "string", "enum", "client",
+                "server", "description", "This machine's IRC role.")) < 0 ||
+        remote_schema(tools, config, wait, "wireguard", "endpoint role action",
+            "Manage a local WireGuard profile. Client initiates; server listens. Up and down "
+            "change host networking beyond this session; their output is private. "
+            "Status lists peer public keys and last "
+            "handshake timestamps (0 means never). Use tunnel addresses with irc_host or "
+            "irc_connect. Never tear down the operator's active route.",
+            json_pack("{s:{s:s,s:[s,s]},s:{s:s,s:[s,s,s]}}", "role", "type", "string", "enum",
+                "client", "server", "action", "type", "string", "enum", "up", "down",
+                "status")) < 0 ||
+        remote_schema(tools, config, wait, "vnc", "endpoint action",
+            "Control an existing remote desktop. Each call opens and closes one connection. "
+            "Connect checks login and size. Screen retains a scaled image and sends it to the "
+            "provider. Click, key and type send input only. Arguments are recorded; no secrets.",
+            json_pack("{s:{s:s,s:[s,s,s,s,s]},s:{s:[s,s],s:s},s:{s:[s,s],s:s},"
+                "s:{s:[s,s],s:s},s:{s:[s,s],s:s}}", "action", "type", "string", "enum",
+                "connect", "screen", "click", "key", "type", "x", "type", "integer", "null",
+                "description", "Click: desktop pixel x from left, zero-based.", "y", "type",
+                "integer", "null", "description", "Click: desktop pixel y from top, zero-based.",
+                "key", "type", "string", "null", "description", "Key: Return, Esc, Cmd+c, etc.",
+                "text", "type", "string", "null", "description", "Type: literal characters.")) < 0
+        ? -1 : 0;
+}
+#endif /* !_WIN32 */
+
 static json_t *
 tool_schemas(const struct snag_config *config, const struct snag_session *session,
     const char *provider_name)
@@ -3235,6 +3341,9 @@ tool_schemas(const struct snag_config *config, const struct snag_session *sessio
     uint32_t tool_output_bytes = session  ? session->tool_output_bytes
                                  : config ? config->tool_output_bytes
                                           : SNAG_DEFAULT_TOOL_OUTPUT_BYTES;
+#ifndef _WIN32
+    if (remote_schemas(tools, config, max_wait_ms) < 0) goto fail;
+#endif /* !_WIN32 */
     if (json_array_append_new(
             tools, exec_tool_schema(max_wait_ms, max_timeout_ms, tool_output_bytes)) < 0 ||
         json_array_append_new(tools, stdin_tool_schema(max_wait_ms, tool_output_bytes)) < 0 ||

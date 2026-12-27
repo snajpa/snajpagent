@@ -667,9 +667,10 @@ snag_pending_call_from_item(
         if (handle && snag_hex_is_lower(handle, SNAG_ID_HEX_LEN))
             memcpy(value.process_handle, handle, sizeof(value.process_handle));
     }
-    if (!strcmp(item->name, "exec_command")) {
+    if (snag_process_start_tool(item->name)) {
         memcpy(value.process_handle, item->call_id, sizeof(value.process_handle));
-        process_label(value.command, snag_json_string(item->arguments, "command"));
+        const char *command = snag_json_string(item->arguments, "command");
+        process_label(value.command, command ? command : item->name);
         process_label(value.workdir, snag_json_string(item->arguments, "workdir"));
     }
     if (snag_tool_action_digest(item, cwd, value.action_sha256) < 0) return -1;
@@ -3173,7 +3174,7 @@ apply_event_one(struct snag_session *session, const char *type, const json_t *da
             strcmp(action, call->action_sha256) != 0 || call->started || call->finished)
             goto invalid;
         if (session->active_read_only && !snag_read_only_tool(call->tool_name)) goto invalid;
-        if (!strcmp(call->tool_name, "exec_command")) {
+        if (snag_process_start_tool(call->tool_name)) {
             struct snag_process_state *process;
             if (session->process_count >= session->max_parallel_commands ||
                 snag_session_process(session, call->process_handle))

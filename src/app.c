@@ -5585,7 +5585,7 @@ run_call_batch(struct app_state *app, const char *turn_id, const struct snag_cre
                     error, error_size) < 0)
                 return -1;
             calls[i].started = true;
-            if (!strcmp(call->name, "exec_command")) {
+            if (snag_process_start_tool(call->name)) {
                 memcpy(calls[i].handle, call->call_id, sizeof(calls[i].handle));
                 struct snag_process_state *p = snag_session_process(&app->session, call->call_id);
                 if (p) {
@@ -5708,7 +5708,7 @@ execute_calls(struct app_state *app, const char *turn_id, const struct snag_resp
 #ifndef SNAJPAGENT_TEST_FIXTURE
         calls[slot].process =
             !app->session.active_read_only &&
-            (!strcmp(call->name, "exec_command") || !strcmp(call->name, "write_stdin"));
+            (snag_process_start_tool(call->name) || !strcmp(call->name, "write_stdin"));
         app->tool_waiting |= calls[slot].process;
 #endif
         ++slot;

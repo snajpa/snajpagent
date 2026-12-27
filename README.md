@@ -156,6 +156,14 @@ The wheel scrolls the pane under the pointer. Drag to copy. If the browser
 reserves Ctrl-W, press F2 followed by the window key. See the
 [browser terminal reference](https://agent.snajpa.net/manual.html#Browser_terminal).
 
+## Administer a configured machine
+
+On POSIX, name trusted machines in the active dotdir’s `remotes.json`.
+Ask the agent to check a WireGuard profile, run a command over SSH, copy a
+file with SCP or use a VNC desktop. A desktop capture goes to the model
+provider. See [Configured machines](https://agent.snajpa.net/manual.html#Configured_machines)
+for credentials and a complete example.
+
 ## Work together
 
 **IRC has no authentication or TLS.** Use loopback, a trusted network or a

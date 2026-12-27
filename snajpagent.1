@@ -7337,6 +7337,9 @@ See Project roles and skills for temporary visits and skill selection.
 exec_command, write_stdin, read_tool_output, set_command_shell, running_commands.
 See Pinned PTY jobs for restart behavior.
 .TP
+.B Configured machines
+ssh_exec, scp, wireguard, ssh_irc, vnc. Each appears for configured endpoints.
+.TP
 .B Filesystem exploration
 list_files, read_file, grep.
 .TP
@@ -7474,6 +7477,177 @@ Stale sources can be removed without opening them. Removing an export cancels
 its active transfer and preserves its source and any landed workstation file. Read-only permits list
 and rejects remove and clear. Pending state belongs to the existing saved
 remote session and survives resume and checkpoint replay.
+.SS "Configured machines"
+On POSIX, add the machines you want the model to administer to
+.B remotes.json
+in the active dotdir (normally ~/.snajpagent). Start with a file you own,
+mode 600. A missing file or an empty object enables no machine tools. A bad
+file stops configuration loading. Restart the session owner after editing.
+For example, to reach a workstation at its WireGuard address:
+.PP
+.nf
+  {
+    "desk": {
+      "host": "10.20.0.2", "user": "operator",
+      "identity": "/home/me/.ssh/desk_ed25519",
+      "vnc_port": 5900, "vnc_user": "operator",
+      "irc_local": 7100, "irc_remote": 7200,
+      "wg_client": "deskout", "wg_server": "deskin"
+    }
+  }
+.fi
+.PP
+The file holds up to 64 KiB of JSON. Use unique names starting with a
+letter or digit, followed by letters, digits, periods, underscores or
+hyphens. The model sees applicable names in each tool's endpoint list,
+including available roles, IRC ports and desktop transport where relevant.
+Omit unused fields. Specify ports as integers from 1 to 65535.
+All five tools require a writable turn. Treat these tools as granting the
+model the account's permissions. Machine names select settings for these
+tools; ordinary command and file access still apply. Protect the dotdir,
+PATH and tools from other users. Keep secrets out of arguments and prompts:
+they enter session history and provider requests.
+.PP
+For ssh_exec, scp and wireguard, yield_ms works as for exec_command. Collect
+each running handle with write_stdin, including after a timeout. Set terminate
+on that call to request cancellation. Inspect the machine before retrying an
+interrupted change. A successful local launch alone cannot establish the
+outcome on the other machine.
+.SS "SSH commands and file copies"
+Set host to a host name or address (bare IPv6), user to the remote account
+and optionally port (default 22). Use the same name rules for user as for
+endpoint. Install OpenSSH ssh and scp in absolute PATH directories. Use
+OpenSSH 9 or later for SFTP file transfer. The client runs in batch mode,
+ignores ssh_config and authenticates with public keys. Load an encrypted key
+into the launching user's agent first. Omit identity for the usual keys and
+agent, or select a specific key by absolute path. Avoid percent and dollar
+expansions in paths.
+.PP
+Put independently verified OpenSSH host key lines in
+.B known_hosts
+in the active dotdir. For a nonstandard port use [host]:port in the first
+field. The client also reads the launching user's ~/.ssh/known_hosts and
+~/.ssh/known_hosts2 and retains OpenSSH's system trust files. It refuses
+unknown keys and never enrolls or updates keys. Verify a replacement with
+the administrator before changing a trust file. These checks cover commands,
+file copies, SSH desktop connections and IRC forwarding.
+.PP
+.B ssh_exec
+requires endpoint and command. The remote shell interprets the command
+(up to 262144 UTF-8 bytes, subject to host argument limits). Standard input
+is closed. For example:
+.PP
+.nf
+  {"endpoint":"desk","command":"hostname"}
+.fi
+.PP
+.B scp
+requires endpoint, direction, local and remote. Use absolute paths to a
+single file, without remote globs. Upload copies local to remote. Download
+copies remote to local. Check existing destinations first: scp can overwrite
+files and an interrupted copy can leave partial data.
+.PP
+.nf
+  {"endpoint":"desk","direction":"download",
+   "local":"/home/me/report.txt","remote":"/tmp/report.txt"}
+.fi
+.SS "WireGuard profiles"
+Install wg, wg-quick and the host's WireGuard implementation. Give the
+launching account only the permissions needed to manage the selected profiles
+without prompting. Keep system profiles and their hooks administrator-owned.
+The host runs the hooks with network administration privileges. Set wg_client
+and/or wg_server to different local profile names, up to 15 characters each,
+without a path or .conf suffix. Reserve all and interfaces for wg. A profile
+can contain just these WireGuard settings without an SSH host or account.
+.PP
+Configure each side with its own private key and the other side's public key.
+For role=client, configure the peer's Endpoint. For role=server, configure a
+ListenPort and give each authorized client a peer entry with its public key
+and distinct tunnel address in AllowedIPs. Keep routes scoped to the intended
+peers. Large peer lists belong in the system profile. One server profile can
+serve 1024 peers without listing them individually in remotes.json.
+.PP
+.B wireguard
+requires endpoint, role and action. Up and down invoke wg-quick on the
+selected local profile. These changes persist independently of the session.
+Use down only on a profile you own, keeping a separate route for recovery.
+The result reports the exit status and suppresses both streams because
+profile errors and hooks may print secrets. Diagnose failures privately on
+the host. Check the tunnel before using it:
+.PP
+.nf
+  {"endpoint":"desk","role":"client","action":"up"}
+  {"endpoint":"desk","role":"client","action":"status"}
+.fi
+.PP
+Status runs wg show for that interface and reports each peer public key
+and last handshake time in Unix seconds. Zero means no handshake yet.
+Send traffic to the configured peer to initiate a handshake. Use
+read_tool_output to page long status results.
+.SS "IRC over WireGuard or SSH"
+For WireGuard, use irc_host on the local tunnel address and irc_connect on
+the other machine with that address and port. Restrict access to trusted
+peers. For SSH, configure both irc_local and irc_remote. Keep the SSH
+server's GatewayPorts set to no or clientspecified so that a remote
+listener stays on loopback. Permit only the intended ports. Other users
+of either machine can reach its loopback listener. IRC has no built-in
+authentication or encryption.
+.PP
+.B ssh_irc
+requires endpoint and role. Use role=client to join a room hosted on the
+SSH machine's 127.0.0.1:7200 in this example. Start the job, then use
+irc_connect on 127.0.0.1:7100. For role=server, first use irc_host on
+127.0.0.1:7100. Start the job, then connect the other machine's client to
+127.0.0.1:7200. The SSH client runs here in both cases.
+.PP
+Save the returned job ID. Use running_commands show for launch errors and
+irc_state to verify joined members. The session owner keeps SSH alive across
+turns. Disconnect the IRC endpoint before using running_commands stop with
+the job ID. A new owner must open a new connection after resume.
+.SS "VNC desktop client"
+Enable Screen Sharing or an existing VNC service on the other machine. Set
+vnc_port to its port. The client uses SSH to the service on that machine's
+IPv4 loopback address. For a direct connection set vnc_direct to true and
+set host to a trusted tunnel address. Only use direct mode on a protected
+link: it skips SSH and its server key check. Require authentication on the
+VNC service. The SSH key alone cannot log in to Screen Sharing.
+.PP
+Install a private Python virtual environment once per dotdir. For example:
+.PP
+.nf
+  cd ~/.snajpagent
+  python3 \-m venv vnc
+  vnc/bin/python \-m pip install asyncvnc==1.3.0 Pillow
+.fi
+.PP
+Write the approved desktop password to a regular file named after the
+endpoint with suffix .vnc (desk.vnc here). Use a file owned by the launching
+user with mode 600, without symlinks. For Apple Screen Sharing set vnc_user
+and keep the account and password each below 64 UTF-8 bytes. For classic
+VNC password authentication omit vnc_user and use up to eight ASCII characters.
+.PP
+.B vnc
+requires endpoint and action. Each call opens one connection and closes it
+after the operation. Use connect to check login and desktop dimensions
+without sending pixels to the provider. Use screen only with permission:
+the PNG becomes a session asset and goes to the provider. The image fits
+within 1600 by 1600 pixels. Convert image positions to the reported full
+desktop size before clicking. Maximum frame size is 67,108,864 pixels
+(256 MiB at four bytes per pixel).
+.PP
+.nf
+  {"endpoint":"desk","action":"connect"}
+  {"endpoint":"desk","action":"screen"}
+  {"endpoint":"desk","action":"click","x":120,"y":60}
+  {"endpoint":"desk","action":"type","text":"example"}
+  {"endpoint":"desk","action":"key","key":"Return"}
+.fi
+.PP
+Click uses zero-based coordinates from the top left. Type sends supported
+characters as keystrokes to the focused control. Key accepts an AsyncVNC
+key name or chord such as Cmd+c. A server response confirms delivery to
+the desktop service; check the application state before repeating an action,
+especially after the 45-second timeout. Avoid typing credentials with tools.
 .SS exec_command
 Requires command, the source text for the configured shell. Workdir is optional:
 omission or null uses the session's current working directory; a supplied

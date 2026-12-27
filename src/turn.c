@@ -332,11 +332,17 @@ snag_response_graph_set_provider_id(
 }
 
 bool
+snag_process_start_tool(const char *name)
+{
+    return snag_string_in(name, "exec_command ssh_exec scp wireguard");
+}
+
+bool
 snag_tool_name_valid(const char *name)
 {
     return mcp_name(name, 'w') || snag_read_only_tool(name) ||
-           snag_string_in(name,
-               "exec_command write_stdin speak_text apply_patch write_file edit_file cd "
+           snag_process_start_tool(name) || snag_string_in(name,
+               "ssh_irc vnc write_stdin speak_text apply_patch write_file edit_file cd "
                "select_model send_file inspect_session read_voice_history read_working_history "
                "submit_input interrupt_turn "
                "set_voice_mode voice_output ui_input "
