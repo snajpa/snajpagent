@@ -480,6 +480,11 @@ phodav virtual directories (phodav 2.5 or later). The guest needs a
 works independently of those channels. Run the `spice` tool's `list` action
 to check each connection.
 
+For a guest download that receives all the bytes but hangs before finishing,
+check the client's phodav version. On Apple Silicon with spice-gtk 0.43 and
+libsoup 3.8.1, phodav 3.2 left the HTTP response open in our WebDAV test.
+With phodav 3.0 the same guest completed both reads and writes.
+
 `make check` runs the tool fixture when built with SPICE. For the disposable
 VM tests on Linux x86-64, set `SNAJPAGENT_TEST_QEMU` to a SPICE-enabled
 `qemu-system-x86_64` with TCG, input event tracing, USB redirection and
