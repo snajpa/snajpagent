@@ -125,7 +125,7 @@ let
   '';
   compiler = "${compilerWrapper}/bin/clang";
   cxxCompiler = "${compilerWrapper}/bin/clang++";
-  cflags = "-Os -g -D_BSD_SOURCE -fPIC"
+  cflags = "-Os -g -ffunction-sections -fdata-sections -D_BSD_SOURCE -fPIC"
     + (if early then " -fno-stack-protector -fno-builtin-wcslen" else " -fstack-protector-strong")
     # 5.9's endian statement macros predate Clang's token-context diagnostic.
     + lib.optionalString legacy " -Wno-compound-token-split-by-macro";
@@ -296,7 +296,7 @@ let
     enableParallelBuilding = true;
     dontStrip = true;
     configurePlatforms = [];
-    configureFlags = [
+    configureFlags = (import ./ffmpeg-outputs.nix) ++ [
       "--enable-cross-compile" "--target-os=openbsd" "--arch=x86_64"
       "--enable-static" "--disable-shared" "--enable-pic"
       "--disable-autodetect" "--disable-network" "--disable-programs" "--disable-doc"
@@ -577,8 +577,8 @@ in {
           'STRIP=${tools}/llvm-strip' 'OBJCOPY=${tools}/llvm-objcopy'
           'GIT_HEAD=${revision}' 'BUILD_VERSION=${version}'
           'CPPFLAGS=${lib.optionalString (!early) "-D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700 "}-D_FILE_OFFSET_BITS=64 -Ibuild -DSNAJPAGENT_CA_BUNDLE=\"ca_bundle.inc\" -DSNAJPAGENT_STATIC_UTF8 -I${regex}/include -I${unistring}/include'
-          'CFLAGS=-std=c11 ${cflags}${lib.optionalString early " -Dsnprintf=rpl_snprintf -Dvsnprintf=rpl_vsnprintf -DSNAJPAGENT_LEGACY_PRINTF -Dprintf=snag_legacy_printf -Dfprintf=snag_legacy_fprintf"} ${if debug then "-Og -fno-omit-frame-pointer" else "-flto -ffunction-sections -fdata-sections"} -Wall -Wextra -Wpedantic -Werror'
-          'LDFLAGS=--ld-path=${llvm.lld}/bin/ld.lld ${pkgs.lib.optionalString (!debug) "-flto"} -Wl,--gc-sections,--as-needed,-Bstatic'
+          'CFLAGS=-std=c11 ${cflags}${lib.optionalString early " -Dsnprintf=rpl_snprintf -Dvsnprintf=rpl_vsnprintf -DSNAJPAGENT_LEGACY_PRINTF -Dprintf=snag_legacy_printf -Dfprintf=snag_legacy_fprintf"} ${if debug then "-Og -fno-omit-frame-pointer" else "-flto"} -Wall -Wextra -Wpedantic -Werror'
+          'LDFLAGS=--ld-path=${llvm.lld}/bin/ld.lld ${pkgs.lib.optionalString (!debug) "-flto -Wl,--icf=safe"} -Wl,--gc-sections,--as-needed,-Bstatic'
           "VTERM_CFLAGS=-I${vterm}/include"
           "VTERM_LIBS=${vterm}/lib/libsnajpagent-vterm.a"
           "YAML_CFLAGS=-I${libyaml}/include"
@@ -595,7 +595,7 @@ in {
           "RTC_LIBS=${voiceRtc.libs} ${if legacy then "${cxx}/lib/libstdc++.a -Wl,-Bdynamic" else "-Wl,-Bdynamic -lc++ -lc++abi"} -lm -Wl,-Bstatic"
           'MINIAUDIO_CFLAGS=-isystem ${miniaudio}'
           'CXX=${cxxCompiler} --target=${target} --sysroot=${sdk}'
-          'CXXFLAGS=-std=c++20 ${cflags} ${if legacy then "-nostdinc++ -isystem ${cxx}/include/c++ -isystem ${cxx}/include/c++/${target}" else "-stdlib=libc++"}${lib.optionalString early " -fno-use-cxa-atexit -include ${./bsd-legacy-cxx.h}"} ${if debug then "-Og -fno-omit-frame-pointer" else "-flto -ffunction-sections -fdata-sections"} -Wall -Wextra -Wpedantic -Werror'
+          'CXXFLAGS=-std=c++20 ${cflags} ${if legacy then "-nostdinc++ -isystem ${cxx}/include/c++ -isystem ${cxx}/include/c++/${target}" else "-stdlib=libc++"}${lib.optionalString early " -fno-use-cxa-atexit -include ${./bsd-legacy-cxx.h}"} ${if debug then "-Og -fno-omit-frame-pointer" else "-flto"} -Wall -Wextra -Wpedantic -Werror'
           "PDF_CFLAGS=$(pkg-config --cflags poppler libpng | sed -E 's/(^| )-I/\1-isystem /g')"
           "PDF_LIBS=$(pkg-config --static --libs poppler libpng | sed -E 's/-l?(-l?)?pthread//g') ${if legacy then "${cxx}/lib/libstdc++.a -Wl,-Bdynamic" else "-Wl,-Bdynamic -lc++ -lc++abi"} -lm -Wl,-Bstatic"
           "CURL_CFLAGS=$(pkg-config --cflags libcurl)"

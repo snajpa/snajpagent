@@ -95,7 +95,7 @@ let
   '';
   # Early libc_r enters user thread stacks eight bytes off the amd64 ABI.
   # Realign compiled entry points, including library callbacks and workers.
-  cflags = "-Os -g -D__BSD_VISIBLE=1"
+  cflags = "-Os -g -ffunction-sections -fdata-sections -D__BSD_VISIBLE=1"
     + lib.optionalString early " -mstackrealign"
     + lib.optionalString (!legacy) " -fstack-protector-strong";
   ldflags = "--ld-path=${llvm.lld}/bin/ld.lld -static";
@@ -222,7 +222,7 @@ let
     enableParallelBuilding = true;
     dontStrip = true;
     configurePlatforms = [];
-    configureFlags = [
+    configureFlags = (import ./ffmpeg-outputs.nix) ++ [
       "--enable-cross-compile" "--target-os=freebsd" "--arch=x86_64"
       "--enable-static" "--disable-shared" "--enable-pic"
       "--disable-autodetect" "--disable-network" "--disable-programs" "--disable-doc"
@@ -443,8 +443,8 @@ in {
           'STRIP=${tools}/llvm-strip' 'OBJCOPY=${tools}/llvm-objcopy'
           'GIT_HEAD=${revision}' 'BUILD_VERSION=${version}'
           'CPPFLAGS=-D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700 -D_FILE_OFFSET_BITS=64 -Ibuild -DSNAJPAGENT_CA_BUNDLE=\"ca_bundle.inc\"${lib.optionalString early " -DSNAJPAGENT_LEGACY_BSD_JOIN -DSNAJPAGENT_STATIC_UTF8 -I${regex}/include -I${unistring}/include"}'
-          'CFLAGS=-std=c11 ${cflags} ${if debug then "-Og -fno-omit-frame-pointer" else "-flto -ffunction-sections -fdata-sections"} -Wall -Wextra -Wpedantic -Werror'
-          'LDFLAGS=--ld-path=${llvm.lld}/bin/ld.lld ${pkgs.lib.optionalString (!debug) "-flto"} -Wl,--gc-sections,--as-needed,-Bstatic${lib.optionalString early " -Wl,--wrap=pthread_join"}'
+          'CFLAGS=-std=c11 ${cflags} ${if debug then "-Og -fno-omit-frame-pointer" else "-flto"} -Wall -Wextra -Wpedantic -Werror'
+          'LDFLAGS=--ld-path=${llvm.lld}/bin/ld.lld ${pkgs.lib.optionalString (!debug) "-flto -Wl,--icf=safe"} -Wl,--gc-sections,--as-needed,-Bstatic${lib.optionalString early " -Wl,--wrap=pthread_join"}'
           "VTERM_CFLAGS=-I${vterm}/include"
           "VTERM_LIBS=${vterm}/lib/libsnajpagent-vterm.a"
           "YAML_CFLAGS=-I${libyaml}/include"
@@ -461,7 +461,7 @@ in {
           "RTC_LIBS=${voiceRtc.libs} ${cxx}/lib/libstdc++.a -Wl,-Bdynamic -lm${lib.optionalString (!legacy) " -lgcc_s"} -Wl,-Bstatic"
           'MINIAUDIO_CFLAGS=-isystem ${miniaudio}'
           'CXX=${cxxCompiler} --target=${target} --sysroot=${sdk}'
-          'CXXFLAGS=-std=c++20 ${cflags}${lib.optionalString legacy " -U_XOPEN_SOURCE"}${lib.optionalString early " -fno-use-cxa-atexit"} -nostdinc++ -isystem ${cxx}/include/c++ -isystem ${cxx}/include/c++/${target} ${if debug then "-Og -fno-omit-frame-pointer" else "-flto -ffunction-sections -fdata-sections"} -Wall -Wextra -Wpedantic -Werror'
+          'CXXFLAGS=-std=c++20 ${cflags}${lib.optionalString legacy " -U_XOPEN_SOURCE"}${lib.optionalString early " -fno-use-cxa-atexit"} -nostdinc++ -isystem ${cxx}/include/c++ -isystem ${cxx}/include/c++/${target} ${if debug then "-Og -fno-omit-frame-pointer" else "-flto"} -Wall -Wextra -Wpedantic -Werror'
           "PDF_CFLAGS=$(pkg-config --cflags poppler libpng | sed -E 's/(^| )-I/\1-isystem /g')"
           # The explicit archive bypasses Clang's reserved -lstdc++ rewriting.
           "PDF_LIBS=$(pkg-config --static --libs poppler libpng | sed -E 's/-l?(-l?)?pthread//g') ${cxx}/lib/libstdc++.a -Wl,-Bdynamic -lm${lib.optionalString (!legacy) " -lgcc_s"} -Wl,-Bstatic"

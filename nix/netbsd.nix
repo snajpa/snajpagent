@@ -108,7 +108,7 @@ let
   compiler = "${compilerWrapper}/bin/clang";
   cxxCompiler = "${compilerWrapper}/bin/clang++";
   # NetBSD 5 lacks the ELF TLS runtime; retain TLS through compiler-rt.
-  cflags = "-Os -g -D_NETBSD_SOURCE -fPIC ${if early then "-fno-stack-protector" else "-fstack-protector-strong"} ${lib.optionalString legacy "-femulated-tls"}";
+  cflags = "-Os -g -ffunction-sections -fdata-sections -D_NETBSD_SOURCE -fPIC ${if early then "-fno-stack-protector" else "-fstack-protector-strong"} ${lib.optionalString legacy "-femulated-tls"}";
   ldflags = "--ld-path=${llvm.lld}/bin/ld.lld ${lib.optionalString legacy "-femulated-tls"}";
   cmakeLibrary = package: flags: dependencies:
     pkgs.stdenvNoCC.mkDerivation {
@@ -232,7 +232,7 @@ let
     enableParallelBuilding = true;
     dontStrip = true;
     configurePlatforms = [];
-    configureFlags = [
+    configureFlags = (import ./ffmpeg-outputs.nix) ++ [
       "--enable-cross-compile" "--target-os=netbsd" "--arch=x86_64"
       "--enable-static" "--disable-shared" "--enable-pic"
       "--disable-autodetect" "--disable-network" "--disable-programs" "--disable-doc"
@@ -443,8 +443,8 @@ in {
           'STRIP=${tools}/llvm-strip' 'OBJCOPY=${tools}/llvm-objcopy'
           'GIT_HEAD=${revision}' 'BUILD_VERSION=${version}'
           'CPPFLAGS=-D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700 -D_FILE_OFFSET_BITS=64 -Ibuild -DSNAJPAGENT_CA_BUNDLE=\"ca_bundle.inc\" -DSNAJPAGENT_STATIC_UTF8 -I${regex}/include -I${unistring}/include'
-          'CFLAGS=-std=c11 ${cflags} ${if debug then "-Og -fno-omit-frame-pointer" else "-flto -ffunction-sections -fdata-sections"} -Wall -Wextra -Wpedantic -Werror'
-          'LDFLAGS=${ldflags} ${lib.optionalString legacy "-Wl,-mllvm,-emulated-tls"} ${pkgs.lib.optionalString (!debug) "-flto"} -Wl,--gc-sections,--as-needed,-Bstatic'
+          'CFLAGS=-std=c11 ${cflags} ${if debug then "-Og -fno-omit-frame-pointer" else "-flto"} -Wall -Wextra -Wpedantic -Werror'
+          'LDFLAGS=${ldflags} ${lib.optionalString legacy "-Wl,-mllvm,-emulated-tls"} ${pkgs.lib.optionalString (!debug) "-flto -Wl,--icf=safe"} -Wl,--gc-sections,--as-needed,-Bstatic'
           "VTERM_CFLAGS=-I${vterm}/include"
           "VTERM_LIBS=${vterm}/lib/libsnajpagent-vterm.a"
           "YAML_CFLAGS=-I${libyaml}/include"
@@ -461,7 +461,7 @@ in {
           "RTC_LIBS=${voiceRtc.libs} ${cxx}/lib/libstdc++.a -Wl,-Bdynamic${lib.optionalString (!legacy) " -lstdc++"} -lm -lgcc_s -Wl,-Bstatic"
           'MINIAUDIO_CFLAGS=-isystem ${miniaudio}'
           'CXX=${cxxCompiler} --target=${target} --sysroot=${sdk}'
-          'CXXFLAGS=-std=c++20 ${cflags} ${if legacy then "-nostdinc++ -isystem ${cxx}/include/c++ -isystem ${cxx}/include/c++/${target}" else "-stdlib=libstdc++"}${lib.optionalString early " -include ${./bsd-legacy-cxx.h}"} ${if debug then "-Og -fno-omit-frame-pointer" else "-flto -ffunction-sections -fdata-sections"} -Wall -Wextra -Wpedantic -Werror'
+          'CXXFLAGS=-std=c++20 ${cflags} ${if legacy then "-nostdinc++ -isystem ${cxx}/include/c++ -isystem ${cxx}/include/c++/${target}" else "-stdlib=libstdc++"}${lib.optionalString early " -include ${./bsd-legacy-cxx.h}"} ${if debug then "-Og -fno-omit-frame-pointer" else "-flto"} -Wall -Wextra -Wpedantic -Werror'
           "PDF_CFLAGS=$(pkg-config --cflags poppler libpng | sed -E 's/(^| )-I/\1-isystem /g')"
           "PDF_LIBS=$(pkg-config --static --libs poppler libpng | sed -E 's/-l?(-l?)?pthread//g') ${cxx}/lib/libstdc++.a -Wl,-Bdynamic${lib.optionalString (!legacy) " -lstdc++"} -lm -lgcc_s -Wl,-Bstatic"
           "CURL_CFLAGS=$(pkg-config --cflags libcurl)"

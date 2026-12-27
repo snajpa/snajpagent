@@ -658,8 +658,9 @@ assert set(re.findall(r"avcodec_find_encoder\(([^)]+)\)", av_adapter)) == {
     "AV_CODEC_ID_FLAC", "AV_CODEC_ID_PNG"}
 assert re.findall(r'avformat_alloc_output_context2\(([^)]+)\)', av_adapter) == [
     '&format, NULL, "flac", NULL']
-for platform in ("linux", "macos", "windows"):
-    assert "import ./ffmpeg-outputs.nix" in (root / f"nix/{platform}.nix").read_text(), platform
+for platform in ("linux", "macos", "windows", "freebsd", "openbsd", "netbsd"):
+    recipe = (root / f"nix/{platform}.nix").read_text()
+    assert "import ./ffmpeg-outputs.nix" in recipe, platform
 output_flags = re.findall(r'"(--[^"]+)"', (root / "nix/ffmpeg-outputs.nix").read_text())
 assert output_flags == ["--disable-encoders", "--enable-encoder=flac,png",
                         "--disable-muxers", "--enable-muxer=flac"]
