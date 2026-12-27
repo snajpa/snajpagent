@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Opt-in end-to-end check on a disposable Android 16 AVD, without host audio."""
+
+import argparse
+import contextlib
+import http.server
+import re
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+
+import test_vm_voice as voice
+from tmux_terminal import FakeResponses, write_irc_config
+
+PACKAGE = 'org.snajpagent.terminal'
+
+
+def wait(predicate, message, seconds=10):
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        result = predicate()
+        if result:
+            return result
+        time.sleep(.2)
+    raise AssertionError(message)
+
+
+class Emulator:
+    def __init__(self, serial, output):
+        self.serial = serial
+        self.output = output
+        self.work = '/data/local/tmp/snajpagent-' + uuid.uuid4().hex[:12]
+        if not re.fullmatch(r'emulator-\d+', serial) or self.shell('getprop ro.kernel.qemu') != '1':
+            raise ValueError('requires an emulator')
+        if self.shell('getprop ro.product.cpu.abi') != 'arm64-v8a':
+            raise ValueError('requires arm64-v8a')
+        if self.shell('getenforce') != 'Enforcing':
+            raise ValueError('requires enforcing SELinux')
+        if self.shell('pm list packages ' + PACKAGE) or self.shell('ls -A /sdcard/Download'):
+            raise ValueError('use a fresh test AVD without snajpagent or downloads')
+        geometry = self.shell('wm size; wm density')
+        if '1080x2400' not in geometry or '420' not in geometry or 'Override' in geometry:
+            raise ValueError('use the documented phone resolution and density')
+
+    def adb(self, *args):
+        return subprocess.check_output(['adb', '-s', self.serial, *args], timeout=60)
+
+    def shell(self, command):
+        return self.adb('shell', '-n', command).decode().strip()
+
+    def shot(self, name):
+        self.output.mkdir(exist_ok=True, parents=True)
+        (self.output / (name + '.png')).write_bytes(self.adb('exec-out', 'screencap', '-p'))
+
+    def ui(self):
+        data = self.shell(f'uiautomator dump --compressed {self.work}/view.xml >/dev/null && '
+                          f'cat {self.work}/view.xml')
+        result = {}
+        for item in ET.fromstring(data).iter('node'):
+            bounds = [int(x) for x in re.findall(r'\d+', item.get('bounds'))]
+            for key in ('text', 'content-desc'):
+                if item.get(key):
+                    result[item.get(key)] = bounds
+        return result
+
+    def tap(self, label):
+        def find():
+            return next((b for k, b in self.ui().items() if k.lower() == label.lower()), None)
+        x, y, right, bottom = wait(find, 'missing ' + label)
+        self.shell(f'input tap {(x + right) // 2} {(y + bottom) // 2}; sleep .35')
+
+    def enter(self, text):
+        self.shell('input text ' + text.replace(' ', '%s') +
+                   '; sleep .25; input keyevent ENTER; sleep .5')
+
+    def pids(self):
+        return set(self.shell('pidof libsnajpagent.so || true').split())
+
+    def foreground(self):
+        return 'isForeground=true' in self.shell('dumpsys activity services ' + PACKAGE)
+
+    def launch(self):
+        self.shell('am start -W -n ' + PACKAGE + '/.TerminalActivity; sleep .5')
+
+    def cli(self, binary, config):
+        self.adb('push', binary, self.work + '/snajpagent')
+        self.adb('push', config, self.work + '/config.ini')
+        env = f'cd {self.work} && export HOME=$PWD TMPDIR=$PWD TERM=xterm-256color; '
+        self.shell(env + 'chmod 700 snajpagent; chmod 600 config.ini')
+        print(self.shell(env + './snajpagent -V'), flush=True)
+        answer = self.shell(env + './snajpagent -e --dotdir "$PWD" -- cli')
+        assert 'shell verified' in answer, answer
+        # --internal-app uses pipes. Exercise a real controlling terminal too.
+        command = env + 'stty rows 30 cols 80; exec ./snajpagent vm'
+        with subprocess.Popen(['adb', '-s', self.serial, 'shell', '-tt', command],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as tty:
+            time.sleep(1)
+            tty.stdin.write(b':qa\r')
+            tty.stdin.flush()
+            try:
+                screen, _ = tty.communicate(timeout=6)
+            finally:
+                if tty.poll() is None:
+                    tty.kill()
+        assert b'New session' in screen
+        web = self.shell(env + 'timeout -s INT 2 ./snajpagent vm -w0 2>&1 || :')
+        assert 'http://127.0.0.1:' in web, 'loopback browser terminal unavailable'
+        print('PASS: CLI shell command, PTY and web listener', flush=True)
+
+    def window(self, config, provider, realtime):
+        self.adb('push', config, '/sdcard/Download/config.ini')
+        self.launch()
+        if 'Allow' in self.ui():
+            self.tap('Allow')
+        self.tap('Set up a provider: import config.ini…')
+        self.tap('Choose')
+        if 'config.ini' not in self.ui():
+            self.shell('input tap 72 122; sleep .5')
+            self.tap('Downloads')
+        self.tap('config.ini')
+        sample = config.parent / 'note.txt'
+        sample.write_text('from-android-picker')
+        self.adb('push', sample, '/sdcard/Download/note.txt')
+        self.tap('Workspace menu')
+        self.tap('Import file…')
+        self.tap('note.txt')
+        self.tap('New tab')
+        assert '2  sessions' in self.ui()
+        # Exercise the soft keyboard on the English Pixel 6 AVD, including IME space.
+        self.tap('Workspace terminal')
+        self.tap(':')
+        self.shell('input tap 747 2029; input tap 273 1717; input tap 161 1715; '
+                   'input tap 497 2188; input tap 910 1720; input tap 381 1720; '
+                   'input tap 649 2029; input tap 807 1720; input tap 478 1693; sleep .4')
+        self.shot('new')
+        self.tap('Enter')
+        wait(lambda: '2  orbit' in self.ui(), 'session launch failed')
+        pids = self.pids()
+        assert len(pids) >= 3 and self.foreground()
+        self.enter('background')
+        wait(lambda: provider.started.is_set(), 'provider request missing')
+        self.shell('input keyevent HOME')
+        assert provider.finished.wait(8), 'no command result in background'
+        assert self.foreground() and pids == self.pids()
+        self.launch()
+        self.shot('phone')
+        self.tap('Workspace menu')
+        self.tap('Export file…')
+        self.tap('answer.txt')
+        self.tap('Save')
+        wait(lambda: self.shell('test -f /sdcard/Download/answer.txt && '
+                                'cat /sdcard/Download/answer.txt || true') == 'android-shell-ok',
+             'wrong exported file')
+        print('PASS: APK config, IME, tabs, file round trip and background PTY', flush=True)
+        self.tap('Workspace menu')
+        self.tap('Microphone…')
+        self.tap('While using the app')
+        self.enter('/voice devices')
+        self.enter('/voice on')
+        capture = wait(lambda: realtime.calls and realtime.calls[0], 'no voice connection')
+        assert capture.wait(6), 'no AAudio input'
+        self.shot('voice')
+        self.shell('input keyevent HOME; sleep .5')
+        capture.clear()
+        assert capture.wait(4), 'audio stopped in background'
+        self.launch()
+        self.enter('/voice mute')
+        capture.clear()
+        assert not capture.wait(1), 'audio while muted'
+        self.enter('/voice unmute')
+        assert capture.wait(4), 'audio did not resume'
+        self.enter('/voice off')
+        capture.clear()
+        assert not capture.wait(1), 'audio sent after voice off'
+        # Android Binder may outlive the last AAudio context by ~13 seconds.
+        time.sleep(18)
+        assert pids == self.pids(), 'lost owner after audio teardown'
+        self.enter('aftervoice')
+        wait(lambda: provider.after.is_set(), 'no text response after voice teardown')
+        print('PASS: AAudio capture, Home, mute, unmute, teardown and reuse', flush=True)
+        self.shell('input keyevent ESCAPE; sleep .5')
+        self.enter(':sp')
+        self.enter(':sessions')
+        self.shell('wm size 1800x1280; wm density 240; sleep 2')
+        assert '3  sessions' in self.ui() and '2  orbit' in self.ui()
+        self.shot('tablet')
+        self.shell('wm size reset; wm density reset; sleep 2')
+        self.tap('2  orbit')
+        self.enter(':wqa')
+        wait(lambda: not self.foreground() and not self.pids(), 'owners after save and stop')
+        self.shell('wm density 400; sleep 1')
+        assert not self.foreground(), 'resize restarted a stopped workspace'
+        self.shell('wm density reset; sleep 1')
+        self.tap('Workspace menu')
+        self.tap('Start terminal')
+        wait(lambda: '2  orbit' in self.ui() and len(self.pids()) >= 3, 'restore failed')
+        self.tap('Workspace menu')
+        self.tap('Save & stop…')
+        self.tap('Stop')
+        wait(lambda: not self.foreground() and not self.pids(), 'service still running')
+        print('PASS: split, resize, stop, restore, stop from menu', flush=True)
+
+
+def respond(provider, handler, request, sequence):
+    prompt = provider.latest_user(request)
+    outputs = [item.get('output', '') for item in request['input']
+               if item.get('type') == 'function_call_output']
+    if prompt == 'aftervoice':
+        body = provider.response_body(sequence, 'Ready for another prompt.')
+        provider.after.set()
+    elif not outputs:
+        if prompt == 'background':
+            provider.started.set()
+        cmd = 'printf android-shell-ok'
+        if prompt == 'background':
+            cmd = ('sleep 2; grep -q from-android-picker work/*-note.txt && '
+                   'printf android-shell-ok | tee work/answer.txt')
+        body = provider.function_body(sequence, f'cmd{sequence}', 'exec_command', {
+            'command': cmd, 'pty': prompt == 'background', 'yield_ms': 5000, 'timeout_ms': 9000})
+    else:
+        assert 'android-shell-ok' in outputs[-1], outputs[-1]
+        body = provider.response_body(sequence, 'Android shell verified.')
+        if prompt == 'background':
+            provider.finished.set()
+    provider.reply(handler, body.encode(), close_header=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--disposable-avd-no-audio', required=True, metavar='SERIAL')
+    parser.add_argument('--screens', type=Path, default=Path('build/android/screens'))
+    parser.add_argument('--cli', type=Path, required=True)
+    parser.add_argument('--apk', type=Path, required=True)
+    args = parser.parse_args()
+    with zipfile.ZipFile(args.apk) as archive:
+        assert archive.read('lib/arm64-v8a/libsnajpagent.so') == args.cli.read_bytes()
+    device = Emulator(args.disposable_avd_no_audio, args.screens)
+    with contextlib.ExitStack() as cleanup:
+        tmp = cleanup.enter_context(tempfile.TemporaryDirectory())
+        provider = FakeResponses()
+        cleanup.callback(provider.close)
+        provider.started = threading.Event()
+        provider.finished = threading.Event()
+        provider.after = threading.Event()
+        provider.runtime_handler = lambda *a: respond(provider, *a)
+        realtime = cleanup.enter_context(http.server.ThreadingHTTPServer(
+            ('127.0.0.1', 0), voice.Realtime))
+        realtime.calls = []
+        realtime.duplex = True
+        threading.Thread(target=realtime.serve_forever, daemon=True).start()
+        cleanup.callback(realtime.shutdown)
+        for port in (provider.port, realtime.server_port):
+            device.adb('reverse', '--no-rebind', f'tcp:{port}', f'tcp:{port}')
+            cleanup.callback(device.adb, 'reverse', '--remove', f'tcp:{port}')
+        config = Path(tmp) / 'config.ini'
+        write_irc_config(config, provider.port, 'host-model')
+        text = config.read_text().replace('${SNAJPAGENT_IRC_UI_KEY}', '"irc-ui-secret"')
+        text = text.replace('color = never', 'color = always')
+        config.write_text(text + f'\n[provider vocal]\nbase_url = http://127.0.0.1:'
+                          f'{realtime.server_port}/v1\napi_key = "voice-fixture"\n'
+                          '[audio]\nprovider = vocal\nrealtime_model = gpt-realtime\n')
+        device.shell('mkdir -m 700 ' + device.work)
+        cleanup.callback(device.shell, 'rm -rf ' + device.work)
+        device.cli(args.cli, config)
+        device.adb('install', args.apk)
+        cleanup.callback(device.adb, 'uninstall', PACKAGE)
+        cleanup.callback(device.shell, 'wm size reset; wm density reset; '
+                         'cd /sdcard/Download && rm -f config.ini note.txt answer.txt')
+        try:
+            device.window(config, provider, realtime)
+        except Exception:
+            device.shot('failure')
+            raise
+
+
+if __name__ == '__main__':
+    main()

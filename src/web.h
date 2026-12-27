@@ -27,6 +27,8 @@ void snag_web_pty_output(struct snag_web *);
 bool snag_web_settling(const struct snag_web *);
 size_t snag_web_poll(struct snag_web *, struct pollfd *, int *);
 int snag_web_step(struct snag_web *, const struct pollfd *, struct snag_buf *);
+int snag_grid_frame(struct snag_buf *, struct snag_vm_grid *, const struct snag_buf *,
+    size_t, size_t, bool, bool, bool);
 int snag_web_frame(struct snag_web *, struct snag_vm_grid *, const struct snag_buf *,
     size_t, size_t, bool, bool);
 #endif

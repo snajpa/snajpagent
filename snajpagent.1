@@ -189,8 +189,61 @@ chmod +x ./snajpagent
 .PP
 Legacy i686 requires procfs and secure OS entropy; PTY commands also require
 devpts. Choose the download's documented kernel/CPU baseline, not just a
-matching word size. Android has experimental source support, but no production
-download target; these Linux downloads are not an Android installation recipe.
+matching word size. Android uses a separate build.
+.SS "Install on Android"
+The experimental Android builds require ARM64 and target Android 9 or later.
+Use the Android CLI in a shell with a private, executable home directory and
+writable temporary storage. The CLI inherits the shell's permissions and
+lifetime. For a window with a background service, install the test APK:
+.PP
+.nf
+adb install \-r snajpagent.apk
+.fi
+.PP
+Open snajpagent and allow notifications. Tap the provider setup prompt to
+import a trusted UTF-8 config.ini (up to 64 KiB). Settings can run programs
+and direct traffic. The app uses its own home, credentials and environment.
+Keep the source file private. To replace the private copy, choose Import
+config.ini from the workspace menu and use
+.B /configure
+in open sessions. Choose New session or enter
+.BR ":new orbit" .
+.PP
+Tap + for another session picker. Tap a tab to focus its window. Use
+.B :sp
+or
+.B :vsp
+to split. At 600 dp wide and 12 terminal rows or more, the app shows the
+split layout. Smaller windows show only the focused pane. Close tab acts
+like :close. Tap the terminal for the keyboard. Ctrl applies to one key.
+Swipe to scroll. Hold and drag to copy visible text unless clipboard=off.
+Choose Paste from the menu to insert clipboard text.
+.PP
+Import file copies one document into
+.I ~/work
+with an import- prefix. Export file saves a regular file from that directory
+to a destination you choose. Export results before removing the app.
+The shell and tools run inside the app sandbox. For Office documents, import
+a PDF copy. The app starts without a web listener. Use :web on 0 to share
+the display, and use the CLI for :classic and interactive login.
+.PP
+Press Home to keep working through the foreground service. Tap its
+notification to return. For voice, configure a realtime provider, choose
+Microphone while the app is visible and grant access. Use
+.B /voice on
+in a session. Capture can continue after Home. Use
+.B /voice mute
+or
+.B /voice off
+to mute or stop. Enable the microphone again after a service restart.
+.PP
+Use :wqa to save and stop idle agents. Save & stop in the notification or
+menu runs :wqa! and can interrupt work. Use :qa to detach and end the
+foreground service. Choose Start terminal to reopen the saved workspace.
+Android can suspend networking or stop processes. The service does not
+restart automatically after a force stop or reboot.
+.PP
+See android/README.md in the source tree for build and emulator instructions.
 .SS "Install on macOS"
 Choose Apple Silicon, Intel, or the universal executable containing both
 architectures; the downloads target macOS 11 or later. These experimental

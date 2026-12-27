@@ -1,0 +1,10 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<resources>
+    <style name="Terminal" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#101419</item>
+        <item name="android:colorAccent">#74dacc</item>
+        <item name="android:statusBarColor">#101419</item>
+        <item name="android:navigationBarColor">#101419</item>
+    </style>
+</resources>

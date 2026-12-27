@@ -37,6 +37,31 @@ the user encounters it.
 | Drafts and commands | Both displays use session input and command dispatch. Vim checkpoints unsent pane drafts; restoring a draft is not permission to submit it. | `test_vm_control.py`, `test_vm_terminal.py` |
 | Browser and voice | `cli.c` resolves the listener choice, `web.c` binds it and verifies a returning display, and `web.js` handles input and device consent. Vim owns the grid; a single session uses a PTY. Neither can reuse an earlier microphone grant. | `test_web.py`, `test_web_browser.py` |
 
+### Android terminal
+
+The Android service starts the installed executable as `vm --internal-app`.
+Private pipes carry one JSON record per line. The service sends complete key
+sequences, dimensions, numeric focus IDs and fixed menu actions. Keys enter
+the existing Vim input decoder. The workspace sends its resume ID, window
+IDs and titles, focus, and the same changed grid rows used by the browser.
+The service applies every delta even while the activity is hidden. It can
+coalesce redraws because each published screen retains the unchanged rows.
+Starting or restoring this display opens no web listener. An explicit `:web`
+mirror shares the grid. The CLI owns terminal-only transitions such as `:classic`.
+
+The saved split tree owns every window. A narrow or short viewport places
+only the focused window; drawing and mouse hit testing use the same placement.
+Resize changes visibility without changing window IDs, agents or drafts.
+The activity binds to the service on recreation. It can request a new terminal
+on launch or after a stop; a size change alone cannot start one.
+
+Android session and audio endpoints use abstract Unix sockets with peer UID
+checks. Session addresses include the device and inode of the held private
+directory. Path walks use search-only handles for protected ancestors and
+retain the no-follow and privacy checks on the target. `test_vm_app.py`
+exercises the display pipe on POSIX. `test_android.py` exercises both builds
+on a disposable emulator with SELinux enforcing.
+
 ## Command lines
 
 The shared base lexer recognizes explicitly slash-prefixed session input and

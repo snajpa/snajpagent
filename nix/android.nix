@@ -2,7 +2,7 @@
 { pkgs, sourcePkgs ? pkgs.pkgsStatic }:
 let
   lib = pkgs.lib;
-  api = "24";
+  api = "28";
   # License acceptance is supplied explicitly by the caller, never by a recipe.
   composition = pkgs.androidenv.composeAndroidPackages {
     includeNDK = true;
@@ -13,7 +13,7 @@ let
   compiler = "${tools}/aarch64-linux-android${api}-clang";
   compilerCxx = "${tools}/aarch64-linux-android${api}-clang++";
   cflags = "-Os -g -fPIC -fstack-protector-strong -D_FORTIFY_SOURCE=2";
-  ldflags = "-Wl,-z,relro,-z,now,-z,noexecstack";
+  ldflags = "-Wl,-z,max-page-size=16384,-z,relro,-z,now,-z,noexecstack";
   cmakeLibrary = package: flags: dependencies:
     pkgs.stdenvNoCC.mkDerivation {
       pname = "${package.pname}-android-arm64";
@@ -63,6 +63,7 @@ let
       pname = "${package.pname}-android-arm64";
       inherit (package) version src;
       nativeBuildInputs = [ pkgs.pkg-config pkgs.perl pkgs.texinfo ];
+      patches = package.patches or [];
       buildInputs = dependencies;
       strictDeps = true;
       enableParallelBuilding = true;
@@ -88,6 +89,10 @@ let
           (lib.concatMapStringsSep ":" (dep: "${dep}/lib/pkgconfig") dependencies)}
       '';
     };
+  miniaudio = import ./miniaudio-source.nix { inherit pkgs; };
+  voice = import ./voice-rtc-cross.nix {
+    inherit pkgs sourcePkgs cmakeLibrary autotoolsLibrary tls;
+  };
   libyaml = cmakeLibrary sourcePkgs.libyaml [
     "-DBUILD_SHARED_LIBS=OFF" "-DBUILD_TESTING=OFF"
   ] [];
@@ -102,20 +107,84 @@ let
     postPatch = ''
       perl scripts/config.pl set MBEDTLS_THREADING_C
       perl scripts/config.pl set MBEDTLS_THREADING_PTHREAD
+      perl scripts/config.pl set MBEDTLS_SSL_DTLS_SRTP
     '';
   });
   zlib = cmakeLibrary sourcePkgs.zlib [
     "-DZLIB_BUILD_SHARED=OFF" "-DZLIB_BUILD_STATIC=ON" "-DZLIB_BUILD_TESTING=OFF"
   ] [];
+  av = pkgs.stdenvNoCC.mkDerivation {
+    pname = "ffmpeg-headless-android-arm64";
+    inherit (sourcePkgs.ffmpeg_8) version src;
+    patches = sourcePkgs.ffmpeg_8.patches;
+    nativeBuildInputs = [ pkgs.pkg-config pkgs.perl pkgs.stdenv.cc ];
+    buildInputs = [ zlib ];
+    strictDeps = true;
+    enableParallelBuilding = true;
+    dontStrip = true;
+    configurePlatforms = [];
+    configureFlags = [
+      "--enable-cross-compile" "--target-os=android" "--arch=aarch64"
+      "--enable-static" "--disable-shared" "--enable-pic"
+      "--disable-autodetect" "--disable-network" "--disable-programs" "--disable-doc"
+      "--disable-avdevice" "--disable-avfilter"
+      "--enable-avcodec" "--enable-avformat" "--enable-avutil"
+      "--enable-swresample" "--enable-swscale" "--enable-zlib"
+      "--enable-pthreads" "--enable-safe-bitstream-reader" "--enable-pixelutils"
+      "--disable-gpl" "--disable-version3" "--pkg-config-flags=--static"
+    ];
+    preConfigure = ''
+      export PKG_CONFIG_PATH=
+      export PKG_CONFIG_LIBDIR=${zlib}/lib/pkgconfig
+      configureFlagsArray+=(
+        "--host-cc=${pkgs.stdenv.cc}/bin/cc"
+        "--cc=${compiler}"
+        "--cxx=${compilerCxx}"
+        "--ar=${tools}/llvm-ar" "--ranlib=${tools}/llvm-ranlib"
+        "--nm=${tools}/llvm-nm" "--strip=${tools}/llvm-strip"
+        "--extra-cflags=${cflags}" "--extra-ldflags=${ldflags}"
+      )
+    '';
+  };
+  png = cmakeLibrary sourcePkgs.libpng [
+    "-DPNG_SHARED=OFF" "-DPNG_STATIC=ON" "-DPNG_TESTS=OFF" "-DPNG_TOOLS=OFF"
+  ] [ zlib ];
+  freetype = cmakeLibrary sourcePkgs.freetype [
+    "-DFT_DISABLE_BZIP2=ON" "-DFT_DISABLE_BROTLI=ON" "-DFT_DISABLE_HARFBUZZ=ON"
+    "-DFT_REQUIRE_ZLIB=ON" "-DFT_REQUIRE_PNG=ON"
+  ] [ zlib png ];
+  expat = cmakeLibrary sourcePkgs.expat [
+    "-DEXPAT_SHARED_LIBS=OFF" "-DEXPAT_BUILD_TOOLS=OFF"
+    "-DEXPAT_BUILD_EXAMPLES=OFF" "-DEXPAT_BUILD_TESTS=OFF" "-DEXPAT_BUILD_DOCS=OFF"
+  ] [];
+  fontconfig = (autotoolsLibrary sourcePkgs.fontconfig [
+    "--disable-docs" "--disable-docbook" "--disable-cache-build" "--disable-nls"
+    "--sysconfdir=/system/etc" "--with-default-fonts=/system/fonts"
+  ] [ expat freetype png zlib ]).overrideAttrs (old: {
+    nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.gperf pkgs.python3 ];
+    installFlags = [ "sysconfdir=$(out)/etc" "RUN_FC_CACHE_TEST=false" "fc_cachedir=$(TMPDIR)/fontconfig-cache" ];
+  });
+  jpeg = cmakeLibrary sourcePkgs.libjpeg [
+    "-DENABLE_SHARED=OFF" "-DENABLE_STATIC=ON" "-DWITH_TURBOJPEG=OFF"
+  ] [];
+  openjpeg = cmakeLibrary sourcePkgs.openjpeg [ "-DBUILD_CODEC=OFF" ] [];
+  pdf = (cmakeLibrary sourcePkgs.poppler [
+    "-DENABLE_UNSTABLE_API_ABI_HEADERS=ON" "-DFONT_CONFIGURATION=fontconfig" "-DENABLE_BOOST=OFF"
+    "-DENABLE_UTILS=OFF" "-DENABLE_CPP=OFF" "-DENABLE_GLIB=OFF"
+    "-DENABLE_GOBJECT_INTROSPECTION=OFF" "-DENABLE_QT5=OFF" "-DENABLE_QT6=OFF"
+    "-DBUILD_QT5_TESTS=OFF" "-DBUILD_QT6_TESTS=OFF" "-DBUILD_CPP_TESTS=OFF"
+    "-DBUILD_MANUAL_TESTS=OFF" "-DENABLE_LCMS=OFF" "-DENABLE_LIBCURL=OFF"
+    "-DENABLE_LIBTIFF=OFF" "-DENABLE_NSS3=OFF" "-DENABLE_GPGME=OFF"
+  ] [ zlib png freetype expat fontconfig jpeg openjpeg ]).overrideAttrs (old: {
+    cmakeBuildType = "Release";
+    patches = old.patches ++ [ ./poppler-static-fonts.patch ];
+  });
   brotli = cmakeLibrary sourcePkgs.brotli [ "-DBROTLI_DISABLE_TESTS=ON" ] [];
   zstd = (cmakeLibrary sourcePkgs.zstd [
     "-DZSTD_BUILD_SHARED=OFF" "-DZSTD_BUILD_STATIC=ON"
     "-DZSTD_BUILD_PROGRAMS=OFF" "-DZSTD_BUILD_TESTS=OFF"
   ] []).overrideAttrs (_: { cmakeDir = "../build/cmake"; });
-  cares = cmakeLibrary sourcePkgs.c-ares [
-    "-DCARES_SHARED=OFF" "-DCARES_STATIC=ON" "-DCARES_STATIC_PIC=ON"
-    "-DCARES_BUILD_TOOLS=OFF" "-DCARES_BUILD_TESTS=OFF"
-  ] [];
+  # Resolve names through Android (Private DNS, VPN and network changes).
   nghttp2 = cmakeLibrary sourcePkgs.nghttp2 [
     "-DENABLE_LIB_ONLY=ON" "-DBUILD_STATIC_LIBS=ON" "-DENABLE_DOC=OFF"
   ] [];
@@ -155,11 +224,11 @@ let
         --replace-fail '__REPB_PREFIX(used)' '__REPB_PREFIX(snag_used)'
     '';
   });
-  networkLibraries = [ tls zlib brotli zstd cares nghttp2 iconv unistring idn2 ];
+  networkLibraries = [ tls zlib brotli zstd nghttp2 iconv unistring idn2 ];
   curl = (cmakeLibrary sourcePkgs.curlMinimal [
     "-DBUILD_STATIC_LIBS=ON" "-DBUILD_CURL_EXE=OFF" "-DCURL_BUILD_EVERYTHING=OFF"
     "-DCURL_USE_MBEDTLS=ON" "-DCURL_USE_OPENSSL=OFF" "-DCURL_DEFAULT_SSL_BACKEND=mbedtls"
-    "-DENABLE_ARES=ON" "-DUSE_NGHTTP2=ON" "-DUSE_LIBIDN2=ON"
+    "-DENABLE_ARES=OFF" "-DENABLE_THREADED_RESOLVER=ON" "-DUSE_NGHTTP2=ON" "-DUSE_LIBIDN2=ON"
     "-DCURL_ZLIB=ON" "-DCURL_BROTLI=ON" "-DCURL_ZSTD=ON"
     "-DCURL_USE_LIBPSL=OFF" "-DCURL_USE_LIBSSH2=OFF" "-DCURL_USE_LIBSSH=OFF"
     "-DCURL_DISABLE_LDAP=ON" "-DCURL_DISABLE_LDAPS=ON"
@@ -168,16 +237,21 @@ let
     patches = (old.patches or []) ++ [ ./curl-mbedtls-write.patch ];
   });
 in {
-  inherit ndk api compiler tools jansson tls curl;
+  inherit ndk api compiler tools jansson tls curl av pdf voice;
   application = { source, packageName, version, revision, debug ? false,
                   updateBase ? "", updateTarget ? "" }:
-    pkgs.stdenvNoCC.mkDerivation {
+    let
+      vterm = cmakeLibrary (import ./libvterm-source.nix { inherit pkgs; })
+        [ "-DSNAG_UNICODE_HEADER=${source}/src/unicode.h" ] [];
+      deps = [ vterm libyaml jansson curl regex av pdf png freetype expat fontconfig jpeg openjpeg ]
+        ++ voice.dependencies ++ networkLibraries;
+    in pkgs.stdenvNoCC.mkDerivation {
       pname = "${packageName}-android-arm64";
       inherit version;
       src = source;
       outputs = [ "out" "debug" ];
       nativeBuildInputs = [ pkgs.pkg-config ];
-      buildInputs = [ libyaml jansson curl regex ] ++ networkLibraries;
+      buildInputs = deps;
       enableParallelBuilding = true;
       dontConfigure = true;
       dontStrip = true;
@@ -189,11 +263,25 @@ in {
           sed -E 's/([0-9]+)/\1,/g' > build/ca_bundle.inc
         export PKG_CONFIG_PATH=
         export PKG_CONFIG_LIBDIR=${lib.escapeShellArg
-          (lib.concatMapStringsSep ":" (dep: "${dep}/lib/pkgconfig") ([ libyaml jansson curl ] ++ networkLibraries))}
+          (lib.concatMapStringsSep ":" (dep: "${dep}/lib/pkgconfig") deps)}
         makeFlagsArray+=(
           'DEBUG=${if debug then "1" else "0"}'
           ${lib.optionalString (updateBase != "") "'UPDATE_BASE_URL=${updateBase}' 'UPDATE_TARGET=${updateTarget}'"}
-          'TARGET_OS=Linux' 'CC=${compiler}'
+          'TARGET_OS=Linux' 'CC=${compiler}' 'CXX=${compilerCxx}'
+          'WITH_VM=1' 'WITH_AV=1' 'WITH_PDF=1' 'WITH_AUDIO_DEVICE=1'
+          'HAVE_POPPLER_SUBSTREAM_UNIQUE_PTR=1'
+          'VTERM_CFLAGS=-I${vterm}/include'
+          'VTERM_LIBS=${vterm}/lib/libsnajpagent-vterm.a'
+          'MINIAUDIO_CFLAGS=-isystem ${miniaudio} -DMA_ENABLE_ONLY_SPECIFIC_BACKENDS -DMA_ENABLE_AAUDIO'
+          'RTC_CFLAGS=${voice.cflags}' 'RTC_LIBS=${voice.libs} -lc++_static -lc++abi'
+          'AEC_CFLAGS=${voice.aecCflags}' 'AEC_LIBS=${voice.aecLibs}'
+          # Keep AAudio loaded after miniaudio closes the last device. Android's
+          # Binder pool can still call into the library during idle teardown.
+          'AUDIO_DEVICE_LIBS=-ldl -lm -llog -landroid -Wl,--no-as-needed -laaudio -Wl,--as-needed'
+          "AV_CFLAGS=$(pkg-config --cflags libavformat libavcodec libavutil libswresample libswscale)"
+          "AV_LIBS=$(pkg-config --static --libs libavformat libavcodec libavutil libswresample libswscale)"
+          "PDF_CFLAGS=$(pkg-config --cflags poppler libpng | sed -E 's/(^| )-I/\1-isystem /g')"
+          "PDF_LIBS=$(pkg-config --static --libs poppler libpng | sed 's/-l-pthread/-pthread/g') -lc++_static -lc++abi"
           'WITH_OFFICE=0' 'WITH_OFFICE_COMMANDS=1'
           'STRIP=${tools}/llvm-strip' 'OBJCOPY=${tools}/llvm-objcopy'
           'GIT_HEAD=${revision}' 'BUILD_VERSION=${version}'

@@ -6,12 +6,17 @@ web_audio_listen(struct snag_web *s)
 {
     struct sockaddr_un address = {.sun_family = AF_UNIX};
     if (snag_random_id(s->device) < 0) return -1;
+#ifndef __ANDROID__
     (void)snprintf(s->directory, sizeof(s->directory), SNAG_WEB_DIR "%s", s->device);
     if (mkdir(s->directory, 0700) < 0) {
         s->directory[0] = 0;
         return -1;
     }
+#endif
     (void)snprintf(address.sun_path, sizeof(address.sun_path), SNAG_WEB_PATH, s->device);
+#ifdef __ANDROID__
+    address.sun_path[0] = 0;
+#endif
     s->devices = snag_socket_open(AF_UNIX, SOCK_STREAM, 0);
     if (s->devices < 0 || bind(s->devices, (struct sockaddr *)&address, sizeof(address)) < 0 ||
         listen(s->devices, 1) < 0) return -1;

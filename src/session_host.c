@@ -304,6 +304,7 @@ private_directory(int fd)
     return 0;
 }
 
+#ifndef __ANDROID__
 static int
 child_call(int (*call)(const void *), const void *argument)
 {
@@ -335,6 +336,8 @@ child_call(int (*call)(const void *), const void *argument)
     error = WEXITSTATUS(status);
     return error ? snag_errno(error) : 0;
 }
+
+#endif
 
 static int
 stream_prepare(int fd)
@@ -463,12 +466,34 @@ endpoint_address(int dir_fd, const char *dir_path, bool view, struct sockaddr_un
     address->sun_len = sizeof(*address);
 #endif
     (void)dir_path;
+#ifdef __ANDROID__
+    /* The Android shell can bind abstract sockets, but not socket files. Use
+     * the held private directory as the namespace. Both endpoints still check
+     * SO_PEERCRED; a matching name alone never authorizes a connection. */
+    struct stat st;
+    if (fstat(dir_fd, &st) < 0) return -1;
+    int count = snprintf(address->sun_path, sizeof(address->sun_path),
+        "@snajpagent-%u-%llu-%llu-%c", (unsigned int)geteuid(),
+        (unsigned long long)st.st_dev, (unsigned long long)st.st_ino, view ? 'v' : 't');
+    address->sun_path[0] = 0;
+#else
     int count = snprintf(address->sun_path, sizeof(address->sun_path),
                           "%s", view ? SNAG_SESSION_VIEW_ENDPOINT : SNAG_SESSION_ENDPOINT);
+#endif
     if (count < 0 || (size_t)count >= sizeof(address->sun_path)) return snag_errno(ENAMETOOLONG);
     return 0;
 }
 
+#ifdef __ANDROID__
+static int
+endpoint_link(int fd, int dir_fd, const struct sockaddr_un *address, bool create)
+{
+    (void)dir_fd;
+    const struct sockaddr *socket_address = (const struct sockaddr *)address;
+    return create ? bind(fd, socket_address, sizeof(*address)) :
+        connect(fd, socket_address, sizeof(*address));
+}
+#else
 struct endpoint_call {
     int fd, directory;
     const struct sockaddr_un *address;
@@ -506,14 +531,18 @@ endpoint_stat(int dir_fd, bool view, struct stat *st)
     return 0;
 }
 
+#endif
+
 static int
 endpoint_connect(int dir_fd, const char *dir_path, bool view)
 {
     struct sockaddr_un address;
-    struct stat st;
     int fd, saved;
-    if (endpoint_address(dir_fd, dir_path, view, &address) < 0 ||
-        endpoint_stat(dir_fd, view, &st) < 0) return -1;
+    if (endpoint_address(dir_fd, dir_path, view, &address) < 0) return -1;
+#ifndef __ANDROID__
+    struct stat st;
+    if (endpoint_stat(dir_fd, view, &st) < 0) return -1;
+#endif
     fd = stream_socket();
     if (fd < 0) return -1;
     /* A private local endpoint connects immediately. A full listen backlog is
@@ -525,6 +554,7 @@ endpoint_connect(int dir_fd, const char *dir_path, bool view)
     return snag_errno(saved);
 }
 
+#ifndef __ANDROID__
 static int
 remove_stale_endpoint(int dir_fd, const char *dir_path, bool view)
 {
@@ -542,6 +572,8 @@ remove_stale_endpoint(int dir_fd, const char *dir_path, bool view)
     return snag_unlink_at(dir_fd, view ? SNAG_SESSION_VIEW_ENDPOINT : SNAG_SESSION_ENDPOINT, false);
 }
 
+#endif
+
 static int
 listener_open(struct snag_session_listener *listener, int dir_fd,
               const char *dir_path, int lock_fd, bool view)
@@ -556,18 +588,22 @@ listener_open(struct snag_session_listener *listener, int dir_fd,
     /* The workspace holds a directory lock; session owners hold a file lock. */
     if ((!S_ISREG(st.st_mode) && !(view && lock_fd == dir_fd && S_ISDIR(st.st_mode))) ||
         st.st_uid != geteuid() || (st.st_mode & 0077u)) return snag_errno(EACCES);
-    if (endpoint_address(dir_fd, dir_path, view, &address) < 0 ||
-        remove_stale_endpoint(dir_fd, dir_path, view) < 0) return -1;
+    if (endpoint_address(dir_fd, dir_path, view, &address) < 0) return -1;
+#ifndef __ANDROID__
+    if (remove_stale_endpoint(dir_fd, dir_path, view) < 0) return -1;
     listener->dir_fd = snag_dup_read(dir_fd);
     if (listener->dir_fd < 0) return -1;
     if (snag_fd_cloexec(listener->dir_fd) < 0) goto fail;
+#endif
     fd = stream_socket();
     if (fd < 0) goto fail;
     listener->fd = fd;
     if (endpoint_link(fd, dir_fd, &address, true) < 0) goto fail;
+#ifndef __ANDROID__
     if (endpoint_stat(dir_fd, view, &st) < 0) goto fail;
     listener->device = (uint64_t)st.st_dev;
     listener->inode = (uint64_t)st.st_ino;
+#endif
     if (listen(fd, 8) < 0) goto fail;
     return 0;
 fail:

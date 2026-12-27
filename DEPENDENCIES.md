@@ -1104,6 +1104,22 @@ must reproduce each original payload byte-for-byte. The combined dSYM must
 retain both original UUIDs. This coalescing is packaging, not proof of runtime
 compatibility, signing identity or notarization.
 
+## Android ARM64 development builds
+
+`make android-arm64` cross-compiles for Bionic with NDK 27.0.12077973 on
+x86-64 Linux. The build targets API 28 and aligns ELF segments for 16 KiB
+pages. It uses Android's resolver through curl's threaded backend, the embedded
+CA bundle, libvterm, FFmpeg, Poppler, miniaudio with AAudio, and the shared
+RTC and echo cancellation libraries. AAudio remains linked for the lifetime
+of the process: Binder callbacks can outlive the last closed device. Office
+uses the command interface and requires a separately available engine.
+
+The [app build](android/README.md) uses JDK tools, zip, Android platform 36
+and Build Tools 36.0.0. The activity and service use the Android framework.
+The APK contains the CLI binary as an extracted native executable. SDK and
+NDK licenses require the builder's consent. Local test signing and installation
+are separate from the production matrix and updater.
+
 ## Parallel production matrix
 
 `make -jN prod-matrix` explicitly builds Linux x86-64/AArch64/i686 and legacy i686, macOS

@@ -168,6 +168,22 @@ snag_web_settling(const struct snag_web *s)
 }
 
 int
+snag_grid_frame(struct snag_buf *out, struct snag_vm_grid *grid, const struct snag_buf *panes,
+    size_t row, size_t column, bool visible, bool mouse, bool full)
+{
+    if (snag_buf_printf(out, "[%zu,%zu,%d,%d,%d", grid->rows, grid->columns,
+        visible ? (int)row : -1, visible ? (int)column : -1,
+        mouse ? 1 : 0) < 0) return -1;
+    if (snag_buf_putc(out, ',') < 0 || snag_json_append_string(out,
+        panes ? (char *)panes->data : "", panes ? panes->len : 0u) < 0) return -1;
+    for (size_t i = 0u; i < grid->rows; ++i) {
+        if ((full || snag_vm_grid_row_changed(grid, i)) && row_update(grid, i, out) < 0)
+            return -1;
+    }
+    return snag_buf_putc(out, ']');
+}
+
+int
 snag_web_frame(struct snag_web *s, struct snag_vm_grid *grid, const struct snag_buf *panes,
     size_t row, size_t column, bool visible, bool mouse)
 {
@@ -177,16 +193,8 @@ snag_web_frame(struct snag_web *s, struct snag_vm_grid *grid, const struct snag_
         s->full = true;
         return 0;
     }
-    if (snag_buf_printf(out, "[%zu,%zu,%d,%d,%d", grid->rows, grid->columns,
-        visible ? (int)row : -1, visible ? (int)column : -1,
-        mouse ? 1 : 0) < 0) return -1;
-    if (snag_buf_putc(out, ',') < 0 || snag_json_append_string(out,
-        panes ? (char *)panes->data : "", panes ? panes->len : 0u) < 0) return -1;
-    for (size_t i = 0u; i < grid->rows; ++i) {
-        if ((s->full || snag_vm_grid_row_changed(grid, i)) && row_update(grid, i, out) < 0)
-            return -1;
-    }
-    if (snag_buf_append(out, "]\n", 2u) < 0) return -1;
+    if (snag_grid_frame(out, grid, panes, row, column, visible, mouse, s->full) < 0 ||
+        snag_buf_putc(out, '\n') < 0) return -1;
     s->paint_at = s->paint_by = 0u;
     s->full = false;
     return 1;
@@ -540,8 +548,15 @@ snag_web_step(struct snag_web *s, const struct pollfd *fds, struct snag_buf *inp
     if (fds[WEB_FDS - 2u].revents & POLLIN) {
         int fd = snag_socket_accept(s->devices);
         if (fd >= 0) {
-            if (s->audio >= 0 || !s->display) (void)snag_socket_close(fd);
-            else s->audio = fd;
+#ifdef __ANDROID__
+            if (snag_session_peer_verify(fd) != 1) {
+                (void)snag_socket_close(fd);
+                fd = -1;
+            }
+#endif
+            if (fd < 0 || s->audio >= 0 || !s->display) {
+                if (fd >= 0) (void)snag_socket_close(fd);
+            } else s->audio = fd;
         }
     }
     if (fds[0].revents & POLLIN) admit(s, s->listener);

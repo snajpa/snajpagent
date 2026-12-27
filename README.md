@@ -339,7 +339,7 @@ On Linux, macOS and the BSDs, place the verified executable in `$HOME/.local/bin
 and add that directory to PATH. Sessions start at home; describe your project's
 path when you launch. The [manual](https://agent.snajpa.net/manual.html#Getting_started)
 covers installation, ABI requirements and troubleshooting.
-Android remains experimental source work without a production download target.
+For Android ARM64, see the [experimental CLI and terminal app](android/README.md).
 
 Official stable binaries update in the background and show a restart banner;
 `[agent] auto_update = false` opts out. Development debug binaries default to
@@ -348,7 +348,7 @@ updater-free. The manual covers channels, publisher URLs and recovery.
 
 ### First launch
 
-First-launch setup offers ChatGPT/Codex or Meta subscription, OpenRouter, OpenAI
+First-launch setup in a terminal offers ChatGPT/Codex or Meta subscription, OpenRouter, OpenAI
 or a custom provider. Choose a [supported model](#supported-providers).
 `snajpagent login status` reports credential sources without contacting a provider.
 

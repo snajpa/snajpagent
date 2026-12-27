@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Build an Android ARM64 CLI and a test APK. The app shows workspace tabs on
+  phones and split panes in larger windows. A foreground service keeps sessions
+  running after Home. Use the Android picker to import and export files, and
+  grant microphone access from the workspace menu for voice.
 - The `spice` tool is included by default. Standalone builds use Python 3
   and the host spice-client-glib runtime when connecting. Open multiple named
   VM consoles on private Unix sockets. Send keys and clicks to one VM and watch one or

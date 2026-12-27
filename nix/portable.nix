@@ -58,6 +58,17 @@ in assert buildRevision == null || buildRevision == revision; rec {
   linux-x86_64 = x86.application (args "linux-x86_64");
   linux-i686 = (linux pkgs.pkgsCross.musl32).application (args "linux-i686");
   linux-i686-legacy = (import ./linux-legacy.nix { inherit pkgs; }).application (args "linux-i686-legacy");
+  android-arm64 = (import ./android.nix {
+    # The caller must opt in to the SDK terms before requesting this target.
+    pkgs = import pkgs.path {
+      config.android_sdk.accept_license = builtins.getEnv "NIXPKGS_ACCEPT_ANDROID_SDK_LICENSE" == "1";
+      config.allowUnfreePredicate = p: builtins.elem (pkgs.lib.getName p) [
+        "platform-tools" "ndk" "android-sdk-ndk" "android-sdk-platform-tools"
+      ];
+      overlays = [ (import ./source-mirrors.nix) ];
+    };
+    sourcePkgs = static;
+  }).application (args "android-arm64");
   linux-aarch64 = (linux pkgs.pkgsCross.aarch64-multiplatform-musl).application (args "linux-aarch64");
   linux-armv6 = (linux pkgs.pkgsCross.muslpi).application (args "linux-armv6");
   linux-riscv64 = (linux pkgs.pkgsCross.riscv64-musl).application (args "linux-riscv64");

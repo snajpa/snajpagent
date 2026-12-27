@@ -3808,8 +3808,15 @@ open_inspect_path(const char *cwd, const char *path, bool security)
     }
     char first = copy[root];
     copy[root] = '\0';
+#ifdef __ANDROID__
+    /* Apps may search /data but cannot list it. Hold search-only descriptors
+     * for ancestors, keeping O_NOFOLLOW and the normal leaf privacy checks. */
+    int root_fd = first ? open_at(-1, copy, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, 0) :
+        snag_open_read(copy, true);
+#else
     int root_fd = security ? snag_open_read_security_at(-1, copy, true) :
                              snag_open_read(copy, true);
+#endif
     copy[root] = first;
     if (root_fd < 0) goto out;
     ancestors[count++] = root_fd;
@@ -3823,7 +3830,16 @@ open_inspect_path(const char *cwd, const char *path, bool security)
             }
             if (part[1] == '.' && count > 1u) (void)close(ancestors[--count]);
         } else {
-            int next = open_inspect_at(ancestors[count - 1u], part, security);
+            int next;
+#ifdef __ANDROID__
+            if (save && *save) {
+                next = open_at(ancestors[count - 1u], part,
+                    O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, 0);
+            } else
+#endif
+            {
+                next = open_inspect_at(ancestors[count - 1u], part, security);
+            }
             if (next < 0) goto out;
             ancestors[count++] = next;
         }

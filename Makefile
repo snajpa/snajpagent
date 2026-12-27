@@ -630,6 +630,7 @@ ifeq ($(WITH_VM),1)
 	python3 tests/test_vm_windows.py ./$(BIN)
 	python3 tests/test_web.py ./$(BIN)
 	python3 tests/test_vm_frontend.py ./$(BIN)
+	python3 tests/test_vm_app.py ./$(BIN)
 	python3 tests/test_vm_control.py ./$(BIN)
 	python3 tests/test_vm_terminal.py ./$(BIN)
 	python3 tests/test_vm_voice.py ./$(BIN) VimVoice.test_reservation_and_failed_start
@@ -1154,7 +1155,13 @@ prod-nixpkgs:
 			--option download-attempts 2 "$$url" "$$hash" && exit 0; \
 	done; exit 1
 
-$(PROD_TARGETS) $(DEFERRED_TARGETS) prod-linux-ppc32: | prod-nixpkgs
+# Local Android builds use the NDK and APK installer, without release self-update.
+.PHONY: android-arm64 android-apk
+android-apk: android-arm64
+	android/build.sh build/matrix/android-arm64/bin/snajpagent '$(BUILD_VERSION)'
+
+android-arm64: override UPDATE_BASE_URL =
+android-arm64 $(PROD_TARGETS) $(DEFERRED_TARGETS) prod-linux-ppc32: | prod-nixpkgs
 	@mkdir -p build/matrix
 	nix-build nix/portable.nix -A $(patsubst prod-%,%,$@) \
 		--argstr buildVersion '$(BUILD_VERSION)' --argstr buildRevision '$(GIT_HEAD)' \

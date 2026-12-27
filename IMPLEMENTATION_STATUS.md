@@ -255,6 +255,16 @@ bounding uses on any route when exact counting is unavailable. Configuration
 overrides discovery without altering its cache; explicit efforts remain available.
 Numeric capacity provenance stays independent.
 
+The [experimental Android ARM64 builds](android/README.md) share a native
+executable. The Linux AArch64 download printed its version on an enforcing
+Android 16 emulator but failed to open workspace and audio sockets. The Android
+CLI passes shell, PTY and web startup checks there. The APK passes session,
+file picker, background command, voice, resize and restore checks on the same
+emulator. Voice uses a local test endpoint and silent emulator audio. Physical
+audio quality, power management, older Android versions and store distribution
+remain untested. The APK uses config import for setup. Local Rust speech
+recognition and a LibreOffice runtime are outside this build.
+
 Version 0.99.8c includes session-owned image, audio, video and document
 assets, normalized image/page/frame input, audio API operations, local dictation
 and playback, and realtime voice with durable handoff to the existing coding

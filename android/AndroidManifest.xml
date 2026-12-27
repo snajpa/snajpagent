@@ -1,0 +1,28 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.snajpagent.terminal">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <application android:label="snajpagent" android:icon="@drawable/terminal"
+        android:theme="@style/Terminal" android:allowBackup="false"
+        android:extractNativeLibs="true">
+        <activity android:name=".TerminalActivity" android:exported="true"
+            android:launchMode="singleTop" android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service android:name=".TerminalService" android:exported="false"
+            android:foregroundServiceType="specialUse|microphone">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-started local terminal workspace with active commands and interactive agent sessions until the user quits" />
+        </service>
+    </application>
+</manifest>

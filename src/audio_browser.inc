@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "web_audio.h"
+#ifdef __ANDROID__
+#include "session_host.h"
+#endif
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -68,14 +71,23 @@ snag_audio_open_web(const char *id, bool capture, bool playback, unsigned int ch
     if (strlen(id) != SNAG_ID_HEX_LEN || !snag_hex_is_lower(id, SNAG_ID_HEX_LEN) ||
         (channels != 1u && channels != 2u)) return -1;
     struct sockaddr_un address = {.sun_family = AF_UNIX};
+    (void)snprintf(address.sun_path, sizeof(address.sun_path), SNAG_WEB_PATH, id);
+    int fd = -1;
+#ifdef __ANDROID__
+    address.sun_path[0] = 0;
+#else
     char dir[sizeof(address.sun_path)];
     (void)snprintf(dir, sizeof(dir), SNAG_WEB_DIR "%s", id);
-    (void)snprintf(address.sun_path, sizeof(address.sun_path), SNAG_WEB_PATH, id);
     struct stat st;
-    int fd = -1;
-    if (lstat(dir, &st) || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 077) ||
-        (fd = socket(AF_UNIX, SOCK_STREAM, 0)) < 0 || snag_fd_cloexec(fd) < 0 ||
+    if (lstat(dir, &st) || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 077))
+        goto fail;
+#endif
+    fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0 || snag_fd_cloexec(fd) < 0 ||
         connect(fd, (struct sockaddr *)&address, sizeof(address)) < 0) goto fail;
+#ifdef __ANDROID__
+    if (snag_session_peer_verify(fd) != 1) goto fail;
+#endif
     struct snag_audio_device *owner = audio_buffers(capture, playback, channels);
     if (!owner) goto fail;
     owner->browser_fd = fd;
