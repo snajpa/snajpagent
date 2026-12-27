@@ -115,10 +115,13 @@ inputs alone do not produce a complete distribution. `WITH_OFFICE=0` without
 `WITH_OFFICE_COMMANDS=1` supplies explicit unsupported-operation stubs for
 custom builds.
 
-The production FFmpeg builds keep each target’s full input profile and
-register two encoders (PNG and FLAC) and one output container (FLAC),
-matching `src/av.c`. The static link drops unused functions and tables
-in the media, PDF and voice libraries. Windows and BSD release builds
+The production FFmpeg builds keep every input demuxer, parser and decoder.
+`src/av.c` supplies its own I/O callbacks and rejects nested opens. It needs
+no FFmpeg URL handlers, two encoders (PNG and FLAC) and one output container
+(FLAC). Keep the bitstream filters selected by those libraries, the filters
+looked up by name during input processing and the null packet passthrough.
+The static link drops unused functions and tables in the media, PDF and
+voice libraries. Windows and BSD release builds
 with LLD use safe identical code folding. Linux x86-64, ARM64 and PPC64LE
 release builds pack relative relocations (RELR) for the bundled musl
 startup code.

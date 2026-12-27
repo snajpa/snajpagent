@@ -2,6 +2,7 @@
 #include "av.h"
 #include "media.h"
 
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,14 +42,37 @@ receive_pcm(AVCodecContext *decoder, AVFrame *frame, struct snag_buf *output)
 }
 
 static int
+read_flac(void *opaque, uint8_t *data, int size)
+{
+    FILE *file = opaque;
+    size_t n = fread(data, 1u, (size_t)size, file);
+    if (n) return (int)n;
+    return ferror(file) ? AVERROR(EIO) : AVERROR_EOF;
+}
+
+static int
 decode(const char *path, struct snag_buf *output)
 {
-    AVFormatContext *format = NULL;
+    /* Decode independently with the same protocol-free libraries as the app. */
+    FILE *file = fopen(path, "rb");
+    if (!file) return -1;
+    AVFormatContext *format = avformat_alloc_context();
+    AVIOContext *io = NULL;
     AVCodecContext *decoder = NULL;
     AVFrame *frame = av_frame_alloc();
     AVPacket *packet = av_packet_alloc();
     int rc = -1;
-    if (!frame || !packet || avformat_open_input(&format, path, NULL, NULL) < 0 ||
+    uint8_t *buffer = av_malloc(8192u);
+    if (!buffer) goto done;
+    io = avio_alloc_context(buffer, 8192, 0, file, read_flac, NULL, NULL);
+    if (!io) {
+        av_free(buffer);
+        goto done;
+    }
+    if (!frame || !packet || !format) goto done;
+    format->pb = io;
+    format->flags |= AVFMT_FLAG_CUSTOM_IO;
+    if (avformat_open_input(&format, NULL, NULL, NULL) < 0 ||
         format->nb_streams != 1u || format->streams[0]->codecpar->codec_id != AV_CODEC_ID_FLAC)
         goto done;
     decoder = avcodec_alloc_context3(avcodec_find_decoder(AV_CODEC_ID_FLAC));
@@ -69,6 +93,9 @@ done:
     av_frame_free(&frame);
     av_packet_free(&packet);
     avformat_close_input(&format);
+    if (io) av_freep(&io->buffer);
+    avio_context_free(&io);
+    fclose(file);
     return rc;
 }
 

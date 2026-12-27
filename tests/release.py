@@ -651,9 +651,13 @@ for platform in ("linux", "macos", "windows", "freebsd", "netbsd", "openbsd"):
 print("PASS: standalone recipes include the SPICE console and its host worker")
 
 linux = (root / "nix/linux.nix").read_text()
-# The private FFmpeg build serves dynamic inputs but has a fixed output API.
-# Require a conscious recipe change if the adapter grows another output path.
+# The private FFmpeg build serves dynamic inputs through custom AVIO only.
+# Revisit the registrations if the adapter adds URLs, filters or outputs.
 av_adapter = (root / "src/av.c").read_text()
+assert av_adapter.count("AVFMT_FLAG_CUSTOM_IO") == 2
+assert "in->format->io_open = deny_open;" in av_adapter
+assert 'av_dict_set(&options, "protocol_whitelist", "", 0);' in av_adapter
+assert not re.search(r"\b(?:avio_open\w*|av_bsf_\w+)\(", av_adapter)
 assert set(re.findall(r"avcodec_find_encoder\(([^)]+)\)", av_adapter)) == {
     "AV_CODEC_ID_FLAC", "AV_CODEC_ID_PNG"}
 assert re.findall(r'avformat_alloc_output_context2\(([^)]+)\)', av_adapter) == [
@@ -663,8 +667,9 @@ for platform in ("linux", "macos", "windows", "freebsd", "openbsd", "netbsd"):
     assert "import ./ffmpeg-outputs.nix" in recipe, platform
 output_flags = re.findall(r'"(--[^"]+)"', (root / "nix/ffmpeg-outputs.nix").read_text())
 assert output_flags == ["--disable-encoders", "--enable-encoder=flac,png",
-                        "--disable-muxers", "--enable-muxer=flac"]
-print("PASS: standalone media outputs cover both encoders and the FLAC container")
+                        "--disable-muxers", "--enable-muxer=flac", "--disable-bsfs",
+                        "--enable-bsf=extract_extradata,h264_mp4toannexb,null", "--disable-protocols"]
+print("PASS: standalone media uses custom I/O, decoder filters, both encoders and the FLAC container")
 
 # The target zstd keeps the level-3 compressor and the complete decoder.
 # Review its profile before adding another compression API, level or workers.
