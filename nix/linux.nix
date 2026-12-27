@@ -101,6 +101,7 @@ let
   office = import ./office-linux.nix { inherit pkgs musl; static = staticFixed; };
   # Static musl cannot load miniaudio's usual shared backend libraries.
   alsa = staticFixed.alsa-lib.overrideAttrs (old: {
+    env = (old.env or {}) // { NIX_CFLAGS_COMPILE = sections; };
     # Change the runtime default only; installation stays inside the Nix output.
     postConfigure = (old.postConfigure or "") + ''
       substituteInPlace include/config.h \
@@ -109,6 +110,7 @@ let
     '';
   });
   pulse = staticFixed.libpulseaudio.overrideAttrs (old: {
+    env = (old.env or {}) // { NIX_CFLAGS_COMPILE = sections; };
     # Upstream forces shared client libraries. Build only the client statically.
     meta = old.meta // { badPlatforms = []; };
     nativeBuildInputs = [ pkgs.meson pkgs.ninja pkgs.pkg-config pkgs.gettext pkgs.perl pkgs.m4 ];
@@ -156,6 +158,7 @@ let
     zstdSupport = true;
     c-aresSupport = true;
   }).overrideAttrs (old: {
+    env = (old.env or {}) // { NIX_CFLAGS_COMPILE = sections; };
     propagatedBuildInputs = old.propagatedBuildInputs ++ [ tls ];
     patches = (old.patches or []) ++ [ ./curl-mbedtls-write.patch ];
     # Keep curl's checked, nonblocking pipe wakeup on pre-eventfd/pipe2 kernels.
@@ -180,6 +183,9 @@ let
     inherit pkgs;
     target = staticFixed // {
       speexdsp = staticFixed.speexdsp.override { fftw = echoFft; };
+      mbedtls = staticFixed.mbedtls.overrideAttrs (old: {
+        env = (old.env or {}) // { NIX_CFLAGS_COMPILE = sections; };
+      });
     };
   };
   residentVoice = musl.stdenv.hostPlatform.isx86_64;
