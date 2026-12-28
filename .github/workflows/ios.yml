@@ -7,6 +7,7 @@ on:
     paths:
       - 'ios/**'
       - 'tests/ios_*'
+      - 'tests/mobile_stream.py'
       - 'tests/test_ios.py'
       - '.github/workflows/ios.yml'
 permissions:
@@ -39,9 +40,11 @@ jobs:
       - if: always() && matrix.sdk == 'iphonesimulator'
         run: |
           cd build/ios/iphonesimulator
-          if [ -d Test.xcresult ]; then
-            xcrun xcresulttool export attachments --path Test.xcresult --output-path Screens
-          fi
+          for kind in Phone Pad; do
+            if [ -d "$kind.xcresult" ]; then
+              xcrun xcresulttool export attachments --path "$kind.xcresult" --output-path "Screens/$kind"
+            fi
+          done
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -49,5 +52,5 @@ jobs:
           path: |
             build/ios/${{ matrix.sdk }}/snajpagent-*.zip
             build/ios/${{ matrix.sdk }}/SHA256SUMS
-            build/ios/${{ matrix.sdk }}/Screens/*.png
+            build/ios/${{ matrix.sdk }}/Screens/*/*.png
           retention-days: 14

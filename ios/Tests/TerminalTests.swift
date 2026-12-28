@@ -32,6 +32,7 @@ final class TerminalTests: XCTestCase {
         app.textFields["name"].typeText("Notes")
         app.buttons["Create"].tap()
         wait(app.buttons["tab-1"], "label == 'Notes'")
+        wait(app.buttons["Edit"], "enabled == true")
         app.buttons["Edit"].tap()
         let screen = app.descendants(matching: .any)["terminal"]
         app.buttons["Edit"].tap()
@@ -51,9 +52,12 @@ final class TerminalTests: XCTestCase {
         wait(screen, "value CONTAINS 'mobile-reply'")
         XCTAssertEqual(tab.frame, position)
         XCTAssertFalse((screen.value as? String ?? "").contains("CoreSimulator"))
+        app.buttons["Ctrl"].tap()
         app.buttons["Switch session"].tap()
         app.buttons["All sessions"].tap()
         XCTAssertTrue(app.buttons["tab-2"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Ctrl"].isSelected)
+        XCTAssertFalse(app.buttons["Edit"].isEnabled)
         tab.tap()
         wait(screen, "value CONTAINS 'mobile-reply'")
         capture("tabs")
@@ -71,10 +75,25 @@ final class TerminalTests: XCTestCase {
         app.buttons["Menu"].tap()
         app.buttons["Resume session"].tap()
         wait(app.buttons["tab-1"], "label == 'Notes'")
+        wait(app.buttons["Edit"], "enabled == true")
         app.buttons["Edit"].tap()
         screen.typeText("second prompt")
         app.buttons["Enter"].tap()
-        wait(screen, "value CONTAINS 'resumed-reply'")
+        wait(screen, "value CONTAINS 'Row '")
+        let previous = tab.frame
+        app.buttons["Keyboard"].tap()
+        wait(screen, "value CONTAINS 'Stream complete.'")
+        XCTAssertEqual(tab.frame, previous)
+        let value = screen.value as? String ?? ""
+        for row in 40...44 { XCTAssertTrue(value.contains("Row \(row). Stable response.")) }
+        capture("stream")
+        if app.frame.width >= 600 {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            defer { XCUIDevice.shared.orientation = .portrait }
+            wait(screen, "value CONTAINS 'Stream complete.'")
+            XCTAssertGreaterThan(app.frame.width, app.frame.height)
+            capture("landscape")
+        }
     }
 
     private func capture(_ name: String) {

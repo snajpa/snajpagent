@@ -40,7 +40,7 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
     private let explanation = UILabel(), heading = UILabel()
     private let status = UILabel(), primary = UIButton(type: .system)
     private let more = UIButton(type: .system), create = UIButton(type: .system)
-    private let sessions = UIButton(type: .system)
+    private let sessions = UIButton(type: .system), edit = UIButton(type: .system)
     private var keyBar: UIView!
     private var files: Files!
     private var workspace: Workspace?
@@ -142,6 +142,7 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
         explanation.textAlignment = .center
         explanation.numberOfLines = 0
         primary.configuration = .filled()
+        primary.configuration?.baseForegroundColor = .black
         primary.configuration?.buttonSize = .large
         primary.configuration?.cornerStyle = .capsule
         primary.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
@@ -192,7 +193,7 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
         shortcuts.addArrangedSubview(keyboard)
         shortcuts.addArrangedSubview(button("Esc") { [weak self] in self?.terminal.insertText("\u{1b}") })
         shortcuts.addArrangedSubview(ctrl)
-        let edit = button("Edit") { [weak self] in
+        setup(edit, "Edit") { [weak self] in
             self?.terminal.control = false
             self?.workspace?.send(["edit"])
             self?.terminal.becomeFirstResponder()
@@ -255,9 +256,12 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
     private func render(_ screen: Screen) {
         let old = terminal.screen
         terminal.screen = screen
+        if old?.active?.id != screen.active?.id || old?.active?.session != screen.active?.session {
+            terminal.control = false
+            (keyBar as? UIScrollView)?.setContentOffset(.zero, animated: false)
+        }
         if old == nil {
             terminal.isUserInteractionEnabled = true
-            terminal.control = false
             terminal.accessibilityElementsHidden = false
             keyBar.isHidden = false
             create.isHidden = false
@@ -291,7 +295,7 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
             if !changed && old?.tabs[i] == tab { continue }
             var config = item.configuration
             config?.title = name
-            config?.baseForegroundColor = tab.focused ? .mint : .secondaryLabel
+            config?.baseForegroundColor = tab.focused || tab.busy ? .mint : .secondaryLabel
             config?.baseBackgroundColor = tab.focused ? UIColor.mint.withAlphaComponent(0.17) : .clear
             item.configuration = config
             item.accessibilityLabel = name
@@ -310,6 +314,7 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
         sessions.menu = UIMenu(children: choices)
         create.isEnabled = stopAction == nil && !screen.tabs.contains(where: { $0.attached })
         let active = screen.active
+        edit.isEnabled = active?.attached == true
         status.text = active?.attached == true ? (active?.busy == true ? "Working  ·  Ctrl-C to interrupt" :
             "Connected  ·  Edit to type  ·  Enter to send") :
             (active?.session.isEmpty == false ? "Saved session  ·  Menu → Resume session" : "↑ ↓ select  ·  Enter to open  ·  + to start")

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import tmux_terminal as harness
+from mobile_stream import stream
 
 
 def sim(*args):
@@ -14,7 +15,12 @@ def main():
     runtimes = json.loads(sim('list', 'runtimes', '-j'))['runtimes']
     ios = [r for r in runtimes if r['isAvailable'] and r['name'].startswith('iOS ')]
     runtime = next((r for r in ios if r['version'].startswith('18.')), ios[-1])
-    device = sim('create', 'snajpagent fixture', 'com.apple.CoreSimulator.SimDeviceType.iPhone-16',
+    for kind, name in [('iPhone-16', 'Phone'), ('iPad-Pro-11-inch-M4', 'Pad')]:
+        exercise(runtime, kind, name)
+
+
+def exercise(runtime, kind, name):
+    device = sim('create', 'snajpagent fixture', 'com.apple.CoreSimulator.SimDeviceType.' + kind,
                  runtime['identifier'])
     directory = Path('build/ios/iphonesimulator')
     try:
@@ -23,7 +29,9 @@ def main():
         provider = harness.FakeResponses(port=28463)
         try:
             def reply(handler, request, sequence):
-                text = 'mobile-reply' if sequence == 1 else 'resumed-reply'
+                if sequence == 2:
+                    return stream(provider, handler, sequence)
+                text = 'mobile-reply'
                 provider.reply(handler, provider.response_body(sequence, text).encode(), close_header=True)
 
             provider.runtime_handler = reply
@@ -32,8 +40,8 @@ def main():
             subprocess.run(['xcodebuild', '-project', 'ios/snajpagent.xcodeproj', '-scheme', 'snajpagent',
                             '-configuration', 'Release', '-destination', 'id=' + device,
                             '-derivedDataPath', str(directory / 'DerivedData'), '-parallel-testing-enabled', 'NO',
-                            '-resultBundlePath', str(directory / 'Test.xcresult'), 'test'],
-                           check=True, timeout=480)
+                            '-resultBundlePath', str(directory / (name + '.xcresult')), 'test'],
+                           check=True, timeout=720)
             assert len(provider.requests) == 2, 'expected one prompt per launch'
             for call, prompt in zip(provider.requests, ['hello from iOS', 'second prompt']):
                 assert prompt == call['latest'].strip(), call['latest']

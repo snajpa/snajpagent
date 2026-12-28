@@ -71,10 +71,10 @@ ios/build.sh iphonesimulator
 python3 -B tests/ios_simulator.py
 ```
 
-The UI test creates and deletes its own iPhone Simulator. It uses a synthetic
+The UI test creates and deletes fresh iPhone and iPad simulators. It uses a synthetic
 key and a local provider on `127.0.0.1:28463`. It checks setup, a prompt,
-Save & stop, a relaunch and another prompt. The Xcode test result is under
-`build/ios/iphonesimulator/`. Move the previous `Test.xcresult` before
+Save & stop, a relaunch and a streamed reply during a keyboard resize. The Xcode test result is under
+`build/ios/iphonesimulator/`. Move the previous `Phone.xcresult` and `Pad.xcresult` before
 repeating the test.
 
 The **iOS development** workflow builds both SDKs without private credentials.
