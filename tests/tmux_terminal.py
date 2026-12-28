@@ -81,6 +81,8 @@ NATIVE_FUNCTION_NAMES = {
 }
 if os.environ.get("SNAJPAGENT_TEST_WITH_SPICE") == "1":
     NATIVE_FUNCTION_NAMES.add("spice")
+if os.environ.get("SNAJPAGENT_TEST_WITH_VM") == "1" and os.name == "posix":
+    NATIVE_FUNCTION_NAMES.update(("sessions", "vim_workspace"))
 
 
 def read_events(dotdir):

@@ -1552,8 +1552,7 @@ and /session attach. Ambiguous prefixes list matching full IDs.
 The writer lock prevents a second owner.
 .TP
 .BR \-A , " \-\-attach [" session-id "]"
-Connect a terminal to a live native session owner on Linux. Without an ID,
-or
+Connect a terminal to a live native session owner. Without an ID or
 .BR "\-N NAME" ,
 select a running session. Accepts a unique 1..32-character ID prefix and
 .BR \-\-dotdir ;
@@ -3075,11 +3074,14 @@ restores layout and drafts; it starts an agent only with an explicit session act
 opens and controls an existing workspace-capable owner. With no operand,
 :attach reconnects the current transcript or query. All buffers of a session
 share one controller; splits displaying the same conversation share its draft
-and undo history. Different conversations keep separate drafts.
+and undo history. Different conversations keep separate drafts. In INSERT,
+Tab and Shift-Tab switch the selected conversation in the workspace as well
+as in the editor.
 .PP
-If the editor disconnects, the pane returns to NORMAL. If it reports retained input,
-use :recover in that pane before :attach. Review the recovered draft before
-sending it. Once the editor reconnects, retry the split.
+If the owner exits, the pane returns to NORMAL. If the editor itself fails
+while you type, RECOVER holds further input as unsent text. Press Escape
+and use :recover in that pane before :attach. Review the recovered draft
+before sending it.
 :detach releases control for all those views and preserves
 the running owner. In NORMAL, Ctrl-C requests the owner's ordinary turn interruption.
 The session prompt shows the provider, model, effort and activity reported by
@@ -3697,7 +3699,7 @@ Each group shows the latest saved activity first.
 This does not attach to or resume a session.
 .TP
 .BR "/session attach ID" , " /session a ID" , " /s a ID"
-Switch the terminal to a live session on Linux. A unique short ID is accepted.
+Switch the terminal to a live native session. A unique short ID is accepted.
 The source stays attached and accepts input until the destination accepts the
 connection. Input read alongside destination acceptance stays with the source.
 Queued source frames finish before new input enters the destination; refusal,
@@ -5345,8 +5347,10 @@ Compaction refreshes the meter immediately from the adopted context, including i
 summary, retained history and request overhead. Known-capacity models show an
 estimate while an exact count is unavailable. The estimate starts from compatible
 completed input usage, or that response's exact preflight when input usage is
-absent. Known output usage joins that anchor; if only reasoning usage is known,
-retain it while estimating visible output. Unmeasured output
+absent. A response with public output adds its known output usage, or its
+known reasoning usage plus an estimate for visible output. A silent response
+keeps its usage in the journal. Only its input counts toward the next request.
+Unmeasured output
 and new conversation items use a byte/token ratio learned from measured input.
 .PP
 Complete plaintext requests train that ratio. Requests containing encrypted
@@ -7383,7 +7387,7 @@ unblocked and its default action, independently of the parent's signal state.
 .BR SIGHUP , " SIGTERM"
 Request graceful shutdown, terminal restoration, IRC closure, and a resume
 hint.  Exit status is 128 plus the signal number.
-For a Linux native terminal frontend these signals disconnect only that
+For a native terminal frontend these signals disconnect only that
 frontend; its session owner continues. /exit stops the owning session.
 .TP
 .B SIGTSTP
@@ -8940,9 +8944,9 @@ on accepted interactive submissions. The global archive is not copied into it.
 An older session without this file starts with empty local history and still
 has access to global history. Existing local files remain readable, including
 entries copied by older builds; those entries are not merged again on resume.
-Linux native terminal sessions create their directory before the first prompt,
+Native terminal sessions create their directory before the first prompt,
 so their ID and attachment endpoint remain available through terminal loss.
-Direct-terminal sessions on other hosts keep empty-session history in memory
+Direct-terminal sessions keep empty-session history in memory
 until accepted work requires persistence.
 .PP
 Abrupt termination can skip the global merge; already saved local history remains

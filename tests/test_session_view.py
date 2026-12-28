@@ -1859,7 +1859,7 @@ class ContextMeterTests(unittest.TestCase):
 
     def check_output_only_preview(self, output_known=False, opaque=False, changed=False,
                                   unreported=False, summary=False, cancelled=False,
-                                  followup=False):
+                                  followup=False, silent=False):
         config = self.owner.config.read_text().replace(
             'exact_token_count = true', 'exact_token_count = false')
         self.owner.config.write_text(config +
@@ -1887,7 +1887,7 @@ class ContextMeterTests(unittest.TestCase):
             output = ([{'type': 'message', 'id': 'output_only_message', 'role': 'assistant',
                         'status': 'completed', 'content': [
                             {'type': 'output_text', 'text': 'visible follow-up anchor'}]}]
-                      if followup else []) + (
+                      if not silent else []) + (
                           [{'type': 'reasoning', 'id': 'output_only_reasoning',
                             'summary': [{'type': 'summary_text', 'text': 'private' * 20000}]
                                        if summary else [],
@@ -1919,7 +1919,7 @@ class ContextMeterTests(unittest.TestCase):
             self.owner.wait_event('turn_interrupted')
         self.release.set()
         if not cancelled:
-            self.owner.wait_event('turn_completed' if followup else 'turn_completed_silent')
+            self.owner.wait_event('turn_completed_silent' if silent else 'turn_completed')
         events = read_events(self.owner.journal)
         completed_events = [e for e in events if e['type'] == 'response_completed']
         if cancelled:
@@ -1973,7 +1973,12 @@ class ContextMeterTests(unittest.TestCase):
         self.owner.initial.until_after(b'configuration reloaded:', b'METER ')
         peer = self.owner.view()
         preview = self.wait_meter(peer, lambda value: value.startswith('~'))['values'][5]
-        if changed:
+        if silent:
+            # Completed usage is recorded above. A private-only completion
+            # contributes no items or output charge to the next request.
+            self.assertEqual(completed_events[-1]['data']['items'], [])
+            self.assertLessEqual(abs(int(preview[1:]) - int(before[1:])), 2)
+        elif changed:
             self.assertLess(int(preview[1:]), 20, 'changed credential reused an output observation')
         else:
             self.assertGreaterEqual(int(preview[1:]), int(before[1:]) + floor - 1,
@@ -2043,6 +2048,12 @@ class ContextMeterTests(unittest.TestCase):
 
     def test_output_only_aggregate_retains_later_context_legacy(self):
         self.check_output_only_preview(output_known=True, followup=True)
+
+    def test_silent_reasoning_usage_stays_in_journal_only(self):
+        self.check_output_only_preview(opaque=True, silent=True)
+
+    def test_silent_aggregate_usage_stays_in_journal_only_legacy(self):
+        self.check_output_only_preview(output_known=True, summary=True, silent=True)
 
     def check_partial_usage_tool(self, repeated=False, valid=False):
         counts = []
@@ -2193,8 +2204,12 @@ class ContextMeterTests(unittest.TestCase):
         self.owner.initial.until_after(b'configuration reloaded:', b'METER ')
         peer = self.owner.view()
         preview = self.wait_meter(peer, lambda value: value.startswith('~'))['values'][5]
-        self.assertGreaterEqual(int(preview[1:]), percent, 'preview discarded known output usage')
-        self.assertLess(int(preview[1:]), percent + 5, 'preview counted output usage twice')
+        if text:
+            self.assertGreaterEqual(int(preview[1:]), percent, 'preview discarded known output usage')
+            self.assertLess(int(preview[1:]), percent + 5, 'preview counted output usage twice')
+        else:
+            self.assertGreaterEqual(int(preview[1:]), 60, 'preview lost the measured input')
+            self.assertLess(int(preview[1:]), 65, 'silent output leaked into projected input')
         self.assertEqual(len(counts), 1, 'preview performed another count request')
         self.assertEqual(len(self.provider.requests), 1, 'preview submitted another response')
         self.assertEqual(any(e['type'] == 'response_output' for e in read_events(self.owner.journal)),
@@ -2241,16 +2256,16 @@ class ContextMeterTests(unittest.TestCase):
         self.check_output_usage_meter(input_known=False, reasoning_tokens=5000)
 
     def test_reasoning_usage_survives_reload_without_output_total(self):
-        self.check_output_usage_meter(reasoning_tokens=5000, preview_only=True)
+        self.check_output_usage_meter(reasoning_tokens=5000, text='visible', preview_only=True)
 
     def test_reasoning_usage_survives_legacy_reload_without_output_total(self):
-        self.check_output_usage_meter(reasoning_tokens=5000, preview_only=True)
+        self.check_output_usage_meter(reasoning_tokens=5000, text='visible', preview_only=True)
 
     def test_reasoning_usage_survives_exact_input_reload(self):
-        self.check_output_usage_meter(input_known=False, reasoning_tokens=5000, preview_only=True)
+        self.check_output_usage_meter(input_known=False, reasoning_tokens=5000, text='visible', preview_only=True)
 
     def test_reasoning_usage_survives_exact_input_legacy_reload(self):
-        self.check_output_usage_meter(input_known=False, reasoning_tokens=5000, preview_only=True)
+        self.check_output_usage_meter(input_known=False, reasoning_tokens=5000, text='visible', preview_only=True)
 
     def test_reasoning_usage_combines_with_visible_output_estimate(self):
         self.check_output_usage_meter(reasoning_tokens=5000, text='visible')

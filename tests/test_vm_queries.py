@@ -88,8 +88,13 @@ class QueryWorkspaceTests(QueryFixture):
             self.wait_snapshot(selected)
 
         route_is('query-peer')
+        # Every single Tab must be published before another keystroke or an
+        # Escape checkpoint. A changed draft must not be required.
         for expected in ('rollout', '#lab', 'query-peer'):
             child.write(b'\t')
+            route_is(expected)
+        for expected in ('#lab', 'rollout', 'query-peer'):
+            child.write(b'\x1b[Z')
             route_is(expected)
         child.write(b'private draft\t')
         route_is('rollout')

@@ -8683,6 +8683,11 @@ snag_app_select_session(const struct snag_cli *cli, char **selected, bool *live,
             if (snag_store_find_last(&app.store, id, error, error_size) < 0) goto out;
             prefix = id;
         } else {
+            /* Browser resume can enter this picker before normal UI startup. */
+            if (!snag_text_locale_init()) {
+                snag_errorf(error, error_size, "a UTF-8 locale is required");
+                goto out;
+            }
             if (snag_ui_init(&app.ui) < 0) goto out;
             rc = pick_session_id(&app, cli->resume ? UINT64_MAX : 0u, &picked, error, error_size);
             snag_ui_free(&app.ui);

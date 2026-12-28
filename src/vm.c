@@ -7882,10 +7882,11 @@ interactive(struct vm *vm)
             bool lost = !controlled(focused_connection(vm));
             if (vm->insert != VM_RETAIN && editor && editor->terminal &&
                 (native_disconnected(editor) || lost)) {
-                /* A failed handshake never enters INSERT. Losing an editor while
-                 * typing must not turn its next keystrokes into NORMAL commands. */
-                if (vm->insert == VM_ATTACHING) leave_composer(vm);
-                else vm->insert = VM_RETAIN;
+                /* An unavailable owner ends INSERT. Only a broken editor
+                 * can strand typed bytes that still need explicit recovery. */
+                if (vm->insert == VM_INSERT && native_disconnected(editor))
+                    vm->insert = VM_RETAIN;
+                else leave_composer(vm);
                 vm->dirty = true;
             } else if (!editor && (vm->insert != VM_INSERT || lost)) {
                 leave_composer(vm);

@@ -2745,10 +2745,6 @@ finish_input(struct snag_ui_display *display, struct ui_action *item, int rc)
     term->history_reader.warning = false;
     if (item->text || item->action == SNAG_TERM_DICTATE_DONE ||
         item->action == SNAG_TERM_DICTATE_CANCEL) item->received_ms = snag_time_ms();
-    if (item->action == SNAG_TERM_VIEW) {
-        if (display_cycle_view(display) < 0) goto fail;
-        item->action = SNAG_TERM_NONE;
-    }
     take_snapshot(display, &item->snapshot, item->text);
     /* The presentation owner retains commands before engine work can stall.
      * Their later acknowledgements use this flag to avoid a second echo. */
@@ -3054,9 +3050,16 @@ read_input(struct snag_ui_display *display, int timeout_ms)
         return 0;
 #endif
     }
+    /* A Tab can change the route without changing a single draft byte.
+     * Publish the newly selected editor even if no more input arrives. */
+    bool switched = action == SNAG_TERM_VIEW;
+    if (switched) {
+        if (display_cycle_view(display) < 0) { free(text); return -1; }
+        action = SNAG_TERM_NONE;
+    }
 #if SNAJPAGENT_VM
     if (display->frontend && rc >= 0 &&
-        (action == SNAG_TERM_UPLOAD || (action == SNAG_TERM_NONE && !text &&
+        (switched || action == SNAG_TERM_UPLOAD || (action == SNAG_TERM_NONE && !text &&
             term->input_revision != display->editor_revision && !term->paste &&
             !term->input_backlog))) {
         json_t *snapshot = display_drafts(display, false);
@@ -3074,7 +3077,7 @@ read_input(struct snag_ui_display *display, int timeout_ms)
         display->editor_revision = term->input_revision;
     }
 #endif
-    if (action == SNAG_TERM_NONE && !text && (rc >= 0 || saved_errno == EINTR) &&
+    if (!switched && action == SNAG_TERM_NONE && !text && (rc >= 0 || saved_errno == EINTR) &&
         !term->history_reader.warning &&
         (!term->history_refresh_requested || term->input_backlog)) {
         atomic_store(&runtime->pause_until,

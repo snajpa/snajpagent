@@ -90,6 +90,7 @@ def check(binary, previous=None):
                 state(sid, "detached")
             for option in ("--attach", "--resume"):
                 child = start([option], "session › ".encode())
+                assert b"session \x5cu{203A}" not in child.output, option
                 os.write(child.master, sid[:4].encode() + b"\r")
                 child.until(b"Attached session", 10)
                 state(sid, "attached")

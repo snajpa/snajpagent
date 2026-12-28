@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Render the UTF-8 session picker prompt correctly when `--resume` checks
+  the saved browser setting before opening the terminal.
+- Save a Vim pane’s selected conversation as soon as Tab or Shift-Tab
+  switches it, even with no further typing.
 - Keep unsent text for `:recover` if a Vim editor disconnects mid-word.
   Reconnect after a cancelled draft and return to INSERT after Ctrl-Z
   when the editor regains control.

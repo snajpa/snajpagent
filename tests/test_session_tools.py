@@ -160,10 +160,16 @@ class SessionTools(unittest.TestCase):
         child = self.start('-N', 'join', columns=132, rows=32)
         wid, = self.snapshots()
         self.invoke('command', 'vim_workspace', id=wid, command='attach ' + sid)
-        child.attached()
+        # attached() sends Escape for keyboard navigation. This test uses
+        # model commands, which must not race a partial key sequence.
+        def ready():
+            pane, = self.invoke('inspect', 'vim_workspace', id=wid)['windows']
+            return pane['controlled'] and not pane['syncing'] and not pane['starting']
+
+        self.wait(ready)
         layout = f'vsplit; attach {east}; split; attach {west}; focus 1'
         result = self.invoke('command', 'vim_workspace', id=wid, command=layout)
-        self.assertEqual(result['focus'], 1, result)
+        self.assertEqual(result.get('focus'), 1, result)
         panes = {p['session']: p for p in result['windows']}
         self.assertEqual(set(panes), {sid, east, west})
         self.assertLess(panes[sid]['column'], panes[east]['column'])
@@ -364,6 +370,11 @@ class SessionTools(unittest.TestCase):
         self.assertEqual(ex('focus 999')['type'], 'error')
         self.assertEqual(ex('split\nqa!')['type'], 'error')
         self.assertEqual(ex('help; qa!')['type'], 'error')
+        # Ex commands run in order. Help opens a split even though qa! is
+        # rejected. Inspect that partial result, then close just the help pane.
+        info = self.invoke('inspect', 'vim_workspace', id=wid)
+        self.assertEqual(len(info['windows']), 3, info)
+        self.assertEqual(len(ex('close')['windows']), 2)
         for command in ('qall!', 'quitall', 'wq', 'wqal!', 'wqall', 'exit', 'xi!', 'xall', 'qu!'):
             self.assertEqual(ex(command)['type'], 'error', command)
         self.assertEqual(len(ex('close')['windows']), 1)

@@ -1011,6 +1011,7 @@ tmuxcheck: $(BIN) $(FIXTURE_BIN) tests/test_store
 # Build both executables above, before concurrent fixtures touch the same tree.
 # Every lane gets its own HOME, state directory and tmux socket namespace.
 tmuxcheck-run: export SNAJPAGENT_TEST_WITH_SPICE = $(WITH_SPICE)
+tmuxcheck-run: export SNAJPAGENT_TEST_WITH_VM = $(WITH_VM)
 tmuxcheck-run: tmuxcheck-fixture tmuxcheck-irc-early tmuxcheck-irc-middle tmuxcheck-irc-retry tmuxcheck-irc-provider tmuxcheck-irc-network
 
 tmuxcheck-fixture:
