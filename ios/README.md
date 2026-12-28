@@ -29,7 +29,8 @@ build on an Apple Silicon Mac. A physical device requires a signed build.
 4. Use **… → Save & stop** before leaving. This interrupts active work,
    even in a hidden tab. Open **Start terminal** or relaunch the app to
    restore the workspace. Select the saved transcript and choose
-   **… → Resume session** to continue it. To change to a different live
+   **… → Resume session** to continue it. The app omits desktop shell commands
+   for resuming sessions. To change to a different live
    session, save and stop first. A fresh workspace keeps saved sessions.
 
 The app runs one live session at a time. iOS can suspend networking or end the

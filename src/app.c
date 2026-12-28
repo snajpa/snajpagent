@@ -7351,6 +7351,12 @@ snag_app_print_resume(const char *program, const char *dotdir, const char *id,
 static void
 write_resume_command(struct app_state *app, const char *program, const char *dotdir)
 {
+#ifdef SNAJPAGENT_IOS
+    /* The embedded app has no shell. Do not retain a container path. */
+    (void)app;
+    (void)program;
+    (void)dotdir;
+#else
     if (!dotdir || app->session.log_fd < 0 || app->session.delete_requested) return;
     char *command = resume_command(program, dotdir, app->session.id, false);
     if (command)
@@ -7358,6 +7364,7 @@ write_resume_command(struct app_state *app, const char *program, const char *dot
             &app->ui, (struct snag_ui_command){
                           .kind = SNAG_UI_RESUME, .text = command, .len = strlen(command)});
     free(command);
+#endif
 }
 
 static unsigned int

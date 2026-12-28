@@ -7,6 +7,7 @@
 - Redraw terminal spinners with streaming output to avoid extra frames.
 - Switch tabs from the list on iOS, correct provider settings in place and
   tap Edit to compose. Streaming updates reuse unchanged terminal rows.
+  Restored conversations omit the desktop resume command on iOS.
 - Tap Edit on Android to type a prompt. Scroll the shortcut row for more
   keys. Tabs stay in place as replies arrive. Reduce prompt flicker when
   submitting a message. Keep rapid virtual keyboard input in order.

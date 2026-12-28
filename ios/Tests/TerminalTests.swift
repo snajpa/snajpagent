@@ -77,6 +77,8 @@ final class TerminalTests: XCTestCase {
         wait(app.buttons["tab-1"], "label == 'Notes'")
         wait(app.buttons["Edit"], "enabled == true")
         app.buttons["Edit"].tap()
+        let resumed = screen.value as? String ?? ""
+        XCTAssertFalse(resumed.contains("CoreSimulator") || resumed.contains("--resume"))
         screen.typeText("second prompt")
         app.buttons["Enter"].tap()
         wait(screen, "value CONTAINS 'Row '")

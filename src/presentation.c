@@ -56,7 +56,13 @@ snag_presentation_apply(struct snag_render *render, const struct snag_ui_command
     case SNAG_UI_EVENT:
         return snag_render_event(render, command->data.seq, command->text);
     case SNAG_UI_RESUME:
+#ifdef SNAJPAGENT_IOS
+        /* Saved sessions can include a desktop shell command. On iOS the
+         * Resume session action replaces it, including during replay. */
+        return 0;
+#else
         return snag_render_resume_hint(render, false, command->text, command->len);
+#endif
     case SNAG_UI_PROTOCOL:
         return snag_render_protocol(render, command->label, command->text, command->len);
     case SNAG_UI_TRANSPORT:
