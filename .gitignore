@@ -91,3 +91,5 @@ __pycache__/
 !/www/latest/*.json
 /www/latest-dev/snajpagent-*
 !/www/latest-dev/*.json
+
+/ios/snajpagent.xcodeproj/

@@ -129,7 +129,7 @@ class FakeResponses:
         "two-model": "twobot",
     }
 
-    def __init__(self, credential="irc-ui-secret"):
+    def __init__(self, credential="irc-ui-secret", *, port=0):
         self.credential = credential
         self.lock = threading.Lock()
         self.requests = []
@@ -158,7 +158,7 @@ class FakeResponses:
             def log_message(self, _format, *_args):
                 return
 
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self.server.daemon_threads = True
         self.thread = threading.Thread(target=self.server.serve_forever)
         self.thread.start()

@@ -5674,6 +5674,12 @@ app_request(struct vm *vm, json_t *request)
         vm->dirty = true;
         return 0;
     }
+    if (!strcmp(op, "resume")) {
+        const char *id = snag_json_bounded_string(arg, SNAG_ID_HEX_LEN);
+        if (!snag_session_host_supported() && id && *id && !direct_session(vm) &&
+            !strcmp(vm->windows[vm->focus].session_id, id)) session_request(vm, id);
+        return 0;
+    }
     if (!strcmp(op, "action")) {
         const char *id = snag_json_bounded_string(arg, SNAG_ID_HEX_LEN);
         const char *text = snag_json_bounded_string(json_array_get(request, 2u), 16u);
@@ -5686,7 +5692,7 @@ app_request(struct vm *vm, json_t *request)
         if (start && app_voice(c)) return 0;
         for (size_t i = 0u; i < vm->count; ++i) {
             struct vm_window *window = &vm->windows[i];
-            if (strcmp(window->session_id, id) || !window->native) continue;
+            if (strcmp(window->session_id, id) || (!window->native && !c->direct)) continue;
             if (snag_vm_buffer_action(c->rollout, window->id, text) < 0) {
                 notice(vm, "Finish the pending command first");
                 return 0;
@@ -7036,7 +7042,7 @@ app_frame(struct vm *vm, size_t row, size_t column, bool visible)
         struct snag_vm_connection *c = connection_for(vm, window->session_id, false);
         const char *title = c ? snag_json_string(c->state, "name") : NULL;
         if (!title || !*title) title = view_names[window->kind];
-        bool attached = window->native && c && c->bound && !c->quitting && !c->detaching;
+        bool attached = controlled(c) && (window->native || c->direct);
         bool busy = c && json_is_true(json_object_get(c->state, "active"));
         if (snag_buf_printf(&out, "%s[%" PRIu64 ",", i ? "," : "", window->id) < 0 ||
             snag_json_append_string(&out, title, strlen(title)) < 0 ||
@@ -7760,7 +7766,8 @@ interactive(struct vm *vm)
     const char *stage = "terminal setup";
     int rc = -1, error;
     stopped = resized = 0;
-    if (snag_shutdown_install(&shutdown, stop_signal, true) < 0) goto out;
+    if (vm->input_fd == STDIN_FILENO &&
+        snag_shutdown_install(&shutdown, stop_signal, true) < 0) goto out;
     if (!vm->browser && !vm->app) {
         vm->output = snag_term_output_open(&vm->terminal, STDOUT_FILENO);
         if (vm->output < 0 || snag_term_input_capture(&vm->terminal) < 0) goto out;

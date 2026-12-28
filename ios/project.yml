@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: GPL-2.0-only
+name: snajpagent
+options:
+  deploymentTarget:
+    iOS: '16.0'
+settings:
+  base:
+    SWIFT_VERSION: '5.0'
+    TARGETED_DEVICE_FAMILY: '1,2'
+    ARCHS: arm64
+    CODE_SIGN_STYLE: Automatic
+    GENERATE_INFOPLIST_FILE: YES
+    MARKETING_VERSION: ${IOS_VERSION}
+    CURRENT_PROJECT_VERSION: ${IOS_NUMBER}
+targets:
+  snajpagent:
+    type: application
+    platform: iOS
+    sources:
+      - App.swift
+      - Terminal.swift
+      - Workspace.swift
+      - Files.swift
+      - Assets.xcassets
+      - path: ../build/ios/${IOS_SDK}/deps/cacert.pem
+        buildPhase: resources
+      - path: ../build/ios/${IOS_SDK}/deps/notices
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.snajpagent.terminal
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        INFOPLIST_KEY_CFBundleDisplayName: snajpagent
+        SWIFT_OBJC_BRIDGING_HEADER: ../src/vm.h
+        LIBRARY_SEARCH_PATHS: '$(SRCROOT)/../build/ios/$(PLATFORM_NAME)/deps/lib'
+        OTHER_LDFLAGS: >-
+          $(SRCROOT)/../build/ios/$(PLATFORM_NAME)/engine.a
+          -lsnajpagent-vterm -lyaml -ljansson -lcurl -lzstd -lz
+          -lmbedtls -lmbedx509 -lmbedcrypto -leverest -lp256m
+          -framework Security -framework SystemConfiguration
+    scheme:
+      testTargets: [TerminalTests]
+  TerminalTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: snajpagent
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.snajpagent.terminal.uitests
+        TEST_TARGET_NAME: snajpagent

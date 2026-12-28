@@ -25,3 +25,20 @@ jobs:
           path: build/ios/${{ matrix.sdk }}/deps
           key: ios-${{ matrix.sdk }}-${{ hashFiles('ios/deps.sh', 'nix/libvterm-frontend.patch', 'nix/curl-mbedtls-write.patch', 'src/unicode.h') }}
       - run: ios/build.sh ${{ matrix.sdk }}
+      - if: matrix.sdk == 'iphonesimulator'
+        run: python3 -B tests/ios_simulator.py
+      - if: always() && matrix.sdk == 'iphonesimulator'
+        run: |
+          cd build/ios/iphonesimulator
+          if [ -d Test.xcresult ]; then
+            xcrun xcresulttool export attachments --path Test.xcresult --output-path Screens
+          fi
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: snajpagent-${{ matrix.sdk }}
+          path: |
+            build/ios/${{ matrix.sdk }}/snajpagent-*.zip
+            build/ios/${{ matrix.sdk }}/SHA256SUMS
+            build/ios/${{ matrix.sdk }}/Screens/*.png
+          retention-days: 14
