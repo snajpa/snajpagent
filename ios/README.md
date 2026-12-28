@@ -8,7 +8,7 @@ build on an Apple Silicon Mac. A physical device requires a signed build.
 
 ## Start a conversation
 
-1. Open **snajpagent** and tap **Set up a provider**. Check the HTTPS base URL
+1. Open **snajpagent** and tap **Set up a provider**. Enter the HTTPS base URL
    for your Responses-compatible provider (including `/v1` where required).
    Enter the full model ID and API key. Tap **Save**. The app writes a private
    `~/.snajpagent/config.ini` with the key. Use **… → Import config.ini…**

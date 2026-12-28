@@ -11,8 +11,9 @@ final class TerminalTests: XCTestCase {
         setup.tap()
         let url = app.textFields["Base URL"]
         url.tap()
-        url.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40))
-        url.typeText("http://127.0.0.1:28463/v1")
+        let base = "http://127.0.0.1:28463/v1"
+        url.typeText(base)
+        XCTAssertEqual(url.value as? String, base)
         let model = app.textFields["Model ID"]
         model.tap()
         model.typeText("host-model")

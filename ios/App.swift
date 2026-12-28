@@ -298,7 +298,10 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
                 field.smartDashesType = .no
                 field.smartQuotesType = .no
                 field.isSecureTextEntry = index == 2
-                if index == 0 { field.keyboardType = .URL; field.text = "https://api.openai.com/v1" }
+                if index == 0 {
+                    field.keyboardType = .URL
+                    field.placeholder = "https://api.example.com/v1"
+                }
             }
         }
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
