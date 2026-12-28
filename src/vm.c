@@ -210,7 +210,7 @@ struct vm {
     bool app, tabs;
     unsigned int app_rows, app_columns;
     int input_fd, frame_fd;
-    struct snag_buf app_input;
+    struct snag_buf app_input, app_header;
     struct snag_vm_input browser_keys;
     struct snag_buf panes;
     struct snag_store store;
@@ -7067,9 +7067,20 @@ app_frame(struct vm *vm, size_t row, size_t column, bool visible)
                 window->session_id, attached ? "true" : "false", busy ? "true" : "false",
                 attached ? app_voice(c) : 0) < 0) goto done;
     }
+    size_t header;
     if (snag_buf_append(&out, "],", 2u) < 0 ||
-        snag_grid_frame(&out, &vm->grid, &vm->panes, row, column, visible, vm->mouse, false) < 0 ||
-        snag_buf_append(&out, "]\n", 2u) < 0 ||
+        snag_grid_frame(&out, &vm->grid, &vm->panes, row, column, visible, vm->mouse,
+            false, &header) < 0) goto done;
+    /* Even with no changed rows, a tab, cursor or voice state may have
+     * changed. Keep only the header, never another copy of the grid. */
+    if (header != vm->app_header.len || memcmp(out.data, vm->app_header.data, header)) {
+        snag_buf_reset(&vm->app_header);
+        if (snag_buf_append(&vm->app_header, out.data, header) < 0) goto done;
+    } else if (out.len == header + 1u) { /* Only the closing bracket. */
+        rc = 0;
+        goto done;
+    }
+    if (snag_buf_append(&out, "]\n", 2u) < 0 ||
         snag_write_full(vm->frame_fd, out.data, out.len) < 0) goto done;
     rc = 1;
 done:
@@ -8067,6 +8078,7 @@ snag_vm_run(int argc, char **argv, const char *program, int input_fd, int frame_
             vm.app_rows = 24u;
             vm.app_columns = 48u;
             vm.app_input.max = 65536u;
+            vm.app_header.max = SIZE_MAX;
         }
 #endif
         else if (!strcmp(arg, "-N") && !name && i + 1 < argc) name = argv[++i];
@@ -8208,6 +8220,7 @@ out:
     windows_free(vm.windows, vm.count);
     snag_buf_free(&vm.panes);
     snag_buf_free(&vm.app_input);
+    snag_buf_free(&vm.app_header);
     snag_vm_grid_free(&vm.grid);
     snag_buf_free(&vm.command);
     snag_buf_free(&vm.paste);

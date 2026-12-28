@@ -24,6 +24,7 @@ class Display(unittest.TestCase):
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, bufsize=0)
         self.buffer = b''
+        self.header = None
         self.addCleanup(self.close, self.proc)
 
     def close(self, proc):
@@ -55,6 +56,10 @@ class Display(unittest.TestCase):
                 continue
             frame, self.buffer = self.buffer.split(b'\n', 1)
             self.workspace, self.tabs, self.grid = json.loads(frame)
+            header = (self.workspace, self.tabs, self.grid[:6])
+            if len(self.grid) == 6:
+                self.assertNotEqual(header, self.header, 'redundant empty app delta')
+            self.header = header
             self.focus, = [tab[0] for tab in self.tabs if tab[2]]
             self.visible = self.grid[5].count(';')
             if condition():

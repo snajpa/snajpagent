@@ -42,7 +42,9 @@ the user encounters it.
 UIKit displays the same app records as Android. A worker thread owns the
 workspace and its direct session. Each run gets two private pipes. The engine
 polls the supplied input descriptor and writes frame deltas to the output
-descriptor. The reader publishes complete frames to the main queue. A short
+descriptor. The engine skips an empty delta only if its header also matches
+(the tabs, cursor, geometry, mouse and copy state). The reader applies every
+row update before handing the latest complete frame to the main queue. A short
 frame must reach the screen without waiting for another write. The app never
 redirects process standard streams or spawns an editor or agent process.
 
