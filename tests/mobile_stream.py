@@ -13,11 +13,17 @@ def stream(provider, handler, sequence):
     for event in provider.response_body(sequence, text).split('\n\n'):
         if 'event: response.output_text.delta\n' in event:
             data = json.loads(event.split('data: ', 1)[1])
+            # A busy simulator host can round every short sleep up. Keep
+            # all deltas but don't add that delay to every following one.
+            deadline = time.monotonic()
             for i in range(0, len(text), 3):
                 data['delta'] = text[i:i + 3]
                 handler.wfile.write(provider.event(data['type'], data).encode())
                 handler.wfile.flush()
-                time.sleep(.012)
+                deadline += .012
+                remaining = deadline - time.monotonic()
+                if remaining > 0:
+                    time.sleep(remaining)
         elif event:
             handler.wfile.write((event + '\n\n').encode())
     handler.close_connection = True
