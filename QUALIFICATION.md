@@ -37,6 +37,37 @@ the other four calls exited zero. Local timing coverage establishes the report-c
 repair, not native recognition reliability, the original two-minute hang or physical
 audio behavior.
 
+## 0.99.11 release checks
+
+The preflight build produced executables and debug symbols for all 18 targets.
+Linux x86-64 ran natively. The other five Linux binaries ran under QEMU user
+emulation. Checks covered version, help, built-in SSH help and static linkage.
+On Apple Silicon, the arm64 and universal binaries passed signature checks
+for the arm64 slice and ran version and remote help. All Mac executable UUIDs
+matched their debug symbols. Intel macOS, Windows and the BSDs had build and
+artifact checks only. These checks do not establish minimum OS versions.
+
+- **SSH and VNC.** The macOS loopback fixtures ran with host client tools
+  unavailable. They checked server key pinning, command status, login reuse,
+  SFTP copies in both directions, named services and an interactive terminal
+  with resizing. VNC tests covered direct and SSH connections, desktop images,
+  input and authentication. The SSH fixture used an independent OpenSSH server.
+- **WireGuard.** The portable Linux x86-64 client and server each exchanged
+  packets with a Linux kernel peer in isolated network namespaces. Tests
+  checked handshake status, repeated startup and interface and route removal.
+  On macOS, profile parsing ran without opening a live utun interface. Both
+  backends require privileges to configure the interface and routes.
+- **SPICE.** The portable Linux x86-64 build passed nine console tests with
+  QEMU. They covered two live consoles, timed updates, keyboard and pointer
+  input, ISO boot and ejection, and read-only and writable WebDAV channel
+  setup. File operations ran against the local WebDAV fixture. File transfers
+  through a guest WebDAV service remain untested. Other targets had no live
+  SPICE guest test.
+
+Native macOS fixture runs used local providers and included Vim editing,
+workspace recovery, session selection and terminal transfers. Live-provider
+voice evaluations and physical audio tests were not run for this release.
+
 ## 0.99.10 release checks
 
 The macOS fixture runs exercise the lean native build with local providers,
