@@ -140,7 +140,7 @@ def linux_closure(binary: Path) -> dict[str, Any]:
 
 
 def macos_closure(binary: Path) -> dict[str, Any]:
-    otool = run([tool_path("otool"), "-L", str(binary)])
+    otool = run([tool_path("otool"), "-arch", "all", "-L", str(binary)])
     if otool.returncode != 0:
         die(otool.stderr.strip() or "otool -L failed")
     deps: list[dict[str, str]] = []
@@ -153,7 +153,7 @@ def macos_closure(binary: Path) -> dict[str, Any]:
             continue
         path = line.split(" ", 1)[0]
         deps.append({"name": basename(path), "path": path})
-    header = run([tool_path("otool"), "-hv", str(binary)])
+    header = run([tool_path("otool"), "-arch", "all", "-hv", str(binary)])
     system_only = (not header.returncode and bool(re.search(r"\bEXECUTE\b", header.stdout))
                    and bool(deps) and all(macos_system_library(dep["path"]) for dep in deps))
     return {

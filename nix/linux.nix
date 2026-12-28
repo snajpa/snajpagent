@@ -331,6 +331,12 @@ in {
     '';
     installPhase = ''
       runHook preInstall
+      # A static PIE can have a dynamic section, but no loader or shared imports.
+      ${pkgs.binutils}/bin/readelf -W -l -d ${packageName} > build/runtime-deps
+      if grep -E '(^[[:space:]]*INTERP[[:space:]]|\(NEEDED\))' build/runtime-deps; then
+        echo "unexpected runtime dependency in standalone Linux build" >&2
+        exit 1
+      fi
       mkdir -p "$out/bin" "$debug"
       cp ${packageName} "$out/bin/"
       cp ${if debug then "${packageName}" else "debug-${packageName}"} "$debug/"

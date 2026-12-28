@@ -432,6 +432,14 @@ in {
       '';
       installPhase = ''
         runHook preInstall
+        # Check both inputs to the universal executable, not just the host slice.
+        ${tools}/llvm-objdump --macho --dylibs-used ${packageName} > build/runtime-deps
+        awk '
+          NR == 1 { next }
+          $1 ~ /^\/(usr\/lib|System\/Library\/Frameworks)\// && $1 !~ /\/\.\.\// { seen++; next }
+          { print "unexpected macOS dependency:", $0; bad=1 }
+          END { exit bad || !seen }
+        ' build/runtime-deps
         mkdir -p "$out/bin" "$debug"
         cp ${packageName} "$out/bin/"
         ${lib.optionalString debug "${tools}/dsymutil ${packageName} -o ${packageName}.dSYM"}
