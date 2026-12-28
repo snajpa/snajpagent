@@ -3,11 +3,6 @@
 #define SNAJPAGENT_SPICE_H
 
 #include "app_internal.h"
-#ifdef SNAJPAGENT_SPICE_LINKED
-#include <spice-client.h>
-#else
-#include "process_host.h"
-#endif
 #ifndef _WIN32
 #include <sys/un.h>
 #endif
@@ -35,17 +30,10 @@ struct snag_spice {
     unsigned char *rgb;
     struct rect dirty;
     uint64_t last_frame;
-#ifdef SNAJPAGENT_SPICE_LINKED
-    SpiceSession *session;
-    SpiceChannel *main, *display, *dav;
-    SpiceUsbDeviceManager *usb;
-    SpiceUsbDevice *cd;
-    SpiceInputsChannel *inputs;
-    bool painted;
-#else
-    struct snag_child worker;
-    struct snag_buf pixels;
-#endif
+    struct spice_link *link;
+    struct spice_display *display;
+    struct spice_usb *usb;
+    struct spice_dav *dav;
 };
 
 /* Primary display pixels are 32-bit BGRX. A view lasts until the next poll. */
