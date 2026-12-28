@@ -650,6 +650,9 @@ for platform in ("linux", "macos", "windows", "freebsd", "netbsd", "openbsd", "a
     if platform != "windows":
         assert "'WITH_VNC=1'" in recipe and 'VNC_LIBS=$(' in recipe, platform
     assert "--static --libs mbedcrypto" in recipe, platform
+for build_file in ("Makefile", "ios/Engine.mk"):
+    rules = (root / build_file).read_text()
+    assert "vnc.py.inc" not in rules and "spice.py.inc" not in rules, build_file
 print("PASS: standalone desktop clients link the target crypto library")
 
 linux = (root / "nix/linux.nix").read_text()

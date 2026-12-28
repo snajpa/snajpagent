@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 WITH_SPICE = 0
+WITH_VNC = 0
 WITH_VM = 1
 override BUILD_INPUTS := $(IOS_BUILD)/.build-inputs
 override VERSION_INPUT := $(IOS_BUILD)/.build-version
@@ -15,7 +16,6 @@ $(IOS_BUILD)/engine.a: $(IOS_OBJECTS)
 	$(AR) rcs $@ $^
 
 $(IOS_BUILD)/web.o: build/web.html.inc build/web.js.inc
-$(IOS_BUILD)/vnc.o: build/vnc.py.inc
 $(IOS_BUILD)/%.o: src/%.c
 	@mkdir -p $(@D)
 	$(CC) $(OBJECT_CPPFLAGS) $(JANSSON_CFLAGS) $(CURL_CFLAGS) $(CFLAGS) $(DEPFLAGS) \
