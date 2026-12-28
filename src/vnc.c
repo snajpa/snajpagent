@@ -1,17 +1,23 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "tools_remote.h"
-#include "convert.h"
-#include "media.h"
-#include "store.h"
 
+#if SNAJPAGENT_VNC && !defined(_WIN32)
+#include "convert.h"
+#include "http.h"
+#include "media.h"
+#include "process_host.h"
+#include "store.h"
+#include "vnc_rfb.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <mbedtls/platform_util.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-static const char script[] = {
-#include "../build/vnc.py.inc"
-    0
-};
+#include <sys/stat.h>
+#include <unistd.h>
 
 static bool
 vnc_arguments(const json_t *args, char *error, size_t size)
@@ -38,6 +44,295 @@ vnc_arguments(const json_t *args, char *error, size_t size)
         snag_json_integer_u64(args, "y", &y) == 0 && y <= UINT16_MAX;
 }
 
+struct vnc_connection {
+    struct snag_child ssh;
+    bool via_ssh;
+    CURL *dial;
+    CURLM *multi;
+    curl_socket_t socket;
+    snag_wake_fd wake;
+    snag_tool_pump_fn pump;
+    void *opaque;
+    uint64_t deadline;
+    const char *error;
+    int interrupted;
+};
+
+static int
+vnc_checkpoint(void *opaque)
+{
+    struct vnc_connection *c = opaque;
+    if (c->pump) c->interrupted = c->pump(c->opaque, 0u);
+    if (c->interrupted) {
+        c->error = "VNC interrupted; check the desktop before repeating input";
+        return -1;
+    }
+    if (snag_monotonic_ms() < c->deadline) return 0;
+    c->error = "VNC timed out; check the desktop before repeating input";
+    return -1;
+}
+
+static int
+vnc_wait(struct vnc_connection *c, int fd, short events)
+{
+    struct pollfd pollers[] = {{fd, events, 0}, {c->wake, POLLIN, 0},
+        {c->via_ssh ? c->ssh.fd[1] : -1, POLLIN, 0}};
+    for (;;) {
+        if (vnc_checkpoint(c) < 0) return -1;
+        if (poll(pollers, sizeof(pollers) / sizeof(*pollers), 20) < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (pollers[2].revents) {
+            char discard[1024];
+            ssize_t n = snag_child_read(&c->ssh, 1, discard, sizeof(discard));
+            if (!n) {
+                snag_child_close_stream(&c->ssh, 1);
+                pollers[2].fd = -1;
+            }
+        }
+        if (pollers[0].revents) return 0;
+    }
+}
+
+static int
+vnc_transfer(struct vnc_connection *c, unsigned char *dst, const unsigned char *src, size_t len)
+{
+    int fd = c->via_ssh ? c->ssh.fd[dst ? 0 : 2] : c->socket;
+    while (len) {
+        if (vnc_wait(c, fd, dst ? POLLIN : POLLOUT) < 0) return -1;
+        ssize_t n;
+        if (dst) {
+            n = read(fd, dst, len);
+        } else {
+            n = write(fd, src, len);
+        }
+        if (n <= 0) {
+            if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+            c->error = "VNC operation failed: desktop connection closed";
+            return -1;
+        }
+        if (dst) dst += n;
+        else src += n;
+        len -= (size_t)n;
+    }
+    return 0;
+}
+
+static int
+vnc_read(void *opaque, void *data, size_t size)
+{
+    return vnc_transfer(opaque, data, NULL, size);
+}
+
+static int
+vnc_write(void *opaque, const void *data, size_t size)
+{
+    return vnc_transfer(opaque, NULL, data, size);
+}
+
+static int
+vnc_direct(struct vnc_connection *c, const char *host, int port)
+{
+    struct snag_buf authority = {.max = SNAG_PATH_MAX_BYTES + 32u};
+    struct curl_waitfd wake = {.fd = c->wake, .events = CURL_WAIT_POLLIN};
+    int rc = -1;
+    if (vnc_checkpoint(c) < 0 || snag_http_init() != CURLE_OK) goto out;
+    const char *format = strchr(host, ':') ? "http://[%s]:%d/" : "http://%s:%d/";
+    if (snag_buf_printf(&authority, format, host, port) < 0 || snag_buf_terminate(&authority) < 0) {
+        goto out;
+    }
+
+    /* CONNECT_ONLY uses libcurl's resolver and TCP connect; it sends no HTTP bytes.
+     * Suppress environment proxies: direct mode dials exactly the configured host. */
+    c->dial = curl_easy_init();
+    c->multi = curl_multi_init();
+    if (!c->dial || !c->multi ||
+        curl_easy_setopt(c->dial, CURLOPT_URL, (const char *)authority.data) != CURLE_OK ||
+        curl_easy_setopt(c->dial, CURLOPT_CONNECT_ONLY, 1L) != CURLE_OK ||
+        curl_easy_setopt(c->dial, CURLOPT_PROXY, "") != CURLE_OK ||
+        curl_easy_setopt(c->dial, CURLOPT_NOSIGNAL, 1L) != CURLE_OK ||
+        curl_easy_setopt(c->dial, CURLOPT_TCP_NODELAY, 1L) != CURLE_OK ||
+        curl_multi_add_handle(c->multi, c->dial) != CURLM_OK) goto out;
+
+    for (;;) {
+        int running;
+        if (vnc_checkpoint(c) < 0 || curl_multi_perform(c->multi, &running) != CURLM_OK) goto out;
+        if (!running) break;
+        if (curl_multi_poll(c->multi, wake.fd < 0 ? NULL : &wake, wake.fd < 0 ? 0u : 1u,
+                20, NULL) != CURLM_OK) goto out;
+    }
+    int remaining;
+    CURLMsg *message = curl_multi_info_read(c->multi, &remaining);
+    if (message && message->msg == CURLMSG_DONE && message->data.result == CURLE_OK &&
+        curl_easy_getinfo(c->dial, CURLINFO_ACTIVESOCKET, &c->socket) == CURLE_OK &&
+        c->socket != CURL_SOCKET_BAD) rc = 0;
+out:
+    snag_buf_free(&authority);
+    if (rc < 0 && !c->error) c->error = "Cannot connect to configured VNC desktop";
+    return rc;
+}
+
+static int
+vnc_ssh(struct vnc_connection *c, const struct snag_config *config, const json_t *profile,
+    const char *dir, const char *host, int port, char *error, size_t size)
+{
+    struct snag_ssh ssh = {0};
+    char target[32];
+    char *program = NULL;
+    char *env[8] = {0};
+    size_t count = 0;
+    int rc = -1;
+    if (snag_ssh_options(&ssh, config, profile, false, error, size) < 0) goto out;
+    program = snag_find_program("ssh");
+    if (!program) {
+        snag_errorf(error, size, "OpenSSH client is unavailable");
+        goto out;
+    }
+    snprintf(target, sizeof(target), "127.0.0.1:%d", port);
+    ssh.args[0] = program;
+    ssh.args[ssh.count++] = "-W";
+    ssh.args[ssh.count++] = target;
+    ssh.args[ssh.count++] = host;
+
+    /* Keep the VNC worker's previous environment boundary, including the SSH agent. */
+    const char *inherit[] = {"PATH", "SSH_AUTH_SOCK"};
+    for (size_t i = 0; i < sizeof(inherit) / sizeof(*inherit); ++i) {
+        char *value = snag_environment(inherit[i]);
+        if (!value) continue;
+        struct snag_buf entry = {.max = SNAG_PATH_MAX_BYTES + 64u};
+        int added = snag_buf_printf(&entry, "%s=%s", inherit[i], value);
+        free(value);
+        if (added < 0 || snag_buf_terminate(&entry) < 0) {
+            snag_buf_free(&entry);
+            goto out;
+        }
+        env[count++] = (char *)entry.data;
+    }
+    const char *private_vars[] = {"HOME", "TMPDIR", "TMP", "TEMP"};
+    for (size_t i = 0; i < sizeof(private_vars) / sizeof(*private_vars); ++i) {
+        struct snag_buf entry = {.max = SNAG_PATH_MAX_BYTES + 64u};
+        if (snag_buf_printf(&entry, "%s=%s", private_vars[i], dir) < 0 ||
+            snag_buf_terminate(&entry) < 0) {
+            snag_buf_free(&entry);
+            goto out;
+        }
+        env[count++] = (char *)entry.data;
+    }
+    env[count++] = snag_strdup_checked("LC_ALL=C", 32u);
+    if (!env[count - 1] || vnc_checkpoint(c) < 0) goto out;
+    if (snag_child_spawn_host_env(&c->ssh, ssh.args, env) < 0) {
+        snag_errorf(error, size, "Cannot start OpenSSH for VNC");
+        goto out;
+    }
+    c->via_ssh = true;
+    rc = 0;
+out:
+    for (size_t i = 0; i < count; ++i) free(env[i]);
+    free(program);
+    snag_ssh_free(&ssh);
+    return rc;
+}
+
+/* The extra byte detects an overlong file without reading unbounded data. */
+#define SNAG_VNC_PASSWORD_CAP 16385u
+
+static int
+vnc_password(const char *root, const char *name, const char *user,
+    unsigned char password[SNAG_VNC_PASSWORD_CAP], char *error, size_t size)
+{
+    struct snag_buf path = {.max = SNAG_PATH_MAX_BYTES};
+    if (snag_buf_printf(&path, "%s/%s.vnc", root, name) < 0 || snag_buf_terminate(&path) < 0) {
+        snag_buf_free(&path);
+        return snag_errorf(error, size, "Cannot open configured VNC password file");
+    }
+    int fd = open((const char *)path.data, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    snag_buf_free(&path);
+    struct stat st;
+    size_t read_size = 0;
+    if (fd < 0 || fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
+        (st.st_mode & 077)) goto inaccessible;
+    while (read_size < SNAG_VNC_PASSWORD_CAP) {
+        ssize_t n = read(fd, password + read_size, SNAG_VNC_PASSWORD_CAP - read_size);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) goto inaccessible;
+        if (!n) break;
+        read_size += (size_t)n;
+    }
+    close(fd);
+    if (!read_size || read_size == SNAG_VNC_PASSWORD_CAP ||
+        !snag_utf8_valid(password, read_size, true)) {
+        return snag_errorf(error, size, "Invalid VNC password file");
+    }
+    while (read_size && (password[read_size - 1] == '\r' || password[read_size - 1] == '\n')) {
+        --read_size;
+    }
+    password[read_size] = 0;
+    if (!read_size || (user && (strlen(user) >= 64u || read_size >= 64u))) {
+        return snag_errorf(error, size, "Invalid VNC credential length");
+    }
+    if (!user) {
+        bool ascii = true;
+        for (size_t i = 0; i < read_size; ++i) ascii = ascii && password[i] < 128u;
+        if (read_size > 8u || !ascii) {
+            return snag_errorf(error, size,
+                "Use up to eight ASCII characters for classic VNC or set vnc_user");
+        }
+    }
+    return 0;
+inaccessible:
+    if (fd >= 0) close(fd);
+    return snag_errorf(error, size,
+        "Provide a private, owned endpoint.vnc password file in the dotdir");
+}
+
+static int
+vnc_action(struct snag_rfb *rfb, const json_t *args, struct snag_buf *frame)
+{
+    const char *action = snag_json_string(args, "action");
+    if (!strcmp(action, "connect")) return 0;
+    if (!strcmp(action, "screen")) return snag_rfb_screen(rfb, frame);
+    int rc;
+    if (!strcmp(action, "click")) {
+        rc = snag_rfb_click(rfb, (uint16_t)json_integer_value(json_object_get(args, "x")),
+            (uint16_t)json_integer_value(json_object_get(args, "y")));
+    } else if (!strcmp(action, "key")) {
+        rc = snag_rfb_key(rfb, snag_json_string(args, "key"));
+    } else {
+        rc = snag_rfb_type(rfb, snag_json_string(args, "text"));
+    }
+    return rc < 0 ? rc : snag_rfb_confirm(rfb);
+}
+
+static int
+vnc_result(struct snag_session *session, const char *action, const struct snag_rfb *rfb,
+    const struct snag_buf *frame, char *message, size_t size, json_t **result)
+{
+    if (strcmp(action, "screen")) {
+        snprintf(message, size, "VNC %s: %ux%u desktop. Connection closed.", action,
+            rfb->width, rfb->height);
+        return 0;
+    }
+    json_t *asset = NULL;
+    if (snag_media_save(session->dir_fd, frame->data, frame->len, "image/png", &asset,
+            message, size) < 0) return -1;
+    snprintf(message, size, "VNC desktop %ux%u, image asset:%s. "
+        "Use desktop coordinates for input.", rfb->width, rfb->height,
+        snag_json_string(asset, "id"));
+    *result = snag_tool_result_terminal(true, message);
+    int rc = 0;
+    if (!*result || snag_json_set_new(*result, "content",
+            json_pack("[{s:s,s:O}]", "type", "input_image", "asset", asset)) < 0) {
+        (void)snag_media_discard(session->dir_fd, asset);
+        json_decref(*result);
+        *result = NULL;
+        snprintf(message, size, "Cannot retain desktop image");
+        rc = -1;
+    }
+    json_decref(asset);
+    return rc;
+}
+
 int
 snag_vnc(const struct snag_response_item *call, const struct snag_config *config,
     struct snag_session *session, snag_tool_pump_fn pump, void *opaque, snag_wake_fd wake,
@@ -50,79 +345,58 @@ snag_vnc(const struct snag_response_item *call, const struct snag_config *config
     int port = (int)json_integer_value(json_object_get(profile, "vnc_port"));
     const char *user = snag_json_string(profile, "vnc_user");
     const char *host = snag_json_string(profile, "host");
-    struct snag_ssh ssh = {0};
-    struct snag_buf request = {.max = SNAG_CONFIG_FILE_MAX};
-    struct snag_buf password = {.max = SNAG_PATH_MAX_BYTES};
-    struct snag_buf frame = {.max = SNAG_MEDIA_REQUEST_MAX + 4u};
-    char *python = NULL;
-    char *program = NULL;
-    char service[16];
-    char target[32];
+    struct vnc_connection conn = {.socket = CURL_SOCKET_BAD, .wake = wake, .pump = pump,
+        .opaque = opaque, .deadline = snag_monotonic_ms() + 45000u};
+    struct snag_rfb rfb = {.opaque = &conn, .read = vnc_read, .write = vnc_write,
+        .checkpoint = vnc_checkpoint};
+    struct snag_buf frame = {.max = SNAG_MEDIA_REQUEST_MAX};
+    unsigned char password[SNAG_VNC_PASSWORD_CAP];
     int rc = -1;
     *result = NULL;
-    if (!port || !host || !vnc_arguments(args, message, sizeof(message))) goto out;
-    bool screen = !strcmp(snag_json_string(args, "action"), "screen");
-    python = snag_path_join(config->remote_root, "vnc/bin/python");
-    if (!python || snag_file_executable(python) < 0) {
-        snprintf(message, sizeof(message), "Set up the dotdir vnc Python environment first");
+    snag_child_init(&conn.ssh);
+    if (!port || !host || !config->remote_root ||
+        !vnc_arguments(args, message, sizeof(message))) goto out;
+    if (vnc_password(config->remote_root, name, user, password, message, sizeof(message)) < 0) {
         goto out;
     }
-    if (snag_json_append(args, &request) < 0 || snag_buf_terminate(&request) < 0 ||
-        snag_buf_printf(&password, "%s/%s.vnc", config->remote_root, name) < 0 ||
-        snag_buf_terminate(&password) < 0) goto out;
-    snprintf(service, sizeof(service), "%d", port);
-    const char *argv[48] = {python, "-I", "-B", "-c", script, (char *)request.data,
-        host, service, user ? user : "", (char *)password.data};
-    if (!json_is_true(json_object_get(profile, "vnc_direct"))) {
-        if (snag_ssh_options(&ssh, config, profile, false, message, sizeof(message)) < 0) goto out;
-        program = snag_find_program("ssh");
-        if (!program) {
-            snprintf(message, sizeof(message), "OpenSSH client is unavailable");
-            goto out;
-        }
-        snprintf(target, sizeof(target), "127.0.0.1:%d", port);
-        ssh.args[0] = program;
-        ssh.args[ssh.count++] = "-W";
-        ssh.args[ssh.count++] = target;
-        ssh.args[ssh.count++] = host;
-        memcpy(argv + 10, ssh.args, ssh.count * sizeof(*argv));
-    }
-    rc = snag_capture_desktop(argv, session->dir_path, &frame, pump, opaque, wake,
-        message, sizeof(message));
-    if (rc) goto out;
-    rc = -1;
-    if (frame.len < 4u || (screen ? frame.len < 12u ||
-            memcmp(frame.data + 4, "\211PNG\r\n\032\n", 8u) : frame.len != 4u)) {
-        snprintf(message, sizeof(message), "Incomplete VNC reply");
-        goto out;
-    }
-    unsigned int width = frame.data[0] * 256u + frame.data[1];
-    unsigned int height = frame.data[2] * 256u + frame.data[3];
-    snprintf(message, sizeof(message), "VNC %s: %ux%u desktop. Connection closed.",
-        snag_json_string(args, "action"), width, height);
-    if (screen) {
-        json_t *asset = NULL;
-        if (snag_media_save(session->dir_fd, frame.data + 4, frame.len - 4u, "image/png", &asset,
-                message, sizeof(message)) < 0) goto out;
-        snprintf(message, sizeof(message), "VNC desktop %ux%u, image asset:%s. "
-            "Use desktop coordinates for input.", width, height, snag_json_string(asset, "id"));
-        *result = snag_tool_result_terminal(true, message);
-        if (!*result || snag_json_set_new(*result, "content",
-                json_pack("[{s:s,s:O}]", "type", "input_image", "asset", asset)) < 0) {
-            (void)snag_media_discard(session->dir_fd, asset);
-            json_decref(*result);
-            *result = NULL;
-            snprintf(message, sizeof(message), "Cannot retain desktop image");
-        } else rc = 0;
-        json_decref(asset);
-    } else rc = 0;
+    strcpy(message, "VNC operation failed");
+    if (json_is_true(json_object_get(profile, "vnc_direct"))) {
+        if (vnc_direct(&conn, host, port) < 0) goto out;
+    } else if (vnc_ssh(&conn, config, profile, session->dir_path, host, port, message,
+            sizeof(message)) < 0) goto out;
+
+    rc = snag_rfb_connect(&rfb, user, (const char *)password);
+    mbedtls_platform_zeroize(password, sizeof(password));
+    if (!rc) rc = vnc_action(&rfb, args, &frame);
 out:
+    mbedtls_platform_zeroize(password, sizeof(password));
+    if (conn.via_ssh) snag_child_free(&conn.ssh);
+    if (conn.multi && conn.dial) (void)curl_multi_remove_handle(conn.multi, conn.dial);
+    if (conn.dial) curl_easy_cleanup(conn.dial);
+    if (conn.multi) curl_multi_cleanup(conn.multi);
+    if (!rc) {
+        rc = vnc_result(session, snag_json_string(args, "action"), &rfb, &frame,
+            message, sizeof(message), result);
+    } else if (conn.error || rfb.error) {
+        snprintf(message, sizeof(message), "%s", conn.error ? conn.error : rfb.error);
+    }
     if (!*result) *result = snag_tool_result_terminal(rc == 0, message);
-    snag_ssh_free(&ssh);
     snag_buf_free(&frame);
-    snag_buf_free(&password);
-    snag_buf_free(&request);
-    free(program);
-    free(python);
-    return !*result ? -1 : rc == 2 ? 2 : 0;
+    return !*result ? -1 : conn.interrupted == 2 ? 2 : 0;
 }
+#else
+int
+snag_vnc(const struct snag_response_item *call, const struct snag_config *config,
+    struct snag_session *session, snag_tool_pump_fn pump, void *opaque, snag_wake_fd wake,
+    json_t **result)
+{
+    (void)call;
+    (void)config;
+    (void)session;
+    (void)pump;
+    (void)opaque;
+    (void)wake;
+    *result = snag_tool_result_terminal(false, "VNC is unavailable in this build");
+    return *result ? 0 : -1;
+}
+#endif /* SNAJPAGENT_VNC */

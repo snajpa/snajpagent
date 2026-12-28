@@ -27,6 +27,7 @@ WITH_SPICE=1
 OFFICE_ROOT=/usr/lib/libreoffice
 manprefix_given=no
 office_root_given=no
+want_vnc=auto
 want_av=auto
 want_pdf=auto
 want_audio=auto
@@ -44,10 +45,12 @@ usage: ./configure [options]
   --cxx=CXX               C++ compiler (default $CXX or c++; src/pdf.cpp needs it)
   --host=TRIPLE           cross target; uses TRIPLE-cc when available
   --debug                 debug build (DEBUG=1, default 0)
-  --minimal               disable the workspace, SPICE, AV, PDF, audio and Office;
+  --minimal               disable the workspace, SPICE, VNC, AV, PDF, audio and Office;
                           following options can re-enable individual features
   --with-spice            include the headless SPICE console (default)
   --without-spice         omit the SPICE console
+  --with-vnc             require the linked VNC client (Mbed TLS, libpng, zlib)
+  --without-vnc          omit the VNC client
   --with-vm               include Vim workspace components (default)
   --without-vm            omit Vim workspace components
   --office-root=DIR       installed LibreOffice root (default /usr/lib/libreoffice)
@@ -105,9 +108,11 @@ for arg in "$@"; do
 		--debug) DEBUG=1 ;;
 		--minimal)
 			WITH_VM=0; WITH_SPICE=0; want_av=off; want_pdf=off; want_audio=off
-			want_office=off; want_commands=off ;;
+			want_vnc=off; want_office=off; want_commands=off ;;
 		--with-spice) WITH_SPICE=1 ;;
 		--without-spice) WITH_SPICE=0 ;;
+		--with-vnc|--require-vnc) want_vnc=require ;;
+		--without-vnc) want_vnc=off ;;
 		--with-vm) WITH_VM=1 ;;
 		--without-vm) WITH_VM=0 ;;
 		--office-root=*) OFFICE_ROOT=${arg#*=}; office_root_given=yes ;;
@@ -265,6 +270,39 @@ if [ "$WITH_AV" = 0 ] && [ "$want_av" = require ]; then
 	die 'linked audio/video was required but the FFmpeg development files were not found'
 fi
 
+# --- linked VNC (Mbed TLS, libpng, zlib) ---------------------------------
+WITH_VNC=0
+vnc_note='development files not found'
+if [ "$want_vnc" = off ]; then
+    vnc_note='disabled'
+elif pc_exists libpng zlib; then
+    # Some Mbed TLS 2.x packages ship headers and libraries but no .pc file.
+    vnc_cflags=${VNC_CFLAGS:-$("$PKG_CONFIG" --cflags libpng zlib) $("$PKG_CONFIG" --cflags mbedcrypto 2>/dev/null)}
+    vnc_libs=${VNC_LIBS:-$("$PKG_CONFIG" --libs libpng zlib) $("$PKG_CONFIG" --libs mbedcrypto 2>/dev/null || printf '%s' -lmbedcrypto)}
+    cat > "$tmpd/vnc.c" <<'EOF'
+#include <mbedtls/des.h>
+#include <mbedtls/pk.h>
+#include <png.h>
+#include <zlib.h>
+int main(void) {
+    mbedtls_des_context des;
+    mbedtls_pk_context pk;
+    png_image image = {0};
+    png_alloc_size_t size;
+    mbedtls_des_init(&des);
+    mbedtls_pk_init(&pk);
+    return png_image_write_to_memory(&image, 0, &size, 0, 0, 0, 0) || !zlibVersion();
+}
+EOF
+    if $CC $vnc_cflags -o "$tmpd/vnc" "$tmpd/vnc.c" $vnc_libs >/dev/null 2>&1; then
+        WITH_VNC=1
+        vnc_note='found Mbed TLS, libpng and zlib'
+    fi
+fi
+if [ "$WITH_VNC" = 0 ] && [ "$want_vnc" = require ]; then
+    die 'linked VNC requires Mbed TLS, libpng and zlib (set VNC_CFLAGS and VNC_LIBS for nonstandard paths)'
+fi
+
 # --- linked PDF (Poppler, libpng) ---------------------------------------
 WITH_PDF=0
 pdf_note='not found'
@@ -394,6 +432,7 @@ set_key CXX "$CXX"
 set_key DEBUG "$DEBUG"
 set_key WITH_VM "$WITH_VM"
 set_key WITH_SPICE "$WITH_SPICE"
+set_key WITH_VNC "$WITH_VNC"
 set_key WITH_AV "$WITH_AV"
 set_key WITH_PDF "$WITH_PDF"
 set_key HAVE_POPPLER_NEW_API "$HAVE_POPPLER_NEW_API"
@@ -413,6 +452,7 @@ set_key WITH_OFFICE_COMMANDS "$WITH_OFFICE_COMMANDS"
 printf 'configure: C compiler %s; pkg-config %s\n' "$CC" "$have_pc"
 printf 'configure: vm=%s\n' "$WITH_VM"
 printf 'configure: spice=%s\n' "$WITH_SPICE"
+printf 'configure: vnc=%s (%s)\n' "$WITH_VNC" "$vnc_note"
 printf 'configure: av=%s (%s)\n' "$WITH_AV" "$av_note"
 printf 'configure: pdf=%s (%s; API generation %s; substream API %s)\n' "$WITH_PDF" "$pdf_note" "$HAVE_POPPLER_NEW_API" "$HAVE_POPPLER_SUBSTREAM_UNIQUE_PTR"
 printf 'configure: audio-device=%s (%s)\n' "$WITH_AUDIO_DEVICE" "$audio_note"

@@ -3093,8 +3093,9 @@ remote_schemas(json_t *tools, const struct snag_config *config, uint32_t wait)
             "irc_connect. Never tear down the operator's active route.",
             json_pack("{s:{s:s,s:[s,s]},s:{s:s,s:[s,s,s]}}", "role", "type", "string", "enum",
                 "client", "server", "action", "type", "string", "enum", "up", "down",
-                "status")) < 0 ||
-        remote_schema(tools, config, wait, "vnc", "endpoint action",
+                "status")) < 0
+#if SNAJPAGENT_VNC
+        || remote_schema(tools, config, wait, "vnc", "endpoint action",
             "Control an existing remote desktop. Each call opens and closes one connection. "
             "Connect checks login and size. Screen retains a scaled image and sends it to the "
             "provider. Click, key and type send input only. Arguments are recorded; no secrets.",
@@ -3105,6 +3106,7 @@ remote_schemas(json_t *tools, const struct snag_config *config, uint32_t wait)
                 "integer", "null", "description", "Click: desktop pixel y from top, zero-based.",
                 "key", "type", "string", "null", "description", "Key: Return, Esc, Cmd+c, etc.",
                 "text", "type", "string", "null", "description", "Type: literal characters.")) < 0
+#endif
         ? -1 : 0;
 }
 #endif /* !_WIN32 */

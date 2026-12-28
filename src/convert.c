@@ -43,7 +43,7 @@ snag_find_program(const char *name)
     return found;
 }
 
-enum helper { CONVERTER, INTERNAL, DESKTOP };
+enum helper { CONVERTER, INTERNAL };
 
 static int
 convert_run(const char *const *argv, const char *workdir, struct snag_buf *output,
@@ -72,17 +72,14 @@ convert_run(const char *const *argv, const char *workdir, struct snag_buf *outpu
         goto out;
     }
     args[argc] = NULL;
-    /* Keep a virtual environment's interpreter path; realpath loses its packages. */
-    if (kind == DESKTOP) executable = snag_strdup_checked(argv[0], SNAG_PATH_MAX_BYTES);
-    else if (kind == INTERNAL) executable = snag_realpath(argv[0]);
+    if (kind == INTERNAL) executable = snag_realpath(argv[0]);
     else executable = snag_find_program(argv[0]);
     if (!executable) {
         snag_errorf(error, error_size, "Converter %s is not installed in PATH", argv[0]);
         goto out;
     }
     args[0] = executable;
-    const char *inherit[] = {"PATH", "SystemRoot", "WINDIR",
-        kind == DESKTOP ? "SSH_AUTH_SOCK" : NULL, NULL};
+    const char *inherit[] = {"PATH", "SystemRoot", "WINDIR", NULL};
     for (size_t i = 0; inherit[i]; ++i) {
         char *value = snag_environment(inherit[i]);
         if (!value) continue;
@@ -180,13 +177,6 @@ out:
     if (rc < 0 && error_size && !error[0])
         snag_errorf(error, error_size, "Conversion failed: %s", strerror(errno));
     return rc;
-}
-
-int
-snag_capture_desktop(const char *const *argv, const char *dir, struct snag_buf *out,
-    int (*pump)(void *, unsigned int), void *opaque, snag_wake_fd wake, char *error, size_t size)
-{
-    return convert_run(argv, dir, out, DESKTOP, pump, opaque, wake, error, size);
 }
 
 int

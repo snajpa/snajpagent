@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 """Exercise the tool catalog, process journal and desktop image path without a network peer."""
+import concurrent.futures
 import json
 import os
+import shutil
+import socket
 import sys
 import subprocess
 import time
@@ -12,6 +15,9 @@ import unittest
 
 import skills
 import test_running
+import vnc_fixture
+
+WITH_VNC = os.environ.get("SNAJPAGENT_TEST_WITH_VNC", "1") == "1"
 
 
 @unittest.skipIf(os.name != 'posix', 'POSIX host utilities')
@@ -80,9 +86,13 @@ print('called', os.path.basename(sys.argv[0]), 'irc-ui-secret')
         requests = self.run_calls(calls)
         tools = {t.get('name'): t for t in requests[0]['tools']}
         self.assertNotIn('remote', tools)
-        for tool, names in [('vnc', ['desk']), ('route', ['desk']), ('wireguard', ['link']),
-                            ('ssh_tunnel', ['desk', 'store']),
-                            ('ssh_exec', ['desk', 'store']), ('scp', ['desk', 'store'])]:
+        expected = [('route', ['desk']), ('wireguard', ['link']), ('ssh_tunnel', ['desk', 'store']),
+                    ('ssh_exec', ['desk', 'store']), ('scp', ['desk', 'store'])]
+        if WITH_VNC:
+            expected.append(('vnc', ['desk']))
+        else:
+            self.assertNotIn('vnc', tools)
+        for tool, names in expected:
             schema = tools[tool]['parameters']
             self.assertEqual(schema['properties']['endpoint']['enum'], names)
             self.assertIn('endpoint', schema['required'])
@@ -127,8 +137,9 @@ print('called', os.path.basename(sys.argv[0]), 'irc-ui-secret')
                  ('route', dict(endpoint='store', service='api', action='add')),
                  ('scp', dict(endpoint='desk', direction='download', local='/a', remote='/*')),
                  ('wireguard', dict(endpoint='desk', role='server', action='up')),
-                 ('wireguard', dict(endpoint='link', role='server', action='dump')),
-                 ('vnc', dict(endpoint='desk', action='click', x=0))]
+                 ('wireguard', dict(endpoint='link', role='server', action='dump'))]
+        if WITH_VNC:
+            calls.append(('vnc', dict(endpoint='desk', action='click', x=0)))
         requests = self.run_calls(calls)
         self.assertFalse(self.log.exists())
         self.assertIn('Unknown endpoint', str(self.outputs(requests[-1])))
@@ -137,8 +148,9 @@ print('called', os.path.basename(sys.argv[0]), 'irc-ui-secret')
                   ('scp', dict(endpoint='desk', direction='upload', local='/a', remote='/b')),
                   ('ssh_tunnel', dict(endpoint='desk', action='open')),
                   ('route', dict(endpoint='desk', service='api', action='add')),
-                  ('wireguard', dict(endpoint='link', role='server', action='up')),
-                  ('vnc', dict(endpoint='desk', action='screen'))]
+                  ('wireguard', dict(endpoint='link', role='server', action='up'))]
+        if WITH_VNC:
+            denied.append(('vnc', dict(endpoint='desk', action='screen')))
         readonly = self.run_calls(denied, '/ro list capabilities')
         self.assertTrue({name for name, args in denied}.issubset(
             {t.get('name') for t in readonly[0]['tools']}))
@@ -146,38 +158,133 @@ print('called', os.path.basename(sys.argv[0]), 'irc-ui-secret')
         for request in readonly[1:]:
             self.assertIn('read-only', str(self.outputs(request)[-1]))
 
-    def test_desktop(self):
-        python = self.dotdir / 'vnc/bin/python'
-        python.parent.mkdir(parents=True)
-        python.write_text(f'#!{sys.executable}\n' + '''import base64, json, struct, sys
-args = sys.argv[1:]
-assert args[:3] == ['-I', '-B', '-c']
-assert args[5:8] == ['desk.invalid', '5901', '']
-assert args[8].endswith('/desk.vnc')
-assert '-oStrictHostKeyChecking=yes' in args[9:]
-assert args[-3:] == ['-W', '127.0.0.1:5901', 'desk.invalid']
-assert 'PRIVATE_MARKER' not in str(args)
-out = sys.stdout.buffer
-out.write(struct.pack('>HH', 1, 1))
-if json.loads(args[4])['action'] == 'screen':
-    out.write(base64.b64decode(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUB'
-        'AScY42YAAAAASUVORK5CYII='))
-''')
-        python.chmod(0o700)
+    def desktop_password(self, value='fixture\r\n'):
         password = self.dotdir / 'desk.vnc'
-        password.write_text('PRIVATE_MARKER')
+        password.write_bytes(value.encode())
         password.chmod(0o600)
+        return password
+
+    def run_direct_desktop(self, cases, calls, apple=None):
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            listener.listen()
+            listener.settimeout(8)
+            profiles = json.loads(self.profiles.read_text())
+            profiles['desk'].update(host='127.0.0.1', vnc_direct=True,
+                                    vnc_port=listener.getsockname()[1])
+            if apple:
+                profiles['desk']['vnc_user'] = 'fixture-user'
+            self.profiles.write_text(json.dumps(profiles))
+
+            def serve():
+                try:
+                    for case, minor in cases:
+                        with listener.accept()[0] as peer:
+                            peer.settimeout(8)
+                            with peer.makefile('rb') as reader, peer.makefile('wb') as writer:
+                                vnc_fixture.Peer(reader, writer).run(case, minor, apple)
+                finally:
+                    listener.close()
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                fixture = pool.submit(serve)
+                results = self.run_calls([('vnc', dict(endpoint='desk', **args)) for args in calls])
+                fixture.result(timeout=10)
+        self.assertFalse(self.log.exists(), 'direct VNC launched a host utility')
+        return results
+
+    @unittest.skipUnless(WITH_VNC, 'linked VNC not built')
+    def test_desktop_direct(self):
+        self.desktop_password()
+        cases = [('connect', 3), ('screen', 8), ('screen-scaled', 8), ('click', 8), ('key', 8),
+                 ('type', 8), ('bad-click', 8), ('bad-key', 8), ('bad-type', 8), ('screen-bad', 8),
+                 ('rejected', 8), ('missing-auth', 8), ('unconfirmed', 8)]
+        req = self.run_direct_desktop(cases, [
+            dict(action='connect'), dict(action='screen'), dict(action='screen'),
+            dict(action='click', x=1, y=0), dict(action='key', key='Cmd+c'),
+            dict(action='type', text='eé'), dict(action='click', x=2, y=0),
+            dict(action='key', key='Cmd+NotAKeysym'), dict(action='type', text='e🚀'),
+            dict(action='screen'), dict(action='connect'), dict(action='connect'),
+            dict(action='click', x=1, y=0),
+        ])
+        for index in (1, 4, 5, 6):
+            self.assertIn('2x1 desktop. Connection closed.', self.outputs(req[index])[-1])
+        self.assertEqual(vnc_fixture.first_pixel_png(req[2]), (2, 1, b'\x12\x34\x56\xff'))
+        self.assertEqual(vnc_fixture.first_pixel_png(req[3]), (1600, 2, b'\x12\x34\x56\xff'))
+        for index, message in enumerate(('Click is outside', 'Unknown VNC key',
+                                         'Unsupported VNC text', 'Invalid VNC rectangle',
+                                         'authentication rejected', 'does not offer classic',
+                                         'desktop connection closed'), 7):
+            self.assertIn(message, self.outputs(req[index])[-1])
+        self.assertNotIn('PRIVATE_REASON', str(req))
+
+    @unittest.skipUnless(WITH_VNC and shutil.which('openssl'), 'requires VNC and fixture OpenSSL')
+    def test_desktop_apple(self):
+        openssl = shutil.which('openssl')
+        key = self.root / 'fixture.pem'
+        subprocess.run([openssl, 'genrsa', '-out', str(key), '2048'], capture_output=True,
+                       check=True, timeout=10)
+        der = subprocess.run([openssl, 'rsa', '-in', str(key), '-RSAPublicKey_out', '-outform',
+                              'DER'], capture_output=True, check=True, timeout=5).stdout
+        self.desktop_password('fixture-é')
+        req = self.run_direct_desktop([('connect', 8)], [dict(action='connect')],
+                                      apple=(openssl, key, der))
+        self.assertIn('2x1 desktop. Connection closed.', self.outputs(req[-1])[-1])
+        self.assertNotIn('fixture-é', str(req))
+        self.assertNotIn('fixture-user', str(req))
+
+    @unittest.skipUnless(WITH_VNC, 'linked VNC not built')
+    def test_desktop_private_file(self):
+        password = self.desktop_password()
+        password.chmod(0o644)
+        private = password.with_suffix('.private')
+        private.write_text('fixture')
+        private.chmod(0o600)
+
+        def connect():
+            req = self.run_calls([('vnc', dict(endpoint='desk', action='connect'))])
+            self.assertFalse(self.log.exists(), 'started SSH before validating password')
+            return self.outputs(req[-1])[-1]
+
+        self.assertIn('private, owned', connect())
+        password.unlink()
+        password.symlink_to(private)
+        self.assertIn('private, owned', connect())
+        password.unlink()
+        self.desktop_password('too-long-password')
+        self.assertIn('up to eight ASCII', connect())
+        self.desktop_password('nul\0password')
+        self.assertIn('Invalid VNC password file', connect())
+
+    @unittest.skipUnless(WITH_VNC, 'linked VNC not built')
+    def test_desktop_ssh_mux_and_validation(self):
+        self.desktop_password()
+        ssh = self.root / 'ssh'
+        script = ssh.read_text()
+        fixture = Path(vnc_fixture.__file__).resolve()
+        script = script.replace("os.environ['LOG']", repr(str(self.log)))
+        # SSH for VNC receives its own restricted environment without the fixture's LOG variable.
+        script = script.replace("if '-L' in sys.argv", f"""if '-W' in sys.argv:
+    assert 'LOG' not in os.environ
+    print('PRIVATE_SSH_ERROR', file=sys.stderr)
+    os.execv({sys.executable!r}, [{sys.executable!r}, {str(fixture)!r}, 'screen'])
+if '-L' in sys.argv""")
+        ssh.write_text(script)
         calls = [('vnc', dict(endpoint='desk', **args)) for args in (
-            dict(action='connect', x=None, y=None, key=None, text=None),
             dict(action='click', x=-1, y=0), dict(action='screen', text='invalid'),
-            dict(action='screen'))]
-        req = self.run_calls(calls)
-        self.assertIn('1x1 desktop', self.outputs(req[1])[-1])
+            dict(action='screen', x=None, y=None, key=None, text=None))]
+        req = self.run_calls([('ssh_tunnel', dict(action='open', endpoint='desk')), *calls,
+                              ('ssh_tunnel', dict(action='close', endpoint='desk'))])
         for r in req[2:4]:
             self.assertIn('Invalid VNC', self.outputs(r)[-1])
-        self.assertIn('data:image/png;base64,iVBOR', json.dumps(req[-1]['input']))
-        self.assertNotIn('PRIVATE_MARKER', str(req))
+        self.assertEqual(vnc_fixture.first_pixel_png(req[4]), (2, 1, b'\x12\x34\x56\xff'))
+        self.assertNotIn('PRIVATE_SSH_ERROR', str(req))
+        master, stream = [json.loads(line) for line in self.log.read_text().splitlines()]
+        control = next(a for a in master if a.startswith('ControlPath='))
+        self.assertIn(control, stream)
+        self.assertIn('-oProxyCommand=/usr/bin/false', stream)
+        self.assertIn('-oStrictHostKeyChecking=yes', stream)
+        self.assertEqual(stream[-3:], ['-W', '127.0.0.1:5901', 'desk.invalid'])
 
     def test_routes(self):
         calls = [('ssh_tunnel', dict(endpoint='desk', action='open')),

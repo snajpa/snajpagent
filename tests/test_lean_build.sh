@@ -15,7 +15,7 @@ set -u
 make_cmd=${MAKE:-make}
 command -v "$make_cmd" >/dev/null 2>&1 || { printf '%s\n' 'test_lean_build: skipped (no make)'; exit 0; }
 
-units=$(grep -l -E 'SNAJPAGENT_(AV|PDF|AUDIO_DEVICE|OFFICE)' src/*.c 2>/dev/null |
+units=$(grep -l -E 'SNAJPAGENT_(AV|PDF|AUDIO_DEVICE|OFFICE|VNC)' src/*.c 2>/dev/null |
 	sed 's#^src/##; s#\.c$##' | sort)
 [ -n "$units" ] || { printf '%s\n' 'test_lean_build: skipped (no modality-guarded units)'; exit 0; }
 
@@ -48,9 +48,9 @@ compile_state() {
 }
 
 compile_state 'all modalities off' \
-	WITH_AV=0 WITH_PDF=0 WITH_AUDIO_DEVICE=0 WITH_OFFICE=0 WITH_OFFICE_COMMANDS=0
+	WITH_AV=0 WITH_PDF=0 WITH_AUDIO_DEVICE=0 WITH_VNC=0 WITH_OFFICE=0 WITH_OFFICE_COMMANDS=0
 compile_state 'commanded Office, others off' \
-	WITH_AV=0 WITH_PDF=0 WITH_AUDIO_DEVICE=0 WITH_OFFICE=0 WITH_OFFICE_COMMANDS=1
+	WITH_AV=0 WITH_PDF=0 WITH_AUDIO_DEVICE=0 WITH_VNC=0 WITH_OFFICE=0 WITH_OFFICE_COMMANDS=1
 
 
 # Compile-only probes miss cross-unit link failures. Build and launch the actual
@@ -60,12 +60,13 @@ compile_state 'commanded Office, others off' \
 	mkdir -p "$tmp/minimal/src"
 	cp Makefile META config.mk configure "$tmp/minimal/"
 	cp src/*.c src/*.h src/*.inc "$tmp/minimal/src/"
-	cp src/web.html src/web.js src/vnc.py "$tmp/minimal/src/"
+	cp src/web.html src/web.js "$tmp/minimal/src/"
 	cd "$tmp/minimal"
-	unset MAKEFLAGS MFLAGS MAKEOVERRIDES
+	unset MAKEFLAGS MFLAGS MAKEOVERRIDES WITH_VNC
 	# Model a development shell that usually enables resident voice.
 	export WITH_RESIDENT_VOICE=1
 	sh ./configure --minimal
+	grep -Eq '^WITH_VNC [?:]?= 0$' config.mk
 	"$make_cmd" -j2 BUILD_VERSION=0.0.0-minimal-fixture all
 	[ -s build/web.html.inc ] && [ -s build/web.js.inc ] || exit 1
 	[ "$(./snajpagent -V)" = 'snajpagent 0.0.0-minimal-fixture' ]

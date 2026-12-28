@@ -25,6 +25,8 @@
   over SSH or use the WireGuard addresses directly. Share one SSH login across
   commands, desktops, IRC, providers and MCP servers. Select services by name
   with `route` and open required connections at startup from the active config.
+  The linked VNC client uses the configured endpoint and password file without
+  a Python environment.
 - In Vim NORMAL mode, `i`, `Insert`, `a`, `I` and `A` attach the running
   session before entering INSERT. `A` appends at line end on the first
   attachment, too. The pane stays in NORMAL if attachment fails.

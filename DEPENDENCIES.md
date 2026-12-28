@@ -5,11 +5,12 @@
 ## Optional machine tools
 
 POSIX installations use host OpenSSH (`ssh`, `scp` with SFTP), `wg` and
-`wg-quick` from absolute PATH entries for configured endpoints. VNC runs
-the embedded client with the active dotdir’s `vnc/bin/python` in isolated
-mode. The operator installs AsyncVNC 1.3.0 (RFB and Apple authentication)
-and Pillow (PNG). AsyncVNC brings NumPy, cryptography and keysymdef.
-These packages remain external to the executable and build environment.
+`wg-quick` from absolute PATH entries for configured endpoints.
+The linked POSIX VNC client uses Mbed TLS (Apple RSA1 and classic VNC password
+interop) and libpng/zlib (frame decoding and PNG output). It connects directly
+or through host OpenSSH. Configure probes the three development libraries;
+`--with-vnc` requires them and `--without-vnc` omits the client. Vendored X.Org
+keysym data supply key names and Unicode mappings; see `LICENSE_SCOPE`.
 See *Configured machines* in snajpagent(1).
 
 ## Native Nix development

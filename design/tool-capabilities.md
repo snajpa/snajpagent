@@ -31,8 +31,9 @@ both streams before journaling to protect key material. `ssh_tunnel` owns one
 OpenSSH master per session and endpoint. `route` adds or removes configured
 listeners on that master. Both use host argument vectors directly. Startup
 connections and provider and MCP routes use the same state. Private Unix
-sockets carry HTTP with the original URL and TLS identity. `vnc` uses
-the bounded helper runner and returns screens through the image asset path.
+sockets carry HTTP with the original URL and TLS identity. `vnc` speaks RFB
+directly or through `ssh -W`, using the active master when present. It confirms
+input with a framebuffer update and returns screens through the image asset path.
 All SSH connections use the same host trust and public key policy. The
 terminal wrapper `snajpagent remote` owns a separate interactive transport.
 

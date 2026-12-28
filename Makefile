@@ -113,6 +113,9 @@ COMMON_SRC += src/store_convert.c src/send.c
 COMMON_SRC += src/mcp.c src/mcp_http.c src/mcp_catalog.c src/mcp_snapshot.c src/mcp_auth.c src/mcp_cli.c
 COMMON_SRC += src/irc_address.c src/app_irc.c src/edit_history.c
 COMMON_SRC += src/vm.c src/web.c
+ifeq ($(VNC_ENABLED),1)
+COMMON_SRC += src/vnc_rfb.c
+endif
 ifeq ($(WITH_SPICE),1)
 COMMON_SRC += src/spice.c src/spice_wire.c src/spice_cd.c src/spice_display.c src/spice_dav.c
 endif
@@ -201,7 +204,11 @@ all: $(BIN)
 src/web.o tests/.fixture-obj/src/web.o tests/.transport-obj/src/web.o: \
         build/web.html.inc build/web.js.inc
 
-src/vnc.o tests/.fixture-obj/src/vnc.o tests/.transport-obj/src/vnc.o: build/vnc.py.inc
+ifeq ($(VNC_ENABLED),1)
+src/vnc.o tests/.fixture-obj/src/vnc.o tests/.transport-obj/src/vnc.o \
+    src/vnc_rfb.o tests/.fixture-obj/src/vnc_rfb.o tests/.transport-obj/src/vnc_rfb.o: \
+        override CPPFLAGS += $(VNC_CFLAGS)
+endif
 
 src/spice.o tests/.fixture-obj/src/spice.o tests/.transport-obj/src/spice.o: \
         override CPPFLAGS += $(SPICE_PNG_CFLAGS)
@@ -283,7 +290,7 @@ $(BUILD_INPUTS): FORCE
 		printf '%s\n' 'DSYMUTIL=$(DSYMUTIL)'; \
 		printf '%s\n' 'CPPFLAGS=$(COMMON_CPPFLAGS)'; \
 		printf '%s\n' 'JANSSON_CFLAGS=$(JANSSON_CFLAGS)'; \
-		printf '%s\n' 'CURL_CFLAGS=$(CURL_CFLAGS)'; \
+		printf '%s\n' 'CURL_CFLAGS=$(CURL_CFLAGS)' 'VNC_CFLAGS=$(if $(filter 1,$(VNC_ENABLED)),$(VNC_CFLAGS))'; \
 		printf '%s\n' 'CFLAGS=$(CFLAGS)'; \
 		printf '%s\n' 'CXX=$(CXX)' 'CXXFLAGS=$(CXXFLAGS)' 'PDF_CFLAGS=$(PDF_CFLAGS)'; \
 		printf '%s\n' 'DEPFLAGS=$(DEPFLAGS)'; \
@@ -595,7 +602,7 @@ endif
 	SNAJPAGENT_TEST_BIN=./tests/snajpagent-transport python3 tests/skills.py
 	SNAJPAGENT_TEST_BIN=./tests/snajpagent-transport python3 tests/test_work_context.py
 	SNAJPAGENT_TEST_BIN=./tests/snajpagent-transport python3 tests/test_running.py
-	SNAJPAGENT_TEST_BIN=./tests/snajpagent-transport python3 tests/test_remote_tools.py
+	SNAJPAGENT_TEST_WITH_VNC=$(VNC_ENABLED) SNAJPAGENT_TEST_BIN=./tests/snajpagent-transport python3 tests/test_remote_tools.py
 	python3 tests/test_cwd_recovery.py ./$(BIN)
 	./tests/test_credential
 	./tests/test_sse

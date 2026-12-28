@@ -39,9 +39,23 @@ endif
 override CPPFLAGS += -DSNAJPAGENT_VM=$(WITH_VM)
 VTERM_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags snajpagent-vterm)
 VTERM_LIBS ?= $(shell $(PKG_CONFIG) --libs snajpagent-vterm)
+PKG_CONFIG ?= pkg-config
+WITH_VNC ?= auto
+VNC_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags libpng zlib 2>/dev/null) $(shell $(PKG_CONFIG) --cflags mbedcrypto 2>/dev/null)
+VNC_LIBS ?= $(shell $(PKG_CONFIG) --libs libpng zlib) $(shell $(PKG_CONFIG) --libs mbedcrypto 2>/dev/null || printf '%s' -lmbedcrypto)
+ifeq ($(WITH_VNC),auto)
+VNC_ENABLED := $(shell $(PKG_CONFIG) --exists libpng zlib mbedcrypto && printf 1 || printf 0)
+else ifneq ($(filter $(WITH_VNC),0 1),)
+VNC_ENABLED := $(WITH_VNC)
+else
+$(error WITH_VNC must be auto, 1 or 0)
+endif
+ifeq ($(VNC_ENABLED),1)
+override LDLIBS += $(VNC_LIBS)
+endif
+override CPPFLAGS += -DSNAJPAGENT_VNC=$(VNC_ENABLED)
 WITH_SPICE ?= 1
 ifeq ($(WITH_SPICE),1)
-PKG_CONFIG ?= pkg-config
 SPICE_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags mbedcrypto 2>/dev/null)
 SPICE_LIBS ?= -lmbedcrypto
 override CPPFLAGS += $(SPICE_CFLAGS)
