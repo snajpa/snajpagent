@@ -82,7 +82,13 @@ final class TerminalTests: XCTestCase {
         wait(screen, "value CONTAINS 'Row '")
         let previous = tab.frame
         app.buttons["Keyboard"].tap()
-        wait(screen, "value CONTAINS 'Stream complete.'")
+        capture("resizing")
+        let complete = NSPredicate(format: "value CONTAINS 'Stream complete.'")
+        let check = XCTNSPredicateExpectation(predicate: complete, object: screen)
+        if XCTWaiter.wait(for: [check], timeout: 15) != .completed {
+            capture("unfinished")
+            XCTFail("Incomplete stream: \(screen.value as? String ?? "unavailable")")
+        }
         XCTAssertEqual(tab.frame, previous)
         let value = screen.value as? String ?? ""
         for row in 40...44 { XCTAssertTrue(value.contains("Row \(row). Stable response.")) }

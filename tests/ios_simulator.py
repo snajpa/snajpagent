@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import subprocess
+import time
 import tmux_terminal as harness
 from mobile_stream import stream
 
@@ -15,8 +16,15 @@ def main():
     runtimes = json.loads(sim('list', 'runtimes', '-j'))['runtimes']
     ios = [r for r in runtimes if r['isAvailable'] and r['name'].startswith('iOS ')]
     runtime = next((r for r in ios if r['version'].startswith('18.')), ios[-1])
+    failed = []
     for kind, name in [('iPhone-16', 'Phone'), ('iPad-Pro-11-inch-M4', 'Pad')]:
-        exercise(runtime, kind, name)
+        try:
+            exercise(runtime, kind, name)
+        except subprocess.CalledProcessError as e:
+            print(e, flush=True)
+            failed.append(kind)
+    if failed:
+        raise SystemExit('Simulator failure: ' + ', '.join(failed))
 
 
 def exercise(runtime, kind, name):
@@ -30,7 +38,10 @@ def exercise(runtime, kind, name):
         try:
             def reply(handler, request, sequence):
                 if sequence == 2:
-                    return stream(provider, handler, sequence)
+                    start = time.monotonic()
+                    stream(provider, handler, sequence)
+                    print(f'{name} fixture finished writing in {time.monotonic()-start:.2f}s', flush=True)
+                    return
                 text = 'mobile-reply'
                 provider.reply(handler, provider.response_body(sequence, text).encode(), close_header=True)
 
