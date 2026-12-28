@@ -16,30 +16,36 @@ jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        sdk: [iphoneos, iphonesimulator]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
       - run: xcodebuild -version && xcrun simctl list runtimes
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          path: build/ios/${{ matrix.sdk }}/deps
-          key: ios-${{ matrix.sdk }}-${{ hashFiles('ios/deps.sh', 'nix/libvterm-frontend.patch', 'nix/curl-mbedtls-write.patch', 'src/unicode.h') }}
-      - if: matrix.sdk == 'iphonesimulator'
-        run: |
+      - run: |
           swiftc -swift-version 5 ios/Files.swift tests/ios_files.swift -o "$RUNNER_TEMP/ios-files"
           "$RUNNER_TEMP/ios-files"
           swiftc -swift-version 5 ios/Workspace.swift tests/ios_frames.swift -o "$RUNNER_TEMP/ios-frames"
           "$RUNNER_TEMP/ios-frames"
-      - run: ios/build.sh ${{ matrix.sdk }}
-      - if: matrix.sdk == 'iphonesimulator'
-        run: python3 -B tests/ios_simulator.py
-      - if: always() && matrix.sdk == 'iphonesimulator'
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: build/ios/iphoneos/deps
+          key: ios-iphoneos-${{ hashFiles('ios/deps.sh', 'nix/libvterm-frontend.patch', 'nix/curl-mbedtls-write.patch', 'src/unicode.h') }}
+      - run: ios/build.sh iphoneos
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: snajpagent-iphoneos
+          path: |
+            build/ios/iphoneos/snajpagent-*.zip
+            build/ios/iphoneos/SHA256SUMS
+          retention-days: 14
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: build/ios/iphonesimulator/deps
+          key: ios-iphonesimulator-${{ hashFiles('ios/deps.sh', 'nix/libvterm-frontend.patch', 'nix/curl-mbedtls-write.patch', 'src/unicode.h') }}
+      - run: ios/build.sh iphonesimulator
+      - run: python3 -B tests/ios_simulator.py
+      - if: always() && hashFiles('build/ios/iphonesimulator/SHA256SUMS') != ''
         run: |
           cd build/ios/iphonesimulator
           mkdir -p Screens
@@ -48,12 +54,12 @@ jobs:
               xcrun xcresulttool export attachments --path "$kind.xcresult" --output-path "Screens/$kind"
             fi
           done
-      - if: always()
+      - if: always() && hashFiles('build/ios/iphonesimulator/SHA256SUMS') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: snajpagent-${{ matrix.sdk }}
+          name: snajpagent-iphonesimulator
           path: |
-            build/ios/${{ matrix.sdk }}/snajpagent-*.zip
-            build/ios/${{ matrix.sdk }}/SHA256SUMS
-            build/ios/${{ matrix.sdk }}/Screens/*/*.png
+            build/ios/iphonesimulator/snajpagent-*.zip
+            build/ios/iphonesimulator/SHA256SUMS
+            build/ios/iphonesimulator/Screens/*/*.png
           retention-days: 14
