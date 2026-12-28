@@ -36,7 +36,7 @@ def main():
                            check=True, timeout=480)
             assert len(provider.requests) == 2, 'expected one prompt per launch'
             for call, prompt in zip(provider.requests, ['hello from iOS', 'second prompt']):
-                assert prompt in call['latest'], call['latest']
+                assert prompt == call['latest'].strip(), call['latest']
         finally:
             provider.close()
     finally:

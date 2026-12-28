@@ -6,8 +6,8 @@ extension UIColor {
         self.init(red: CGFloat(rgb >> 16 & 255) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
                   blue: CGFloat(rgb & 255) / 255, alpha: 1)
     }
-    static let paper = UIColor(rgb: 0x171b22)
-    static let mint = UIColor(rgb: 0x78dfc3)
+    static let paper = UIColor(rgb: 0x101419)
+    static let mint = UIColor(rgb: 0x74dacc)
 }
 
 final class Terminal: UIView, UIKeyInput {
@@ -15,23 +15,47 @@ final class Terminal: UIView, UIKeyInput {
     var control = false { didSet { controlChanged(control) } }
     var controlChanged: (Bool) -> Void = { _ in }
     var feedback: (String) -> Void = { _ in }
+    override var accessibilityValue: String? {
+        get { screen?.copy == true ? screen?.text() : nil }
+        set { super.accessibilityValue = newValue }
+    }
     var screen: Screen? {
         didSet {
             if oldValue?.active?.id != screen?.active?.id || screen?.copy != true ||
-                oldValue?.columns != screen?.columns { selection = nil }
-            accessibilityValue = screen?.copy == true ? screen?.text() : nil
-            setNeedsDisplay()
+                oldValue?.columns != screen?.columns || oldValue?.rows.count != screen?.rows.count {
+                selection = nil
+            }
+            guard let old = oldValue, let screen, old.columns == screen.columns,
+                  old.rows.count == screen.rows.count, old.focus == screen.focus else {
+                setNeedsDisplay()
+                return
+            }
+            let moved = screen.cursorRow != old.cursorRow || screen.cursorColumn != old.cursorColumn
+            for i in screen.rows.indices where screen.rows[i] !== old.rows[i] ||
+                (moved && (i == old.cursorRow || i == screen.cursorRow)) {
+                setNeedsDisplay(CGRect(x: 0, y: margin + CGFloat(i) * line,
+                                       width: bounds.width, height: line))
+            }
         }
     }
     var pointSize: CGFloat = 13 {
-        didSet { setNeedsLayout(); setNeedsDisplay() }
+        didSet {
+            font = .monospacedSystemFont(ofSize: pointSize, weight: .regular)
+            bold = .monospacedSystemFont(ofSize: pointSize, weight: .bold)
+            setNeedsLayout()
+            setNeedsDisplay()
+        }
     }
-    private var font: UIFont { .monospacedSystemFont(ofSize: pointSize, weight: .regular) }
+    private var font = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    private var bold = UIFont.monospacedSystemFont(ofSize: 13, weight: .bold)
     private var cell: CGFloat { ("M" as NSString).size(withAttributes: [.font: font]).width }
     private var line: CGFloat { ceil(font.lineHeight) + 2 }
     private let margin: CGFloat = 6
     private var geometry = CGSize.zero
-    private var selection: ClosedRange<Int>? { didSet { setNeedsDisplay() } }
+    private var wide = false
+    private var selection: ClosedRange<Int>? {
+        didSet { if selection != oldValue { setNeedsDisplay() } }
+    }
     private var anchor = 0
     override var canBecomeFirstResponder: Bool { true }
     var hasText: Bool { true }
@@ -46,6 +70,8 @@ final class Terminal: UIView, UIKeyInput {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .paper
+        contentMode = .redraw
+        isOpaque = true
         isAccessibilityElement = true
         accessibilityLabel = "Workspace terminal"
         accessibilityIdentifier = "terminal"
@@ -68,9 +94,11 @@ final class Terminal: UIView, UIKeyInput {
         let columns = min(1024, max(1, Int((bounds.width - 2 * margin) / cell)))
         let rows = min(512, max(1, Int((bounds.height - 2 * margin) / line)))
         let size = CGSize(width: columns, height: rows)
-        if force || size != geometry {
+        let split = bounds.width >= 600 && rows >= 12
+        if force || size != geometry || split != wide {
             geometry = size
-            send(["resize", rows, columns, bounds.width >= 600 && rows >= 12])
+            wide = split
+            send(["resize", rows, columns, wide])
         }
     }
 
@@ -88,19 +116,24 @@ final class Terminal: UIView, UIKeyInput {
     }
 
     override func draw(_ rect: CGRect) {
+        UIColor.paper.setFill()
+        UIRectFill(rect)
         guard let screen else { return }
-        let regular = font, bold = UIFont.monospacedSystemFont(ofSize: pointSize, weight: .bold)
+        let regular = font
         let dx = cell, dy = line
-        for (index, runs) in screen.rows.enumerated() {
+        for (index, row) in screen.rows.enumerated() {
             var col = 0
             let y = margin + CGFloat(index) * dy
-            for run in runs {
+            if y >= rect.maxY || y + dy <= rect.minY { continue }
+            for run in row.runs {
                 let fg = color(run.fg, UIColor(rgb: 0xdde4eb)), bg = color(run.bg, .paper)
                 let inverse = run.style & 8 != 0
                 let box = CGRect(x: margin + CGFloat(col) * dx, y: y,
                                  width: CGFloat(run.width) * dx, height: dy)
-                (inverse ? fg : bg).setFill()
-                UIRectFill(box)
+                if inverse || run.bg != 0 {
+                    (inverse ? fg : bg).setFill()
+                    UIRectFill(box)
+                }
                 let ink = (inverse ? bg : fg).withAlphaComponent(run.style & 2 == 0 ? 1 : 0.65)
                 if run.style & 65536 == 0 {
                     var attrs: [NSAttributedString.Key: Any] = [
@@ -123,6 +156,12 @@ final class Terminal: UIView, UIKeyInput {
                         width: CGFloat(b - a) * dx, height: dy), .normal)
                 }
             }
+        }
+        if let pane = screen.focus {
+            let box = CGRect(x: margin + pane.minX * dx, y: margin + pane.minY * dy,
+                             width: pane.width * dx, height: pane.height * dy)
+            UIColor.mint.setStroke()
+            UIBezierPath(rect: box).stroke()
         }
         if screen.cursorRow >= 0 {
             UIColor.mint.withAlphaComponent(0.6).setFill()

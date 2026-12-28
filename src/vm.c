@@ -5655,6 +5655,15 @@ app_request(struct vm *vm, json_t *request)
     json_t *arg = json_array_get(request, 1u);
     if (!op || vm->quit || vm->detach_deadline || vm->switch_workspace) return 0;
     if (strcmp(op, "resize")) vm->show_link = false;
+    if (!strcmp(op, "edit")) {
+        /* A touch shortcut requests INSERT, never a literal 'i' in a draft. */
+        struct vm_window *window = &vm->windows[vm->focus];
+        if (vm->mode || vm->prefix || vm->insert || window->visual.kind ||
+            window->kind != VIEW_TRANSCRIPT || !controlled(focused_connection(vm)))
+            return 0;
+        struct snag_vm_input_event insert = {.kind = SNAG_VM_KEY, .key = SNAG_VM_KEY_INSERT};
+        return input_event(vm, &insert);
+    }
     if (!strcmp(op, "key") && json_is_string(arg)) {
         int rc = snag_vm_input_feed(&vm->input, json_string_value(arg), json_string_length(arg),
             snag_monotonic_ms(), input_event, vm);

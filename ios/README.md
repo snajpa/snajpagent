@@ -10,16 +10,17 @@ build on an Apple Silicon Mac. A physical device requires a signed build.
 
 1. Open **snajpagent** and tap **Set up a provider**. Enter the HTTPS base URL
    for your Responses-compatible provider (including `/v1` where required).
-   Enter the full model ID and API key. Tap **Save**. The app writes a private
+   Enter the full model ID and API key. Tap **Save**. Correct any errors in the same form. The app writes a private
    `~/.snajpagent/config.ini` with the key. Use **… → Import config.ini…**
    instead for a trusted UTF-8 configuration up to 64 KiB. Provider settings
    determine who receives prompts, tool results and context.
 2. Tap **+**, enter an optional session name and tap **Create**. Once
-   connected, tap **i**, type your prompt and press **Enter**. Press **Esc**
+   connected, tap **Edit**, type your prompt and press **Enter**. Press **Esc**
    to return to NORMAL mode. Swipe the shortcut bar to reach more keys.
    Tap **Ctrl**, then **c** to interrupt. Use the keyboard button to hide or
    show the software keyboard.
-3. Tap a tab to focus it. Larger windows can display split panes. Open
+3. Tap a tab to focus it or use the list at top left to switch tabs.
+   A mint outline marks the active pane in a split layout. Open
    **… → All sessions** to browse sessions. Select with the arrows and
    **Enter**. Swipe the terminal to scroll. Where copying is enabled,
    press and hold, drag across text and release to copy. **… → Paste**

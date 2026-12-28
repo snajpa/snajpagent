@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import Foundation
+import CoreGraphics
 
 struct Tab: Equatable {
     let id: Int
@@ -18,12 +19,18 @@ struct Screen {
         let text: String
         var visible: String { style & 65536 == 0 ? text : String(repeating: " ", count: width) }
     }
+    // Reference identity survives skipped presentations and full-width erases.
+    final class Row {
+        let runs: [Run]
+        init(_ runs: [Run]) { self.runs = runs }
+    }
     enum Invalid: Error { case frame }
     let workspace: String
     let tabs: [Tab]
     let columns, cursorRow, cursorColumn: Int
     let mouse, copy: Bool
-    let rows: [[Run]]
+    let rows: [Row]
+    let focus: CGRect?
     var active: Tab? { tabs.first(where: { $0.focused }) }
 
     init(_ data: Data, previous: Screen?) throws {
@@ -47,20 +54,33 @@ struct Screen {
         cursorRow = y
         cursorColumn = x
         mouse = pointer != 0
-        copy = geometry.first == "1"
-        var lines = [[Run]](repeating: [], count: height)
+        let layout = geometry.split(separator: ";")
+        copy = layout.first == "1"
+        var outline: CGRect?
+        if layout.count > 2 {
+            for pane in layout.dropFirst() {
+                let box = pane.split(separator: ",").compactMap { Int($0) }
+                guard box.count == 5 else { throw Invalid.frame }
+                if box[4] != 0 {
+                    outline = CGRect(x: box[0], y: box[1], width: box[2], height: box[3])
+                }
+            }
+        }
+        focus = outline
+        var lines: [Row]
         if let old = previous, old.rows.count == height, old.columns == width, old.workspace == name {
             lines = old.rows
-        }
+        } else { lines = Array(repeating: Row([]), count: height) }
         for case let row as [Any] in grid.dropFirst(6) {
             guard let index = row.first as? Int, lines.indices.contains(index), row.count % 5 == 1
             else { throw Invalid.frame }
-            lines[index] = try stride(from: 1, to: row.count, by: 5).map { i in
+            let runs = try stride(from: 1, to: row.count, by: 5).map { i in
                 guard let n = row[i] as? Int, n > 0, n <= width,
                       let style = row[i+1] as? Int, let fg = row[i+2] as? Int,
                       let bg = row[i+3] as? Int, let text = row[i+4] as? String else { throw Invalid.frame }
                 return Run(width: n, style: style, fg: fg, bg: bg, text: text)
             }
+            lines[index] = Row(runs)
         }
         rows = lines
     }
@@ -71,7 +91,7 @@ struct Screen {
             var start = index * columns
             if let range = selection, !range.overlaps(start...(start + columns - 1)) { continue }
             var line = ""
-            for run in row {
+            for run in row.runs {
                 defer { start += run.width }
                 let text = run.visible
                 guard let range = selection else { line += text; continue }
@@ -98,6 +118,27 @@ final class Workspace {
     private var result: Int32 = -1
     var display: ((Screen) -> Void)?
     var stopped: ((Int32) -> Void)?
+
+    // The engine must never wait for UIKit to finish a layout or a gesture.
+    // Decode every delta on the reader, but queue at most one complete image.
+    private let lock = NSLock()
+    private var latest: Screen?
+
+    private func publish(_ frame: Screen) {
+        lock.lock()
+        let schedule = latest == nil
+        latest = frame
+        lock.unlock()
+        if schedule {
+            DispatchQueue.main.async { [self] in
+                lock.lock()
+                let next = latest
+                latest = nil
+                lock.unlock()
+                if let next { display?(next) }
+            }
+        }
+    }
 
     func start(root: URL, resume: String?) {
         let options = ["--internal-app", "--dotdir", root.path] +
@@ -137,7 +178,7 @@ final class Workspace {
                         let frame = try Screen(pending[..<newline], previous: previous)
                         pending.removeSubrange(...newline)
                         previous = frame
-                        DispatchQueue.main.sync { self.display?(frame) }
+                        publish(frame)
                     }
                 }
             } catch { send(["stop"]) }

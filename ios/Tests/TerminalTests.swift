@@ -8,6 +8,7 @@ final class TerminalTests: XCTestCase {
         app.launch()
         let setup = app.buttons["Set up a provider"]
         XCTAssertTrue(setup.waitForExistence(timeout: 12))
+        capture("welcome")
         setup.tap()
         let url = app.textFields["Base URL"]
         url.tap()
@@ -17,6 +18,10 @@ final class TerminalTests: XCTestCase {
         let model = app.textFields["Model ID"]
         model.tap()
         model.typeText("host-model")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Check the HTTPS base URL, model ID and API key."].exists)
+        XCTAssertEqual(model.value as? String, "host-model")
+        capture("setup")
         let key = app.secureTextFields["API key"]
         key.tap()
         key.typeText("irc-ui-secret")
@@ -27,14 +32,35 @@ final class TerminalTests: XCTestCase {
         app.textFields["name"].typeText("Notes")
         app.buttons["Create"].tap()
         wait(app.buttons["tab-1"], "label == 'Notes'")
-        app.buttons["i"].tap()
+        app.buttons["Edit"].tap()
         let screen = app.descendants(matching: .any)["terminal"]
+        app.buttons["Edit"].tap()
+        for name in ["Keyboard", "Esc", "Ctrl", "Edit", "Enter"] {
+            let key = app.buttons[name]
+            XCTAssertTrue(key.isHittable && app.frame.contains(key.frame), name)
+            XCTAssertGreaterThanOrEqual(key.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(key.frame.height, 44)
+        }
         screen.typeText("hello from iOS")
         app.buttons["Enter"].tap()
         wait(screen, "value CONTAINS 'mobile-reply'")
-        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        picture.lifetime = .keepAlways
-        add(picture)
+        capture("conversation")
+        let tab = app.buttons["tab-1"]
+        let position = tab.frame
+        app.buttons["Keyboard"].tap()
+        wait(screen, "value CONTAINS 'mobile-reply'")
+        XCTAssertEqual(tab.frame, position)
+        XCTAssertFalse((screen.value as? String ?? "").contains("CoreSimulator"))
+        app.buttons["Switch session"].tap()
+        app.buttons["All sessions"].tap()
+        XCTAssertTrue(app.buttons["tab-2"].waitForExistence(timeout: 10))
+        tab.tap()
+        wait(screen, "value CONTAINS 'mobile-reply'")
+        capture("tabs")
+        app.buttons["tab-2"].tap()
+        app.buttons["Menu"].tap()
+        app.buttons["Close tab"].tap()
+        wait(screen, "value CONTAINS 'mobile-reply'")
         app.buttons["Menu"].tap()
         app.buttons["Save & stop"].tap()
         app.alerts.buttons["Save & stop"].tap()
@@ -45,10 +71,17 @@ final class TerminalTests: XCTestCase {
         app.buttons["Menu"].tap()
         app.buttons["Resume session"].tap()
         wait(app.buttons["tab-1"], "label == 'Notes'")
-        app.buttons["i"].tap()
+        app.buttons["Edit"].tap()
         screen.typeText("second prompt")
         app.buttons["Enter"].tap()
         wait(screen, "value CONTAINS 'resumed-reply'")
+    }
+
+    private func capture(_ name: String) {
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        picture.name = name
+        picture.lifetime = .keepAlways
+        add(picture)
     }
 
     private func wait(_ element: XCUIElement, _ predicate: String) {

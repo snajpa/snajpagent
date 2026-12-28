@@ -42,6 +42,15 @@ class Embedded(unittest.TestCase):
     def visible_text(self):
         return '\n'.join(''.join(row[5::5]) for row in self.grid[6:])
 
+    def test_phone_banner(self):
+        self.send('resize', 24, 46, False)
+        self.send('new', 'Notes')
+        self.until(lambda: self.tabs[0][4])
+        self.send('resize', 25, 46, False)
+        self.until(lambda: self.grid[0] == 25)
+        self.assertIn(' · ~ · ', self.visible_text())
+        self.assertNotIn(self.home[:12], self.visible_text())
+
     def test_create_submit_save_and_stop(self):
         self.send('resize', 26, 76, False)
         self.send('new', 'research')
@@ -51,10 +60,12 @@ class Embedded(unittest.TestCase):
         self.send('resize', 25, 72, False)
         self.until(lambda: self.grid[:2] == [25, 72])
         self.assertEqual(len(self.tabs), 1)
-        self.send('key', 'ihello from mobile\r')
+        self.send('edit')
+        self.send('edit')  # Tapping twice must not insert a literal i.
+        self.send('key', 'hello from mobile\r')
         self.until(lambda: 'embedded-reply-marker' in self.visible_text())
         self.assertEqual(len(self.requests), 1)
-        self.assertIn('hello from mobile', str(self.requests[0]))
+        self.assertEqual(self.provider.requests[0]['latest'].strip(), 'hello from mobile')
         names = {t.get('name') for t in self.requests[0]['tools']}
         self.assertIn('read_file', names)
         self.assertFalse(names.intersection({'exec_command', 'running_commands', 'write_stdin',

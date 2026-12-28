@@ -40,6 +40,8 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
     private let explanation = UILabel(), heading = UILabel()
     private let status = UILabel(), primary = UIButton(type: .system)
     private let more = UIButton(type: .system), create = UIButton(type: .system)
+    private let sessions = UIButton(type: .system)
+    private var keyBar: UIView!
     private var files: Files!
     private var workspace: Workspace?
     private var settingsImport = false
@@ -55,19 +57,26 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
         return b
     }
     private func setup(_ b: UIButton, _ title: String, icon: String? = nil, action: @escaping () -> Void) {
-        var c = UIButton.Configuration.tinted()
+        var c = icon == nil ? UIButton.Configuration.gray() : .plain()
         if let icon { c.image = UIImage(systemName: icon) } else { c.title = title }
         c.cornerStyle = .medium
-        c.contentInsets = .init(top: 7, leading: 10, bottom: 7, trailing: 10)
+        c.contentInsets = .init(top: 0, leading: 7, bottom: 0, trailing: 7)
+        c.titleLineBreakMode = .byTruncatingTail
         b.configuration = c
+        let minimum = b.widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        minimum.priority = .defaultHigh
+        minimum.isActive = true
         b.accessibilityLabel = title
         b.addAction(UIAction { _ in action() }, for: .touchUpInside)
     }
     private func strip(_ stack: UIStackView) -> UIScrollView {
-        stack.spacing = 5
+        stack.spacing = 4
         let view = UIScrollView()
+        view.delaysContentTouches = false
         view.showsHorizontalScrollIndicator = false
         view.addSubview(stack)
+        let height = view.heightAnchor.constraint(equalToConstant: 44)
+        height.priority = UILayoutPriority(999)
         stack.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: view.contentLayoutGuide.leadingAnchor),
@@ -75,20 +84,29 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
             stack.topAnchor.constraint(equalTo: view.contentLayoutGuide.topAnchor),
             stack.bottomAnchor.constraint(equalTo: view.contentLayoutGuide.bottomAnchor),
             stack.heightAnchor.constraint(equalTo: view.frameLayoutGuide.heightAnchor),
-            view.heightAnchor.constraint(equalToConstant: 40)
+            height
         ])
         return view
     }
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor(rgb: 0x101419)
+        view.backgroundColor = .secondarySystemGroupedBackground
+        setup(sessions, "Switch session", icon: "list.bullet") {}
+        sessions.showsMenuAsPrimaryAction = true
         setup(create, "New session", icon: "plus") { [weak self] in self?.newSession() }
         setup(more, "Menu", icon: "ellipsis") {}
         more.showsMenuAsPrimaryAction = true
-        let head = UIStackView(arrangedSubviews: [strip(tabs), create, more])
-        head.spacing = 6
-        for b in [create, more] { b.widthAnchor.constraint(equalToConstant: 44).isActive = true }
-        status.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
+        let head = UIStackView(arrangedSubviews: [sessions, strip(tabs), create, more])
+        head.spacing = 3
+        for b in [sessions, create, more] {
+            let width = b.widthAnchor.constraint(equalToConstant: 44)
+            width.priority = UILayoutPriority(999)
+            width.isActive = true
+        }
+        status.font = .preferredFont(forTextStyle: .footnote)
+        status.adjustsFontForContentSizeCategory = true
+        status.minimumScaleFactor = 0.8
+        status.textAlignment = .center
         status.textColor = .secondaryLabel
         status.adjustsFontSizeToFitWidth = true
         terminal.layer.cornerRadius = 9
@@ -97,9 +115,10 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
         terminal.feedback = { [weak self] in self?.status.text = $0 }
         let size = UserDefaults.standard.integer(forKey: "font")
         if size > 0 { terminal.pointSize = CGFloat(size) }
-        let body = UIStackView(arrangedSubviews: [head, terminal, status, strip(shortcuts)])
+        keyBar = strip(shortcuts)
+        let body = UIStackView(arrangedSubviews: [head, terminal, status, keyBar])
         body.axis = .vertical
-        body.spacing = 6
+        body.spacing = 4
         view.addSubview(body)
         body.translatesAutoresizingMaskIntoConstraints = false
         let safe = view.safeAreaLayoutGuide
@@ -112,31 +131,50 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
         addKeys()
         welcome.axis = .vertical
         welcome.alignment = .center
-        welcome.spacing = 18
-        heading.font = .monospacedSystemFont(ofSize: 23, weight: .bold)
-        heading.textColor = .mint
+        welcome.spacing = 14
+        heading.font = .preferredFont(forTextStyle: .title1)
+        heading.adjustsFontForContentSizeCategory = true
+        heading.adjustsFontSizeToFitWidth = true
+        heading.textColor = .label
         explanation.textColor = .secondaryLabel
         explanation.font = .preferredFont(forTextStyle: .body)
+        explanation.adjustsFontForContentSizeCategory = true
         explanation.textAlignment = .center
         explanation.numberOfLines = 0
         primary.configuration = .filled()
+        primary.configuration?.buttonSize = .large
+        primary.configuration?.cornerStyle = .capsule
+        primary.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         primary.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             if files.configured { start() } else { provider() }
         }, for: .touchUpInside)
-        for item in [heading, explanation, primary] { welcome.addArrangedSubview(item) }
-        view.addSubview(welcome)
+        let mark = UIImageView(image: UIImage(systemName: "terminal.fill"))
+        mark.preferredSymbolConfiguration = .init(pointSize: 42)
+        for item in [mark, heading, explanation, primary] { welcome.addArrangedSubview(item) }
+        let intro = UIScrollView()
+        view.addSubview(intro)
+        intro.addSubview(welcome)
+        intro.translatesAutoresizingMaskIntoConstraints = false
         welcome.translatesAutoresizingMaskIntoConstraints = false
+        let center = welcome.centerYAnchor.constraint(equalTo: intro.frameLayoutGuide.centerYAnchor)
+        center.priority = .defaultLow
         NSLayoutConstraint.activate([
-            welcome.centerXAnchor.constraint(equalTo: terminal.centerXAnchor),
-            welcome.centerYAnchor.constraint(equalTo: terminal.centerYAnchor),
+            intro.leadingAnchor.constraint(equalTo: terminal.leadingAnchor),
+            intro.trailingAnchor.constraint(equalTo: terminal.trailingAnchor),
+            intro.topAnchor.constraint(equalTo: terminal.topAnchor),
+            intro.bottomAnchor.constraint(equalTo: terminal.bottomAnchor),
+            welcome.centerXAnchor.constraint(equalTo: intro.frameLayoutGuide.centerXAnchor),
+            welcome.topAnchor.constraint(greaterThanOrEqualTo: intro.contentLayoutGuide.topAnchor, constant: 12),
+            welcome.bottomAnchor.constraint(equalTo: intro.contentLayoutGuide.bottomAnchor, constant: -12),
+            intro.contentLayoutGuide.widthAnchor.constraint(equalTo: intro.widthAnchor), center,
             welcome.widthAnchor.constraint(lessThanOrEqualTo: terminal.widthAnchor, constant: -44),
             welcome.widthAnchor.constraint(lessThanOrEqualToConstant: 400)
         ])
         do { files = try Files(home: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)) }
         catch {
             explanation.text = "Cannot open the private workspace. Check available storage and reopen the app."
-            for b in [create, more, primary] { b.isEnabled = false }
+            for b in [sessions, create, more, primary] { b.isEnabled = false }
             return
         }
         if files.configured { start() } else { idle() }
@@ -145,19 +183,36 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
     private func addKeys() {
         let ctrl = button("Ctrl") { [weak self] in self?.terminal.control.toggle() }
         terminal.controlChanged = { [weak ctrl] in ctrl?.isSelected = $0 }
-        shortcuts.addArrangedSubview(button("Keyboard", icon: "keyboard") { [weak self] in
+        let keyboard = button("Keyboard", icon: "keyboard") { [weak self] in
             guard let self else { return }
             if terminal.isFirstResponder { terminal.resignFirstResponder() }
             else { terminal.becomeFirstResponder() }
-        })
-        shortcuts.addArrangedSubview(button("Esc") { [weak self] in self?.workspace?.send(["key", "\u{1b}"]) })
+        }
+        keyboard.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        shortcuts.addArrangedSubview(keyboard)
+        shortcuts.addArrangedSubview(button("Esc") { [weak self] in self?.terminal.insertText("\u{1b}") })
         shortcuts.addArrangedSubview(ctrl)
-        for (text, key) in [("i", "i"), ("Enter", "\r"), ("↑", "\u{1b}[A"), ("↓", "\u{1b}[B"),
-                            ("←", "\u{1b}[D"), ("→", "\u{1b}[C"), ("Tab", "\t"), (":", ":")] {
-            shortcuts.addArrangedSubview(button(text) { [weak self] in
+        let edit = button("Edit") { [weak self] in
+            self?.terminal.control = false
+            self?.workspace?.send(["edit"])
+            self?.terminal.becomeFirstResponder()
+        }
+        shortcuts.addArrangedSubview(edit)
+        let enter = button("Enter") { [weak self] in self?.terminal.insertText("\n") }
+        enter.configuration = .filled()
+        enter.configuration?.title = "Enter"
+        enter.configuration?.baseForegroundColor = .black
+        enter.configuration?.baseBackgroundColor = .mint
+        shortcuts.addArrangedSubview(enter)
+        for (text, key) in [(":", ":"), ("Tab", "\t"), ("←", "\u{1b}[D"), ("↑", "\u{1b}[A"),
+                            ("↓", "\u{1b}[B"), ("→", "\u{1b}[C")] {
+            let b = button(text) { [weak self] in
+                self?.terminal.control = false
                 self?.workspace?.send(["key", key])
-                if text == "i" || text == ":" { self?.terminal.becomeFirstResponder() }
-            })
+                if text == ":" { self?.terminal.becomeFirstResponder() }
+            }
+            b.accessibilityLabel = ["←": "Left", "↑": "Up", "↓": "Down", "→": "Right"][text] ?? text
+            shortcuts.addArrangedSubview(b)
         }
     }
 
@@ -166,21 +221,22 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
         terminal.screen = nil
         terminal.isUserInteractionEnabled = false
         for b in tabs.arrangedSubviews { b.removeFromSuperview() }
-        create.isEnabled = false
-        shortcuts.isUserInteractionEnabled = false
-        shortcuts.alpha = 0.25
-        heading.text = ">_ snajpagent"
+        create.isHidden = true
+        sessions.isHidden = true
+        keyBar.isHidden = true
+        terminal.accessibilityElementsHidden = true
+        heading.text = "snajpagent"
         explanation.text = failed ? "Couldn’t open this workspace. Check provider settings or start a fresh workspace from the menu." :
             files.configured ? "Your saved workspace is on this device." :
-            "Set up a Responses provider or import a trusted config.ini from the menu."
+            "Connect a provider to start a conversation or import config.ini from the menu."
         primary.configuration?.title = files.configured ? "Start terminal" : "Set up a provider"
-        welcome.isHidden = false
+        welcome.superview?.isHidden = false
         status.text = "On this device  ·  \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")"
         updateMenu()
     }
     private func start() {
         guard workspace == nil else { return }
-        welcome.isHidden = true
+        welcome.superview?.isHidden = true
         status.text = "Opening workspace…"
         let w = Workspace()
         workspace = w
@@ -202,30 +258,60 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
         if old == nil {
             terminal.isUserInteractionEnabled = true
             terminal.control = false
-            shortcuts.isUserInteractionEnabled = true
-            shortcuts.alpha = 1
+            terminal.accessibilityElementsHidden = false
+            keyBar.isHidden = false
+            create.isHidden = false
+            sessions.isHidden = false
+            view.layoutIfNeeded()
             terminal.resize(force: true)
         }
-        if !screen.workspace.isEmpty && saved != screen.workspace { saved = screen.workspace }
         guard old?.tabs != screen.tabs || old?.workspace != screen.workspace else { return }
-        for b in tabs.arrangedSubviews { b.removeFromSuperview() }
-        for tab in screen.tabs {
+        if !screen.workspace.isEmpty && saved != screen.workspace { saved = screen.workspace }
+        let changed = old?.tabs.map(\.id) != screen.tabs.map(\.id)
+        if changed { for b in tabs.arrangedSubviews { b.removeFromSuperview() } }
+        var choices: [UIAction] = []
+        for (i, tab) in screen.tabs.enumerated() {
             let name = tab.title == "transcript" ? String(tab.session.prefix(8)) : tab.title
-            let b = button((tab.busy ? "● " : "") + name) { [weak self] in self?.workspace?.send(["focus", tab.id]) }
-            b.configuration?.baseForegroundColor = tab.focused ? .mint : .secondaryLabel
-            b.accessibilityIdentifier = "tab-\(tab.id)"
-            tabs.addArrangedSubview(b)
-            if tab.focused {
-                DispatchQueue.main.async { [weak b] in
-                    guard let b, let scroll = b.superview?.superview as? UIScrollView else { return }
-                    scroll.scrollRectToVisible(b.convert(b.bounds, to: scroll), animated: false)
+            let id = tab.id
+            let focus: () -> Void = { [weak self] in
+                guard let self, self.terminal.screen?.active?.id != id else { return }
+                self.workspace?.send(["focus", id])
+            }
+            choices.append(UIAction(title: name, state: tab.focused ? .on : .off) { _ in focus() })
+            let item: UIButton
+            if changed {
+                item = button(name, action: focus)
+                item.widthAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true
+                item.accessibilityIdentifier = "tab-\(id)"
+                tabs.addArrangedSubview(item)
+            } else {
+                guard let existing = tabs.arrangedSubviews[i] as? UIButton else { continue }
+                item = existing
+            }
+            if !changed && old?.tabs[i] == tab { continue }
+            var config = item.configuration
+            config?.title = name
+            config?.baseForegroundColor = tab.focused ? .mint : .secondaryLabel
+            config?.baseBackgroundColor = tab.focused ? UIColor.mint.withAlphaComponent(0.17) : .clear
+            item.configuration = config
+            item.accessibilityLabel = name
+            item.accessibilityValue = tab.busy ? "Working" : nil
+            item.accessibilityTraits = tab.focused ? [.button, .selected] : .button
+            if tab.focused && (changed || old?.active?.id != id || old?.active?.title != tab.title) {
+                view.layoutIfNeeded()
+                if let scroll = tabs.superview as? UIScrollView {
+                    scroll.scrollRectToVisible(item.convert(item.bounds, to: scroll), animated: false)
                 }
             }
         }
+        choices.append(UIAction(title: "All sessions", image: UIImage(systemName: "tray.full")) {
+            [weak self] _ in self?.workspace?.send(["tab"])
+        })
+        sessions.menu = UIMenu(children: choices)
         create.isEnabled = stopAction == nil && !screen.tabs.contains(where: { $0.attached })
         let active = screen.active
-        status.text = active?.attached == true ? (active?.busy == true ? "● Working  ·  Ctrl-C to interrupt" :
-            "● Connected  ·  i to edit  ·  Enter to send") :
+        status.text = active?.attached == true ? (active?.busy == true ? "Working  ·  Ctrl-C to interrupt" :
+            "Connected  ·  Edit to type  ·  Enter to send") :
             (active?.session.isEmpty == false ? "Saved session  ·  Menu → Resume session" : "↑ ↓ select  ·  Enter to open  ·  + to start")
         updateMenu()
     }
@@ -242,7 +328,9 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
             if let active = terminal.screen?.active, !active.session.isEmpty && !active.attached {
                 add("Resume session", "play") { $0.resume(active) }
             }
-            add("Close tab", "xmark") { $0.workspace?.send(["close"]) }
+            if (terminal.screen?.tabs.count ?? 0) > 1 {
+                add("Close tab", "xmark") { $0.workspace?.send(["close"]) }
+            }
             add("Paste", "doc.on.clipboard") { $0.terminal.paste(nil) }
             add("Help", "questionmark.circle") { $0.workspace?.send(["help"]) }
             add("Save & stop", "stop.circle") { $0.stop {} }
@@ -286,35 +374,12 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
         present(alert, animated: true)
     }
     private func provider() {
-        let alert = UIAlertController(title: "Responses provider",
-            message: "Save a model and API key on this device. This replaces config.ini. Only use a trusted base URL.",
-            preferredStyle: .alert)
-        for (index, label) in ["Base URL", "Model ID", "API key"].enumerated() {
-            alert.addTextField { field in
-                field.placeholder = label
-                field.accessibilityIdentifier = label
-                field.autocapitalizationType = .none
-                field.autocorrectionType = .no
-                field.smartDashesType = .no
-                field.smartQuotesType = .no
-                field.isSecureTextEntry = index == 2
-                if index == 0 {
-                    field.keyboardType = .URL
-                    field.placeholder = "https://api.example.com/v1"
-                }
-            }
+        let sheet = ProviderForm()
+        sheet.save = { [weak self] url, model, key in
+            try self?.files.configure(endpoint: url, model: model, key: key)
         }
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        alert.addAction(UIAlertAction(title: "Save", style: .default) { [weak self, weak alert] _ in
-            guard let self, let fields = alert?.textFields else { return }
-            let values = fields.map { $0.text ?? "" }
-            fields[2].text = nil
-            do {
-                try files.configure(endpoint: values[0], model: values[1], key: values[2])
-                start()
-            } catch { status.text = error.localizedDescription }
-        })
-        present(alert, animated: true)
+        sheet.saved = { [weak self] in self?.start() }
+        present(UINavigationController(rootViewController: sheet), animated: true)
     }
     private func confirm(_ title: String, _ message: String, _ action: String, _ run: @escaping () -> Void) {
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
@@ -379,5 +444,106 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
             alert.popoverPresentationController?.sourceView = more
             present(alert, animated: true)
         } catch { status.text = error.localizedDescription }
+    }
+}
+
+private final class ProviderForm: UIViewController, UITextFieldDelegate {
+    var save: ((String, String, String) throws -> Void)!
+    var saved: (() -> Void)!
+    private let fields = [UITextField(), UITextField(), UITextField()]
+    private let problem = UILabel()
+    private let scroll = UIScrollView()
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Responses provider"
+        navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel,
+            target: self, action: #selector(cancel))
+        navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .save,
+            target: self, action: #selector(commit))
+        view.backgroundColor = .systemGroupedBackground
+        scroll.keyboardDismissMode = .interactive
+        view.addSubview(scroll)
+        let form = UIStackView()
+        form.axis = .vertical
+        form.spacing = 8
+        scroll.addSubview(form)
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        form.translatesAutoresizingMaskIntoConstraints = false
+        let content = scroll.contentLayoutGuide
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            form.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
+            form.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
+            form.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40),
+            form.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+            form.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20)
+        ])
+        let names = ["Base URL", "Model ID", "API key"]
+        for (i, field) in fields.enumerated() {
+            let label = UILabel()
+            label.text = names[i]
+            label.font = .preferredFont(forTextStyle: .headline)
+            label.adjustsFontForContentSizeCategory = true
+            form.addArrangedSubview(label)
+            field.accessibilityIdentifier = names[i]
+            field.accessibilityLabel = names[i]
+            field.placeholder = ["https://api.example.com/v1", "Full model ID", "Provider key"][i]
+            field.borderStyle = .roundedRect
+            field.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            field.autocapitalizationType = .none
+            field.autocorrectionType = .no
+            field.smartDashesType = .no
+            field.smartQuotesType = .no
+            field.font = .preferredFont(forTextStyle: .body)
+            field.adjustsFontForContentSizeCategory = true
+            field.isSecureTextEntry = i == 2
+            if i == 0 { field.keyboardType = .URL }
+            field.returnKeyType = i == 2 ? .done : .next
+            field.delegate = self
+            form.addArrangedSubview(field)
+            form.setCustomSpacing(20, after: field)
+        }
+        let note = UILabel()
+        note.text = "Use a trusted URL. This provider receives prompts and tool results. " +
+            "Saving replaces config.ini and stores the key on this device."
+        note.textColor = .secondaryLabel
+        problem.textColor = .systemRed
+        problem.isHidden = true
+        for label in [note, problem] {
+            label.numberOfLines = 0
+            label.font = .preferredFont(forTextStyle: .subheadline)
+            label.adjustsFontForContentSizeCategory = true
+            form.addArrangedSubview(label)
+        }
+    }
+
+    func textFieldShouldReturn(_ field: UITextField) -> Bool {
+        if let i = fields.firstIndex(of: field), i < 2 { fields[i + 1].becomeFirstResponder() }
+        else { field.resignFirstResponder() }
+        return true
+    }
+
+    @objc private func cancel() {
+        fields[2].text = nil
+        dismiss(animated: true)
+    }
+
+    @objc private func commit() {
+        do {
+            try save(fields[0].text ?? "", fields[1].text ?? "", fields[2].text ?? "")
+            fields[2].text = nil
+            dismiss(animated: true, completion: saved)
+        } catch {
+            problem.text = error.localizedDescription
+            problem.isHidden = false
+            view.endEditing(true)
+            view.layoutIfNeeded()
+            scroll.scrollRectToVisible(problem.convert(problem.bounds, to: scroll), animated: true)
+            UIAccessibility.post(notification: .layoutChanged, argument: problem)
+        }
     }
 }

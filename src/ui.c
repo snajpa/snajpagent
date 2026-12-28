@@ -4437,7 +4437,13 @@ snag_ui_orientation(struct snag_ui *ui, const struct snag_session *session, bool
                                          .resumed = resumed,
                                          .queue_armed = session->queue_armed}}};
     message.command.label = session->id;
-    return send_message(ui, &message, session->cwd);
+    const char *cwd = session->cwd;
+#ifdef SNAJPAGENT_IOS
+    /* A container path can fill a phone screen and changes between installs. */
+    const char *home = getenv("HOME");
+    if (home && !strcmp(home, cwd)) cwd = "~";
+#endif
+    return send_message(ui, &message, cwd);
 }
 
 struct history_replay {
