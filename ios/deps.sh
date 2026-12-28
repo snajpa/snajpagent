@@ -47,8 +47,8 @@ compile() {
 extract https://github.com/akheron/jansson/releases/download/v2.14.1/jansson-2.14.1.tar.gz \
     2521cd51a9641d7a4e457f7215a4cd5bb176f690bc11715ddeec483e85d9e2b3 jansson LICENSE
 compile jansson -DJANSSON_BUILD_DOCS=OFF -DJANSSON_WITHOUT_TESTS=ON -DJANSSON_EXAMPLES=OFF
-extract https://pyyaml.org/download/libyaml/yaml-0.2.5.tar.gz \
-    c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4 yaml License
+extract https://codeload.github.com/yaml/libyaml/tar.gz/refs/tags/0.2.5 \
+    fa240dbf262be053f3898006d502d514936c818e422afdcf33921c63bed9bf2e yaml License
 compile yaml
 extract https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz \
     eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3 zstd LICENSE
