@@ -3110,6 +3110,11 @@ append at the end of the logical line. Each key attaches the running session
 first. The pane stays in NORMAL until it has control and the editor is ready.
 If attachment fails, use :recover to review any retained input as unsent text.
 .PP
+If the editor disconnects during INSERT, the pane shows RECOVER. Further
+typing stays in that pane. Press Escape and use :recover to review the text
+before reconnecting with :attach. After Ctrl-Z, INSERT resumes when the
+workspace regains control and the editor is ready.
+.PP
 Clicking an attached writable pane also enters INSERT. INSERT accepts
 text, literal bracketed paste, arrows, Home/End and Backspace/Delete.
 .PP

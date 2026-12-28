@@ -1695,7 +1695,9 @@ commands report briefly and leave the buffer unchanged.
 INSERT requires control of a writable conversation. Keep the pane in NORMAL
 while attaching and until the editor has the owner's draft. Apply the requested
 cursor placement before the first typed character. On refusal, keep queued
-text for explicit `:recover` only. Losing control returns the pane to NORMAL.
+text for explicit `:recover` only. If an editor disconnects during
+INSERT, RECOVER retains further input as text until Escape. After suspension,
+restore INSERT only once the owner and editor are ready again.
 Stored history needs an explicit `:session` to start its owner.
 
 In composer NORMAL, support the same applicable motions plus `i a I A o O`,

@@ -201,7 +201,7 @@ struct vm_read {
 
 /* Typeahead goes only to the requesting pane while the owner and editor
  * handshake. Escape and focus changes cancel entry into INSERT. */
-enum insert_state { VM_NORMAL, VM_INSERT, VM_ATTACHING };
+enum insert_state { VM_NORMAL, VM_INSERT, VM_ATTACHING, VM_RETAIN };
 
 struct vm {
     struct snag_web *web;
@@ -3829,6 +3829,9 @@ native_broker_step(struct vm *vm, struct vm_native *native)
      * continuing to drain later feedback on this same duplex channel. */
     const char *type = snag_json_string(message, "type");
     if (rc > 0 && type && !strcmp(type, "input") &&
+        /* Clearing the editor has no owner action. Queuing this empty event
+         * behind its own feedback receipt would block :attach on timeout. */
+        json_integer_value(json_object_get(message, "action")) != SNAG_TERM_CANCEL &&
         (!native_receiving(c) || c->channel.output)) {
         if (!native->pending_actions) native->pending_actions = json_array();
         if (!native->pending_actions) {
@@ -5211,7 +5214,8 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
             if (event->kind == SNAG_VM_PASTE_END || (event->kind == SNAG_VM_KEY &&
                 event->key == 'c' && control)) native->pending_paste = false;
             changed(vm);
-            notice(vm, "Input retained until the standalone frontend is ready");
+            notice(vm, vm->insert == VM_RETAIN ? "Input retained; Escape then :recover" :
+                "Input retained until the standalone frontend is ready");
             return 0;
         }
     }
@@ -6628,6 +6632,7 @@ static const char *
 input_mode(const struct vm *vm, const struct vm_window *window)
 {
     return vm->mode ? "COMMAND-LINE" : vm->insert == VM_INSERT ? "INSERT" :
+        vm->insert == VM_RETAIN ? "RECOVER" :
         window->visual.kind == SNAG_VM_SELECT_LINE ? "VISUAL LINE" :
         window->visual.kind == SNAG_VM_SELECT_BLOCK ? "VISUAL BLOCK" :
         window->visual.kind ? "VISUAL" : "NORMAL";
@@ -7871,13 +7876,18 @@ interactive(struct vm *vm)
                 if (connection) snag_vm_connection_close(connection);
             }
         }
-        if (vm->insert) {
+        if (vm->insert && !vm->detach_suspend && !vm->suspend) {
             struct vm_window *window = &vm->windows[vm->focus];
             struct vm_native *editor = pane_editor(vm, window);
-            if ((vm->insert == VM_INSERT && !controlled(focused_connection(vm))) ||
-                (vm->insert == VM_ATTACHING && !editor) ||
-                (editor && (native_disconnected(editor) ||
-                    (editor->terminal && !controlled(focused_connection(vm)))))) {
+            bool lost = !controlled(focused_connection(vm));
+            if (vm->insert != VM_RETAIN && editor && editor->terminal &&
+                (native_disconnected(editor) || lost)) {
+                /* A failed handshake never enters INSERT. Losing an editor while
+                 * typing must not turn its next keystrokes into NORMAL commands. */
+                if (vm->insert == VM_ATTACHING) leave_composer(vm);
+                else vm->insert = VM_RETAIN;
+                vm->dirty = true;
+            } else if (!editor && (vm->insert != VM_INSERT || lost)) {
                 leave_composer(vm);
                 vm->dirty = true;
             }
@@ -7903,6 +7913,8 @@ interactive(struct vm *vm)
         if (vm->suspend) {
             vm->suspend = false;
             if (snag_term_can_suspend() && save(vm, NULL) == 0) {
+                if (vm->insert == VM_INSERT && vm->windows[vm->focus].native)
+                    vm->insert = VM_ATTACHING;
                 for (struct snag_vm_connection *c = vm->connections; c; c = c->next)
                     snag_vm_connection_close(c);
                 while (vm->native) {

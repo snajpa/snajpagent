@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Keep unsent text for `:recover` if a Vim editor disconnects mid-word.
+  Reconnect after a cancelled draft and return to INSERT after Ctrl-Z
+  when the editor regains control.
 - Redraw terminal spinners with streaming output to avoid extra frames.
 - Switch tabs from the list on iOS, correct provider settings in place and
   tap Edit to compose. Streaming updates reuse unchanged terminal rows.
