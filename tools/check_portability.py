@@ -57,8 +57,9 @@ def main() -> int:
     require(re.search(r"#if defined\(__linux__\).*?#define SNAJPAGENT_HAVE_PTY 1.*?#include <pty\.h>",
                       tools, re.DOTALL) is not None,
             "Linux PTY branch must define capability and include <pty.h>")
-    require(re.search(r"#elif defined\(__APPLE__\).*?#define SNAJPAGENT_HAVE_PTY 1.*?#include <sys/ioctl\.h>.*?#include <util\.h>",
-                      tools, re.DOTALL) is not None,
+    require(re.search(r"#elif \(defined\(__APPLE__\) && !defined\(SNAJPAGENT_IOS\)\)"
+                      r"[^#]*#define SNAJPAGENT_HAVE_PTY 1\s+"
+                      r"#include <sys/ioctl\.h>\s+#include <util\.h>", tools) is not None,
             "macOS PTY branch must define capability and include <util.h>")
     require("#if defined(SNAJPAGENT_HAVE_PTY)\nstatic void\nhost_winsize" in tools,
             "PTY helper implementation must be guarded by capability, not by one OS")

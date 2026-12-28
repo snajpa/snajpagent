@@ -245,7 +245,7 @@ class PortabilityTests(unittest.TestCase):
             self.check_source(before, after)
 
     def test_mac_pty_capability_cannot_disappear(self):
-        before = ('#elif defined(__APPLE__) || defined(__OpenBSD__) || defined(__NetBSD__)\n'
+        before = ('    defined(__OpenBSD__) || defined(__NetBSD__)\n'
                   '#define SNAJPAGENT_HAVE_PTY 1')
         after = before.replace('\n#define SNAJPAGENT_HAVE_PTY 1', '')
         with self.assertRaisesRegex(SystemExit, 'macOS PTY branch'):
