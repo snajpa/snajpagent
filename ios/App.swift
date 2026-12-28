@@ -43,6 +43,7 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
     private var files: Files!
     private var workspace: Workspace?
     private var settingsImport = false
+    private var exportDirectory: URL?
     private var stopAction: (() -> Void)?
     private var saved: String? {
         get { UserDefaults.standard.string(forKey: "workspace") }
@@ -331,7 +332,16 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
         picker.delegate = self
         present(picker, animated: true)
     }
+    private func clearExport() {
+        guard let directory = exportDirectory else { return }
+        exportDirectory = nil
+        try? FileManager.default.removeItem(at: directory)
+    }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        clearExport()
+    }
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        if exportDirectory != nil { clearExport(); return }
         guard let file = urls.first else { return }
         let settings = settingsImport
         let receive = { [weak self] in
@@ -352,7 +362,14 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
             let alert = UIAlertController(title: "Export from ~/work", message: nil, preferredStyle: .actionSheet)
             for file in list {
                 alert.addAction(UIAlertAction(title: file.lastPathComponent, style: .default) { [weak self] _ in
-                    self?.present(UIDocumentPickerViewController(forExporting: [file], asCopy: true), animated: true)
+                    guard let self else { return }
+                    do {
+                        let copy = try files.snapshot(file)
+                        exportDirectory = copy.deletingLastPathComponent()
+                        let picker = UIDocumentPickerViewController(forExporting: [copy], asCopy: true)
+                        picker.delegate = self
+                        present(picker, animated: true)
+                    } catch { status.text = error.localizedDescription }
                 })
             }
             alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))

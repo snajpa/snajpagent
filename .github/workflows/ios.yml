@@ -3,7 +3,12 @@ name: iOS development
 on:
   workflow_dispatch:
   push:
-    branches: [feat/ios-terminal]
+    branches: [feat/ios-terminal, master]
+    paths:
+      - 'ios/**'
+      - 'tests/ios_*'
+      - 'tests/test_ios.py'
+      - '.github/workflows/ios.yml'
 permissions:
   contents: read
 jobs:
@@ -24,6 +29,10 @@ jobs:
         with:
           path: build/ios/${{ matrix.sdk }}/deps
           key: ios-${{ matrix.sdk }}-${{ hashFiles('ios/deps.sh', 'nix/libvterm-frontend.patch', 'nix/curl-mbedtls-write.patch', 'src/unicode.h') }}
+      - if: matrix.sdk == 'iphonesimulator'
+        run: |
+          swiftc -swift-version 5 ios/Files.swift tests/ios_files.swift -o "$RUNNER_TEMP/ios-files"
+          "$RUNNER_TEMP/ios-files"
       - run: ios/build.sh ${{ matrix.sdk }}
       - if: matrix.sdk == 'iphonesimulator'
         run: python3 -B tests/ios_simulator.py

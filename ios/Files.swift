@@ -92,6 +92,34 @@ struct Files {
         return dest.lastPathComponent
     }
 
+    // The agent can change a file while the destination picker is open.
+    // Hand the picker a copy of the regular file checked at selection time.
+    func snapshot(_ file: URL) throws -> URL {
+        guard file.deletingLastPathComponent().path == work.path,
+              !file.lastPathComponent.hasPrefix(".") else { throw Problem.file }
+        let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { throw Problem.file }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_nlink == 1 else { throw Problem.file }
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: false,
+                               attributes: [.posixPermissions: 0o700])
+        do {
+            let dest = tmp.appendingPathComponent(file.lastPathComponent)
+            let out = open(dest.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+            guard out >= 0 else { throw Problem.file }
+            let rc = fcopyfile(fd, out, nil, copyfile_flags_t(COPYFILE_DATA))
+            guard close(out) == 0, rc == 0 else { throw Problem.file }
+            return dest
+        } catch {
+            try? fm.removeItem(at: tmp)
+            throw error
+        }
+    }
+
     func exports() throws -> [URL] {
         let fm = FileManager.default
         let names = try fm.contentsOfDirectory(at: work, includingPropertiesForKeys: nil,
