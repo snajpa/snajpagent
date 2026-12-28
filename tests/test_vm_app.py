@@ -10,6 +10,10 @@ import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import tmux_terminal as harness
 
 BINARY = os.path.abspath(sys.argv.pop(1))
 
@@ -110,6 +114,43 @@ class Display(unittest.TestCase):
         self.until(lambda: len(self.tabs) == 1 and self.focus == 2)
         self.send('tab')  # All sessions after hiding an owner.
         self.until(lambda: len(self.tabs) == 2 and self.tabs[1][1] == 'sessions')
+        self.send('stop')
+        self.assertEqual(self.proc.wait(timeout=8), 0)
+
+    def test_prompt_repaint(self):
+        self.send('stop')
+        self.assertEqual(self.proc.wait(timeout=5), 0)
+        provider = harness.FakeResponses()
+        self.addCleanup(provider.close)
+        provider.runtime_handler = lambda h, r, s: provider.reply(
+            h, provider.response_body(s, 'reply-marker').encode(), close_header=True)
+        config = Path(self.home) / 'config.ini'
+        harness.write_irc_config(config, provider.port, 'host-model')
+        config.chmod(0o600)
+        with patch.dict(os.environ, HOME=self.home, SNAJPAGENT_IRC_UI_KEY='irc-ui-secret'):
+            self.start('-N', 'repaint')
+        self.send('resize', 24, 64, False)
+        self.send('new', 'Notes')
+        self.until(lambda: self.tabs[0][4] and 'host-model' in str(self.grid[6:]))
+        self.send('edit')
+        self.send('edit')
+        self.send('key', 'probe')
+        self.until(lambda: 'probe' in str(self.grid[6:]))
+        self.send('resize', 25, 64, False)
+        self.until(lambda: self.grid[0] == 25)
+        lines = [''] * self.grid[0]
+
+        def reply():
+            for row in self.grid[6:]:
+                lines[row[0]] = ''.join(row[5::5])
+            # Never publish just the erase between the old and new prompt.
+            self.assertIn('host-model', ''.join(lines))
+            return 'reply-marker' in ''.join(lines)
+
+        reply()
+        self.send('key', '\r')
+        self.until(reply)
+        self.assertEqual(provider.requests[0]['latest'].strip(), 'probe')
         self.send('stop')
         self.assertEqual(self.proc.wait(timeout=8), 0)
 

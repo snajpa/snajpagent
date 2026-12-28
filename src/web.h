@@ -4,6 +4,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #define SNAG_WEB_HOST "snajpagent-web"
 
@@ -23,6 +24,7 @@ int snag_web_wait(struct snag_web *, int *signal_number);
 void snag_web_size(const struct snag_web *, size_t *, size_t *);
 /* Share the workspace poll, decoder and composed frame. HTTP never calls
  * back into the workspace while it owns a request or client slot. */
+void snag_grid_pty_output(uint64_t *at, uint64_t *by);
 void snag_web_pty_output(struct snag_web *);
 bool snag_web_settling(const struct snag_web *);
 size_t snag_web_poll(struct snag_web *, struct pollfd *, int *);

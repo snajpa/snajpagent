@@ -237,6 +237,7 @@ struct vm {
     struct snag_vm_grid grid;
     struct snag_vm_input input;
 #ifndef _WIN32
+    uint64_t app_paint_at, app_paint_by;
     struct pollfd *pollfds;
     size_t pollfd_capacity;
 #endif
@@ -1032,7 +1033,10 @@ native_step(struct vm *vm, struct vm_native *native)
     size_t before = snag_vm_terminal_history_rows(native->terminal);
     int progress = snag_vm_terminal_step(native->terminal);
 #ifndef _WIN32
-    if (progress > 0) snag_web_pty_output(vm->web);
+    if (progress > 0) {
+        if (vm->app) snag_grid_pty_output(&vm->app_paint_at, &vm->app_paint_by);
+        snag_web_pty_output(vm->web);
+    }
 #endif
     size_t after = snag_vm_terminal_history_rows(native->terminal);
     vm->reading_input = reading;
@@ -7080,6 +7084,16 @@ draw(struct vm *vm)
     size_t rows = vm->app ? vm->app_rows : snag_term_host_rows();
     size_t columns = vm->app ? vm->app_columns : snag_term_host_columns();
 #ifndef _WIN32
+    if (vm->app_paint_at) {
+        /* Leave the delta base untouched until the prompt repaint settles.
+         * The existing prompt timer wakes the poll even if output stops. */
+        if (snag_monotonic_ms() < vm->app_paint_at) {
+            vm->prompt_due = vm->app_paint_at;
+            vm->dirty = false;
+            return 0;
+        }
+        vm->app_paint_at = vm->app_paint_by = 0u;
+    }
     if (vm->browser) {
         /* Keep the last published grid as the delta base. A terminal with
          * a browser mirror still flushes its local output immediately. */

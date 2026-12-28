@@ -63,6 +63,9 @@ sequences, dimensions, numeric focus IDs and fixed menu actions. Keys enter
 the existing Vim input decoder. The workspace sends its resume ID, window
 IDs, titles, focus, session IDs, attachment, activity and voice state, plus
 the same changed grid rows used by the browser.
+As in the browser, a burst of PTY output gets 4 ms to settle before the
+workspace composes the next frame, up to 16 ms from the first read. This
+keeps a prompt erase and rewrite together without pausing input or audio.
 The service applies every delta even while the activity is hidden. It can
 coalesce redraws because each published screen retains the unchanged rows.
 Starting or restoring this display opens no web listener. An explicit `:web`

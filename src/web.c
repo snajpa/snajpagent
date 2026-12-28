@@ -152,13 +152,18 @@ done:
  * PTY reads. Allow a short gap between reads, capped at one 60 Hz frame
  * under continuous output. Input and audio keep their ordinary poll cadence. */
 void
+snag_grid_pty_output(uint64_t *at, uint64_t *by)
+{
+    uint64_t now = snag_monotonic_ms();
+    if (!*by) *by = now + 16u;
+    *at = now + 4u;
+    if (*at > *by) *at = *by;
+}
+
+void
 snag_web_pty_output(struct snag_web *s)
 {
-    if (!s || !s->display) return;
-    uint64_t now = snag_monotonic_ms();
-    if (!s->paint_by) s->paint_by = now + 16u;
-    s->paint_at = now + 4u;
-    if (s->paint_at > s->paint_by) s->paint_at = s->paint_by;
+    if (s && s->display) snag_grid_pty_output(&s->paint_at, &s->paint_by);
 }
 
 bool

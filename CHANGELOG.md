@@ -6,7 +6,7 @@
 
 - Switch tabs from the list on iOS, correct provider settings in place and
   tap Edit to compose. Streaming updates reuse unchanged terminal rows.
-
+- Reduce prompt flicker when submitting a message on Android.
 - Run snajpagent on iPhone and iPad with a native terminal, provider setup,
   file import and export, saved workspaces and one live session at a time.
   The experimental device build requires Apple development signing.
