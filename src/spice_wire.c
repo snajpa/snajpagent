@@ -416,9 +416,13 @@ snag_spice_pointer(struct snag_spice *s, int x, int y, int button)
     unsigned char position[11] = {0}, click[3] = {(unsigned char)button};
     spice_put32(position, (uint32_t)x);
     spice_put32(position + 4, (uint32_t)y);
-    if (!message(inputs, 112, position, sizeof(position)) ||
-        (button && (!message(inputs, 113, click, 3) || !message(inputs, 114, click, 3))))
-        s->lost = true;
+    if (!message(inputs, 112, position, sizeof(position))) s->lost = true;
+    if (!button || s->lost) return;
+    /* SPICE reports the complete button state after each transition. */
+    click[1] = (unsigned char)(1u << (button - 1));
+    if (!message(inputs, 113, click, sizeof(click))) s->lost = true;
+    click[1] = 0;
+    if (!message(inputs, 114, click, sizeof(click))) s->lost = true;
 }
 
 bool
