@@ -327,7 +327,10 @@ class Emulator:
              'wrong exported file')
         print('PASS: APK config, IME, tabs, file round trip and background PTY', flush=True)
         self.hide_keyboard()
-        self.enter('/voice devices')
+        self.shell('input text /voice%sdevices')
+        wait(lambda: any('/voicedevices' in ''.join(k.split()) for k in self.ui()),
+             'virtual keyboard reordered /voice devices')
+        self.shell('input keyevent ENTER; sleep .5')
         self.shell('input text aftervoice; sleep .4')
         self.tap('Voice on')
         if self.api >= 36:
@@ -380,7 +383,9 @@ class Emulator:
         self.tap('2  orbit')
         self.hide_keyboard()
         self.shell('input keyevent ESCAPE; sleep .4')
-        self.enter(':wqa')
+        self.shell('input text :wqa')
+        wait(lambda: any(':wqa' in k for k in self.ui()), 'virtual keyboard reordered :wqa')
+        self.shell('input keyevent ENTER; sleep .5')
         wait(lambda: not self.foreground() and not self.pids(), 'owners after save and stop')
         self.shell('wm density 400; sleep 1')
         assert not self.foreground(), 'resize restarted a stopped workspace'

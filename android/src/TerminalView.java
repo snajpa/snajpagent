@@ -8,6 +8,7 @@ import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.text.InputType;
 import android.view.GestureDetector;
+import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -308,6 +309,16 @@ final class TerminalView extends View {
             }
             @Override public boolean performEditorAction(int action) { type("\r"); return true; }
         };
+    }
+
+    @Override public boolean onKeyPreIme(int code, KeyEvent event) {
+        // Android can reorder raw virtual keyboard events on the round trip
+        // through a waking IME. Leave composition and physical keys to it.
+        if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD &&
+            (event.getFlags() & KeyEvent.FLAG_SOFT_KEYBOARD) == 0 && !event.isSystem() &&
+            event.getAction() == KeyEvent.ACTION_DOWN && !KeyEvent.isModifierKey(code))
+            return onKeyDown(code, event);
+        return super.onKeyPreIme(code, event);
     }
 
     @Override public boolean onKeyDown(int code, KeyEvent event) {

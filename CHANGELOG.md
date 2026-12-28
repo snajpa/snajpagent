@@ -8,7 +8,7 @@
   tap Edit to compose. Streaming updates reuse unchanged terminal rows.
 - Tap Edit on Android to type a prompt. Scroll the shortcut row for more
   keys. Tabs stay in place as replies arrive. Reduce prompt flicker when
-  submitting a message.
+  submitting a message. Keep rapid virtual keyboard input in order.
 - Run snajpagent on iPhone and iPad with a native terminal, provider setup,
   file import and export, saved workspaces and one live session at a time.
   The experimental device build requires Apple development signing.
