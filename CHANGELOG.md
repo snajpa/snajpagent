@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Run snajpagent on iPhone and iPad with a native terminal, provider setup,
+  file import and export, saved workspaces and one live session at a time.
+  The experimental device build requires Apple development signing.
 - Build an Android ARM64 CLI and a test APK. The app shows workspace tabs on
   phones and split panes in larger windows. A foreground service keeps sessions
   running after Home. Use the Android picker to import and export files.

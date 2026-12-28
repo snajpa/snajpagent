@@ -343,6 +343,11 @@ For Android ARM64, see the [experimental CLI and terminal app](android/README.md
 The app includes provider login, a session switcher and voice controls that
 stay with the conversation while you inspect other tabs.
 
+For iPhone and iPad, see the [experimental iOS app](ios/README.md). Run one
+live session on the device, reopen saved conversations and exchange documents
+with Files. The Simulator build runs on Apple Silicon. A physical device
+requires development signing.
+
 Official stable binaries update in the background and show a restart banner;
 `[agent] auto_update = false` opts out. Development debug binaries default to
 updates off and follow `latest-dev` when enabled. Ordinary source builds remain

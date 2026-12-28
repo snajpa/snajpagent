@@ -257,6 +257,30 @@ Android can suspend networking or stop processes. The service does not
 restart automatically after a force stop or reboot.
 .PP
 See android/README.md in the source tree for build and emulator instructions.
+.SS "Install on iPhone or iPad"
+The experimental app requires iOS or iPadOS 16 or later.
+Build with ios/build.sh iphoneos and select your team in the generated
+Xcode project for development signing. Use ios/build.sh iphonesimulator
+on an Apple Silicon Mac for a Simulator build. See ios/README.md for
+installation and fixture instructions.
+.PP
+Tap Set up a provider. Check the Responses base URL and enter your model
+ID and API key. Save writes a private configuration on this device. You can
+also import a trusted UTF-8 config.ini up to 64 KiB from the menu. Both
+options replace the configuration. Save and stop before removing config.ini.
+.PP
+Tap + and Create. When connected, tap i, enter a prompt and press Enter.
+Use Esc for NORMAL mode. Tap a tab to focus it. Open All sessions to
+browse saved sessions. The app runs one live session at a time.
+Save & stop interrupts active work and closes the workspace. Start terminal
+restores it. On a saved transcript, choose Resume session to continue.
+Keep the app open during work: iOS can suspend it in the background.
+.PP
+Import file copies a document into ~/work with an import- prefix. Ask the
+agent to read or write files there. Export file lists visible regular files
+directly inside ~/work. Export important results before uninstalling.
+The iOS build omits local shell commands, helper processes, voice, PDF
+rendering, video and office conversion.
 .SS "Install on macOS"
 Choose Apple Silicon, Intel, or the universal executable containing both
 architectures; the downloads target macOS 11 or later. These experimental

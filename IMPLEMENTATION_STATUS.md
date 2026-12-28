@@ -255,6 +255,14 @@ bounding uses on any route when exact counting is unavailable. Configuration
 overrides discovery without altering its cache; explicit efforts remain available.
 Numeric capacity provenance stays independent.
 
+The [experimental iOS app](ios/README.md) embeds the direct session engine
+in a UIKit terminal for ARM64 devices and Simulator. It supports API key setup,
+workspace tabs, split panes, file exchange and one live session. Fixture tests
+cover the display pipes and provider turns across a saved workspace restart.
+The app depends on foreground execution. Subprocesses, voice, document rendering
+and device-code login remain outside this build. Physical device signing and
+store distribution require separate provisioning.
+
 The [experimental Android ARM64 builds](android/README.md) share a native
 executable. The Linux AArch64 download printed its version on an enforcing
 Android 16 emulator but failed to open workspace and audio sockets. The Android

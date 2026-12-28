@@ -1127,6 +1127,17 @@ must reproduce each original payload byte-for-byte. The combined dSYM must
 retain both original UUIDs. This coalescing is packaging, not proof of runtime
 compatibility, signing identity or notarization.
 
+## iOS development builds
+
+The [iPhone and iPad app](ios/README.md) uses UIKit, Foundation and the Apple
+iOS SDK. `ios/build.sh` checks the XcodeGen 2.49.1 archive before generating a
+local project. `ios/deps.sh` verifies source digests and builds static Jansson,
+LibYAML, zstd, patched libvterm, Mbed TLS and patched curl with CMake. The
+app uses SDK zlib and the bundled curl CA extract. The bundle contains license
+notices and its source revision. The device and Simulator archives target
+ARM64 and use separate build directories. XCTest and the Python standard
+library drive the local fixture. No Apple account is needed for the simulator.
+
 ## Android ARM64 development builds
 
 `make android-arm64` cross-compiles for Bionic with NDK 27.0.12077973 on

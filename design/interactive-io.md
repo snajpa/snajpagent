@@ -37,6 +37,24 @@ the user encounters it.
 | Drafts and commands | Both displays use session input and command dispatch. Vim checkpoints unsent pane drafts; restoring a draft is not permission to submit it. | `test_vm_control.py`, `test_vm_terminal.py` |
 | Browser and voice | `cli.c` resolves the listener choice, `web.c` binds it and verifies a returning display, and `web.js` handles input and device consent. Vim owns the grid; a single session uses a PTY. Neither can reuse an earlier microphone grant. | `test_web.py`, `test_web_browser.py` |
 
+### iOS terminal
+
+UIKit displays the same app records as Android. A worker thread owns the
+workspace and its direct session. Each run gets two private pipes. The engine
+polls the supplied input descriptor and writes frame deltas to the output
+descriptor. The reader publishes complete frames to the main queue. A short
+frame must reach the screen without waiting for another write. The app never
+redirects process standard streams or spawns an editor or agent process.
+
+A bound direct channel marks the tab as attached. A second launch is rejected
+before splitting. Save & stop joins the direct owner before another workspace
+starts. The app remembers the workspace ID. A resumed workspace opens saved
+history until the user chooses a session. Resume checks the focused session ID
+and uses the existing session request path. File and provider setup use the
+private app container. The provider form writes the key and endpoint together
+while the workspace is stopped. The foreground lifecycle leaves suspension to
+iOS; there is no background service.
+
 ### Android terminal
 
 The Android service starts the installed executable as `vm --internal-app`.
