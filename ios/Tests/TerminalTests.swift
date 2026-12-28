@@ -11,7 +11,7 @@ final class TerminalTests: XCTestCase {
         capture("welcome")
         setup.tap()
         let url = app.textFields["Base URL"]
-        url.tap()
+        XCTAssertTrue(url.waitForExistence(timeout: 10))
         let base = "http://127.0.0.1:28463/v1"
         url.typeText(base)
         XCTAssertEqual(url.value as? String, base)

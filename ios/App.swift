@@ -526,6 +526,11 @@ private final class ProviderForm: UIViewController, UITextFieldDelegate {
         }
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if !fields.contains(where: { $0.isFirstResponder }) { fields[0].becomeFirstResponder() }
+    }
+
     func textFieldShouldReturn(_ field: UITextField) -> Bool {
         if let i = fields.firstIndex(of: field), i < 2 { fields[i + 1].becomeFirstResponder() }
         else { field.resignFirstResponder() }

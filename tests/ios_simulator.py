@@ -16,8 +16,12 @@ def main():
     runtimes = json.loads(sim('list', 'runtimes', '-j'))['runtimes']
     ios = [r for r in runtimes if r['isAvailable'] and r['name'].startswith('iOS ')]
     runtime = next((r for r in ios if r['version'].startswith('18.')), ios[-1])
+    types = runtime.get('supportedDeviceTypes') or json.loads(sim('list', 'devicetypes', '-j'))['devicetypes']
+    phone = next(t for t in types if t['name'] == 'iPhone 16')
+    pad = next(t for t in types if 'iPad Pro' in t['name'] and '11' in t['name'] and 'M4' in t['name'])
     failed = []
-    for kind, name in [('iPhone-16', 'Phone'), ('iPad-Pro-11-inch-M4', 'Pad')]:
+    for kind, name in [(phone['identifier'], 'Phone'), (pad['identifier'], 'Pad')]:
+        print('Exercising', kind, runtime['identifier'], flush=True)
         try:
             exercise(runtime, kind, name)
         except subprocess.CalledProcessError as e:
@@ -28,8 +32,7 @@ def main():
 
 
 def exercise(runtime, kind, name):
-    device = sim('create', 'snajpagent fixture', 'com.apple.CoreSimulator.SimDeviceType.' + kind,
-                 runtime['identifier'])
+    device = sim('create', 'snajpagent fixture', kind, runtime['identifier'])
     directory = Path('build/ios/iphonesimulator')
     try:
         sim('boot', device)
