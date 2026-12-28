@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Build SPICE against the Windows SDK and VNC and Vim against older BSD
+  headers without relying on newer names or file descriptor flags.
 - Render the UTF-8 session picker prompt correctly when `--resume` checks
   the saved browser setting before opening the terminal.
 - Save a Vim pane’s selected conversation as soon as Tab or Shift-Tab

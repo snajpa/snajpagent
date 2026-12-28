@@ -31,7 +31,6 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <inttypes.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdio.h>
@@ -5735,7 +5734,8 @@ app_request(struct vm *vm, json_t *request)
     }
     char text[64];
     if (!strcmp(op, "focus") && json_integer_value(arg) > 0) {
-        (void)snprintf(text, sizeof(text), "focus %" PRIu64, (uint64_t)json_integer_value(arg));
+        (void)snprintf(text, sizeof(text), "focus %llu",
+            (unsigned long long)json_integer_value(arg));
         op = text;
     } else if (!strcmp(op, "stop")) op = "wqa!";
     else if (!snag_string_in(op, "tab new close help")) return 0;
@@ -7066,7 +7066,8 @@ app_frame(struct vm *vm, size_t row, size_t column, bool visible)
         if (!title || !*title) title = view_names[window->kind];
         bool attached = controlled(c) && (window->native || c->direct);
         bool busy = c && json_is_true(json_object_get(c->state, "active"));
-        if (snag_buf_printf(&out, "%s[%" PRIu64 ",", i ? "," : "", window->id) < 0 ||
+        if (snag_buf_printf(&out, "%s[%llu,", i ? "," : "",
+                (unsigned long long)window->id) < 0 ||
             snag_json_append_string(&out, title, strlen(title)) < 0 ||
             snag_buf_printf(&out, ",%d,\"%s\",%s,%s,%d]", i == vm->focus,
                 window->session_id, attached ? "true" : "false", busy ? "true" : "false",

@@ -37,7 +37,7 @@ enum {
     SURFACE_PRIMARY = 1,
     SURFACE_XRGB = 32,
     SURFACE_ARGB = 96,
-    IMAGE_BITMAP = 0,
+    SPICE_IMAGE_BITMAP = 0,
     IMAGE_SURFACE = 104,
     IMAGE_FLAGS = 1 | 2 | 4,
     BITMAP_RGB555 = 6,
@@ -202,7 +202,8 @@ parse_source(const struct spice_display *d, const unsigned char *p, size_t len,
         *src = surface_source(d);
         return true;
     }
-    if (type != IMAGE_BITMAP || len < IMAGE_DESCRIPTOR_SIZE + BITMAP_HEADER_SIZE) return false;
+    if (type != SPICE_IMAGE_BITMAP || len < IMAGE_DESCRIPTOR_SIZE + BITMAP_HEADER_SIZE)
+        return false;
     uint32_t w = spice_get32(p + 10);
     uint32_t h = spice_get32(p + 14);
     const unsigned char *bitmap = p + IMAGE_DESCRIPTOR_SIZE;

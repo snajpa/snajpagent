@@ -3,6 +3,7 @@
 
 #if SNAJPAGENT_VNC && !defined(_WIN32)
 #include "convert.h"
+#include "fs.h"
 #include "http.h"
 #include "media.h"
 #include "process_host.h"
@@ -250,8 +251,8 @@ vnc_password(const char *root, const char *name, const char *user,
     snag_buf_free(&path);
     struct stat st;
     size_t read_size = 0;
-    if (fd < 0 || fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
-        (st.st_mode & 077)) goto inaccessible;
+    if (fd < 0 || snag_fd_cloexec(fd) < 0 || fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) ||
+        st.st_uid != geteuid() || (st.st_mode & 077)) goto inaccessible;
     while (read_size < SNAG_VNC_PASSWORD_CAP) {
         ssize_t n = read(fd, password + read_size, SNAG_VNC_PASSWORD_CAP - read_size);
         if (n < 0 && errno == EINTR) continue;
