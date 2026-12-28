@@ -180,6 +180,10 @@ TEST_BIN += tests/test_app_skills
 TEST_BIN += tests/test_audio_flac
 TEST_BIN += tests/test_audio_backend
 TEST_BIN += tests/test_miniaudio_resampling
+ifeq ($(WITH_SPICE),1)
+SPICE_TESTS = tests/test_spice_display tests/test_spice_cd tests/test_spice_dav
+TEST_BIN += $(SPICE_TESTS)
+endif
 BUILD_INPUTS = build/.build-inputs
 VERSION_INPUT = build/.build-version
 # Only these translation units embed the Git version or display identity.
@@ -322,6 +326,12 @@ tests/.transport-obj/%.o: %.c
 		$(CFLAGS) $(DEPFLAGS) -Isrc -c $< -o $@
 
 tests/test_base: src/pcm.c src/pcm.h $(PLATFORM_SRC) src/convert.c src/office_confine.c src/office.h src/session_host.h src/session_relay.h tests/test_base.c src/base.h src/fs.h src/term_host.h src/wake.h src/net.h src/process_host.h
+
+ifeq ($(WITH_SPICE),1)
+$(SPICE_TESTS): tests/test_spice_%: tests/test_spice_%.c src/spice_%.c $(PLATFORM_SRC) $(HEADERS)
+	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CFLAGS) $(LDFLAGS) -Isrc \
+		-o $@ $(filter %.c,$^) $(LDLIBS)
+endif
 
 tests/test_metrics: $(PLATFORM_SRC) src/base.c src/metrics.c tests/test_metrics.c src/base.h src/fs.h src/store.h src/metrics.h
 
@@ -580,6 +590,9 @@ check: $(BIN) $(TEST_BIN) build/voice-eval-driver
 	./tests/test_batch_poll
 	SNAJPAGENT_TEST_WITH_PDF=$(WITH_PDF) python3 tests/test_pdf.py ./$(BIN)
 ifeq ($(WITH_SPICE),1)
+	./tests/test_spice_display
+	./tests/test_spice_cd
+	./tests/test_spice_dav
 	python3 tests/test_spice.py ./$(BIN)
 endif
 	python3 tests/test_top.py ./$(BIN)

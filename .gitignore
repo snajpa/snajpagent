@@ -93,3 +93,6 @@ __pycache__/
 !/www/latest-dev/*.json
 
 /ios/snajpagent.xcodeproj/
+/tests/test_spice_display
+/tests/test_spice_cd
+/tests/test_spice_dav
