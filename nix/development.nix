@@ -25,6 +25,15 @@ let
     };
   };
   voice = import ./voice-rtc.nix { inherit pkgs; target = pkgs; };
+  ssh = import ./ssh.nix {
+    inherit pkgs;
+    tls = voice.tls;
+    cmakeLibrary = pkg: flags: dependencies: pkgs.stdenv.mkDerivation (pkg // {
+      nativeBuildInputs = [ pkgs.cmake pkgs.ninja ];
+      buildInputs = dependencies;
+      cmakeFlags = flags ++ [ "-DCMAKE_INSTALL_LIBDIR=lib" ];
+    });
+  };
   whisper = pkgs.stdenv.mkDerivation ((import ./whisper-source.nix { inherit pkgs; }) // {
     nativeBuildInputs = [ pkgs.cmake pkgs.ninja ];
     cmakeFlags = (import ./whisper-flags.nix) ++ [
@@ -43,6 +52,10 @@ let
     pkgs.cargo pkgs.rustc pkgs.tmux pkgs.unixtools.ps pkgs.less pkgs.groff pkgs.mandoc pkgs.nix
   ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.libreoffice ];
   environment = ''
+    export SSH_CFLAGS="-I${ssh}/include"
+    export SSH_LIBS="${ssh}/lib/libssh.a $(pkg-config --static --libs mbedcrypto)"
+    export WITH_SSH=1
+    export WIREGUARD_ARCHIVE=${import ./wireguard.nix { inherit pkgs; }}
     export MINIAUDIO_CFLAGS="-isystem ${miniaudio}"
     export RTC_CFLAGS="-DRTC_STATIC -I${lib.getDev voice.rtc}/include"
     export RTC_LIBS="-L${lib.getLib voice.rtc}/lib -ldatachannel \

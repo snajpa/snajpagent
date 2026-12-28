@@ -4,8 +4,19 @@
 
 ## Unreleased
 
-- Build SPICE against the Windows SDK and VNC and Vim against older BSD
-  headers without relying on newer names or file descriptor flags.
+## 0.99.11 — December 28, 2026
+
+- Configure named machines in `remotes.json`. Share one native SSH login
+  across commands, SFTP file copies, VNC and named services on Linux, macOS
+  and BSD. Pin verified server keys in the active dotdir’s `known_hosts`.
+  Start an interactive session with `snajpagent remote --ssh NAME`.
+- Start and stop native WireGuard client and server profiles on Linux and
+  macOS. Check peer handshake times without exposing private keys.
+- Use the native VNC client on POSIX to view and control a desktop over SSH
+  or a trusted network. Credentials stay in a local password file.
+- Open several VM consoles over private Unix sockets with the native SPICE
+  client. Watch for screen changes, send keys and clicks, insert a read-only
+  ISO or share a folder over WebDAV. Folder writes require explicit opt-in.
 - Render the UTF-8 session picker prompt correctly when `--resume` checks
   the saved browser setting before opening the terminal.
 - Save a Vim pane’s selected conversation as soon as Tab or Shift-Tab
@@ -13,6 +24,16 @@
 - Keep unsent text for `:recover` if a Vim editor disconnects mid-word.
   Reconnect after a cancelled draft and return to INSERT after Ctrl-Z
   when the editor regains control.
+- In Vim NORMAL mode, `i`, `Insert`, `a`, `I` and `A` attach the running
+  session before entering INSERT. `A` appends at line end on the first
+  attachment, too. The pane stays in NORMAL if attachment fails.
+- Resume Vim session panes at live output on POSIX. Reattach running agents
+  and restart stopped ones once per session, including after `:wqa`. Saved
+  keystrokes remain available through `:recover` while the editor accepts new input.
+- Open Vim `:help` in its own split. Press `q` or use `:q` to return to the
+  original pane with its session and draft intact.
+- Show queued voice requests and accepted follow-ups before the final transcript.
+- Return native voice follow-up answers while unrelated commands are still running.
 - Redraw terminal spinners with streaming output to avoid extra frames.
 - Switch tabs from the list on iOS, correct provider settings in place and
   tap Edit to compose. Streaming updates reuse unchanged terminal rows.
@@ -30,29 +51,8 @@
   Mute or stop it from any tab. Manage provider logins, the default model,
   voice and text size in Settings. Save & stop includes sessions hidden
   with Close tab.
-- The `spice` tool is included by default. Standalone builds link both
-  desktop clients without a Python or SPICE runtime. Open multiple named
-  VM consoles on private Unix sockets. Send keys and clicks to one VM and watch one or
-  all screens for changed pixels with a configurable interval and margin.
-  Each console can also present a read-only USB CD from an ISO and share a
-  host folder over WebDAV. Folder writes require explicit opt-in.
-- Configure named POSIX endpoints for SSH commands, SCP transfers, WireGuard
-  client and server profiles, and VNC desktops. Connect IRC in either direction
-  over SSH or use the WireGuard addresses directly. Share one SSH login across
-  commands, desktops, IRC, providers and MCP servers. Select services by name
-  with `route` and open required connections at startup from the active config.
-  The linked VNC client uses the configured endpoint and password file without
-  a Python environment.
-- In Vim NORMAL mode, `i`, `Insert`, `a`, `I` and `A` attach the running
-  session before entering INSERT. `A` appends at line end on the first
-  attachment, too. The pane stays in NORMAL if attachment fails.
-- Resume Vim session panes at live output on POSIX. Reattach running agents
-  and restart stopped ones once per session, including after `:wqa`. Saved
-  keystrokes remain available through `:recover` while the editor accepts new input.
-- Open Vim `:help` in its own split. Press `q` or use `:q` to return to the
-  original pane with its session and draft intact.
-- Show queued voice requests and accepted follow-ups before the final transcript.
-- Return native voice follow-up answers while unrelated commands are still running.
+- Build SPICE against the Windows SDK and VNC and Vim against older BSD
+  headers without relying on newer names or file descriptor flags.
 - Fetch the pinned NetBSD 10.1 build sets from the NetBSD archive first.
 - Add a second archive for the pinned FreeBSD 5.1 and 8.4 build images.
 

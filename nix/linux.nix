@@ -146,6 +146,16 @@ let
     '';
     preFixup = "";
   }));
+  ssh = import ./ssh.nix {
+    inherit pkgs tls;
+    cmakeLibrary = pkg: flags: dependencies: staticFixed.stdenv.mkDerivation (pkg // {
+      nativeBuildInputs = [ pkgs.cmake pkgs.ninja ];
+      buildInputs = dependencies;
+      cmakeFlags = flags ++ [ "-DCMAKE_INSTALL_LIBDIR=lib" ];
+      env.NIX_CFLAGS_COMPILE = sections;
+      dontStrip = true;
+    });
+  };
   tls = voice.tls;
   archive = (staticFixed.libarchive.override { openssl = null; }).overrideAttrs (old: {
     buildInputs = (old.buildInputs or []) ++ [ staticFixed.nettle ];
@@ -277,6 +287,10 @@ in {
         'WITH_SPICE=1'
         "SPICE_CFLAGS=$($PKG_CONFIG --cflags mbedcrypto)"
         "SPICE_LIBS=$($PKG_CONFIG --static --libs mbedcrypto)"
+        "WIREGUARD_ARCHIVE=${import ./wireguard.nix { inherit pkgs; }}"
+        'WITH_SSH=1'
+        "SSH_CFLAGS=-I${ssh}/include"
+        "SSH_LIBS=${ssh}/lib/libssh.a $($PKG_CONFIG --static --libs mbedcrypto)"
         'WITH_VNC=1'
         "VNC_CFLAGS=$($PKG_CONFIG --cflags mbedcrypto libpng)"
         "VNC_LIBS=$($PKG_CONFIG --static --libs mbedcrypto libpng)"

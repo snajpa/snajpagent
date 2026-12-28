@@ -49,7 +49,6 @@ struct managed_process {
     struct snag_child child;
     bool pinned;
     bool private_output;
-    bool keep_monitor;
     bool stdin_open;
     bool child_done;
     bool output_incomplete;
@@ -607,7 +606,7 @@ process_read(struct managed_process *proc, unsigned int stream, char *error, siz
     unsigned char bytes[SNAG_TOOL_IO_CHUNK];
     ssize_t n = snag_child_read(&proc->child, stream, bytes, sizeof(bytes));
     if (n > 0) {
-        /* wg-quick can echo profile lines, keys or hooks even on failure. */
+        /* Only the status operation has public output. */
         if (proc->private_output) return 0;
         if (snag_buf_append(&output->pending, bytes, (size_t)n) < 0 ||
             redact_output(proc, stream, false, error, error_size) < 0)
@@ -800,9 +799,7 @@ snag_tools_collect(
         /* Keep the exited leader unreaped until collection: its PID/group
          * cannot be reused while draining descendants or closing the job. */
         if (!proc->child.reaped) {
-            /* wg-quick up owns a background route monitor until wg-quick down. */
-            if (!proc->keep_monitor || proc->closing)
-                snag_child_signal(&proc->child, SNAG_CHILD_KILL);
+            snag_child_signal(&proc->child, SNAG_CHILD_KILL);
             if (snag_child_reap(&proc->child) < 0) goto out;
         }
         reason = proc->output_incomplete ? "output_drain_timeout" : NULL;
@@ -899,9 +896,6 @@ start_command(const char *handle, const char *command, const struct snag_respons
         if (!strcmp(remote->name, "wireguard")) {
             const char *action = snag_json_string(remote->arguments, "action");
             proc->private_output = strcmp(action, "status") != 0;
-#ifdef __APPLE__
-            proc->keep_monitor = !strcmp(action, "up");
-#endif
         }
     } else if (snag_child_spawn(&proc->child, shell, command, workdir, env, pty) < 0) {
         snag_errorf(error, error_size, "cannot start tool process: %s", strerror(errno));

@@ -2,7 +2,6 @@
 #include "tools_remote.h"
 
 #if SNAJPAGENT_VNC && !defined(_WIN32)
-#include "convert.h"
 #include "fs.h"
 #include "http.h"
 #include "media.h"
@@ -176,28 +175,13 @@ out:
 
 static int
 vnc_ssh(struct vnc_connection *c, const struct snag_config *config, const json_t *profile,
-    const char *dir, const char *host, int port, char *error, size_t size)
+    const char *dir, int port, char *error, size_t size)
 {
-    struct snag_ssh ssh = {0};
-    char target[32];
-    char *program = NULL;
     char *env[8] = {0};
     size_t count = 0;
     int rc = -1;
-    if (snag_ssh_options(&ssh, config, profile, false, error, size) < 0) goto out;
-    program = snag_find_program("ssh");
-    if (!program) {
-        snag_errorf(error, size, "OpenSSH client is unavailable");
-        goto out;
-    }
-    snprintf(target, sizeof(target), "127.0.0.1:%d", port);
-    ssh.args[0] = program;
-    ssh.args[ssh.count++] = "-W";
-    ssh.args[ssh.count++] = target;
-    ssh.args[ssh.count++] = host;
-
     /* Keep the VNC worker's previous environment boundary, including the SSH agent. */
-    const char *inherit[] = {"PATH", "SSH_AUTH_SOCK"};
+    const char *inherit[] = {"SSH_AUTH_SOCK"};
     for (size_t i = 0; i < sizeof(inherit) / sizeof(*inherit); ++i) {
         char *value = snag_environment(inherit[i]);
         if (!value) continue;
@@ -222,16 +206,11 @@ vnc_ssh(struct vnc_connection *c, const struct snag_config *config, const json_t
     }
     env[count++] = snag_strdup_checked("LC_ALL=C", 32u);
     if (!env[count - 1] || vnc_checkpoint(c) < 0) goto out;
-    if (snag_child_spawn_host_env(&c->ssh, ssh.args, env) < 0) {
-        snag_errorf(error, size, "Cannot start OpenSSH for VNC");
-        goto out;
-    }
+    if (snag_ssh_desktop(&c->ssh, config, profile, port, env, error, size) < 0) goto out;
     c->via_ssh = true;
     rc = 0;
 out:
     for (size_t i = 0; i < count; ++i) free(env[i]);
-    free(program);
-    snag_ssh_free(&ssh);
     return rc;
 }
 
@@ -363,7 +342,7 @@ snag_vnc(const struct snag_response_item *call, const struct snag_config *config
     strcpy(message, "VNC operation failed");
     if (json_is_true(json_object_get(profile, "vnc_direct"))) {
         if (vnc_direct(&conn, host, port) < 0) goto out;
-    } else if (vnc_ssh(&conn, config, profile, session->dir_path, host, port, message,
+    } else if (vnc_ssh(&conn, config, profile, session->dir_path, port, message,
             sizeof(message)) < 0) goto out;
 
     rc = snag_rfb_connect(&rfb, user, (const char *)password);

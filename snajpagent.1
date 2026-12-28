@@ -1,5 +1,5 @@
 .\" SPDX-License-Identifier: GPL-2.0-only
-.TH SNAJPAGENT 1 "December 26, 2026" "snajpagent" "User Commands"
+.TH SNAJPAGENT 1 "December 28, 2026" "snajpagent" "User Commands"
 .SH NAME
 snajpagent \- terminal coding agent with built-in IRC
 .SH SYNOPSIS
@@ -61,6 +61,13 @@ snajpagent \- terminal coding agent with built-in IRC
 .RI [ --dotdir " PATH]"
 .RI [ -- ]
 .RI [ COMMAND " ARG ...]"
+.br
+.B snajpagent remote
+.RI [ --config " PATH]"
+.RI [ --dotdir " PATH]"
+.B --ssh
+.I NAME
+.RI [ AGENT_ARG " ...]"
 .br
 .B snajpagent vm
 .RI [ "-w [LISTEN] | --no-web" ]
@@ -2205,11 +2212,13 @@ applies to live and retained chat; it does not change mention admission or
 turn history into fresh instructions.  Color-disabled output has no escapes.
 .SH "Terminal file transfers"
 .SS "Remote terminal mode (snajpagent remote)"
-On the POSIX workstation, wrap the connection with the native client:
+On Linux, macOS or BSD, open a terminal on a configured SSH machine.
+For the host, user and verified host key, see Configured machines.
+Run the client on your workstation:
 .PP
 .nf
-    snajpagent remote ssh -t target snajpagent
-    snajpagent remote mosh target snajpagent
+    snajpagent remote --ssh desk
+    snajpagent remote --ssh desk vm
 .fi
 .PP
 The workstation wrapper owns file selection and the download destination.
@@ -2217,15 +2226,23 @@ Use /session detach in the agent to return to the shell while work continues.
 Reconnect to the running agent through the wrapper:
 .PP
 .nf
-    snajpagent remote ssh -t target snajpagent --attach SESSION_ID
-    snajpagent remote mosh target snajpagent --attach SESSION_ID
+    snajpagent remote --ssh desk --attach SESSION_ID
 .fi
 .PP
-Omit SESSION_ID to choose from running sessions.
-Keep the workstation wrapper outside SSH when reconnecting so file transfers
-use the current workstation terminal.
+Omit SESSION_ID to choose from running sessions. The built-in client
+requests a terminal and starts snajpagent on the remote account's PATH.
+Arguments after the name go to the remote program. The account needs a
+POSIX-compatible shell. Put workstation options before --ssh.
 .PP
-The syntax is
+To use a separate program, name it explicitly. These examples need the
+corresponding client on your workstation:
+.PP
+.nf
+    snajpagent remote ssh -t target snajpagent
+    snajpagent remote mosh target snajpagent
+.fi
+.PP
+The wrapper syntax is
 .B "snajpagent remote [--config PATH] [--dotdir PATH] [--] [COMMAND ARG...]".
 Arguments after the client options are passed literally to a child PTY;
 shell expressions require an explicit shell command. With no command, the
@@ -2251,9 +2268,9 @@ the workspace echoes typing within its pane boundaries. Explicit --predict,
 behind a remote shell, Screen or tmux, use mosh --predict=never explicitly.
 This uses confirmed remote rendering, so keyboard echo includes network latency.
 .PP
-Client mode reads only the workstation configuration's terminal section. It
-starts no agent, provider, tools, IRC connection, media preparation or session
-journal. Configuration lookup uses --config, then --dotdir/config.ini,
+Client mode reads the workstation configuration's terminal section.
+With --ssh, it also reads remotes.json and known_hosts in the workstation
+dotdir. The agent, its providers and session journal stay on the remote machine. Configuration lookup uses --config, then --dotdir/config.ini,
 then ~/.snajpagent/config.ini. An explicit --config path must be absolute.
 Client mode does not use SNAJPAGENT_DOTDIR.
 A missing default file uses
@@ -2816,7 +2833,7 @@ preserves the new workspace register.
 Run remote workspaces through the workstation wrapper, for example:
 .PP
 .nf
-    snajpagent remote ssh -t host snajpagent vm
+    snajpagent remote --ssh desk vm
     snajpagent remote mosh host snajpagent vm
 .fi
 .PP
@@ -2908,9 +2925,9 @@ The suffix a selects the workspace. An exclamation mark overrides a check
 without changing the scope. Letters in brackets are optional.
 .PP
 When upgrading from 0.99.9, replace :qa! with :wqa! to save and stop all
-workspace agents. In 0.99.10, :qa! detaches without a final write. Use :qa
-to save and detach on either version. In 0.99.10, :wq and :x stop the
-focused agent; use :qa if you previously used those commands to detach.
+workspace agents. Since 0.99.10, :qa! detaches without a final write,
+and :wq and :x stop the focused agent. Use :qa to save and detach across
+versions.
 .TP
 .B :w[rite]
 Save the focused session's buffers and drafts in the workspace file.
@@ -7585,7 +7602,11 @@ its active transfer and preserves its source and any landed workstation file. Re
 and rejects remove and clear. Pending state belongs to the existing saved
 remote session and survives resume and checkpoint replay.
 .SS "Configured machines"
-On POSIX, add the machines you want the model to administer to
+Linux, macOS and BSD releases include native SSH and VNC clients. Linux
+and macOS also include a WireGuard client and server. For a virtual machine
+with a private display socket, see SPICE VM console.
+.PP
+Add the machines you want the model to administer to
 .B remotes.json
 in the active dotdir (normally ~/.snajpagent). Start with a file you own,
 mode 600. A missing file or an empty object enables no machine tools. A bad
@@ -7629,20 +7650,18 @@ outcome on the other machine.
 .SS "SSH commands and file copies"
 Set host to a host name or address (bare IPv6), user to the remote account
 and optionally port (default 22). Use the same name rules for user as for
-endpoint. Install OpenSSH ssh and scp in absolute PATH directories. Use
-OpenSSH 9 or later for SFTP file transfer. The client runs in batch mode,
-ignores ssh_config and authenticates with public keys. Load an encrypted key
-into the launching user's agent first. Omit identity for the usual keys and
-agent, or select a specific key by absolute path. Avoid percent and dollar
-expansions in paths.
+endpoint. The built-in SSH client uses public keys and ignores ssh_config.
+Set identity to the absolute path of a private key you own (mode 600).
+For an encrypted key, load it in your SSH agent before starting snajpagent
+and omit identity. Without identity, the client tries the agent and default
+keys. Authentication never prompts for a password or passphrase.
 .PP
 Put independently verified OpenSSH host key lines in
 .B known_hosts
 in the active dotdir. For a nonstandard port use [host]:port in the first
-field. The client also reads the launching user's ~/.ssh/known_hosts and
-~/.ssh/known_hosts2 and retains OpenSSH's system trust files. It refuses
-unknown keys and never enrolls or updates keys. Verify a replacement with
-the administrator before changing a trust file. These checks cover commands,
+field. This file is the only source of server trust. The client rejects
+unknown and changed keys. Verify replacements independently before editing
+the file. These checks cover commands,
 file copies, SSH desktop connections and service forwarding.
 .PP
 .B ssh_exec
@@ -7655,7 +7674,8 @@ is closed. For example:
 .fi
 .PP
 .B scp
-requires endpoint, direction, local and remote. Use absolute paths to a
+uses the server's SFTP subsystem. It requires endpoint, direction, local
+and remote. Use absolute paths to a
 single file, without remote globs. Upload copies local to remote. Download
 copies remote to local. Check existing destinations first: scp can overwrite
 files and an interrupted copy can leave partial data.
@@ -7665,46 +7685,67 @@ files and an interrupted copy can leave partial data.
    "local":"/home/me/report.txt","remote":"/tmp/report.txt"}
 .fi
 .SS "WireGuard profiles"
-Install wg, wg-quick and the host's WireGuard implementation. Give the
-launching account only the permissions needed to manage the selected profiles
-without prompting. Keep system profiles and their hooks administrator-owned.
-The host runs the hooks with network administration privileges. Set wg_client
-and/or wg_server to different local profile names, up to 15 characters each,
-without a path or .conf suffix. Reserve all and interfaces for wg. A profile
-can contain just these WireGuard settings without an SSH host or account.
+The built-in IPv4 client and server need permission to create a TUN device
+on Linux or a utun interface on macOS and install routes. These changes
+apply to the whole machine. Use an account with only the permissions it
+needs. Keep an independent administrative connection for recovery.
 .PP
-Configure each side with its own private key and the other side's public key.
-For role=client, configure the peer's Endpoint. For role=server, configure a
-ListenPort and give each authorized client a peer entry with its public key
-and distinct tunnel address in AllowedIPs. Keep routes scoped to the intended
-peers. Large peer lists belong in the system profile. One server profile can
-serve 1024 peers without listing them individually in remotes.json.
+Set wg_client or wg_server in remotes.json to a profile name of up to
+15 characters. Use distinct names for the two roles. Leave out the path
+and the .conf suffix. The names all and interfaces are reserved. An endpoint may
+contain only WireGuard settings.
+.PP
+Create a directory named wireguard in the active dotdir, mode 700.
+For wg_client=deskout, create wireguard/deskout.conf, mode 600.
+Own the directory and file. Use a separate private key for each end.
+Replace the capitalized placeholders with the appropriate base64 keys:
+.PP
+.nf
+  [Interface]
+  PrivateKey = LOCAL_PRIVATE_KEY
+  Address = 10.20.0.1/32
+
+  [Peer]
+  PublicKey = VERIFIED_SERVER_PUBLIC_KEY
+  Endpoint = vpn.example.org:51820
+  AllowedIPs = 10.20.0.2/32
+  PersistentKeepalive = 25
+.fi
+.PP
+For a server, set ListenPort in Interface. Give the server its own address
+and each authorized client a Peer section with that client's verified
+public key and distinct address in AllowedIPs. A client requires Endpoint
+for every peer. A server may learn a peer's endpoint at the first handshake.
+Optional peer fields are PresharedKey and PersistentKeepalive in seconds.
+.PP
+Use one IPv4 Address. The worker assigns the address as a host address
+and adds routes only for AllowedIPs. Use up to 16 comma-separated,
+nonoverlapping IPv4 prefixes per peer and up to 1024 peers. Keep the
+outer endpoints outside those prefixes. Default routes, IPv6, DNS settings,
+shell hooks, NUL bytes and unknown options are rejected.
 .PP
 .B wireguard
-requires endpoint, role and action. Up and down invoke wg-quick on the
-selected local profile. These changes persist independently of the session.
-Use down only on a profile you own, keeping a separate route for recovery.
-The result reports the exit status and suppresses both streams because
-profile errors and hooks may print secrets. Diagnose failures privately on
-the host. Check the tunnel before using it:
+requires endpoint, role and action. Up starts a worker or reuses the
+running profile. Check the tunnel before using it:
 .PP
 .nf
   {"endpoint":"desk","role":"client","action":"up"}
   {"endpoint":"desk","role":"client","action":"status"}
 .fi
 .PP
-Status runs wg show for that interface and reports each peer public key
-and last handshake time in Unix seconds. Zero means no handshake yet.
-Send traffic to the configured peer to initiate a handshake. Use
-read_tool_output to page long status results.
+Status reports each peer public key and its last handshake time in Unix
+seconds. Zero means no handshake yet. Use read_tool_output to page long
+results. Down stops the worker and removes its interface and routes.
+Up and down report exit status only. The worker outlives the session.
+Use down before changing a running profile and up to apply the new file.
 .SS "Share an SSH connection"
 The model opens one connection with
 .B ssh_tunnel
 (action=open, endpoint=desk). Until it closes, ssh_exec, scp and SSH VNC
 on desk share that login. Use action=status to see open and listeners.
 Use action=close when finished. The session owner closes SSH on exit.
-Opening a connection requires OpenSSH multiplexing and the same verified
-host keys as a single command. When a shared link dies, reopen it and add
+Shared connections use the same host key check as single commands.
+When a shared link dies, reopen it and add
 its routes again. Check delivery before retrying an interrupted operation.
 .PP
 Use
@@ -7750,8 +7791,8 @@ Merge these keys into your existing sections. Select lab as the provider
 and replace the example URLs with the names the services expect. Repeat
 connect in dependency order. Use wireguard:desk/server for the listening
 profile, desk for SSH alone, or desk/service for SSH plus a listener. Omit
-the WireGuard entry for an existing system tunnel. An active interface
-is reused. WireGuard belongs to the host and stays up after session exit.
+the WireGuard entry for a tunnel managed outside snajpagent. Startup
+reuses a running native profile in the same dotdir.
 Use WireGuard addresses and the profile's AllowedIPs to reach services
 directly. For SSH over WireGuard use the peer's tunnel address as host.
 .PP
@@ -8205,7 +8246,9 @@ can modify the real drive. The agent's SPICE tool leaves physical USB devices
 alone.
 .PP
 .B Exchange files with a running guest.
-Add a virtio serial controller if needed, plus the WebDAV port pair:
+Folder sharing requires a POSIX build with directory-relative file operations.
+Windows and older builds without these operations omit it. Add a virtio
+serial controller if needed, plus the WebDAV port pair:
 .PP
 .EX
 \-device virtio-serial-pci
@@ -9629,7 +9672,7 @@ options below remain explicit overrides.
 .B ./configure --minimal
 Build the classic terminal and core session and provider features with
 .BR make .
-This profile omits the Vim workspace, SPICE, VNC, linked audio/video and PDF,
+This profile omits Vim, SSH, WireGuard, SPICE, VNC, linked audio/video and PDF,
 local audio devices, resident voice, and both Office backends. It needs the C toolchain,
 GNU make, pkg-config, and development files for libcurl, Jansson, libyaml,
 zlib, and Zstandard. Options after
@@ -9805,6 +9848,13 @@ or
 .BR "make WITH_SPICE=0" .
 For a console build without the Vim and media dependencies use
 .BR "./configure \-\-minimal \-\-with\-spice" .
+.PP
+Configure detects libssh 0.12.2 or newer with SFTP. Use --with-ssh to require
+it, or --without-ssh to omit it. The VNC probe checks Mbed TLS, libpng and
+zlib. Select --with-vnc or --without-vnc to override automatic detection.
+On Linux and macOS, set WIREGUARD_ARCHIVE to the path of the verified
+wireguard-lwip archive listed in nix/wireguard.nix when running make.
+Use --without-wireguard or --minimal to ignore an inherited archive path.
 .PP
 For non-default prefixes, set the matching dependency CFLAGS/LIBS variables;
 VTERM_CFLAGS and VTERM_LIBS select the terminal library. The pinned standalone recipes

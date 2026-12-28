@@ -40,6 +40,23 @@ override CPPFLAGS += -DSNAJPAGENT_VM=$(WITH_VM)
 VTERM_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags snajpagent-vterm)
 VTERM_LIBS ?= $(shell $(PKG_CONFIG) --libs snajpagent-vterm)
 PKG_CONFIG ?= pkg-config
+WIREGUARD_ARCHIVE ?=
+WITH_WIREGUARD = $(if $(strip $(WIREGUARD_ARCHIVE)),1,0)
+override CPPFLAGS += -DSNAJPAGENT_WIREGUARD=$(WITH_WIREGUARD)
+WITH_SSH ?= auto
+SSH_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags libssh)
+SSH_LIBS ?= $(shell $(PKG_CONFIG) --libs libssh)
+ifeq ($(WITH_SSH),auto)
+SSH_ENABLED := $(shell $(PKG_CONFIG) --atleast-version=0.12.2 libssh && printf 1 || printf 0)
+else ifneq ($(filter $(WITH_SSH),0 1),)
+SSH_ENABLED := $(WITH_SSH)
+else
+$(error WITH_SSH must be auto, 1 or 0)
+endif
+ifeq ($(SSH_ENABLED),1)
+override LDLIBS += $(SSH_LIBS)
+endif
+override CPPFLAGS += -DSNAJPAGENT_SSH=$(SSH_ENABLED)
 WITH_VNC ?= auto
 VNC_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags libpng zlib 2>/dev/null) $(shell $(PKG_CONFIG) --cflags mbedcrypto 2>/dev/null)
 VNC_LIBS ?= $(shell $(PKG_CONFIG) --libs libpng zlib) $(shell $(PKG_CONFIG) --libs mbedcrypto 2>/dev/null || printf '%s' -lmbedcrypto)

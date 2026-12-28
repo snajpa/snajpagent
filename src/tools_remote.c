@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "tools_remote.h"
-#include "convert.h"
 #include "process_host.h"
 
 #include <errno.h>
@@ -12,7 +11,18 @@
 #include <unistd.h>
 #endif
 
-/* One foreground OpenSSH owner per endpoint. Its private directory holds both the
+static char executable[SNAG_PATH_MAX_BYTES + 1u];
+
+void
+snag_remote_program(const char *name)
+{
+    char *program = snag_program_path(name);
+    if (program && snag_path_root_len(program))
+        (void)snag_strcpy(executable, sizeof(executable), program);
+    free(program);
+}
+
+/* One foreground SSH owner per endpoint. Its private directory holds both the
  * control socket and any forwarded console sockets. No global session state. */
 struct snag_tunnel {
     struct snag_tunnel *next;
@@ -20,7 +30,7 @@ struct snag_tunnel {
     char *alias;
     json_t *services;
     char dir[sizeof("/tmp/snag-ssh-XXXXXX")];
-    char option[sizeof("ControlPath=") + sizeof("/tmp/snag-ssh-XXXXXX") + 3u];
+    char control[sizeof("/tmp/snag-ssh-XXXXXX/m")];
     json_t *active;
 };
 
@@ -58,99 +68,56 @@ snag_remote_arguments(const struct snag_response_item *call, char *error, size_t
     return false;
 }
 
-void
-snag_ssh_free(struct snag_ssh *ssh)
-{
-    snag_buf_free(&ssh->known);
-    snag_buf_free(&ssh->user);
-}
-
-int
-snag_ssh_options(struct snag_ssh *ssh, const struct snag_config *config, const json_t *profile,
-    bool copy, char *error, size_t size)
+/* The endpoint and private socket come from session state, never tool arguments. */
+static int
+ssh_start(struct snag_child *child, const struct snag_config *config, const json_t *profile,
+    const char *action, const char *first, const char *second, char **env, char *error, size_t size)
 {
     const char *identity = snag_json_string(profile, "identity");
     const char *user = snag_json_string(profile, "user");
-    int port = (int)json_integer_value(json_object_get(profile, "port"));
-    if (!user || !config->remote_root) return snag_errorf(error, size, "SSH is not configured");
-    /* OpenSSH expands tokens and parses multiple paths inside this one option. */
-    if (strpbrk(config->remote_root, "\"\\%$\r\n") || (identity && strpbrk(identity, "%$")))
-        return snag_errorf(error, size, "Unsupported OpenSSH path expansion in configured path");
-    snag_buf_init(&ssh->known, SNAG_PATH_MAX_BYTES + 128u);
-    snag_buf_init(&ssh->user, SNAG_PATH_MAX_BYTES + 8u);
-    if (snag_buf_printf(&ssh->known, "UserKnownHostsFile=\"%s/known_hosts\" "
-            "~/.ssh/known_hosts ~/.ssh/known_hosts2", config->remote_root) < 0 ||
-        snag_buf_terminate(&ssh->known) < 0 || snag_buf_printf(&ssh->user, "User=%s", user) < 0 ||
-        snag_buf_terminate(&ssh->user) < 0) return -1;
-    snprintf(ssh->port, sizeof(ssh->port), "Port=%d", port ? port : 22);
-    const char *options[] = {copy ? "scp" : "ssh", "-F", "/dev/null", "-oBatchMode=yes",
-        "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no",
-        "-oPreferredAuthentications=publickey",
-        "-oConnectTimeout=10", "-oServerAliveInterval=20", "-oExitOnForwardFailure=yes",
-        "-o", (char *)ssh->known.data, "-o", (char *)ssh->user.data, "-o", ssh->port};
-    memcpy(ssh->args, options, sizeof(options));
-    ssh->count = sizeof(options) / sizeof(*options);
-    if (identity) {
-        ssh->args[ssh->count++] = "-oIdentitiesOnly=yes";
-        ssh->args[ssh->count++] = "-i";
-        ssh->args[ssh->count++] = identity;
-    }
+    const char *host = snag_json_string(profile, "host");
+    if (!user || !host || !config->remote_root) return snag_errorf(error, size,
+        "SSH is not configured");
+    if (!SNAJPAGENT_SSH || !*executable)
+        return snag_errorf(error, size, "Native SSH is unavailable in this build");
+    char port[16];
+    int n = (int)json_integer_value(json_object_get(profile, "port"));
+    snprintf(port, sizeof(port), "%d", n ? n : 22);
+    const char *control = "";
     for (struct snag_tunnel *t = config->tunnels; t; t = t->next) {
-        if (json_object_get(config->remotes, t->alias) != profile) continue;
-        ssh->args[ssh->count++] = "-o";
-        ssh->args[ssh->count++] = t->option;
-        /* A disappeared master must not turn a multiplexed operation into a
-         * fresh direct connection. OpenSSH only uses this on fallback. */
-        ssh->args[ssh->count++] = "-oProxyCommand=/usr/bin/false";
-        break;
+        if (json_object_get(config->remotes, t->alias) == profile) control = t->control;
     }
+    const char *argv[] = {executable, "--internal-ssh", config->remote_root, host, user,
+        port, identity ? identity : "", control, action, first, second ? second : "", NULL};
+    if (snag_child_spawn_host_env(child, argv, env) < 0)
+        return snag_errorf(error, size, "Cannot start native SSH: %s", strerror(errno));
     return 0;
 }
 
-static int
-spawn(struct snag_child *child, const char **argv, char **env, char *error, size_t size)
+int
+snag_ssh_desktop(struct snag_child *child, const struct snag_config *config,
+    const json_t *profile, int port, char **env, char *error, size_t size)
 {
-    const char *name = argv[0];
-    char *program = snag_find_program(name);
-    if (!program) return snag_errorf(error, size, "%s not found in absolute PATH entries", name);
-    argv[0] = program;
-    int rc = snag_child_spawn_host_env(child, argv, env);
-    if (rc < 0) snag_errorf(error, size, "Cannot start %s: %s", name, strerror(errno));
-    free(program);
-    return rc;
+    char target[16];
+    snprintf(target, sizeof(target), "%d", port);
+    return ssh_start(child, config, profile, "desktop", target, NULL, env, error, size);
 }
 
 static int
-wireguard(struct snag_child *child, const json_t *profile, const json_t *args, char **env,
-    char *error, size_t size)
+wireguard(struct snag_child *child, const struct snag_config *config, const json_t *profile,
+    const char *role, const char *action, char **env, char *error, size_t size)
 {
-    bool server = !strcmp(snag_json_string(args, "role"), "server");
-    const char *name = snag_json_string(profile, server ? "wg_server" : "wg_client");
-    const char *action = snag_json_string(args, "action");
-    if (!name) return snag_errorf(error, size, "WireGuard role is not configured here");
-    if (strcmp(action, "status")) {
-        const char *argv[] = {"wg-quick", action, name, NULL};
-        return spawn(child, argv, env, error, size);
-    }
-#ifdef __APPLE__
-    /* Darwin wg-quick assigns a fresh utun device to the profile on each up. */
-    char path[64];
-    char device[32];
-    snprintf(path, sizeof(path), "/var/run/wireguard/%s.name", name);
-    FILE *file = fopen(path, "r");
-    if (file) {
-        bool ok = fgets(device, sizeof(device), file) != NULL;
-        fclose(file);
-        if (!ok) return snag_errorf(error, size, "Cannot read WireGuard interface name");
-        device[strcspn(device, "\r\n")] = '\0';
-        if (strncmp(device, "utun", 4u) || !device[4] ||
-            device[4 + strspn(device + 4, "0123456789")])
-            return snag_errorf(error, size, "Invalid WireGuard interface name");
-        name = device;
-    }
-#endif /* __APPLE__ */
-    const char *argv[] = {"wg", "show", name, "latest-handshakes", NULL};
-    return spawn(child, argv, env, error, size);
+    const char *name = snag_json_string(profile,
+        !strcmp(role, "server") ? "wg_server" : "wg_client");
+    if (!name || !config->remote_root)
+        return snag_errorf(error, size, "WireGuard role is not configured here");
+    if (!SNAJPAGENT_WIREGUARD || !*executable)
+        return snag_errorf(error, size, "Native WireGuard is unavailable in this build");
+    const char *argv[] = {executable, "--internal-wireguard", config->remote_root,
+        name, role, action, NULL};
+    if (snag_child_spawn_host_env(child, argv, env) < 0)
+        return snag_errorf(error, size, "Cannot start native WireGuard: %s", strerror(errno));
+    return 0;
 }
 
 int
@@ -161,36 +128,14 @@ snag_remote_start(struct snag_child *child, const struct snag_response_item *cal
     const json_t *profile = json_object_get(config->remotes, snag_json_string(args, "endpoint"));
     if (!profile) return snag_errorf(error, size, "Unknown endpoint in remotes.json");
     if (!strcmp(call->name, "wireguard"))
-        return wireguard(child, profile, args, env, error, size);
+        return wireguard(child, config, profile, snag_json_string(args, "role"),
+            snag_json_string(args, "action"), env, error, size);
 
-    const char *host = snag_json_string(profile, "host");
-    struct snag_ssh ssh = {0};
-    struct snag_buf target = {.max = 2u * SNAG_PATH_MAX_BYTES + 8u};
-    bool copy = !strcmp(call->name, "scp");
-    int rc = -1;
-    if (snag_ssh_options(&ssh, config, profile, copy, error, size) < 0) goto out;
-    size_t n = ssh.count;
-    if (copy) {
-        const char *local = snag_json_string(args, "local");
-        const char *path = snag_json_string(args, "remote");
-        bool upload = !strcmp(snag_json_string(args, "direction"), "upload");
-        if (snag_buf_printf(&target, strchr(host, ':') ? "[%s]:%s" : "%s:%s", host, path) < 0 ||
-            snag_buf_terminate(&target) < 0) goto out;
-        ssh.args[n++] = "--";
-        ssh.args[n++] = upload ? local : (char *)target.data;
-        ssh.args[n++] = upload ? (char *)target.data : local;
-    } else {
-        ssh.args[n++] = "-T";
-        ssh.args[n++] = "--";
-        ssh.args[n++] = host;
-        ssh.args[n++] = snag_json_string(args, "command");
-    }
-    ssh.args[n] = NULL;
-    rc = spawn(child, ssh.args, env, error, size);
-out:
-    snag_buf_free(&target);
-    snag_ssh_free(&ssh);
-    return rc;
+    if (!strcmp(call->name, "scp"))
+        return ssh_start(child, config, profile, snag_json_string(args, "direction"),
+            snag_json_string(args, "local"), snag_json_string(args, "remote"), env, error, size);
+    return ssh_start(child, config, profile, "exec", snag_json_string(args, "command"),
+        NULL, env, error, size);
 }
 
 #ifndef _WIN32
@@ -213,36 +158,31 @@ wait_child(struct snag_child *child, const char *ready, snag_tool_pump_fn pump, 
 }
 
 static int
-run(struct snag_config *config, const char **argv, struct snag_child *master,
-    const char *ready, snag_tool_pump_fn pump, void *owner, char *error, size_t size)
+ssh_control(struct snag_config *config, const json_t *profile, const char *verb,
+    const char *arg, const char *extra, struct snag_child *master, snag_tool_pump_fn pump,
+    void *owner, char *error, size_t size)
 {
     struct snag_child one;
     struct snag_child *child = master ? master : &one;
     snag_child_init(child);
     char **env = snag_tools_environment(config);
     if (!env) return -1;
-    int rc = spawn(child, argv, env, error, size);
+    int rc = ssh_start(child, config, profile, verb, arg, extra, env, error, size);
     snag_environment_entries_free(env);
     if (!rc) {
         snag_child_close_stream(child, 2u);
-        rc = wait_child(child, ready, pump, owner);
+        rc = wait_child(child, master ? arg : NULL, pump, owner);
     }
     if (!master) snag_child_free(child);
     return rc;
-}
-
-static const char *
-control_path(const struct snag_tunnel *t)
-{
-    return t->option + sizeof("ControlPath=") - 1u;
 }
 
 static void
 release(struct snag_tunnel *t)
 {
     snag_child_free(&t->child);
-    if (t->option[0]) {
-        unlink(control_path(t));
+    if (t->control[0]) {
+        unlink(t->control);
         for (void *it = json_object_iter(t->active); it;
             it = json_object_iter_next(t->active, it)) {
             const char *path = json_string_value(json_object_iter_value(it));
@@ -269,7 +209,6 @@ open_tunnel(struct snag_config *config, const char *alias, snag_tool_pump_fn pum
     char *error, size_t size)
 {
     const json_t *profile = json_object_get(config->remotes, alias);
-    struct snag_ssh ssh = {0};
     struct snag_tunnel *t = calloc(1u, sizeof(*t));
     if (!t) return -1;
     snag_child_init(&t->child);
@@ -277,19 +216,12 @@ open_tunnel(struct snag_config *config, const char *alias, snag_tool_pump_fn pum
     t->active = json_object();
     t->services = json_incref(json_object_get(profile, "services"));
     int rc = -1;
-    if (!t->alias || !t->active ||
-        snag_ssh_options(&ssh, config, profile, false, error, size) < 0) goto out;
+    if (!t->alias || !t->active) goto out;
     memcpy(t->dir, "/tmp/snag-ssh-XXXXXX", sizeof(t->dir));
     if (!mkdtemp(t->dir)) goto out;
-    snprintf(t->option, sizeof(t->option), "ControlPath=%s/m", t->dir);
-    size_t n = ssh.count;
-    ssh.args[n++] = "-qMNT";
-    ssh.args[n++] = "-o";
-    ssh.args[n++] = t->option;
-    ssh.args[n++] = "--";
-    ssh.args[n++] = snag_json_string(profile, "host");
-    ssh.args[n] = NULL;
-    rc = run(config, ssh.args, &t->child, control_path(t), pump, owner, error, size);
+    snprintf(t->control, sizeof(t->control), "%s/m", t->dir);
+    rc = ssh_control(config, profile, "open", t->control, NULL, &t->child, pump,
+        owner, error, size);
     if (rc < 0) {
         if (!*error) snag_errorf(error, size, "SSH did not open; check the host, pin and key");
         goto out;
@@ -298,7 +230,6 @@ open_tunnel(struct snag_config *config, const char *alias, snag_tool_pump_fn pum
     config->tunnels = t;
 out:
     if (rc) release(t);
-    snag_ssh_free(&ssh);
     return rc;
 }
 
@@ -312,10 +243,7 @@ route(struct snag_config *config, struct snag_tunnel *t, const char *name, bool 
     if (!service) return snag_errorf(error, size, "Unknown service for this endpoint");
     if (add == (json_object_get(t->active, name) != NULL)) return 0;
     bool reverse = json_is_true(json_object_get(service, "reverse"));
-    const char *socket = snag_json_string(service, "socket");
     char address[96];
-    struct snag_buf spec = {.max = SNAG_PATH_MAX_BYTES + sizeof(address) + 1u};
-    int rc = -1;
     bool stream = !json_object_get(service, "local");
     if (stream) {
         /* Use a short local path even when the configured alias is long. */
@@ -326,25 +254,15 @@ route(struct snag_config *config, struct snag_tunnel *t, const char *name, bool 
             ++index;
         }
         snprintf(address, sizeof(address), "%s/s%zu", t->dir, index);
-        if (socket) {
-            if (snag_buf_printf(&spec, "%s:%s", address, socket) < 0) goto out;
-        } else {
-            int port = (int)json_integer_value(json_object_get(service, "remote"));
-            if (snag_buf_printf(&spec, "%s:127.0.0.1:%d", address, port) < 0) goto out;
-        }
     } else {
-        int local = (int)json_integer_value(json_object_get(service, "local"));
-        int remote = (int)json_integer_value(json_object_get(service, "remote"));
-        snprintf(address, sizeof(address), "127.0.0.1:%d", reverse ? remote : local);
-        if (snag_buf_printf(&spec, "%s:127.0.0.1:%d", address, reverse ? local : remote) < 0)
-            goto out;
+        int port = (int)json_integer_value(json_object_get(service, reverse ? "remote" : "local"));
+        snprintf(address, sizeof(address), "127.0.0.1:%d", port);
     }
-    if (snag_buf_terminate(&spec) < 0) goto out;
-    const char *argv[] = {"ssh", "-F", "/dev/null", "-S", control_path(t), "-O",
-        add ? "forward" : "cancel", reverse ? "-R" : "-L", (char *)spec.data,
-        "--", snag_json_string(profile, "host"), NULL};
-    if (add && json_object_set_new(t->active, name, json_string(address)) < 0) goto out;
-    rc = run(config, argv, NULL, NULL, pump, owner, error, size);
+    if (add && json_object_set_new(t->active, name, json_string(address)) < 0) return -1;
+    char *spec = json_dumps(service, JSON_COMPACT);
+    int rc = spec ? ssh_control(config, profile, add ? "add" : "remove", address, spec,
+        NULL, pump, owner, error, size) : -1;
+    free(spec);
     if (rc) {
         if (add) json_object_del(t->active, name);
         if (!*error) snag_errorf(error, size, "SSH route failed; check listener and permissions");
@@ -352,8 +270,6 @@ route(struct snag_config *config, struct snag_tunnel *t, const char *name, bool 
         json_object_del(t->active, name);
         if (stream) unlink(address);
     }
-out:
-    snag_buf_free(&spec);
     return rc;
 }
 
@@ -487,7 +403,7 @@ connect_one(struct snag_config *config, const char *entry, bool validate, snag_t
         const char *device = !name ? NULL : !strcmp(name, "client") ?
             snag_json_string(profile, "wg_client") : !strcmp(name, "server") ?
             snag_json_string(profile, "wg_server") : NULL;
-        if (!device) goto invalid;
+        if (!device || !SNAJPAGENT_WIREGUARD) goto invalid;
         if (validate) {
             rc = 0;
             goto out;
@@ -495,25 +411,17 @@ connect_one(struct snag_config *config, const char *entry, bool validate, snag_t
         struct snag_child child;
         snag_child_init(&child);
         char **env = snag_tools_environment(config);
-        json_t *args = json_pack("{s:s,s:s}", "role", name, "action", "status");
-        if (args && env && wireguard(&child, profile, args, env, error, size) == 0) {
+        if (env && wireguard(&child, config, profile, name, "up", env, error, size) == 0) {
             snag_child_close_stream(&child, 2u);
             rc = wait_child(&child, NULL, pump, owner);
         }
-        json_decref(args);
         snag_environment_entries_free(env);
         snag_child_free(&child);
-        if (rc && !pump(owner, 0u)) {
-            const char *argv[] = {"wg-quick", "up", device, NULL};
-            rc = run(config, argv, NULL, NULL, pump, owner, error, size);
-        }
     } else {
         if (!snag_json_string(profile, "user") || (name &&
                 !json_object_get(json_object_get(profile, "services"), name))) goto invalid;
         if (validate) {
-            struct snag_ssh ssh = {0};
-            rc = snag_ssh_options(&ssh, config, profile, false, error, size);
-            snag_ssh_free(&ssh);
+            rc = SNAJPAGENT_SSH ? 0 : snag_errorf(error, size, "Build lacks native SSH");
             goto out;
         }
         struct snag_tunnel **slot = find_tunnel(config, alias);

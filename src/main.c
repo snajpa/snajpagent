@@ -13,6 +13,7 @@
 #include "skills.h"
 #include "store_convert.h"
 #include "store_optimize.h"
+#include "tools_remote.h"
 #include "top.h"
 #include "vm.h"
 #include "ui.h"
@@ -33,12 +34,22 @@ run(int argc, char **argv)
     int rc;
 
     snag_ignore_sigpipe();
+#if SNAJPAGENT_SSH
+    if (argc > 1 && !strcmp(argv[1], "--internal-ssh"))
+        return snag_ssh_main(argc - 2, argv + 2);
+#endif
+#if SNAJPAGENT_WIREGUARD
+    if (argc > 1 && !strcmp(argv[1], "--internal-wireguard"))
+        return snag_wireguard_main(argc - 2, argv + 2);
+#endif
+    snag_remote_program(argv[0]);
     if (argc > 1 && !strcmp(argv[1], "--internal-providers"))
         return snag_app_providers(argc - 2, argv + 2);
     if (argc == 3 && !strcmp(argv[1], "--internal-ui-frontend"))
         return snag_ui_frontend_main(argv[2]);
     if (argc > 1 && !strcmp(argv[1], "skills")) return snag_skills_main(argc - 2, argv + 2);
-    if (argc > 1 && !strcmp(argv[1], "remote")) return snag_remote_main(argc - 2, argv + 2);
+    if (argc > 1 && !strcmp(argv[1], "remote"))
+        return snag_remote_main(argc - 2, argv + 2, argv[0]);
     if (argc > 1 && !strcmp(argv[1], "vm")) return snag_vm_main(argc - 2, argv + 2, argv[0]);
     if (argc > 1 && !strcmp(argv[1], "convert")) {
         return snag_convert_main(argc - 2, argv + 2);

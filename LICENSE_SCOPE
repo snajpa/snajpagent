@@ -35,6 +35,16 @@ library source when distributing linked executables.
 YAML front matter uses libyaml under its upstream MIT terms. Preserve its
 copyright notices and License file with distributions containing that dependency.
 
+The SSH client links libssh under LGPL-2.1-or-later. Retain the library's
+COPYING, BSD and source notices, the matching sources and the build recipes
+in nix/ when distributing these builds.
+
+The Linux and macOS WireGuard endpoints use wireguard-lwip under BSD-3-Clause.
+Retain its LICENSE, the MIT notice in src/crypto/refc/x25519-license.txt and
+the notices for the other components in src/crypto/refc. The source companion
+contains the upstream archive. The packet adapter and build changes are in
+native/wireguard/ and src/wireguard.c in the application source.
+
 Project design notes live under design/. System Jansson and system libcurl are
 build/runtime dependencies; no third-party
 Jansson or libcurl implementation source or upstream header source is vendored.

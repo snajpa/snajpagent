@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Exercise the tool catalog, process journal and desktop image path without a network peer."""
+"""Exercise the tool catalog, process journal and desktop image path against loopback fixtures."""
 import concurrent.futures
 import json
 import os
@@ -16,11 +16,15 @@ import unittest
 import skills
 import test_running
 import vnc_fixture
+import ssh_fixture
+
+WITH_SSH = os.environ.get("SNAJPAGENT_TEST_WITH_SSH", "1") == "1"
+WITH_WG = os.environ.get("SNAJPAGENT_TEST_WITH_WIREGUARD", "1") == "1"
 
 WITH_VNC = os.environ.get("SNAJPAGENT_TEST_WITH_VNC", "1") == "1"
 
 
-@unittest.skipIf(os.name != 'posix', 'POSIX host utilities')
+@unittest.skipIf(os.name != 'posix', 'POSIX remote tools')
 class RemoteTools(unittest.TestCase):
     tearDown = skills.SkillsCase.tearDown
     execute = skills.RuntimeSkills.execute
@@ -44,51 +48,48 @@ class RemoteTools(unittest.TestCase):
         }))
         self.profiles.chmod(0o600)
         self.log = self.root / 'calls'
-        self.environment.update(PATH=f"{self.root}:{os.environ['PATH']}", LOG=str(self.log))
-        for name in ('ssh', 'scp', 'wg', 'wg-quick'):
+        self.environment['PATH'] = str(self.root)
+        self.environment.pop('SSH_AUTH_SOCK', None)
+        for name in ('ssh', 'scp', 'wg', 'wg-quick', 'ip', 'ifconfig', 'route'):
             path = self.root / name
-            path.write_text('''#!/usr/bin/env python3
-import json, os, sys
-with open(os.environ['LOG'], 'a') as f:
-    print(json.dumps([os.path.basename(sys.argv[0]), *sys.argv[1:]]), file=f)
-if '-L' in sys.argv and 'MODEL_SOCKET' in os.environ:
-    path, host, port = sys.argv[sys.argv.index('-L') + 1].split(':')
-    assert host == '127.0.0.1'
-    os.symlink(os.environ[{'9001': 'MODEL_SOCKET', '9002': 'CATALOG_SOCKET'}[port]], path)
-if '-qMNT' in sys.argv:
-    import socket, time
-    if os.getenv('FAIL_DIAL') or (os.getenv('FAIL_ONCE') and
-            len(open(os.environ['LOG']).readlines()) == 1):
-        sys.exit(1)
-    sock = socket.socket(socket.AF_UNIX)
-    sock.bind(next(a.split('=', 1)[1] for a in sys.argv if a.startswith('ControlPath=')))
-    sock.listen()
-    time.sleep(20)
-print('called', os.path.basename(sys.argv[0]), 'irc-ui-secret')
-''')
+            path.write_text(f'#!/bin/sh\necho called >>"{self.log}"\nexit 1\n')
             path.chmod(0o700)
+
+    def server(self, terminal=False):
+        if not WITH_SSH:
+            self.skipTest('linked SSH not built')
+        server = ssh_fixture.Server(self, self.dotdir, terminal)
+        profiles = json.loads(self.profiles.read_text())
+        profiles['desk'].update(host='127.0.0.1', user=server.user, port=server.port,
+                                identity=str(server.identity))
+        self.profiles.write_text(json.dumps(profiles))
+        return server
 
     def run_calls(self, calls, prompt='Use the configured endpoints.'):
         requests = self.plan(self.provider, calls)
         result = self.execute(prompt)
         self.assertEqual(result.returncode, 0, result.stderr[-1500:])
         self.assertEqual(len(requests), len(calls) + 1, result.stdout[-1500:])
+        self.assertFalse(self.log.exists(), 'ran a host utility')
         return requests
 
-    def test_catalog_and_argv(self):
-        command = 'echo "two words"; printf $HOME'
-        calls = [('ssh_exec', dict(endpoint='desk', command=command)),
-                 ('scp', dict(endpoint='desk', direction='upload', local='/a b', remote='/c d')),
-                 ('scp', dict(endpoint='store', direction='download', local='/a', remote='/b'))]
-        for role in ('client', 'server'):
-            for action in ('up', 'status', 'down'):
-                calls.append(('wireguard', dict(endpoint='link', role=role, action=action)))
-        requests = self.run_calls(calls)
+    def test_catalog(self):
+        usage = subprocess.check_output([skills.BINARY, '-h'], env=self.environment, text=True)
+        self.assertEqual('--ssh NAME [AGENT_ARG...]' in usage, WITH_SSH)
+        requests = self.run_calls([])
         tools = {t.get('name'): t for t in requests[0]['tools']}
         self.assertNotIn('remote', tools)
-        expected = [('route', ['desk']), ('wireguard', ['link']), ('ssh_tunnel', ['desk', 'store']),
-                    ('ssh_exec', ['desk', 'store']), ('scp', ['desk', 'store'])]
-        if WITH_VNC:
+        expected = []
+        if WITH_SSH:
+            expected += [('route', ['desk']), ('ssh_tunnel', ['desk', 'store']),
+                         ('ssh_exec', ['desk', 'store']), ('scp', ['desk', 'store'])]
+        else:
+            self.assertTrue({'route', 'ssh_tunnel', 'ssh_exec', 'scp'}.isdisjoint(tools))
+        if WITH_WG:
+            expected.append(('wireguard', ['link']))
+        else:
+            self.assertNotIn('wireguard', tools)
+        if WITH_VNC and WITH_SSH:
             expected.append(('vnc', ['desk']))
         else:
             self.assertNotIn('vnc', tools)
@@ -99,38 +100,122 @@ print('called', os.path.basename(sys.argv[0]), 'irc-ui-secret')
             self.assertFalse(schema['additionalProperties'])
             self.assertNotIn('desk.invalid', str(schema))
             self.assertNotIn('/private/path', str(schema))
+        if not WITH_SSH:
+            return
         self.assertNotIn('ssh_irc', tools)
         self.assertIn('local 7100 -> remote 7200', str(tools['route']))
         self.assertIn('local 7100 <- remote 7200', str(tools['route']))
         self.assertIn('console (Unix socket)', str(tools['route']))
         self.assertNotIn('/private/console', str(tools['route']))
         self.assertNotIn('irc-ui-secret', str(self.outputs(requests[-1])))
-        # A profile failure may echo private material; even successful hooks
-        # should stay out of provider output and the command journal.
-        self.assertNotIn('called wg-quick', str(requests[-1]['input']))
-        self.assertIn('called wg ', str(requests[-1]['input']))
-        argv = [json.loads(line) for line in self.log.read_text().splitlines()]
-        self.assertEqual(len(argv), len(calls))
-        for args in argv[:3]:
-            self.assertIn('-oStrictHostKeyChecking=yes', args)
-            self.assertIn('-oUpdateHostKeys=no', args)
-            self.assertIn('-oPreferredAuthentications=publickey', args)
-            self.assertIn(f'UserKnownHostsFile="{self.dotdir}/known_hosts" '
-                          '~/.ssh/known_hosts ~/.ssh/known_hosts2', args)
-        self.assertIn('Port=2022', argv[0])
-        self.assertIn('/private/path with spaces', argv[0])
-        self.assertEqual(argv[0][-2:], ['desk.invalid', command])
-        self.assertEqual(argv[1][-2:], ['/a b', 'desk.invalid:/c d'])
-        self.assertEqual(argv[2][-2:], ['[2001:db8::1]:/b', '/a'])
-        for start, device in [(3, 'outbound'), (6, 'inbound')]:
-            self.assertEqual(argv[start:start + 3], [['wg-quick', 'up', device],
-                ['wg', 'show', device, 'latest-handshakes'], ['wg-quick', 'down', device]])
+
+    def test_native_terminal(self):
+        import fcntl
+        import shlex
+        import struct
+        import termios
+        from test_remote_terminal import RemoteProcess
+        server = self.server(terminal=True)
+        args = ['--attach', "session's name $1; echo"]
+        child = RemoteProcess(self.home, [skills.BINARY, 'remote', '--dotdir', str(self.dotdir),
+            '--ssh', 'desk', *args], wrapped=None, extra_env={'PATH': str(self.root)},
+            winsize=(32, 90))
+        try:
+            child.until(b'32 90')
+            fcntl.ioctl(child.master, termios.TIOCSWINSZ, struct.pack('HHHH', 37, 101, 0, 0))
+            time.sleep(.2)
+            os.write(child.master, b'hello terminal\r')
+            child.until(b'37 101')
+            child.until(b'reply:hello terminal')
+            child.wait(17)
+        finally:
+            child.close()
+        self.assertEqual(shlex.split((server.root / 'received').read_text()), ['snajpagent', *args])
+        self.assertFalse(self.log.exists())
+        self.assertEqual(server.logins(), 1)
+
+    def test_commands_and_files(self):
+        server = self.server()
+        original = self.root / 'a b'
+        original.write_bytes(os.urandom(110003))
+        copy = self.root / 'c d'
+        remote = str(server.root / 'file with spaces')
+        command = 'printf "two words"; printf failed >&2; exit 7'
+        requests = self.run_calls([
+            ('ssh_exec', dict(endpoint='desk', command=command, yield_ms=5000)),
+            ('scp', dict(endpoint='desk', direction='upload', local=str(original), remote=remote,
+                         yield_ms=5000)),
+            ('scp', dict(endpoint='desk', direction='download', local=str(copy), remote=remote,
+                         yield_ms=5000))])
+        result = self.outputs(requests[1])[-1]
+        for marker in ('two words', 'failed', '7'):
+            self.assertIn(marker, result)
+        self.assertEqual(copy.read_bytes(), original.read_bytes())
+        self.assertEqual(server.logins(), 3)
         session = next((self.dotdir / 'sessions').iterdir()).name
         self.plan(self.provider, [])
         again = self.execute('Inspect the completed commands.', session)
         self.assertEqual(again.returncode, 0, again.stderr)
-        self.assertEqual(len(self.log.read_text().splitlines()), len(calls))
+        self.assertEqual(server.logins(), 3)
 
+    def test_pins_and_identity(self):
+        server = self.server()
+        for name in ('other', None, 'host'):
+            if name:
+                server.pin(name)
+            else:
+                server.hosts.write_text('')
+            if name == 'host':
+                server.identity.chmod(0o644)
+            before = server.hosts.read_bytes()
+            requests = self.run_calls([('ssh_exec', dict(endpoint='desk',
+                command='echo unexpectedly-ran', yield_ms=4000))])
+            self.assertNotIn('unexpectedly-ran', self.outputs(requests[-1])[-1])
+            self.assertEqual(server.hosts.read_bytes(), before)
+            self.assertEqual(server.logins(), 0)
+
+    @unittest.skipUnless(WITH_WG, 'linked WireGuard not built')
+    def test_wireguard(self):
+        import base64
+        secret = base64.b64encode(os.urandom(32)).decode()
+        public = base64.b64encode(os.urandom(32)).decode()
+        root = self.dotdir / 'wireguard'
+        root.mkdir(mode=0o700)
+        base = f'[Interface]\nAddress=10.72.0.1/24\nListenPort=51876\nPrivateKey={secret}\n'
+        user = f'[Peer]\nPublicKey={public}\nAllowedIPs=10.72.0.2/32\n'
+        client = user + 'Endpoint=127.0.0.1:51877\n'
+        def check(file, role, text, valid=False, mode=0o600):
+            cfg = root / (file + '.conf')
+            cfg.write_text(text)
+            cfg.chmod(mode)
+            proc = subprocess.run([skills.BINARY, '--internal-wireguard', self.dotdir,
+                                   file, role, 'check'], env=self.environment,
+                                  capture_output=True, timeout=5)
+            self.assertEqual(proc.stdout + proc.stderr, b'')
+            self.assertEqual(proc.returncode, 0 if valid else 1)
+        check('outbound', 'client', base + user)
+        check('outbound', 'client', base + client, True)
+        check('outbound', 'client', base + client, mode=0o644)
+        check('inbound', 'server', base + user, True)
+        check('inbound', 'server', base + user.rstrip(), True)
+        check('inbound', 'server', base + user.rstrip() + '\0Bogus=off')
+        check('inbound', 'server', base + user.replace('/32', '/0'))
+        check('inbound', 'server', base + user + user)
+        check('inbound', 'server', base + user + 'AllowedIPs=10.72.0.0/24\n')
+        check('inbound', 'server', base + user + 'Bogus=off\n')
+        peers = ''.join(f'[Peer]\nPublicKey={base64.b64encode(os.urandom(32)).decode()}'
+                        f'\nAllowedIPs=10.73.{i//256}.{i%256}/32\n' for i in range(1024))
+        check('inbound', 'server', base + peers, True)
+        for role, name in [('client', 'outbound'), ('server', 'inbound')]:
+            check(name, role, base + f'PostUp=touch {self.log}\n' + client)
+        # Never pass a valid profile to up outside the opt-in namespace test.
+        requests = self.run_calls([('wireguard', dict(endpoint='link', role=role, action=action))
+            for role in ('client', 'server') for action in ('up', 'status', 'down')])
+        self.assertNotIn(secret, str(requests))
+        self.assertNotIn(secret.encode(), b''.join(p.read_bytes() for p in
+            (self.dotdir / 'sessions').rglob('journal.bin')))
+
+    @unittest.skipUnless(WITH_SSH, 'linked SSH not built')
     def test_fail_closed(self):
         calls = [('ssh_exec', dict(endpoint='missing', command='pwd')),
                  ('ssh_exec', dict(endpoint='desk', command='pwd', password='inline')),
@@ -140,10 +225,13 @@ print('called', os.path.basename(sys.argv[0]), 'irc-ui-secret')
                  ('wireguard', dict(endpoint='link', role='server', action='dump'))]
         if WITH_VNC:
             calls.append(('vnc', dict(endpoint='desk', action='click', x=0)))
+        if not WITH_WG:
+            calls = [c for c in calls if c[0] != 'wireguard']
         requests = self.run_calls(calls)
         self.assertFalse(self.log.exists())
         self.assertIn('Unknown endpoint', str(self.outputs(requests[-1])))
-        self.assertIn('not configured', str(self.outputs(requests[-1])))
+        if WITH_WG:
+            self.assertIn('not configured', str(self.outputs(requests[-1])))
         denied = [('ssh_exec', dict(endpoint='desk', command='pwd')),
                   ('scp', dict(endpoint='desk', direction='upload', local='/a', remote='/b')),
                   ('ssh_tunnel', dict(endpoint='desk', action='open')),
@@ -151,6 +239,8 @@ print('called', os.path.basename(sys.argv[0]), 'irc-ui-secret')
                   ('wireguard', dict(endpoint='link', role='server', action='up'))]
         if WITH_VNC:
             denied.append(('vnc', dict(endpoint='desk', action='screen')))
+        if not WITH_WG:
+            denied = [c for c in denied if c[0] != 'wireguard']
         readonly = self.run_calls(denied, '/ro list capabilities')
         self.assertTrue({name for name, args in denied}.issubset(
             {t.get('name') for t in readonly[0]['tools']}))
@@ -164,13 +254,13 @@ print('called', os.path.basename(sys.argv[0]), 'irc-ui-secret')
         password.chmod(0o600)
         return password
 
-    def run_direct_desktop(self, cases, calls, apple=None):
+    def run_direct_desktop(self, cases, calls, apple=None, tunnel=False):
         with socket.socket() as listener:
             listener.bind(('127.0.0.1', 0))
             listener.listen()
             listener.settimeout(8)
             profiles = json.loads(self.profiles.read_text())
-            profiles['desk'].update(host='127.0.0.1', vnc_direct=True,
+            profiles['desk'].update(host='127.0.0.1', vnc_direct=not tunnel,
                                     vnc_port=listener.getsockname()[1])
             if apple:
                 profiles['desk']['vnc_user'] = 'fixture-user'
@@ -188,7 +278,11 @@ print('called', os.path.basename(sys.argv[0]), 'irc-ui-secret')
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
                 fixture = pool.submit(serve)
-                results = self.run_calls([('vnc', dict(endpoint='desk', **args)) for args in calls])
+                operations = [('vnc', dict(endpoint='desk', **args)) for args in calls]
+                if tunnel:
+                    operations.insert(0, ('ssh_tunnel', dict(action='open', endpoint='desk')))
+                    operations.append(('ssh_tunnel', dict(action='close', endpoint='desk')))
+                results = self.run_calls(operations)
                 fixture.result(timeout=10)
         self.assertFalse(self.log.exists(), 'direct VNC launched a host utility')
         return results
@@ -235,6 +329,9 @@ print('called', os.path.basename(sys.argv[0]), 'irc-ui-secret')
 
     @unittest.skipUnless(WITH_VNC, 'linked VNC not built')
     def test_desktop_private_file(self):
+        profiles = json.loads(self.profiles.read_text())
+        profiles['desk']['vnc_direct'] = True
+        self.profiles.write_text(json.dumps(profiles))
         password = self.desktop_password()
         password.chmod(0o644)
         private = password.with_suffix('.private')
@@ -259,34 +356,21 @@ print('called', os.path.basename(sys.argv[0]), 'irc-ui-secret')
     @unittest.skipUnless(WITH_VNC, 'linked VNC not built')
     def test_desktop_ssh_mux_and_validation(self):
         self.desktop_password()
-        ssh = self.root / 'ssh'
-        script = ssh.read_text()
-        fixture = Path(vnc_fixture.__file__).resolve()
-        script = script.replace("os.environ['LOG']", repr(str(self.log)))
-        # SSH for VNC receives its own restricted environment without the fixture's LOG variable.
-        script = script.replace("if '-L' in sys.argv", f"""if '-W' in sys.argv:
-    assert 'LOG' not in os.environ
-    print('PRIVATE_SSH_ERROR', file=sys.stderr)
-    os.execv({sys.executable!r}, [{sys.executable!r}, {str(fixture)!r}, 'screen'])
-if '-L' in sys.argv""")
-        ssh.write_text(script)
-        calls = [('vnc', dict(endpoint='desk', **args)) for args in (
-            dict(action='click', x=-1, y=0), dict(action='screen', text='invalid'),
-            dict(action='screen', x=None, y=None, key=None, text=None))]
-        req = self.run_calls([('ssh_tunnel', dict(action='open', endpoint='desk')), *calls,
-                              ('ssh_tunnel', dict(action='close', endpoint='desk'))])
+        server = self.server()
+        req = self.run_direct_desktop([('screen', 8)], [dict(action='click', x=-1, y=0),
+            dict(action='screen', text='invalid'),
+            dict(action='screen', x=None, y=None, key=None, text=None)], tunnel=True)
         for r in req[2:4]:
             self.assertIn('Invalid VNC', self.outputs(r)[-1])
         self.assertEqual(vnc_fixture.first_pixel_png(req[4]), (2, 1, b'\x12\x34\x56\xff'))
-        self.assertNotIn('PRIVATE_SSH_ERROR', str(req))
-        master, stream = [json.loads(line) for line in self.log.read_text().splitlines()]
-        control = next(a for a in master if a.startswith('ControlPath='))
-        self.assertIn(control, stream)
-        self.assertIn('-oProxyCommand=/usr/bin/false', stream)
-        self.assertIn('-oStrictHostKeyChecking=yes', stream)
-        self.assertEqual(stream[-3:], ['-W', '127.0.0.1:5901', 'desk.invalid'])
+        self.assertEqual(server.logins(), 1)
 
     def test_routes(self):
+        server = self.server()
+        original = self.root / 'original'
+        original.write_text('contents')
+        remote = server.root / 'uploaded'
+        self.randomize_ports()
         calls = [('ssh_tunnel', dict(endpoint='desk', action='open')),
                  ('route', dict(endpoint='desk', service='bad', action='add')),
                  ('route', dict(endpoint='desk', service='api', action='add', port=9000)),
@@ -295,91 +379,79 @@ if '-L' in sys.argv""")
                  ('route', dict(endpoint='desk', service='console', action='add')),
                  ('route', dict(endpoint='desk', service='irc-client', action='remove')),
                  ('ssh_exec', dict(endpoint='desk', command='pwd')),
-                 ('scp', dict(endpoint='desk', direction='upload', local='/a', remote='/b')),
+                 ('scp', dict(endpoint='desk', direction='upload', local=str(original),
+                              remote=str(remote), yield_ms=5000)),
                  ('ssh_tunnel', dict(endpoint='desk', action='status')),
                  ('ssh_tunnel', dict(endpoint='desk', action='close'))]
         req = self.run_calls(calls)
         active = json.loads(self.outputs(req[-2])[-1])
         self.assertEqual(set(active['listeners']), {'irc-server', 'console'})
         self.assertFalse(json.loads(self.outputs(req[-1])[-1])['open'])
-        master, client, server, console, cancel, run, copy = [json.loads(line)
-            for line in self.log.read_text().splitlines()]
-        control = next(a for a in master if a.startswith('ControlPath='))
-        for args in (client, server, console, cancel):
-            self.assertEqual(args[args.index('-S') + 1], control.split('=', 1)[1])
-        for args in (run, copy):
-            self.assertIn(control, args)
-            self.assertIn('-oProxyCommand=/usr/bin/false', args)
-        self.assertEqual(client[-4:-2], ['-L', '127.0.0.1:7100:127.0.0.1:7200'])
-        self.assertEqual(server[-4:-2], ['-R', '127.0.0.1:7200:127.0.0.1:7100'])
-        self.assertEqual(console[-3], active['listeners']['console'] + ':/private/console.sock')
-        self.assertIn('cancel', cancel)
+        self.assertEqual(server.logins(), 1)
+        self.assertEqual(remote.read_text(), 'contents')
         self.assertFalse(Path(active['listeners']['console']).parent.exists())
+
+    def randomize_ports(self):
+        profiles = json.loads(self.profiles.read_text())
+        desk = profiles['desk']
+        desk.update(irc_local=ssh_fixture.port(), irc_remote=ssh_fixture.port())
+        desk['services']['api']['local'] = ssh_fixture.port()
+        self.profiles.write_text(json.dumps(profiles))
 
     def test_startup(self):
         with (self.dotdir / 'config.ini').open('a') as f:
             print('[tool]\nconnect=desk/api\nconnect=desk/irc-client', file=f)
-        self.environment['FAIL_ONCE'] = 'yes'
+        server = self.server()
+        self.randomize_ports()
         req = self.run_calls([('ssh_tunnel', dict(endpoint='desk', action='status'))])
         self.assertEqual(set(json.loads(self.outputs(req[1])[-1])['listeners']),
                          {'api', 'irc-client'})
-        self.assertEqual(self.log.read_text().count('-qMNT'), 2)
+        self.assertEqual(server.logins(), 1)
         self.run_calls([])
-        self.assertEqual(self.log.read_text().count('-qMNT'), 3)
+        self.assertEqual(server.logins(), 2)
         with (self.dotdir / 'config.ini').open('a') as f:
             print('connect=desk/missing', file=f)
         result = self.execute('Invalid service')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Unknown startup', result.stderr)
-        self.assertEqual(self.log.read_text().count('-qMNT'), 3)
+        self.assertEqual(server.logins(), 2)
 
+    @unittest.skipUnless(WITH_SSH, 'linked SSH not built')
     def test_interrupt_dial(self):
         with (self.dotdir / 'config.ini').open('a') as f:
             print('[tool]\nconnect=desk/api', file=f)
-        self.environment['FAIL_DIAL'] = 'yes'
+        listener = socket.socket()
+        self.addCleanup(listener.close)
+        listener.bind(('127.0.0.1', 0))
+        listener.listen()
+        listener.settimeout(6)
+        profiles = json.loads(self.profiles.read_text())
+        profiles['desk'].update(host='127.0.0.1', port=listener.getsockname()[1])
+        self.profiles.write_text(json.dumps(profiles))
         req = self.plan(self.provider, [])
         with subprocess.Popen([skills.BINARY, '--dotdir', str(self.dotdir), '-e', '--', 'Hi'],
                 env=self.environment, cwd=self.workspace, stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
             try:
-                for _ in range(100):
-                    if self.log.exists() and self.log.read_text().count('-qMNT') >= 2:
-                        break
-                    time.sleep(.05)
-                process.send_signal(signal.SIGINT)
-                _, error = process.communicate(timeout=4)
+                listener.accept()[0].close()
+                with listener.accept()[0]:
+                    process.send_signal(signal.SIGINT)
+                    _, error = process.communicate(timeout=4)
                 self.assertEqual(process.returncode, 130, error)
                 self.assertIn('Retrying', error)
-                self.assertGreaterEqual(self.log.read_text().count('-qMNT'), 2)
                 self.assertFalse(req)
             finally:
                 if process.poll() is None:
                     process.kill()
 
     def test_private_provider_and_mcp_routes(self):
-        import socketserver
-        import tempfile
-        import threading
         from test_mcp import MCPServer
-
-        # No TCP server listens on the URL ports in this test. The ssh stand-in
-        # links the requested private listeners to these two real HTTP handlers.
+        server = self.server()
         fixture = MCPServer()
         self.addCleanup(fixture.close)
-        short = tempfile.TemporaryDirectory(dir='/tmp')
-        self.addCleanup(short.cleanup)
-        for name, http in [('model', self.provider.server), ('catalog', fixture.server)]:
-            target = str(Path(short.name) / name)
-            server = socketserver.ThreadingUnixStreamServer(target, http.RequestHandlerClass)
-            server.daemon_threads = True
-            self.addCleanup(server.server_close)
-            thread = threading.Thread(target=server.serve_forever)
-            thread.start()
-            self.addCleanup(thread.join)
-            self.addCleanup(server.shutdown)
-            self.environment[name.upper() + '_SOCKET'] = target
         profiles = json.loads(self.profiles.read_text())
-        profiles['desk']['services'].update(model={'remote': 9001}, catalog={'remote': 9002})
+        profiles['desk']['services'].update(model={'remote': self.provider.port},
+            catalog={'remote': fixture.server.server_address[1]})
         self.profiles.write_text(json.dumps(profiles))
         config = self.dotdir / 'config.ini'
         config.write_text(config.read_text().replace(
@@ -393,11 +465,7 @@ if '-L' in sys.argv""")
             self.assertTrue(any(t.get('name', '').startswith('mcp_w_') for t in req[1]['tools']))
             self.assertIn('startup configuration', self.outputs(req[-1])[-1])
             self.assertIn('startup configuration', self.outputs(req[-2])[-1])
-        argv = [json.loads(line) for line in self.log.read_text().splitlines()]
-        self.assertEqual(len([a for a in argv if '-qMNT' in a]), 2)
-        listeners = [a[a.index('-L') + 1].split(':')[0] for a in argv if '-L' in a]
-        self.assertEqual(len(set(listeners)), 4)
-        self.assertFalse(any(Path(p).parent.exists() for p in listeners))
+        self.assertEqual(server.logins(), 2)
         self.assertTrue(any(r['method'] == 'tools/list' for r, _ in fixture.requests))
 
     def test_private_configuration(self):

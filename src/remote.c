@@ -4,6 +4,7 @@
 #include "clipboard_transfer.h"
 #include "config.h"
 #include "fs.h"
+#include "json.h"
 #include "process_host.h"
 #include "screen_wire.h"
 #include "term_host.h"
@@ -19,8 +20,9 @@
 
 #ifdef _WIN32
 int
-snag_remote_main(int argc, char **argv)
+snag_remote_main(int argc, char **argv, const char *program)
 {
+    (void)program;
     (void)argc;
     (void)argv;
     (void)fprintf(stderr, "snajpagent remote: "
@@ -74,7 +76,10 @@ remote_usage(void)
         "Usage: snajpagent remote [--config PATH] [--dotdir PATH] [--] [COMMAND ARG...]\n"
         "Client-only terminal wrapper; does not start an agent or chat session.\n"
         "With no command, starts your local shell. Child arguments are passed literally.\n"
-        "Start: snajpagent remote ssh -t target snajpagent\n"
+#if SNAJPAGENT_SSH
+        "Built-in SSH: snajpagent remote --ssh NAME [AGENT_ARG...]\n"
+#endif
+        "External client: snajpagent remote ssh -t target snajpagent\n"
         "Through Mosh: snajpagent remote mosh target snajpagent\n"
         "Detach inside the agent: /session detach\n"
         "Reattach: snajpagent remote ssh -t target snajpagent --attach [SESSION_ID]\n"
@@ -861,25 +866,31 @@ remote_upstream(struct remote_transfer *client)
     return 0;
 }
 
-static int
-remote_proxy(const char *executable, const char *const *command, const char *downloads,
-             enum snag_clipboard_policy clipboard, char *error, size_t error_size)
+int
+snag_remote_raw(const struct termios *original)
 {
-    struct termios original, raw;
-    struct snag_child child;
-    snag_child_init(&child);
-    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO) ||
-        tcgetattr(STDIN_FILENO, &original) < 0) {
-        return snag_fail(error, error_size, ENOTTY, "requires an interactive workstation terminal");
-    }
-    raw = original;
+    struct termios raw = *original;
     raw.c_iflag &= (tcflag_t)~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
     raw.c_oflag &= (tcflag_t)~OPOST;
     raw.c_lflag &= (tcflag_t)~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
     raw.c_cflag = (raw.c_cflag & (tcflag_t)~(CSIZE | PARENB)) | CS8;
     raw.c_cc[VMIN] = 1;
     raw.c_cc[VTIME] = 0;
-    if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) < 0) {
+    return tcsetattr(STDIN_FILENO, TCSANOW, &raw);
+}
+
+static int
+remote_proxy(const char *executable, const char *const *command, const char *downloads,
+             enum snag_clipboard_policy clipboard, char *error, size_t error_size)
+{
+    struct termios original;
+    struct snag_child child;
+    snag_child_init(&child);
+    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO) ||
+        tcgetattr(STDIN_FILENO, &original) < 0) {
+        return snag_fail(error, error_size, ENOTTY, "requires an interactive workstation terminal");
+    }
+    if (snag_remote_raw(&original) < 0) {
         snag_child_free(&child);
         return snag_errorf(error, error_size, "cannot enter client terminal mode: %s",
                             strerror(errno));
@@ -1061,11 +1072,55 @@ remote_mosh_command(int argc, char **argv)
     return command;
 }
 
+/* The remote account's POSIX shell receives a fixed program and quoted
+ * arguments. Client-only mode reads no provider secrets or startup routes. */
+static int
+remote_login(const char *program, const char *root, const char *alias, int argc, char **args,
+    const char *downloads, enum snag_clipboard_policy clipboard, char *error, size_t size)
+{
+    if (!SNAJPAGENT_SSH) return snag_errorf(error, size, "native SSH unavailable in this build");
+    struct snag_config config = {0};
+    struct snag_buf command = {.max = SIZE_MAX};
+    char *exe = snag_program_path(program);
+    int rc = -1;
+    if (!exe || snag_config_remotes(&config, root, error, size) < 0) goto out;
+    const json_t *profile = json_object_get(config.remotes, alias);
+    const char *user = snag_json_string(profile, "user");
+    const char *host = snag_json_string(profile, "host");
+    const char *identity = snag_json_string(profile, "identity");
+    if (!user || !host || !config.remote_root) {
+        snag_errorf(error, size, "unknown SSH endpoint in remotes.json");
+        goto out;
+    }
+    char port[16];
+    int n = (int)json_integer_value(json_object_get(profile, "port"));
+    (void)snprintf(port, sizeof(port), "%d", n ? n : 22);
+    if (snag_buf_printf(&command, "snajpagent") < 0) goto out;
+    for (int i = 0; i < argc; ++i) {
+        if (snag_buf_append(&command, " '", 2u) < 0) goto out;
+        for (const char *p = args[i]; *p; ++p) {
+            if (*p == '\'') {
+                if (snag_buf_append(&command, "'\\''", 4u) < 0) goto out;
+            } else if (snag_buf_putc(&command, (unsigned char)*p) < 0) goto out;
+        }
+        if (snag_buf_putc(&command, '\'') < 0) goto out;
+    }
+    if (snag_buf_terminate(&command) < 0) goto out;
+    const char *argv[] = {exe, "--internal-ssh", config.remote_root, host, user,
+        port, identity ? identity : "", "", "terminal", (char *)command.data, "", NULL};
+    rc = remote_proxy(exe, argv, downloads, clipboard, error, size);
+out:
+    snag_buf_free(&command);
+    snag_config_free(&config);
+    free(exe);
+    return rc;
+}
+
 int
-snag_remote_main(int argc, char **argv)
+snag_remote_main(int argc, char **argv, const char *program)
 {
     char error[256] = "invalid client options";
-    const char *config_path = NULL, *dotdir = NULL;
+    const char *config_path = NULL, *dotdir = NULL, *alias = NULL;
     int at = 0;
     while (at < argc && argv[at][0] == '-') {
         if (!strcmp(argv[at], "--")) { ++at; break; }
@@ -1074,6 +1129,11 @@ snag_remote_main(int argc, char **argv)
             return argc == 1 ? 0 : 2;
         }
         if (at + 1 >= argc) { remote_usage(); return 2; }
+        if (!strcmp(argv[at], "--ssh")) {
+            alias = argv[at + 1];
+            at += 2;
+            break;
+        }
         if (!strcmp(argv[at], "--config") && !config_path) config_path = argv[at + 1];
         else if (!strcmp(argv[at], "--dotdir") && !dotdir) dotdir = argv[at + 1];
         else { remote_usage(); return 2; }
@@ -1102,6 +1162,13 @@ snag_remote_main(int argc, char **argv)
         return 2;
     }
     free(home);
+    if (alias) {
+        int rc = remote_login(program, dotdir ? dotdir : (char *)default_dotdir.data,
+            alias, argc - at, argv + at, downloads, clipboard, error, sizeof(error));
+        snag_buf_free(&default_dotdir);
+        if (rc < 0) { (void)fprintf(stderr, "snajpagent remote: %s\n", error); return 1; }
+        return rc;
+    }
     snag_buf_free(&default_dotdir);
     const char *shell = getenv("SHELL");
     if (!shell || !*shell) shell = "/bin/sh";

@@ -649,6 +649,10 @@ for platform in ("linux", "macos", "windows", "freebsd", "netbsd", "openbsd", "a
     assert "'WITH_SPICE=1'" in recipe and 'SPICE_LIBS=$(' in recipe, platform
     if platform != "windows":
         assert "'WITH_VNC=1'" in recipe and 'VNC_LIBS=$(' in recipe, platform
+    if platform not in ("windows", "android"):
+        assert "'WITH_SSH=1'" in recipe and 'lib/libssh.a' in recipe, platform
+    if platform in ("linux", "macos"):
+        assert 'WIREGUARD_ARCHIVE=${import ./wireguard.nix' in recipe, platform
     assert "--static --libs mbedcrypto" in recipe, platform
 for build_file in ("Makefile", "ios/Engine.mk"):
     rules = (root / build_file).read_text()

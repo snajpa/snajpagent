@@ -4,11 +4,24 @@
 
 ## Optional machine tools
 
-POSIX installations use host OpenSSH (`ssh`, `scp` with SFTP), `wg` and
-`wg-quick` from absolute PATH entries for configured endpoints.
+Linux, macOS and BSD releases link the client and SFTP parts of libssh
+0.12.2 (LGPL-2.1-or-later) with Mbed TLS. See `nix/ssh.nix` for the source,
+flags and legacy SDK changes. For a local build, `make` detects libssh via
+pkg-config. Configure also checks the headers and SFTP linkage.
+Use `--with-ssh` to require it or `--without-ssh` to omit it.
+Use `SSH_CFLAGS` and `SSH_LIBS` for a nonstandard installation.
+
+Linux and macOS releases also compile wireguard-lwip at `cfba91666590`
+(BSD-3-Clause and the notices in `src/crypto`). `nix/wireguard.nix` pins
+the upstream source archive and SHA-256. For a local build, set
+`WIREGUARD_ARCHIVE` to the verified archive’s absolute path. The build
+adapts the packet interface and peer table in `build/wireguard`.
+The worker uses the system TUN or utun device and routing API. No
+WireGuard command, kernel WireGuard driver or lwIP installation is needed.
+
 The linked POSIX VNC client uses Mbed TLS (Apple RSA1 and classic VNC password
 interop) and libpng/zlib (frame decoding and PNG output). It connects directly
-or through host OpenSSH. Configure probes the three development libraries;
+or through the linked SSH client. Configure probes the three development libraries;
 `--with-vnc` requires them and `--without-vnc` omits the client. Vendored X.Org
 keysym data supply key names and Unicode mappings; see `LICENSE_SCOPE`.
 See *Configured machines* in snajpagent(1).

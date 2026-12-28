@@ -128,8 +128,8 @@ Type Ex commands in NORMAL mode:
 
 Add `!` to `:wq` or `:wqa` to interrupt busy agents after saving.
 **Upgrading from 0.99.9?** Replace `:qa!` with `:wqa!` to save and stop all
-workspace agents. In 0.99.10, `:qa!` skips the final save and detaches.
-Use `:qa` to save and detach on either version.
+workspace agents. Since 0.99.10, `:qa!` skips the final save and detaches.
+Use `:qa` to save and detach across versions.
 
 Run `snajpagent vm --resume review` to restore the splits, focus and drafts.
 On Linux and macOS, each session pane returns to live output. Running agents
@@ -160,10 +160,15 @@ reserves Ctrl-W, press F2 followed by the window key. See the
 
 ## Administer a configured machine
 
-On POSIX, name trusted machines in the active dotdir’s `remotes.json`.
-Ask the agent to check a WireGuard profile, run a command over SSH, copy a
-file with SCP or use a VNC desktop. A desktop capture goes to the model
-provider. Use `ssh_tunnel` to open a shared connection and `route` to add
+On Linux, macOS and BSD, name trusted machines in the active dotdir’s
+`remotes.json`. The built-in SSH client checks the server key against
+`known_hosts` in that directory. Use it for commands, SFTP file copies
+and VNC desktops. Screen captures go to the model provider.
+
+Linux and macOS also include a WireGuard client and server. Each profile
+needs permission to create a tunnel interface and add routes.
+
+Use `ssh_tunnel` to open a shared connection and `route` to add
 or remove named services. In `config.ini`, `connect = desk/vm` under `[tool]`
 opens a console route at startup. `route = desk/catalog` under an MCP server
 or provider opens a private socket before its first request.
@@ -218,10 +223,10 @@ sensitive recordings. On POSIX with Vim support, stop voice in its original
 pane before starting it in another session. In the browser, choose **Enable
 microphone** after `/voice on`.
 
-For remote terminal transfers on POSIX, run the wrapper on your workstation:
+To open snajpagent on the configured machine `desk`, run this on your workstation:
 
 ```sh
-snajpagent remote ssh -t target snajpagent
+snajpagent remote --ssh desk
 ```
 
 Use `/receive` to upload or `/send PATH` to download. The workstation saves
@@ -240,7 +245,7 @@ for Mosh, tmux, queued downloads and reattachment.
   `snajpagent mcp list`, then inspect `snajpagent mcp tools SERVER`.
 - [Tool rules](design/io-rules.md) filter model calls. The first matching
   rule decides. See the [example policies](examples/io-rules/).
-- The `spice` tool controls several VMs over private Unix sockets. Provide
+- The native `spice` client controls several VMs over private Unix sockets. Provide
   the socket path for each VM. It can watch screen changes, send input, insert
   an ISO or share a dedicated folder (read-only by default). The provider
   receives screen images. See [SPICE setup](DEPENDENCIES.md#spice-console).

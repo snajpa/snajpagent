@@ -229,6 +229,7 @@ let
         --replace-fail '#ifndef isinf' '#if !defined(isinf) && !defined(__OpenBSD__)'
     '';
   });
+  ssh = import ./ssh.nix { inherit pkgs cmakeLibrary tls; bsd = true; oldOpen = early; };
   tls = (cmakeLibrary sourcePkgs.mbedtls [
     "-DUSE_SHARED_MBEDTLS_LIBRARY=OFF" "-DENABLE_PROGRAMS=OFF"
     "-DENABLE_TESTING=OFF" "-DGEN_FILES=OFF"
@@ -568,6 +569,9 @@ in {
           'WITH_SPICE=1'
           "SPICE_CFLAGS=$(pkg-config --cflags mbedcrypto)"
           "SPICE_LIBS=$(pkg-config --static --libs mbedcrypto)"
+          'WITH_SSH=1'
+          "SSH_CFLAGS=-I${ssh}/include"
+          "SSH_LIBS=${ssh}/lib/libssh.a $(pkg-config --static --libs mbedcrypto)"
           'WITH_VNC=1'
           "VNC_CFLAGS=$(pkg-config --cflags mbedcrypto libpng)"
           "VNC_LIBS=$(pkg-config --static --libs mbedcrypto libpng)"

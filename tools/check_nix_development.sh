@@ -3,8 +3,8 @@
 set -eu
 
 # Require the selected dependencies so configure cannot silently reduce coverage.
-./configure --debug --require-av --require-pdf --require-vnc --require-audio-device
-for setting in WITH_VM WITH_SPICE WITH_VNC WITH_AV WITH_PDF WITH_AUDIO_DEVICE; do
+./configure --debug --require-av --require-pdf --require-ssh --require-vnc --require-audio-device
+for setting in WITH_VM WITH_SPICE WITH_SSH WITH_VNC WITH_AV WITH_PDF WITH_AUDIO_DEVICE; do
     grep -Eq "^$setting [?:]?= 1$" config.mk
 done
 pkg-config --exists mbedcrypto libpng

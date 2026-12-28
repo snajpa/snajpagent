@@ -62,14 +62,17 @@ compile_state 'commanded Office, others off' \
 	cp src/*.c src/*.h src/*.inc "$tmp/minimal/src/"
 	cp src/web.html src/web.js "$tmp/minimal/src/"
 	cd "$tmp/minimal"
-	unset MAKEFLAGS MFLAGS MAKEOVERRIDES WITH_VNC
-	# Model a development shell that usually enables resident voice.
-	export WITH_RESIDENT_VOICE=1
+	# Parent make exports command-line overrides as environment variables, too.
+	unset MAKEFLAGS MFLAGS MAKEOVERRIDES WITH_VM WITH_SPICE WITH_VNC WITH_AV WITH_PDF
+	unset WITH_AUDIO_DEVICE WITH_OFFICE WITH_OFFICE_COMMANDS
+	# Model the development shell's optional dependencies.
+	export WITH_RESIDENT_VOICE=1 WITH_SSH=1 WIREGUARD_ARCHIVE=/absent/source.tar.gz
 	sh ./configure --minimal
 	grep -Eq '^WITH_VNC [?:]?= 0$' config.mk
 	"$make_cmd" -j2 BUILD_VERSION=0.0.0-minimal-fixture all
 	[ -s build/web.html.inc ] && [ -s build/web.js.inc ] || exit 1
 	[ "$(./snajpagent -V)" = 'snajpagent 0.0.0-minimal-fixture' ]
+	if ./snajpagent -h | grep -q -- '--ssh NAME'; then exit 1; fi
 	if ./snajpagent vm > vm.log 2>&1; then exit 1; fi
 	grep -Fq 'Vim mode is unavailable in this build (WITH_VM=0)' vm.log
 	# A version change must reach the executable without rebuilding unrelated C objects.

@@ -165,15 +165,23 @@ target to work around a build failure. Removing an implemented release target
 requires an explicit scope decision, recorded in the release notes.
 Once a target has shipped it stays in the matrix; removal needs root0, no silent deferrals.
 
-### SPICE coverage for the next release
+### Remote machines
+
+Build SSH with SFTP and VNC on Linux, macOS and BSD. Build WireGuard client
+and server support on Linux and macOS. Check the linked clients against
+loopback fixtures without host client tools. For a live tunnel test, use
+`tests/wireguard_interop.py` in disposable Linux network namespaces. Record
+which roles and systems ran, including any untested interface backends.
+
+### SPICE coverage
 
 Build [SPICE console support](DEPENDENCIES.md#spice-console) by default on
-all production targets across all tiers. Leave it enabled when a build host
-lacks SPICE development files: standalone builds use the host runtime when
-the user connects. Keep the explicit source-build opt-out for lean builds.
+all production targets across all tiers. The native client links into the
+executable and needs no host SPICE runtime. Keep the explicit source-build
+opt-out for lean builds.
 
-For the next release, check each executable and report results as they
-come in. Distinguish what compiled from what worked in a
+Check each executable and report results as they come in.
+Distinguish what compiled from what worked in a
 guest: multiple consoles, timed screen updates, keyboard and pointer input,
 ISO boot and ejection, and read-only and writable WebDAV shares. Record
 untested features and blockers in [QUALIFICATION.md](QUALIFICATION.md).

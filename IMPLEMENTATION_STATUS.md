@@ -2,12 +2,11 @@
 
 # Implementation status
 
-On POSIX, `remotes.json` enables client tools for SSH, SCP and VNC,
-shared SSH tunnels with named loopback and Unix socket routes, and local
-WireGuard profile controls in either role. Each session can open configured
-connections before dialing its provider or MCP servers. SSH, SCP and WireGuard
-use host utilities; VNC uses a linked RFB client that can reuse the SSH master.
-The `remote` terminal CLI remains separate. See *Configured machines* in snajpagent(1).
+The Linux, macOS and BSD releases link SSH, SFTP and VNC. Each session can
+open a shared SSH connection for named services before contacting its
+provider or MCP servers. The Linux and macOS builds also link a WireGuard
+implementation for IPv4 client and server profiles. The system must permit
+interface and route changes. See *Configured machines* in snajpagent(1).
 
 Current source retains multiple independent persistent goals and model timers.
 `/goal` lists every state; pause/resume without an ID apply to all unfinished

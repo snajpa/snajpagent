@@ -34,7 +34,9 @@ The shell includes the native C/C++ toolchain, GNU make, pkg-config, CMake,
 Ninja, Rust/Cargo, Python, Git, tmux, ps, less and manual formatters. It supplies
 Jansson, libyaml, zlib, Zstandard, curl, FFmpeg, Poppler, PNG, archive/XML
 libraries and the patched `snajpagent-vterm` terminal library. The native
-desktop clients use the same Mbed TLS crypto and PNG libraries.
+desktop clients use the same Mbed TLS crypto and PNG libraries. The shell
+provides libssh with SFTP and sets `WIREGUARD_ARCHIVE` to the pinned source.
+`./configure --minimal` disables both, even in this shell.
 
 Audio development uses the repository's patched miniaudio, libdatachannel,
 SpeexDSP and Whisper inputs, plus Opus and the ICE/DTLS/SRTP libraries.

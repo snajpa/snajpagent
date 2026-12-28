@@ -2,6 +2,13 @@
 #ifndef SNAJPAGENT_CONFIG_H
 #define SNAJPAGENT_CONFIG_H
 
+#ifndef SNAJPAGENT_SSH
+#define SNAJPAGENT_SSH 0
+#endif
+#ifndef SNAJPAGENT_WIREGUARD
+#define SNAJPAGENT_WIREGUARD 0
+#endif
+
 #include "clipboard.h"
 #include "secret_source.h"
 #include "snag_jansson.h"
@@ -247,6 +254,8 @@ struct snag_config {
 
 extern const char snag_default_prompt[];
 void snag_config_init(struct snag_config *config);
+/* Read the endpoint inventory alone, without any startup connections. */
+int snag_config_remotes(struct snag_config *, const char *, char *, size_t);
 /* Read only [terminal] settings, without provider/agent initialization. */
 /* Monitor preferences are loaded separately: top never needs provider credentials. */
 #define SNAG_TOP_FIELDS 8u

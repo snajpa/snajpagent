@@ -3000,6 +3000,8 @@ remote_schema(json_t *tools, const struct snag_config *config, uint32_t wait, co
         it = json_object_iter_next(config->remotes, it)) {
         const json_t *profile = json_object_iter_value(it);
         const char *alias = json_object_iter_key(it);
+        if (wg ? !SNAJPAGENT_WIREGUARD : !SNAJPAGENT_SSH &&
+            !(desktop && json_is_true(json_object_get(profile, "vnc_direct")))) continue;
         if (wg) {
             bool client = json_object_get(profile, "wg_client") != NULL;
             bool server = json_object_get(profile, "wg_server") != NULL;

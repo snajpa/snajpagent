@@ -1774,8 +1774,8 @@ expand_irc(json_t *profile)
             json_pack("{s:O,s:O,s:b}", "local", local, "remote", remote, "reverse", 1));
 }
 
-static int
-load_remotes(struct snag_config *config, const char *dotdir, char *error, size_t size)
+int
+snag_config_remotes(struct snag_config *config, const char *dotdir, char *error, size_t size)
 {
     char *path = snag_path_join(dotdir, "remotes.json");
     struct snag_buf text = {.max = SNAG_CONFIG_FILE_MAX + 1u};
@@ -1854,7 +1854,7 @@ snag_config_load(struct snag_config *config, const char *explicit_path, const ch
     }
     rc = validate_config(config, read_rc != 0 || private_file, error, error_size);
     if (rc == 0 && dotdir) {
-        rc = load_remotes(config, dotdir, error, error_size);
+        rc = snag_config_remotes(config, dotdir, error, error_size);
         for (size_t i = 0u; i < config->provider_count; ++i) {
             struct snag_provider_config *provider = &config->providers[i];
             int n = snprintf(provider->ca_bundle, sizeof(provider->ca_bundle),

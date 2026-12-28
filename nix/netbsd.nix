@@ -191,6 +191,7 @@ let
     "-DJANSSON_BUILD_SHARED_LIBS=OFF" "-DJANSSON_BUILD_DOCS=OFF"
     "-DJANSSON_WITHOUT_TESTS=ON" "-DJANSSON_EXAMPLES=OFF"
   ] [];
+  ssh = import ./ssh.nix { inherit pkgs cmakeLibrary tls; bsd = true; oldNet = early; };
   tls = (cmakeLibrary sourcePkgs.mbedtls [
     "-DUSE_SHARED_MBEDTLS_LIBRARY=OFF" "-DENABLE_PROGRAMS=OFF"
     "-DENABLE_TESTING=OFF" "-DGEN_FILES=OFF"
@@ -435,6 +436,9 @@ in {
           'WITH_SPICE=1'
           "SPICE_CFLAGS=$(pkg-config --cflags mbedcrypto)"
           "SPICE_LIBS=$(pkg-config --static --libs mbedcrypto)"
+          'WITH_SSH=1'
+          "SSH_CFLAGS=-I${ssh}/include"
+          "SSH_LIBS=${ssh}/lib/libssh.a $(pkg-config --static --libs mbedcrypto)"
           'WITH_VNC=1'
           "VNC_CFLAGS=$(pkg-config --cflags mbedcrypto libpng)"
           "VNC_LIBS=$(pkg-config --static --libs mbedcrypto libpng)"

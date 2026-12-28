@@ -95,11 +95,11 @@ for abi in 0 2; do
 		fail "terminal ABI $abi failed outside the dependency probe"
 done
 check 'all-off run' 0 changed \
-	--without-vm --without-spice --without-vnc --without-av --without-pdf --without-audio-device \
+	--without-vm --without-spice --without-ssh --without-wireguard --without-vnc --without-av --without-pdf --without-audio-device \
 	--without-office --without-office-commands
 
 cp "$tmp/config.mk" "$tmp/once.mk"
-(cd "$tmp" && sh ./configure --without-vm --without-spice --without-vnc --without-av --without-pdf --without-audio-device \
+(cd "$tmp" && sh ./configure --without-vm --without-spice --without-ssh --without-wireguard --without-vnc --without-av --without-pdf --without-audio-device \
 	--without-office --without-office-commands >"$tmp/out2" 2>&1) || fail 'all-off rerun failed'
 cmp -s "$tmp/once.mk" "$tmp/config.mk" || fail 'all-off run is not idempotent'
 grep -q '^WITH_VM ?= 0$' "$tmp/config.mk" || fail '--without-vm was not recorded'
@@ -115,11 +115,13 @@ check 'workspace is included explicitly' 0 either --with-vm --without-av --witho
 grep -q '^WITH_VM ?= 1$' "$tmp/config.mk" || fail '--with-vm was not recorded'
 
 check 'minimal profile resets even preceding requirements' 0 changed \
-	--with-vm --with-spice --with-vnc --with-av --with-pdf --with-audio-device --with-office --minimal
+	--with-vm --with-spice --with-ssh --with-vnc --with-av --with-pdf --with-audio-device --with-office --minimal
 cmp -s "$tmp/once.mk" "$tmp/config.mk" || fail '--minimal differs from explicit feature disables'
 for key in WITH_VM WITH_SPICE WITH_VNC WITH_AV WITH_PDF WITH_AUDIO_DEVICE WITH_OFFICE WITH_OFFICE_COMMANDS; do
 	grep -Fxq "$key ?= 0" "$tmp/config.mk" || fail "--minimal did not set $key=0"
 done
+grep -Fxq 'WITH_SSH = 0' "$tmp/config.mk" || fail '--minimal did not disable SSH'
+grep -Fxq 'WIREGUARD_ARCHIVE =' "$tmp/config.mk" || fail '--minimal kept the WireGuard source'
 grep -Fxq 'WITH_RESIDENT_VOICE = 0' "$tmp/config.mk" || fail '--minimal did not disable resident voice'
 check 'SPICE can be restored after minimal' 0 changed --minimal --with-spice
 grep -Fxq 'WITH_SPICE ?= 1' "$tmp/config.mk" || fail '--with-spice did not override --minimal'
