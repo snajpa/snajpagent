@@ -45,6 +45,7 @@
 - Show queued voice requests and accepted follow-ups before the final transcript.
 - Return native voice follow-up answers while unrelated commands are still running.
 - Fetch the pinned NetBSD 10.1 build sets from the NetBSD archive first.
+- Add a second archive for the pinned FreeBSD 5.1 and 8.4 build images.
 
 ## 0.99.10 — December 26, 2026
 

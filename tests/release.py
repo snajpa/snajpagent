@@ -2933,6 +2933,17 @@ int main(int argc, char **argv) {
     subprocess.run([str(tmp / "after")], check=True)
 print("PASS: sndio capture preserves short/split frames and blocking writes reject partial failure")
 
+# The archive origin can be offline. Both pinned FreeBSD ISOs must have a
+# second HTTPS source, with one digest shared by the two locations.
+freebsd = (root / 'nix/freebsd.nix').read_text()
+sdk = freebsd.split('  sdk = ', 1)[1].split('    nativeBuildInputs', 1)[0]
+mirrors = re.findall(r'"https://([^/]+)/[^" ]*\$\{image\}"', sdk)
+assert len(set(mirrors)) >= 2 and 'archive.freebsd.org' in mirrors
+assert all(f'"{version}" = "{digest}"' in sdk for version, digest in (
+    ('5.1', '701dceb84e046858ec52ed2e1fa05daa880523766b254941dbf0abbccc9248dc'),
+    ('8.4', '2fb17d77d4eba34736eb98c142c56546dd73a4e7ac38895bb6c8517949282438')))
+print('PASS: both FreeBSD archives share the pinned image checksums')
+
 # NetBSD shares the static file-codec profile without weakening its native ABI.
 netbsd = (root / "nix/netbsd.nix").read_text()
 # Retired NetBSD sets can return an HTML success page on rotating mirrors.

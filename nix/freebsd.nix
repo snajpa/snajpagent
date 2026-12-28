@@ -7,6 +7,7 @@ let
   early = lib.versionOlder osVersion "5.3";
   threads = if early then "c_r" else "pthread";
   mediaRoot = lib.optionalString (!early) "${osVersion}-RELEASE/";
+  image = "amd64/ISO-IMAGES/${osVersion}/${lib.optionalString (!legacy) "FreeBSD-"}${osVersion}-RELEASE-amd64-${if early then "miniinst" else "disc1"}.iso";
   target = "x86_64-unknown-freebsd${osVersion}";
   compiler = if legacy then "${oldCompiler}/bin/clang" else "${llvm.clang-unwrapped}/bin/clang";
   cxxCompiler = if legacy then "${oldCompiler}/bin/clang++" else "${llvm.clang-unwrapped}/bin/clang++";
@@ -22,7 +23,10 @@ let
     version = osVersion;
     src = pkgs.fetchurl {
       name = if early then "miniinst.iso" else "disc1.iso";
-      url = "https://archive.freebsd.org/old-releases/amd64/ISO-IMAGES/${osVersion}/${lib.optionalString (!legacy) "FreeBSD-"}${osVersion}-RELEASE-amd64-${if early then "miniinst" else "disc1"}.iso";
+      urls = [
+        "https://ftpmirror.your.org/pub/FreeBSD-Archive/old-releases/${image}"
+        "https://archive.freebsd.org/old-releases/${image}"
+      ];
       sha256 = {
         "8.4" = "2fb17d77d4eba34736eb98c142c56546dd73a4e7ac38895bb6c8517949282438";
         # Official HTTPS and matching publisher MD5; SHA256 computed locally.
