@@ -490,20 +490,14 @@ satisfied by the subprocess adapters or the existing portable build recipes.
 
 ## SPICE console
 
-Normal builds and production recipes include the `spice` tool. Each connection
-needs a private Unix socket and spice-client-glib-2.0 (spice-gtk 0.39 or later)
-on the machine running the client. A graphical desktop is unnecessary.
+The native `spice` client uses the same Mbed TLS crypto and libpng libraries
+as the other desktop tools. Standalone recipes link the target archives. No
+host viewer, Python environment, SPICE runtime, USB daemon or graphical
+desktop is required. Native development builds need `libmbedtls-dev` and
+`libpng-dev` (or equivalent), including libpng simplified write support.
+`SPICE_CFLAGS` and `SPICE_LIBS` override the crypto flags.
 
-- Native builds use pkg-config to link the installed development libraries
-  directly when available. `SPICE_CFLAGS` and `SPICE_LIBS` override discovery.
-- Standalone builds and hosts without those development files use an embedded
-  worker. Install Python 3 with `ctypes` and the spice-client-glib shared library
-  for that interpreter's architecture. The worker starts only on `connect`.
-  The console needs neither a Python package nor a separate script. Other
-  tools work without the SPICE runtime. Use `make SPICE_LIBS=` to exercise
-  this path on a development machine.
-
-Both paths use libpng with simplified write support. For a smaller build,
+For a smaller build,
 use `./configure --without-spice` or `make WITH_SPICE=0`. `--minimal` disables
 SPICE along with other features. `./configure --minimal --with-spice` keeps
 the console without the Vim workspace or media decoders.
@@ -511,17 +505,15 @@ the console without the Vim workspace or media decoders.
 See **SPICE VM console** and **SPICE installation media and shared folders**
 in the manual for QEMU options, guest setup and examples.
 
-For ISO insertion, use a spice-gtk build with USB redirection and a free
-`usb-redir` device on the VM. For folders, use spice-gtk with WebDAV and
-phodav virtual directories (phodav 2.5 or later). The guest needs a
-`org.spice-space.webdav.0` virtio port and `spice-webdavd`. The console
-works independently of those channels. Run the `spice` tool's `list` action
-to check each connection.
-
-For a guest download that receives all the bytes but hangs before finishing,
-check the client's phodav version. On Apple Silicon with spice-gtk 0.43 and
-libsoup 3.8.1, phodav 3.2 left the HTTP response open in our WebDAV test.
-With phodav 3.0 the same guest completed both reads and writes.
+Use a ticketless private Unix socket, one 32-bit software display and
+`streaming-video=off`. The client requests uncompressed bitmap updates;
+unsupported rendering commands close the console instead of retaining
+stale pixels. No guest address or host device is opened by the server.
+For ISO insertion, add a free `usb-redir` device to the VM. For folders,
+the guest needs an `org.spice-space.webdav.0` virtio port and `spice-webdavd`.
+Folder sharing requires descriptor-relative file operations on the client.
+The console works independently of these optional channels. Check each
+connection with the `spice` tool's `list` action.
 
 `make check` runs the tool fixture when built with SPICE. For the disposable
 VM tests on Linux x86-64, set `SNAJPAGENT_TEST_QEMU` to a SPICE-enabled

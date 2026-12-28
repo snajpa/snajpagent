@@ -8011,9 +8011,10 @@ unchanged.
 .SS SPICE VM console
 The default build lets the model connect to several VM consoles from one
 session. The model supplies the Unix socket path for each connection.
-Standalone builds start a private Python 3 worker on connect. Install Python 3
-with ctypes and the spice-client-glib-2.0 runtime (spice-gtk 0.39 or later)
-on the client host. Directly linked builds use the library without Python.
+The client runs in the agent process. Standalone builds need no external
+viewer or desktop libraries. Use a 32-bit software display with video
+streaming off. The client requests uncompressed bitmaps and disconnects
+if the server sends unsupported drawing commands.
 .PP
 Limit the session owner's
 socket access to trusted VMs. Anyone with access to a ticketless socket can
@@ -8028,7 +8029,7 @@ this option to a SPICE-enabled QEMU launch, using a distinct socket for each
 VM. Use a 32-bit software display.
 .PP
 .EX
-\-spice unix=on,addr=/run/user/1000/lab/a.sock,disable-ticketing=on
+\-spice unix=on,addr=/run/user/1000/lab/a.sock,disable-ticketing=on,streaming-video=off
 .EE
 .PP
 For example, give the model the paths for two VMs and ask it to press Down
@@ -9782,9 +9783,8 @@ not parse this Makefile. Install a compiler, pkg-config and development files fo
 libcurl, Jansson, libyaml, zlib, and Zstandard through your platform's package tools.
 Vim mode also needs the patched snajpagent-vterm library; DEPENDENCIES.md describes
 its separate native build. Configure rejects incompatible terminal headers.
-The default SPICE console needs libpng with simplified write support.
-If pkg-config finds spice-client-glib-2.0 version 0.39 or later, the native
-build links it directly. Otherwise it uses the host runtime on connect.
+The default SPICE console needs Mbed TLS crypto and libpng with simplified
+write support at build time.
 Omit the tool with
 .B ./configure \-\-without\-spice
 or

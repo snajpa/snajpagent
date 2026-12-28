@@ -225,7 +225,7 @@ capture(struct app_state *app, struct snag_spice *head, const json_t *args, bool
     int interrupted = 0;
     if (!parts) return -1;
     for (;;) {
-        snag_spice_poll();
+        snag_spice_poll(app->spice);
         while (all && head && head->lost) head = head->next;
         if (!head || head->lost) {
             if (count) break;
@@ -390,7 +390,7 @@ input(struct app_state *app, struct snag_spice *s, const json_t *args, const cha
     }
     uint64_t start = snag_monotonic_ms();
     int interrupted = 0;
-    snag_spice_poll();
+    snag_spice_poll(app->spice);
     if (s->lost) goto failed;
     if (!s->rgb) {
         return reply(result, false, "Display changed; request a new screen.");
@@ -544,10 +544,9 @@ snag_spice_tool(struct app_state *app, const struct snag_response_item *call, js
     if (!action) return reply(result, false, "SPICE requires an action.");
     /* Callbacks only flag a lost peer: remove it between calls, never while a
      * watch or input operation is iterating the same set of clients. */
-    if (app->spice) snag_spice_poll();
+    if (app->spice) snag_spice_poll(app->spice);
     struct snag_spice **slot = &app->spice;
     while (*slot) {
-        if (!(*slot)->lost) snag_spice_state(*slot);
         if ((*slot)->lost) close_client(slot);
         else slot = &(*slot)->next;
     }

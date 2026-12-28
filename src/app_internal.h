@@ -298,7 +298,7 @@ int snag_app_voice_fixture_frames(struct app_state *, struct snag_voice_socket *
     snag_provider_pump_fn, void *);
 #endif
 #if SNAJPAGENT_SPICE
-void snag_spice_poll(void);
+void snag_spice_poll(struct snag_spice *);
 void snag_spice_close(struct snag_spice **);
 int snag_spice_tool(struct app_state *, const struct snag_response_item *, json_t **);
 #endif

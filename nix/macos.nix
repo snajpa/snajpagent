@@ -382,7 +382,12 @@ in {
         'DEBUG=${if debug then "1" else "0"}'
         ${pkgs.lib.optionalString (updateBase != "") "'UPDATE_BASE_URL=${updateBase}' 'UPDATE_TARGET=${updateTarget}'"}
           'TARGET_OS=Darwin'
-          'WITH_SPICE=1' 'SPICE_LIBS='
+          'WITH_SPICE=1'
+          "SPICE_CFLAGS=$(pkg-config --cflags mbedcrypto)"
+          "SPICE_LIBS=$(pkg-config --static --libs mbedcrypto)"
+          'WITH_VNC=1'
+          "VNC_CFLAGS=$(pkg-config --cflags mbedcrypto libpng)"
+          "VNC_LIBS=$(pkg-config --static --libs mbedcrypto libpng)"
           'WITH_VM=1' 'WITH_AV=1' 'WITH_PDF=1'
           'WITH_AUDIO_DEVICE=1'
           ${lib.optionalString residentVoice ''

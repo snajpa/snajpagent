@@ -45,7 +45,6 @@ struct spice_surface {
 int snag_spice_wait(struct snag_spice *, unsigned int);
 const char *snag_spice_open(struct snag_spice *);
 void snag_spice_release(struct snag_spice *);
-void snag_spice_state(struct snag_spice *);
 bool snag_spice_primary(struct snag_spice *, struct spice_surface *, bool);
 void snag_spice_key(struct snag_spice *, unsigned int, unsigned int);
 void snag_spice_pointer(struct snag_spice *, int, int, int);

@@ -58,6 +58,7 @@ bool spice_usb_data(struct snag_spice *, const unsigned char *, size_t);
 bool spice_usb_send(struct snag_spice *, const void *, size_t);
 void spice_usb_free(struct snag_spice *);
 
+bool spice_dav_available(void);
 bool spice_dav_data(struct snag_spice *, const unsigned char *, size_t);
 bool spice_dav_send(struct snag_spice *, const void *, size_t);
 bool spice_dav_poll(struct snag_spice *);

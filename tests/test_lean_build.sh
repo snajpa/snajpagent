@@ -60,7 +60,7 @@ compile_state 'commanded Office, others off' \
 	mkdir -p "$tmp/minimal/src"
 	cp Makefile META config.mk configure "$tmp/minimal/"
 	cp src/*.c src/*.h src/*.inc "$tmp/minimal/src/"
-	cp src/web.html src/web.js src/vnc.py src/spice.py "$tmp/minimal/src/"
+	cp src/web.html src/web.js src/vnc.py "$tmp/minimal/src/"
 	cd "$tmp/minimal"
 	unset MAKEFLAGS MFLAGS MAKEOVERRIDES
 	# Model a development shell that usually enables resident voice.

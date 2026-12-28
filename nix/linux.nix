@@ -274,7 +274,12 @@ in {
         'DEBUG=${if debug then "1" else "0"}'
         ${pkgs.lib.optionalString (updateBase != "") "'UPDATE_BASE_URL=${updateBase}' 'UPDATE_TARGET=${updateTarget}'"}
         'TARGET_OS=Linux'
-        'WITH_SPICE=1' 'SPICE_LIBS='
+        'WITH_SPICE=1'
+        "SPICE_CFLAGS=$($PKG_CONFIG --cflags mbedcrypto)"
+        "SPICE_LIBS=$($PKG_CONFIG --static --libs mbedcrypto)"
+        'WITH_VNC=1'
+        "VNC_CFLAGS=$($PKG_CONFIG --cflags mbedcrypto libpng)"
+        "VNC_LIBS=$($PKG_CONFIG --static --libs mbedcrypto libpng)"
         'WITH_VM=1' 'WITH_AV=1' 'WITH_PDF=1'
         'WITH_AUDIO_DEVICE=1'
         ${pkgs.lib.optionalString residentVoice ''

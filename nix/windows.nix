@@ -295,7 +295,9 @@ in {
         sed -E 's/([0-9]+)/\1,/g' > build/ca_bundle.inc
       makeFlagsArray+=(
         'DEBUG=${if debug then "1" else "0"}'
-        'WITH_SPICE=1' 'SPICE_LIBS='
+        'WITH_SPICE=1'
+        "SPICE_CFLAGS=$($PKG_CONFIG --cflags mbedcrypto)"
+        "SPICE_LIBS=$($PKG_CONFIG --static --libs mbedcrypto)"
         'WITH_VM=1' 'WITH_AV=1' 'WITH_PDF=1'
         'WITH_AUDIO_DEVICE=1'
         ${pkgs.lib.optionalString (updateBase != "") "'UPDATE_BASE_URL=${updateBase}' 'UPDATE_TARGET=${updateTarget}'"}

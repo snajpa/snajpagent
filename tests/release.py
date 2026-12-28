@@ -644,11 +644,13 @@ print("PASS: BSD Brotli log2 fallback retains its libm dependency")
 
 # GCC's 32-bit ARM specs can accept -static-pie but still choose a dynamic
 # loader/libc. Keep static library selection and omit PT_INTERP explicitly.
-# Static executables must expose the same tool even without host SPICE headers.
-for platform in ("linux", "macos", "windows", "freebsd", "netbsd", "openbsd"):
+for platform in ("linux", "macos", "windows", "freebsd", "netbsd", "openbsd", "android"):
     recipe = (root / f"nix/{platform}.nix").read_text()
-    assert "'WITH_SPICE=1'" in recipe and "'SPICE_LIBS='" in recipe, platform
-print("PASS: standalone recipes include the SPICE console and its host worker")
+    assert "'WITH_SPICE=1'" in recipe and 'SPICE_LIBS=$(' in recipe, platform
+    if platform != "windows":
+        assert "'WITH_VNC=1'" in recipe and 'VNC_LIBS=$(' in recipe, platform
+    assert "--static --libs mbedcrypto" in recipe, platform
+print("PASS: standalone desktop clients link the target crypto library")
 
 linux = (root / "nix/linux.nix").read_text()
 # The private FFmpeg build serves dynamic inputs through custom AVIO only.

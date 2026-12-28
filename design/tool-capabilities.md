@@ -52,10 +52,9 @@ result previews at level 2 and retained detail at level 3.
 The default build exposes `spice` outside independent goal scope. Read-only dispatch
 refuses every action. The model supplies a name and a private Unix socket to
 `connect`, which returns a full frame. `list` returns the owner's open clients.
-Directly linked clients share the owner's GLib event loop. Standalone builds
-run an embedded Python worker per connection. It loads the host SPICE library
-and dispatches GLib independently. The owner validates actions, bounds the
-worker replies and retains images. Each client has its own input channel,
+The session owner polls the native SPICE channels without blocking. It
+validates actions, decodes the software primary and retains images. No
+interpreter or host viewer handles the display. Each client has its own input channel,
 image baseline, pending changes and sample clock. `disconnect` releases the
 named client. Owner exit closes all clients. Replay uses retained images only.
 

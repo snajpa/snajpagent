@@ -41,18 +41,11 @@ VTERM_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags snajpagent-vterm)
 VTERM_LIBS ?= $(shell $(PKG_CONFIG) --libs snajpagent-vterm)
 WITH_SPICE ?= 1
 ifeq ($(WITH_SPICE),1)
-# The console is always available. Use a host worker for standalone builds
-# and native builds without spice-gtk development files.
 PKG_CONFIG ?= pkg-config
-ifeq ($(origin SPICE_LIBS),undefined)
-SPICE_LIBS := $(shell $(PKG_CONFIG) --libs 'spice-client-glib-2.0 >= 0.39' 2>/dev/null)
-endif
-ifneq ($(strip $(SPICE_LIBS)),)
-SPICE_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags spice-client-glib-2.0)
-override CPPFLAGS += -DSNAJPAGENT_SPICE_LINKED=1
-override CPPFLAGS += $(patsubst -I%,-isystem %,$(SPICE_CFLAGS))
+SPICE_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags mbedcrypto 2>/dev/null)
+SPICE_LIBS ?= -lmbedcrypto
+override CPPFLAGS += $(SPICE_CFLAGS)
 override LDLIBS += $(SPICE_LIBS)
-endif
 else ifneq ($(WITH_SPICE),0)
 $(error WITH_SPICE must be 1 or 0)
 endif

@@ -269,6 +269,12 @@ in {
           'DEBUG=${if debug then "1" else "0"}'
           ${lib.optionalString (updateBase != "") "'UPDATE_BASE_URL=${updateBase}' 'UPDATE_TARGET=${updateTarget}'"}
           'TARGET_OS=Linux' 'CC=${compiler}' 'CXX=${compilerCxx}'
+          'WITH_SPICE=1'
+          "SPICE_CFLAGS=$(pkg-config --cflags mbedcrypto)"
+          "SPICE_LIBS=$(pkg-config --static --libs mbedcrypto)"
+          'WITH_VNC=1'
+          "VNC_CFLAGS=$(pkg-config --cflags mbedcrypto libpng)"
+          "VNC_LIBS=$(pkg-config --static --libs mbedcrypto libpng)"
           'WITH_VM=1' 'WITH_AV=1' 'WITH_PDF=1' 'WITH_AUDIO_DEVICE=1'
           'HAVE_POPPLER_SUBSTREAM_UNIQUE_PTR=1'
           'VTERM_CFLAGS=-I${vterm}/include'

@@ -14,8 +14,8 @@
   Mute or stop it from any tab. Manage provider logins, the default model,
   voice and text size in Settings. Save & stop includes sessions hidden
   with Close tab.
-- The `spice` tool is included by default. Standalone builds use Python 3
-  and the host spice-client-glib runtime when connecting. Open multiple named
+- The `spice` tool is included by default. Standalone builds link both
+  desktop clients without a Python or SPICE runtime. Open multiple named
   VM consoles on private Unix sockets. Send keys and clicks to one VM and watch one or
   all screens for changed pixels with a configurable interval and margin.
   Each console can also present a read-only USB CD from an ISO and share a
