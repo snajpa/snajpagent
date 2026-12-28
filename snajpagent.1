@@ -6797,7 +6797,8 @@ prompt_spinner_tool = " ⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 .TP
 .B prompt_spinner_per_second
 Shared animation rate, 1 through 60.  Default: 8.  Hidden and static indicators
-do not animate.
+do not animate. A streaming terminal redraws the spinner with the output
+instead of waking separately between batches less than one frame apart.
 .TP
 .B prompt_tool_spinner_off_delay_ms
 Keep the tool indicator visible for this many milliseconds after a tool call

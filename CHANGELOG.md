@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- Redraw terminal spinners with streaming output to avoid extra frames.
 - Switch tabs from the list on iOS, correct provider settings in place and
   tap Edit to compose. Streaming updates reuse unchanged terminal rows.
 - Tap Edit on Android to type a prompt. Scroll the shortcut row for more

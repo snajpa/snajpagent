@@ -55,7 +55,7 @@ struct snag_term_spinner {
 struct snag_term_animation {
     char source[SNAG_TERM_LABEL_BYTES];
     struct snag_term_spinner frames[SNAG_TERM_SPINNER_COUNT];
-    uint64_t epoch, tool_until;
+    uint64_t epoch, tool_until, output_until;
     uint32_t rate, tool_delay_ms;
     unsigned int states;
 };

@@ -1145,6 +1145,21 @@ test_prompt_spinners(void)
         assert(!strstr(output, "\033[2K") && !strchr(output, '\n'));
         term.prompt_visible = false;
     }
+    /* Output repaints include the current spinner. No separate animation
+     * wakeup until a full frame interval after the last batch. */
+    const char *turning[] = {" G", " PQ", " T"};
+    term.defer_redraw = true;
+    assert(snag_term_set_prompt_template(&term, true, "\xfe> ", turning, 8u, 2u) == 0);
+    uint64_t before = snag_monotonic_ms();
+    term.animation.epoch = before - 100u;
+    assert(snag_term_output_begin(&term) == 0 && snag_term_output_end(&term) == 0);
+    uint64_t wake = snag_term_animation_due(&term.animation, before);
+    assert(wake >= before + 125u && wake <= snag_monotonic_ms() + 125u);
+    assert(snag_term_animation_due(&term.animation, wake) > wake);
+    term.animation.tool_until = before + 50u;
+    assert(snag_term_animation_due(&term.animation, before) == before + 50u);
+    term.animation.tool_until = 0u;
+    term.defer_redraw = false;
     term.opened = false;
     term.animation.tool_delay_ms = 500u;
     const char *held[] = {" G", " P", " T"};

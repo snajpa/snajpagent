@@ -68,6 +68,9 @@ the same changed grid rows used by the browser.
 As in the browser, a burst of PTY output gets 4 ms to settle before the
 workspace composes the next frame, up to 16 ms from the first read. This
 keeps a prompt erase and rewrite together without pausing input or audio.
+The terminal repaints the spinner with each output batch and waits one spinner
+interval before scheduling another animation-only paint. Input, tool hold expiry
+and output itself do not wait for that timer.
 The service applies every delta even while the activity is hidden. It can
 coalesce redraws because each published screen retains the unchanged rows.
 Starting or restoring this display opens no web listener. An explicit `:web`

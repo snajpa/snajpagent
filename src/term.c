@@ -949,6 +949,7 @@ set_spinner_states(struct snag_term_animation *animation, unsigned int states)
         animation->tool_until = snag_monotonic_ms() + animation->tool_delay_ms;
     if ((states & (1u << SNAG_TERM_SPINNER_TOOL)) || !animation->tool_delay_ms)
         animation->tool_until = 0u;
+    animation->output_until = 0u;
     animation->states = states;
 }
 
@@ -1013,6 +1014,7 @@ snag_term_animation_due(const struct snag_term_animation *animation, uint64_t no
             ((elapsed % 1000u * animation->rate / 1000u + 1u) * 1000u + animation->rate - 1u) /
             animation->rate;
         uint64_t next = now + boundary - elapsed % 1000u;
+        if (next < animation->output_until) next = animation->output_until;
         if (!due || next < due) due = next;
     }
     return due;
@@ -1030,6 +1032,15 @@ update_spinners(struct snag_term *term)
                    !term->output_depth
                ? redraw(term)
                : 0;
+}
+
+static int
+poll_spinners(struct snag_term *term)
+{
+    uint64_t now = snag_monotonic_ms();
+    if (now < term->animation.output_until &&
+        (!term->animation.tool_until || now < term->animation.tool_until)) return 0;
+    return snag_term_animation_due(&term->animation, now) ? update_spinners(term) : 0;
 }
 
 static int
@@ -1758,6 +1769,10 @@ snag_term_output_end(struct snag_term *term)
     if (!term->output_depth) return snag_errno(EINVAL);
     --term->output_depth;
     if (term->output_depth) return 0;
+    /* Each output batch already repaints the current spinner. Allow one
+     * animation interval for the next batch before waking just to spin. */
+    if (term->animation.rate && term->animation.states)
+        term->animation.output_until = snag_monotonic_ms() + 1000u / term->animation.rate;
     /* A non-addressable terminal cannot erase a temporary streaming prompt. */
     return term->defer_redraw || (!term->capable && term->active) ? 0 : redraw(term);
 }
@@ -3245,7 +3260,7 @@ snag_term_poll(struct snag_term *term, int timeout_ms, snag_wake_fd wake_fd,
     if (term->feedback_yield) { term->feedback_yield = false; return 0; }
     if (!term->input_only && term->redraw_pending && redraw(term) < 0) return -1;
     if (term->prompt_visible && term->capable && !term->searching && !term->output_depth &&
-        snag_term_animation_due(&term->animation, snag_monotonic_ms()) && update_spinners(term) < 0)
+        poll_spinners(term) < 0)
         return -1;
     if (sigint_pending) {
         (void)atomic_fetch_sub_explicit(&sigint_pending, 1u, memory_order_relaxed);
@@ -3276,9 +3291,7 @@ snag_term_poll(struct snag_term *term, int timeout_ms, snag_wake_fd wake_fd,
             term->escape_len = 0u;
             return search_accept(term, false);
         }
-        if (rc == 0 && snag_term_animation_due(&term->animation, snag_monotonic_ms()) &&
-            update_spinners(term) < 0)
-            return -1;
+        if (rc == 0 && poll_spinners(term) < 0) return -1;
         if (rc == 0 && term->history_pending && !term->input_only) {
             return snag_term_history_step(term);
         }
