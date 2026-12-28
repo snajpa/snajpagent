@@ -2935,6 +2935,11 @@ print("PASS: sndio capture preserves short/split frames and blocking writes reje
 
 # NetBSD shares the static file-codec profile without weakening its native ABI.
 netbsd = (root / "nix/netbsd.nix").read_text()
+# Retired NetBSD sets can return an HTML success page on rotating mirrors.
+# fetchurl stops at that response, before checking the fixed hash.
+mirrors = netbsd.split('  mirrors = ', 1)[1].split('  urls = ', 1)[0]
+assert re.findall(r'"(https://[^" ]+)"', mirrors)[0] == 'https://archive.netbsd.org/pub/NetBSD-archive'
+print('PASS: archived NetBSD sets precede rotating mirrors')
 netbsd_av = netbsd.split("  av = ", 1)[1].split("  brotli = ", 1)[0]
 for flag in ("--enable-cross-compile", "--target-os=netbsd", "--enable-static",
              "--disable-shared", "--disable-network", "--disable-programs",

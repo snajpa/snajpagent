@@ -6,14 +6,15 @@ let
   early = lib.versionOlder osVersion "4.0";
   target = "x86_64-unknown-netbsd${if early then "2.0" else if legacy then "5.2" else osVersion}";
   setSuffix = if legacy then "tgz" else "tar.xz";
-  mirrors = (lib.optionals (!legacy) [
+  # The pinned releases have moved off the current distribution mirrors.
+  mirrors = [ "https://archive.netbsd.org/pub/NetBSD-archive" ] ++ lib.optionals (!legacy) [
     "https://cdn.netbsd.org/pub/NetBSD"
     "https://ftp.netbsd.org/pub/NetBSD"
     "https://ftp.funet.fi/pub/NetBSD"
     "https://ftp.nluug.nl/pub/NetBSD"
     "https://mirrorservice.org/sites/ftp.netbsd.org/pub/NetBSD"
     "https://ftp.jaist.ac.jp/pub/NetBSD"
-  ]) ++ [ "https://archive.netbsd.org/pub/NetBSD-archive" ];
+  ];
   urls = set: map (mirror:
     "${mirror}/NetBSD-${osVersion}/amd64/binary/sets/${set}.${setSuffix}") mirrors;
   llvm = pkgs.llvmPackages_21;
