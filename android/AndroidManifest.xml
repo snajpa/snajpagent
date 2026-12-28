@@ -13,7 +13,7 @@
         android:theme="@style/Terminal" android:allowBackup="false"
         android:extractNativeLibs="true">
         <activity android:name=".TerminalActivity" android:exported="true"
-            android:launchMode="singleTop" android:windowSoftInputMode="adjustResize">
+            android:launchMode="singleTop" android:windowSoftInputMode="stateHidden|adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

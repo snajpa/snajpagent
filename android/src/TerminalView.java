@@ -15,6 +15,7 @@ import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import java.util.Arrays;
 import org.json.JSONArray;
 
 /** Paint the workspace's actual cell widths, including wide and combining glyphs. */
@@ -79,12 +80,18 @@ final class TerminalView extends View {
     }
 
     void show(Screen next) {
+        if (next == frame) return;
+        int oldAnchor = anchor;
         if (next == null || !next.copy || frame == null || next.columns != frame.columns ||
             next.lines.length != frame.lines.length || next.ids[next.active] != frame.ids[frame.active])
             anchor = -1;
         if (next != null && frame == null) resize();
+        Screen old = frame;
         frame = next;
-        invalidate();
+        if (next == null || old == null || anchor != oldAnchor ||
+            next.cursorRow != old.cursorRow || next.cursorColumn != old.cursorColumn ||
+            !Arrays.equals(next.lines, old.lines) || !Arrays.deepEquals(next.panes, old.panes))
+            invalidate();
     }
 
     @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
@@ -93,9 +100,13 @@ final class TerminalView extends View {
 
     private void geometry(int width, int height) {
         if (width <= 0 || height <= 0) return;
-        columns = Math.max(1, Math.min(1024, (int)((width - 2 * margin) / cell)));
-        rows = Math.max(1, Math.min(512, (int)((height - 2 * margin) / line)));
-        wide = width >= activity.dp(600) && rows >= 12;
+        int cols = Math.max(1, Math.min(1024, (int)((width - 2 * margin) / cell)));
+        int count = Math.max(1, Math.min(512, (int)((height - 2 * margin) / line)));
+        boolean split = width >= activity.dp(600) && count >= 12;
+        if (columns == cols && rows == count && wide == split) return;
+        columns = cols;
+        rows = count;
+        wide = split;
         resize();
     }
 
@@ -190,7 +201,19 @@ final class TerminalView extends View {
         return true;
     }
 
+    @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo info) {
+        super.onInitializeAccessibilityNodeInfo(info);
+        if (frame != null && frame.copy)
+            info.setText(visibleText(0, frame.columns * frame.lines.length - 1));
+    }
+
     private void copy(int start, int last) {
+        String selected = visibleText(start, last);
+        if (!selected.isEmpty()) getContext().getSystemService(ClipboardManager.class)
+            .setPrimaryClip(ClipData.newPlainText("Terminal", selected));
+    }
+
+    private String visibleText(int start, int last) {
         StringBuilder selected = new StringBuilder();
         for (int y = start / frame.columns; y <= last / frame.columns; ++y) {
             JSONArray runs = frame.lines[y];
@@ -208,8 +231,7 @@ final class TerminalView extends View {
             }
             if (y < last / frame.columns) selected.append('\n');
         }
-        if (selected.length() > 0) getContext().getSystemService(ClipboardManager.class)
-            .setPrimaryClip(ClipData.newPlainText("Terminal", selected.toString()));
+        return selected.toString();
     }
 
     void paste() {
@@ -220,20 +242,27 @@ final class TerminalView extends View {
         String plain = value.toString().replaceAll("\\r\\n?", "\n")
             .replaceAll("[\\x00-\\x08\\x0b-\\x1f\\x7f]", "");
         if (plain.isEmpty()) return;
-        ctrl = false;
-        activity.releaseControl();
+        clearControl();
         activity.send("key", ESC + "[200~");
         type(plain);
         activity.send("key", ESC + "[201~");
+    }
+
+    void clearControl() {
+        if (!ctrl) return;
+        ctrl = false;
+        activity.releaseControl();
     }
 
     boolean toggleControl() { ctrl = !ctrl; return ctrl; }
 
     void type(String keys) {
         if (ctrl) {
-            ctrl = false;
-            activity.releaseControl();
-            if (keys.length() == 1) keys = Character.toString((char)(keys.charAt(0) & 31));
+            clearControl();
+            if (keys.length() == 1) {
+                char c = Character.toUpperCase(keys.charAt(0));
+                if (c >= '@' && c <= '_') keys = Character.toString((char)(c & 31));
+            }
         }
         // Bound each UTF-8/JSON record even if every input character needs a six-byte escape.
         for (int i = 0; i < keys.length();) {

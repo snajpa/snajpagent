@@ -23,6 +23,7 @@ import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.SearchView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
@@ -48,7 +49,8 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
     private TerminalView terminal;
     private LinearLayout tabs;
     private HorizontalScrollView strip;
-    private TextView ctrl, message, setup, sessions, plus, mic, shortcut, mute, off, keyboard;
+    private TextView edit, editKey, ctrl, message, sessions, plus, mic, shortcut, mute, off, keyboard;
+    private ScrollView intro;
     private LinearLayout dock;
     private HorizontalScrollView bar;
     private String pendingVoice;
@@ -67,7 +69,9 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
     }
 
     private TextView button(LinearLayout parent, String label, Runnable action) {
-        TextView item = new TextView(this);
+        TextView item = new android.widget.Button(this, null, android.R.attr.borderlessButtonStyle);
+        item.setAllCaps(false);
+        item.setMinimumWidth(0);
         item.setText(label);
         item.setTextSize(14);
         item.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -79,7 +83,7 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
         item.setPadding(dp(10), 0, dp(10), 0);
         item.setGravity(Gravity.CENTER);
         item.setOnClickListener(v -> action.run());
-        item.setBackgroundResource(android.R.drawable.list_selector_background);
+        item.setBackgroundResource(R.drawable.control);
         parent.addView(item, -2, dp(48));
         return item;
     }
@@ -94,8 +98,8 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
                 android.graphics.Insets edges = insets.getInsets(WindowInsets.Type.systemBars() |
                     WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 v.setPadding(edges.left, edges.top, edges.right, edges.bottom);
-                typing = insets.isVisible(WindowInsets.Type.ime());
-                controls(previous);
+                boolean ime = insets.isVisible(WindowInsets.Type.ime());
+                if (typing != ime) { typing = ime; controls(previous); }
                 return WindowInsets.CONSUMED;
             });
         } else {
@@ -128,15 +132,38 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
         menu.setTextSize(24);
         menu.setOnClickListener(this::menu);
         root.addView(header, -1, -2);
-        setup = new TextView(this);
-        setup.setBackgroundColor(0xff223638);
-        setup.setTextColor(ACCENT);
-        setup.setPadding(dp(12), dp(10), dp(12), dp(10));
-        setup.setText("Set up a provider   ›");
+        intro = new ScrollView(this);
+        intro.setFillViewport(true);
+        intro.setVisibility(View.GONE);
+        LinearLayout welcome = new LinearLayout(this);
+        welcome.setOrientation(LinearLayout.VERTICAL);
+        welcome.setGravity(Gravity.CENTER);
+        welcome.setPadding(dp(20), dp(12), dp(20), dp(12));
+        TextView heading = new TextView(this);
+        heading.setCompoundDrawablesWithIntrinsicBounds(0, R.drawable.terminal, 0, 0);
+        heading.setText("snajpagent");
+        heading.setTextSize(26);
+        heading.setGravity(Gravity.CENTER);
+        heading.setTextColor(0xffdae2ea);
+        welcome.addView(heading, -2, -2);
+        TextView explanation = new TextView(this);
+        explanation.setText("Connect a provider to start a conversation or import config.ini in Settings.");
+        explanation.setGravity(Gravity.CENTER);
+        explanation.setTextColor(MUTED);
+        explanation.setMaxWidth(dp(340));
+        explanation.setPadding(0, dp(12), 0, dp(20));
+        welcome.addView(explanation, -2, -2);
+        TextView setup = button(welcome, "Set up a provider", this::providers);
+        setup.setBackgroundResource(R.drawable.enter);
+        setup.setTextColor(PANEL);
+        setup.setPadding(dp(20), 0, dp(20), 0);
+        setup.setMaxWidth(Integer.MAX_VALUE);
+        setup.setSingleLine(false);
         setup.setMinHeight(dp(48));
-        setup.setGravity(Gravity.CENTER);
-        setup.setOnClickListener(v -> providers());
-        root.addView(setup, -1, -2);
+        setup.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
+        button(welcome, "Open terminal", () -> showWelcome(false));
+        intro.addView(welcome, -1, -2);
+        root.addView(intro, new LinearLayout.LayoutParams(-1, 0, 1));
         if (state != null) exportName = state.getString("export");
         message = new TextView(this);
         message.setText("Starting terminal…");
@@ -162,24 +189,34 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
             if (previous != null && previous.owner >= 0) action(previous.owner, "/voice off");
         });
         off.setTextColor(0xffff9a97);
+        edit = button(dock, "Edit", this::editPrompt);
+        edit.setTextColor(ACCENT);
         keyboard = button(dock, "", () -> terminal.performClick());
         keyboard.setContentDescription("Keyboard");
         keyboard.setCompoundDrawablesWithIntrinsicBounds(R.drawable.keyboard, 0, 0, 0);
         root.addView(dock, -1, -2);
         LinearLayout keys = row();
         button(keys, "Esc", () -> terminal.type("\033"));
-        ctrl = button(keys, "Ctrl", () -> ctrl.setTextColor(terminal.toggleControl() ? ACCENT : MUTED));
-        button(keys, "Tab", () -> terminal.type("\t"));
-        String[] labels = {"←", "↑", "↓", "→", ":", "Enter"};
-        String[] sequences = {"\033[D", "\033[A", "\033[B", "\033[C", ":", "\r"};
+        ctrl = button(keys, "Ctrl", () -> {
+            boolean on = terminal.toggleControl();
+            ctrl.setSelected(on);
+            ctrl.setTextColor(on ? ACCENT : MUTED);
+        });
+        editKey = button(keys, "Edit", this::editPrompt);
+        editKey.setTextColor(ACCENT);
+        TextView enter = button(keys, "Enter", () -> terminal.type("\r"));
+        enter.setBackgroundResource(R.drawable.enter);
+        enter.setTextColor(0xff102421);
+        String[] labels = {":", "Tab", "←", "↑", "↓", "→"};
+        String[] sequences = {":", "\t", "\033[D", "\033[A", "\033[B", "\033[C"};
+        String[] names = {"Command", "Tab", "Left", "Up", "Down", "Right"};
         for (int i = 0; i < sequences.length; i++) {
             String key = sequences[i];
-            button(keys, labels[i], () -> terminal.type(key));
+            button(keys, labels[i], () -> terminal.type(key)).setContentDescription(names[i]);
         }
         for (int i = 0; i < keys.getChildCount(); ++i) {
             TextView key = (TextView)keys.getChildAt(i);
-            key.setPadding(dp(3), 0, dp(3), 0);
-            key.setMinWidth(dp(38));
+            key.setPadding(dp(6), 0, dp(6), 0);
             key.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(48), 1));
         }
         bar = new HorizontalScrollView(this);
@@ -190,7 +227,7 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
         if (state != null) pendingVoice = state.getString("voice");
         controls(null);
         setContentView(root);
-        terminal.requestFocus();
+        showWelcome(!configured() && (state == null || state.getBoolean("welcome")));
         // Rotation can recreate a stopped Activity. Only an explicit launch starts work.
         if (state == null) start();
         else bind();
@@ -213,7 +250,7 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
     @Override protected void onStart() {
         super.onStart();
         visible = true;
-        setup.setVisibility(configured() ? View.GONE : View.VISIBLE);
+        if (configured() && intro.getVisibility() == View.VISIBLE) showWelcome(false);
         if (service != null) service.listen(this::draw);
     }
 
@@ -239,19 +276,43 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
         if (service != null) service.send(args);
     }
 
-    void releaseControl() { ctrl.setTextColor(MUTED); }
+    void releaseControl() {
+        ctrl.setSelected(false);
+        ctrl.setTextColor(MUTED);
+    }
+
+    private void editPrompt() {
+        terminal.clearControl();
+        send("edit");
+        terminal.performClick();
+    }
+
+    private void showWelcome(boolean show) {
+        intro.setVisibility(show ? View.VISIBLE : View.GONE);
+        terminal.setVisibility(show ? View.GONE : View.VISIBLE);
+        if (!show) terminal.requestFocus();
+        controls(previous);
+    }
 
     private void controls(Screen s) {
+        boolean welcome = intro.getVisibility() == View.VISIBLE;
+        sessions.setVisibility(welcome ? View.GONE : View.VISIBLE);
+        strip.setVisibility(welcome ? View.INVISIBLE : View.VISIBLE);
+        plus.setVisibility(welcome ? View.GONE : View.VISIBLE);
+        if (welcome) s = null;
         boolean live = s != null, active = live && s.owner >= 0;
         sessions.setEnabled(live);
         plus.setEnabled(live);
         plus.setAlpha(live ? 1f : .35f);
         shortcut.setVisibility(live && typing && !active && s.attached[s.active]
             ? View.VISIBLE : View.GONE);
+        editKey.setEnabled(live && s.attached[s.active]);
+        editKey.setAlpha(editKey.isEnabled() ? 1f : .35f);
         bar.setVisibility(live && typing ? View.VISIBLE : View.GONE);
         dock.setVisibility(active || (live && !typing) ? View.VISIBLE : View.GONE);
         mute.setVisibility(active && s.voice[s.owner] > 1 ? View.VISIBLE : View.GONE);
         off.setVisibility(active ? View.VISIBLE : View.GONE);
+        edit.setVisibility(live && !active && s.attached[s.active] ? View.VISIBLE : View.GONE);
         keyboard.setVisibility(active ? View.GONE : View.VISIBLE);
         if (!live) return;
         boolean ready = active || s.attached[s.active];
@@ -268,7 +329,7 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
 
     private void draw() {
         Screen screen = service.screen();
-        message.setVisibility(screen == null ? View.VISIBLE : View.GONE);
+        message.setVisibility(screen == null && intro.getVisibility() == View.GONE ? View.VISIBLE : View.GONE);
         terminal.show(screen);
         if (screen == null) {
             message.setText(service.status() + (service.running() ? "" : "\n\nTap to reopen."));
@@ -286,17 +347,30 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
         controls(screen);
         boolean focus = old == null || old.ids[old.active] != screen.ids[screen.active] ||
             !old.name(old.active).equals(screen.name(screen.active));
-        tabs.removeAllViews();
+        if (focus) {
+            terminal.clearControl();
+            bar.scrollTo(0, 0);
+        }
+        boolean rebuild = old == null || !Arrays.equals(old.ids, screen.ids);
+        if (rebuild) tabs.removeAllViews();
         for (int i = 0; i < screen.ids.length; ++i) {
             long id = screen.ids[i];
             String title = id + "  " + screen.name(i);
+            TextView tab = rebuild ? button(tabs, title, () -> focus(id)) : (TextView)tabs.getChildAt(i);
+            // Reserve the same trailing space when a status indicator disappears.
             String badge = screen.owner == i ? "  ◉" : screen.busy[i] ? "  •" : "";
-            TextView tab = button(tabs, title + badge, () -> focus(id));
-            tab.setContentDescription(title);
+            if (rebuild || !title.contentEquals(tab.getContentDescription())) {
+                tab.setContentDescription(title);
+                tab.setMinWidth(Math.min(dp(200), Math.max(dp(48), (int)Math.ceil(tab.getPaint().measureText(title + "  ◉")) +
+                    tab.getPaddingLeft() + tab.getPaddingRight())));
+            }
+            String label = title + badge;
+            if (!label.contentEquals(tab.getText())) tab.setText(label);
+            tab.setSelected(i == screen.active);
+            tab.setTextColor(i == screen.active ? ACCENT : MUTED);
+            if (Build.VERSION.SDK_INT >= 30)
+                tab.setStateDescription(screen.owner == i ? screen.mic() : screen.busy[i] ? "Working" : null);
             if (i == screen.active) {
-                tab.setSelected(true);
-                tab.setTextColor(ACCENT);
-                tab.setBackgroundColor(0xff223638);
                 if (focus) strip.post(() -> {
                     if (tab.getParent() != tabs) return;
                     int left = strip.getScrollX();
@@ -400,7 +474,7 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
     private void menu(View anchor) {
         PopupMenu options = new PopupMenu(this, anchor);
         boolean live = previous != null;
-        if (live) {
+        if (live && intro.getVisibility() == View.GONE) {
             options.getMenu().add("New tab").setOnMenuItemClickListener(i -> {
                 send("tab"); return true;
             });
@@ -512,6 +586,7 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
+        state.putBoolean("welcome", intro.getVisibility() == View.VISIBLE);
         state.putString("export", exportName);
         state.putString("voice", pendingVoice);
     }
@@ -611,7 +686,7 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
                 Os.chmod(tmp.getPath(), 0600);
                 Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE);
                 runOnUiThread(() -> {
-                    if (kind == CONFIG) setup.setVisibility(View.GONE);
+                    if (kind == CONFIG) showWelcome(false);
                     Toast.makeText(this, "Imported " + name, Toast.LENGTH_LONG).show();
                 });
             } catch (IOException | RuntimeException | android.system.ErrnoException e) {

@@ -17,6 +17,7 @@ import zipfile
 from pathlib import Path
 
 import test_vm_voice as voice
+from mobile_stream import stream
 from test_pdf import contains_image, pdf_bytes
 from tmux_terminal import FakeResponses, write_irc_config
 
@@ -143,7 +144,7 @@ class Emulator:
         def fill(label, value):
             self.tap(label)
             self.shell('input text ' + value + '; sleep .3')
-        self.tap('Set up a provider   ›')
+        self.tap('Set up a provider')
         self.tap('Custom')
         fill('Provider name', 'loop')
         fill('Base URL', f'http://127.0.0.1:{port}/v1')
@@ -255,6 +256,8 @@ class Emulator:
         self.launch()
         if 'Allow' in self.ui():
             self.tap('Allow')
+        assert 'Esc' not in self.ui(), 'keyboard covered setup on first launch'
+        self.shot('welcome')
         self.providers(provider.port)
         self.settings()
         self.shot('settings')
@@ -274,6 +277,23 @@ class Emulator:
         self.tap('Import file…')
         self.document('note.txt')
         self.new(1, 'review')
+        self.tap('Edit')
+        self.tap('Esc')
+        self.tap('Edit')
+        self.tap('Edit')
+        controls = self.ui()
+        for name in ['Esc', 'Ctrl', 'Edit', 'Enter']:
+            x, y, right, bottom = controls[name]
+            assert right - x >= 126 and bottom - y >= 126, name  # 48 dp at 420 dpi
+        self.enter('mobile draft')
+        wait(lambda: any('Stream complete.' in k for k in self.ui()), 'stream or prompt lost', 15)
+        screen = self.ui()
+        assert screen['1  review'] == controls['1  review']
+        for i in range(40, 45):
+            assert any(f'Row {i}. Stable response.' in k for k in screen)
+        self.shot('stream')
+        self.hide_keyboard()
+        print('PASS: Edit, keyboard targets, accessible streamed rows and stable tab', flush=True)
         self.tap('Workspace menu')
         self.tap('New tab')
         assert '2  sessions' in self.ui()
@@ -380,6 +400,8 @@ def respond(provider, handler, request, sequence):
     prompt = provider.latest_user(request)
     outputs = [item.get('output', '') for item in request['input']
                if item.get('type') == 'function_call_output']
+    if prompt == 'mobile draft':
+        return stream(provider, handler, sequence)
     if prompt == 'pdf':
         if not outputs:
             body = provider.function_body(sequence, 'page', 'read_document', {'path': 'page.pdf'})
@@ -438,6 +460,7 @@ def main():
         write_irc_config(config, provider.port, 'host-model')
         text = config.read_text().replace('${SNAJPAGENT_IRC_UI_KEY}', '"irc-ui-secret"')
         text = text.replace('color = never', 'color = always')
+        text = text.replace('request_timeout_ms = 5000', 'request_timeout_ms = 20000')
         config.write_text(text + f'\n[provider vocal]\nbase_url = http://127.0.0.1:'
                           f'{realtime.server_port}/v1\napi_key = "voice-fixture"\n')
         device.shell('mkdir -m 700 ' + device.work)
@@ -452,7 +475,7 @@ def main():
         except Exception:
             device.shot('failure')
             labels = list(device.ui())[:23]
-            print('UI:', ['[masked]' if 'secret' in k else k for k in labels], flush=True)
+            print('UI:', ['[masked]' if 'secret' in k or '\n' in k else k for k in labels], flush=True)
             raise
 
 

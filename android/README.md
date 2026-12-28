@@ -63,9 +63,13 @@ api_key = "your-key"
   the terminal is at least 600 dp wide and 12 rows high. Resize or hide the
   keyboard to see the split layout. **Close tab** hides a session. The agent
   keeps running until you stop it. Use **All sessions** to reopen it.
+- Tap **Edit** to start typing a prompt, even from NORMAL mode. Tap **Enter**
+  to send or **Esc** to return to NORMAL. Tapping the keyboard icon shows
+  the keyboard without changing modes.
 - Tap to focus, swipe to scroll, and hold and drag to copy visible text
   unless `[terminal] clipboard = off`. Use **⋮ → Paste** for text. **Ctrl**
-  applies to the next key. The shortcut row scrolls on narrow screens.
+  applies to the next key in this window. The shortcut row scrolls on narrow
+  screens. Screen readers can read visible terminal text when copying is on.
 - Choose **⋮ → Import file…** to copy a document into `~/work` with an
   `import-` prefix. Ask the agent to read the copy and write its result
   directly in `~/work`. Choose **⋮ → Export file…**, select a regular file,
@@ -170,7 +174,8 @@ python3 -B tests/test_android.py --disposable-avd-no-audio emulator-5582 \
 ```
 
 The test uses local Responses and realtime fixtures and a synthetic key.
-It checks login, logout, settings, PDF rendering, the keyboard, file transfers,
+It checks login, logout, settings, PDF rendering, shortcut sizes, streamed output,
+the keyboard, file transfers,
 background commands, voice controls and session switching. It grants test
 permissions, resizes the display, forces Doze and force-stops the app. It
 captures screenshots under `build/android/screens`, then resets the display

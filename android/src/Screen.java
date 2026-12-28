@@ -64,7 +64,7 @@ final class Screen {
             String[] rect = rects[i + 1].split(",");
             for (int j = 0; j < 5; j++) panes[i][j] = Integer.parseInt(rect[j]);
         }
-        lines = old != null && old.lines.length == rows && old.columns == columns
+        lines = old != null && workspace.equals(old.workspace) && old.lines.length == rows && old.columns == columns
             ? old.lines.clone() : new JSONArray[rows];
         for (int i = 6; i < grid.length(); ++i) {
             JSONArray cells = grid.getJSONArray(i);
