@@ -100,6 +100,10 @@ class Emulator:
             self.shell('input keyevent BACK; sleep .5')
 
     def document(self, name):
+        # Recent files can omit a newly pushed file until MediaStore indexes it.
+        if name not in self.ui():
+            self.tap('Show roots')
+            self.tap('Downloads')
         self.tap(name)
         # The API 30 DocumentsUI image can leave the row focused after a tap.
         if self.api == 30 and name in self.ui():
@@ -263,9 +267,6 @@ class Emulator:
         self.shot('settings')
         self.tap('Import config.ini…')
         self.tap('Choose')
-        if 'config.ini' not in self.ui():
-            self.shell('input tap 72 122; sleep .5')
-            self.tap('Downloads')
         if 'List view' in self.ui():
             self.tap('List view')
         self.document('config.ini')
