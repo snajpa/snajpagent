@@ -16,7 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(SNAJPAGENT_IOS)
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
@@ -766,6 +766,15 @@ snag_session_process_redraw(const struct snag_session_process *process)
     return group == getpgrp() ? 0 : kill(-group, SIGWINCH);
 }
 #else
+#ifndef _WIN32
+int
+snag_session_inherited_channel(const char *descriptor)
+{
+    (void)descriptor;
+    return snag_errno(ENOTSUP);
+}
+#endif
+
 int
 snag_session_process_redraw(const struct snag_session_process *process)
 {

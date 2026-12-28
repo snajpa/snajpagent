@@ -2390,6 +2390,7 @@ snag_file_executable(const char *path)
     return access(path, X_OK);
 }
 
+#ifndef SNAJPAGENT_IOS
 /* Prepare an owned child environment before fork; the owner stays unchanged. */
 static char **
 terminal_environment(const struct snag_terminal_profile *profile)
@@ -2439,6 +2440,8 @@ terminal_environment(const struct snag_terminal_profile *profile)
     return entries;
 }
 
+#endif
+
 /* Exclusive editor/pager ownership includes a foreground process group. The
  * pipe prevents exec/read before the parent has handed over the terminal. */
 struct snag_pager {
@@ -2449,6 +2452,7 @@ struct snag_pager {
     char *path;
 };
 
+#ifndef SNAJPAGENT_IOS
 /* SIGTTOU belongs to terminal handover, not the controller's whole event loop. */
 static int
 external_foreground(pid_t group)
@@ -2594,6 +2598,30 @@ snag_pager_close(struct snag_pager *job)
     free(job->path);
     free(job);
 }
+
+#else
+static struct snag_pager *
+external_start(const char *script, const char *path, const struct snag_terminal_profile *profile)
+{
+    (void)script; (void)path; (void)profile;
+    errno = ENOTSUP;
+    return NULL;
+}
+
+int
+snag_pager_poll(struct snag_pager *job, bool *shown, int (*suspend)(void *), void *opaque)
+{
+    (void)job; (void)suspend; (void)opaque;
+    *shown = false;
+    return snag_errno(ENOTSUP);
+}
+
+void
+snag_pager_close(struct snag_pager *job)
+{
+    (void)job;
+}
+#endif
 
 static int
 external_wait(struct snag_pager *job, bool *shown, void (*service)(void *), int (*suspend)(void *),
@@ -3246,6 +3274,12 @@ snag_stat(const char *path, snag_file_info *out)
 int
 snag_cwd_probe(const char *path)
 {
+#ifdef SNAJPAGENT_IOS
+    /* The app's working directory lives in its local container. */
+    struct stat info;
+    return stat(path, &info) < 0 ? errno :
+        !S_ISDIR(info.st_mode) ? ENOTDIR : access(path, X_OK) < 0 ? errno : 0;
+#else
     int channel[2];
     if (pipe(channel) < 0) return -1;
     if (snag_fd_cloexec(channel[0]) < 0 || snag_fd_cloexec(channel[1]) < 0) {
@@ -3300,6 +3334,7 @@ snag_cwd_probe(const char *path)
     }
     if (result < 0) errno = failure;
     return result;
+#endif
 }
 
 int

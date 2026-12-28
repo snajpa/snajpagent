@@ -1368,7 +1368,7 @@ done:
 #define SNAJPAGENT_HAVE_PROC_CHILD 1
 #include <pty.h>
 #include <sys/ioctl.h>
-#elif defined(__APPLE__) || defined(__OpenBSD__) || defined(__NetBSD__)
+#elif (defined(__APPLE__) && !defined(SNAJPAGENT_IOS)) || defined(__OpenBSD__) || defined(__NetBSD__)
 #define SNAJPAGENT_HAVE_PTY 1
 #include <sys/ioctl.h>
 #include <util.h>
@@ -1387,7 +1387,7 @@ done:
 #include <sys/wait.h>
 #include <sys/resource.h>
 #include <unistd.h>
-#ifdef __APPLE__
+#if defined(__APPLE__) && !defined(SNAJPAGENT_IOS)
 #include <libproc.h>
 #endif
 #if defined(__FreeBSD__) && !defined(WNOWAIT)
@@ -1405,6 +1405,7 @@ done:
 #define O_CLOEXEC 0
 #endif
 
+#ifndef SNAJPAGENT_IOS
 static int
 set_nonblock(int fd)
 {
@@ -1426,6 +1427,8 @@ make_pipe(int p[2])
     return 0;
 }
 
+#endif
+
 static void
 close_if_open(int *fd)
 {
@@ -1435,6 +1438,7 @@ close_if_open(int *fd)
     }
 }
 
+#ifndef SNAJPAGENT_IOS
 static void
 kill_child_group(pid_t pid, int signo)
 {
@@ -1569,6 +1573,8 @@ open_pty_pair(int *master_fd, int *slave_fd, unsigned short *rows, unsigned shor
 }
 #endif
 
+#endif
+
 void
 snag_child_init(struct snag_child *child)
 {
@@ -1582,6 +1588,11 @@ child_spawn(struct snag_child *child, const char *shell, const char *command,
     const char *const *argv, const char *directory, char **environment, bool pty, bool bounded,
     unsigned short rows, unsigned short columns, int channel)
 {
+#ifdef SNAJPAGENT_IOS
+    (void)child; (void)shell; (void)command; (void)argv; (void)directory; (void)environment;
+    (void)pty; (void)bounded; (void)rows; (void)columns; (void)channel;
+    return snag_errno(ENOTSUP);
+#else
     int pipes[3][2] = {{-1, -1}, {-1, -1}, {-1, -1}};
     int master = -1, slave = -1;
     child->pty = pty;
@@ -1652,8 +1663,35 @@ fail: {
     errno = error;
 }
     return -1;
+#endif
 }
 
+#ifdef SNAJPAGENT_IOS
+void
+snag_child_signal(struct snag_child *child, enum snag_child_signal signal)
+{
+    (void)child; (void)signal;
+}
+
+int
+snag_child_exited(struct snag_child *child)
+{
+    (void)child;
+    return snag_errno(ECHILD);
+}
+
+int
+snag_child_reap(struct snag_child *child)
+{
+    return snag_child_exited(child);
+}
+
+void
+snag_child_resize(struct snag_child *child)
+{
+    (void)child;
+}
+#else
 void
 snag_child_signal(struct snag_child *child, enum snag_child_signal signal)
 {
@@ -1852,6 +1890,14 @@ snag_child_reap(struct snag_child *child)
 }
 
 void
+snag_child_resize(struct snag_child *child)
+{
+    if (child->pty) pty_apply_current_size(child->fd[0], &child->rows, &child->columns);
+}
+
+#endif
+
+void
 snag_child_close_stream(struct snag_child *child, unsigned int stream)
 {
     if (stream >= 3u || (child->pty && stream == 2u)) return;
@@ -1873,12 +1919,6 @@ snag_child_free(struct snag_child *child)
         }
     }
     snag_child_init(child);
-}
-
-void
-snag_child_resize(struct snag_child *child)
-{
-    if (child->pty) pty_apply_current_size(child->fd[0], &child->rows, &child->columns);
 }
 
 ssize_t

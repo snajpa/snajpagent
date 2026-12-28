@@ -43,7 +43,9 @@ int
 snag_clipboard_backend(struct snag_clipboard_backend *backend)
 {
     *backend = (struct snag_clipboard_backend){0};
-#ifdef __APPLE__
+#if defined(SNAJPAGENT_IOS)
+    /* The foreground app handles selection through UIPasteboard. */
+#elif defined(__APPLE__)
     backend->kind = SNAG_CLIPBOARD_MAC;
 #elif !defined(_WIN32)
     const char *wayland = getenv("WAYLAND_DISPLAY"), *display = getenv("DISPLAY");

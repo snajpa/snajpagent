@@ -622,7 +622,7 @@ snag_cli_usage(int fd)
 void
 snag_cli_help(bool manual)
 {
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(SNAJPAGENT_IOS)
     if (manual) {
         int status;
         pid_t child = fork(), got;

@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-only
+name: iOS development
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/ios-terminal]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [iphoneos, iphonesimulator]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: xcodebuild -version && xcrun simctl list runtimes
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: build/ios/${{ matrix.sdk }}/deps
+          key: ios-${{ matrix.sdk }}-${{ hashFiles('ios/deps.sh', 'nix/libvterm-frontend.patch', 'nix/curl-mbedtls-write.patch', 'src/unicode.h') }}
+      - run: ios/build.sh ${{ matrix.sdk }}

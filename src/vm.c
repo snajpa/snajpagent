@@ -209,6 +209,7 @@ struct vm {
     bool browser, web_input, show_link;
     bool app, tabs;
     unsigned int app_rows, app_columns;
+    int input_fd, frame_fd;
     struct snag_buf app_input;
     struct snag_vm_input browser_keys;
     struct snag_buf panes;
@@ -5737,7 +5738,7 @@ static int
 app_read(struct vm *vm)
 {
     unsigned char bytes[8192];
-    ssize_t n = read(STDIN_FILENO, bytes, sizeof(bytes));
+    ssize_t n = read(vm->input_fd, bytes, sizeof(bytes));
     if (n < 0) return errno == EINTR || errno == EAGAIN ? 0 : -1;
     if (!n) vm->quit = true;
     struct snag_buf *line = &vm->app_input;
@@ -5808,7 +5809,7 @@ input_ready(struct vm *vm, int timeout)
         vm->pollfd_capacity = count;
     }
     struct pollfd *fds = vm->pollfds;
-    fds[0] = (struct pollfd){.fd = vm->browser ? -1 : STDIN_FILENO,
+    fds[0] = (struct pollfd){.fd = vm->browser ? -1 : vm->input_fd,
         .events = vm->classic_pending ? 0 : POLLIN};
     fds[1] = (struct pollfd){.fd = snag_vm_reader_fd(vm->page.reader), .events = POLLIN};
     fds[2] = (struct pollfd){.fd = snag_clipboard_fd(vm->clipboard.source), .events = POLLIN};
@@ -7046,7 +7047,7 @@ app_frame(struct vm *vm, size_t row, size_t column, bool visible)
     if (snag_buf_append(&out, "],", 2u) < 0 ||
         snag_grid_frame(&out, &vm->grid, &vm->panes, row, column, visible, vm->mouse, false) < 0 ||
         snag_buf_append(&out, "]\n", 2u) < 0 ||
-        snag_write_full(STDOUT_FILENO, out.data, out.len) < 0) goto done;
+        snag_write_full(vm->frame_fd, out.data, out.len) < 0) goto done;
     rc = 1;
 done:
     snag_buf_free(&out);
@@ -7982,12 +7983,19 @@ usage(void)
 int
 snag_vm_main(int argc, char **argv, const char *program)
 {
+    return snag_vm_run(argc, argv, program, STDIN_FILENO, STDOUT_FILENO);
+}
+
+int
+snag_vm_run(int argc, char **argv, const char *program, int input_fd, int frame_fd)
+{
     if (!snag_text_locale_init()) return 1;
     const char *dotdir_option = NULL, *name = NULL, *resume = NULL;
     bool web = false, no_web = false;
     const char *listen = NULL;
     bool list = false, last = false;
-    struct vm vm = {.peer.fd = -1, .listener = {.fd = -1, .dir_fd = -1},
+    struct vm vm = {.input_fd = input_fd, .frame_fd = frame_fd,
+        .peer.fd = -1, .listener = {.fd = -1, .dir_fd = -1},
         .web_port = -1, .output = -1, .stored_limit = 10u, .next_window = 2u, .mouse = true,
         .clipboard = {.output = -1, .pending_fd = -1}};
     char error[sizeof(vm.message)] = "invalid workspace arguments";
@@ -8040,7 +8048,7 @@ snag_vm_main(int argc, char **argv, const char *program)
     }
     if ((unsigned int)(name != NULL) + (resume != NULL) + last + list > 1u ||
         (web && no_web) || (list && (vm.start_session || web || no_web))) goto invalid;
-    if (vm.app && (web || list || no_web || snag_isatty(STDOUT_FILENO))) goto invalid;
+    if (vm.app && (web || list || no_web || snag_isatty(frame_fd))) goto invalid;
     if (vm.app) no_web = true;
     bool terminal = vm.app || (snag_isatty(STDIN_FILENO) && snag_isatty(STDOUT_FILENO) &&
         snag_term_host_capable());
