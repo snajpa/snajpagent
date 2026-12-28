@@ -166,7 +166,8 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
         terminal.isUserInteractionEnabled = false
         for b in tabs.arrangedSubviews { b.removeFromSuperview() }
         create.isEnabled = false
-        shortcuts.isHidden = true
+        shortcuts.isUserInteractionEnabled = false
+        shortcuts.alpha = 0.25
         heading.text = ">_ snajpagent"
         explanation.text = failed ? "Couldn’t open this workspace. Check provider settings or start a fresh workspace from the menu." :
             files.configured ? "Your saved workspace is on this device." :
@@ -199,7 +200,9 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
         terminal.screen = screen
         if old == nil {
             terminal.isUserInteractionEnabled = true
-            shortcuts.isHidden = false
+            terminal.control = false
+            shortcuts.isUserInteractionEnabled = true
+            shortcuts.alpha = 1
             terminal.resize(force: true)
         }
         if !screen.workspace.isEmpty && saved != screen.workspace { saved = screen.workspace }
@@ -218,7 +221,7 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
                 }
             }
         }
-        create.isEnabled = stopAction == nil
+        create.isEnabled = stopAction == nil && !screen.tabs.contains(where: { $0.attached })
         let active = screen.active
         status.text = active?.attached == true ? (active?.busy == true ? "● Working  ·  Ctrl-C to interrupt" :
             "● Connected  ·  i to edit  ·  Enter to send") :

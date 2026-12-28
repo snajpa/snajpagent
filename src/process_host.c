@@ -1368,7 +1368,8 @@ done:
 #define SNAJPAGENT_HAVE_PROC_CHILD 1
 #include <pty.h>
 #include <sys/ioctl.h>
-#elif (defined(__APPLE__) && !defined(SNAJPAGENT_IOS)) || defined(__OpenBSD__) || defined(__NetBSD__)
+#elif (defined(__APPLE__) && !defined(SNAJPAGENT_IOS)) || \
+    defined(__OpenBSD__) || defined(__NetBSD__)
 #define SNAJPAGENT_HAVE_PTY 1
 #include <sys/ioctl.h>
 #include <util.h>

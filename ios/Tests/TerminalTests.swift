@@ -27,7 +27,7 @@ final class TerminalTests: XCTestCase {
         app.buttons["Create"].tap()
         wait(app.buttons["tab-1"], "label == 'Notes'")
         app.buttons["i"].tap()
-        let screen = app.otherElements["terminal"]
+        let screen = app.descendants(matching: .any)["terminal"]
         screen.typeText("hello from iOS")
         app.buttons["Enter"].tap()
         wait(screen, "value CONTAINS 'mobile-reply'")

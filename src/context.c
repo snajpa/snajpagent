@@ -3651,6 +3651,17 @@ tool_schemas(const struct snag_config *config, const struct snag_session *sessio
     if (!snag_goal_scope_active(session) &&
         json_array_append_new(tools, spice_tool_schema(max_wait_ms)) < 0) goto fail;
 #endif
+#ifdef SNAJPAGENT_IOS
+    /* No local processes, remote helpers, workstation wrapper or audio backend. */
+    for (size_t i = json_array_size(tools); i; --i) {
+        const char *name = snag_json_string(json_array_get(tools, i - 1u), "name");
+        if (snag_string_in(name,
+                "exec_command write_stdin running_commands set_command_shell ssh_exec scp "
+                "ssh_tunnel route wireguard vnc send_file download_queue voice_output "
+                "view_video listen_audio transcribe_audio speak_text sessions vim_workspace"))
+            json_array_remove(tools, i - 1u);
+    }
+#endif
     return tools;
 fail:
     json_decref(tools);

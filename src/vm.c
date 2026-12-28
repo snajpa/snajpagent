@@ -5705,6 +5705,10 @@ app_request(struct vm *vm, json_t *request)
         return 0;
     }
     const char *name = NULL;
+    if (!strcmp(op, "new") && direct_session(vm)) {
+        notice(vm, "Stop the live session before starting another");
+        return 0;
+    }
     if (!strcmp(op, "new") && arg) {
         name = snag_json_bounded_string(arg, SNAG_PATH_MAX_BYTES);
         if (!name || (*name && !snag_session_name_valid(name))) {

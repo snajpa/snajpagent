@@ -129,7 +129,9 @@ final class Workspace {
             var pending = Data()
             var previous: Screen?
             do {
-                while let data = try frames.fileHandleForReading.read(upToCount: 65536), !data.isEmpty {
+                while true {
+                    let data = frames.fileHandleForReading.availableData
+                    if data.isEmpty { break }
                     pending.append(data)
                     while let newline = pending.firstIndex(of: 10) {
                         let frame = try Screen(pending[..<newline], previous: previous)

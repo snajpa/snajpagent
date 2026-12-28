@@ -18,13 +18,21 @@ struct Files {
 
     init(home: URL) throws {
         let fm = FileManager.default
-        var root = home.resolvingSymlinksInPath().appendingPathComponent("Library/snajpagent", isDirectory: true)
+        // Foundation can shorten /private/var to /var, a symlink the engine
+        // deliberately rejects when walking the private state directory.
+        func canonical(_ path: URL) throws -> String {
+            guard let real = realpath(path.path, nil) else { throw Problem.file }
+            defer { free(real) }
+            return String(cString: real)
+        }
+        var root = URL(fileURLWithPath: try canonical(home), isDirectory: true)
+            .appendingPathComponent("Library/snajpagent", isDirectory: true)
         state = root.appendingPathComponent(".snajpagent", isDirectory: true)
         work = root.appendingPathComponent("work", isDirectory: true)
         for path in [root, state, work] {
             try fm.createDirectory(at: path, withIntermediateDirectories: true,
                                    attributes: [.posixPermissions: 0o700])
-            guard path.resolvingSymlinksInPath().path == path.path else { throw Problem.file }
+            guard try canonical(path) == path.path else { throw Problem.file }
             try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path.path)
         }
         var attrs = URLResourceValues()
