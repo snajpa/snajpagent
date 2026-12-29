@@ -39,6 +39,12 @@ the user encounters it.
 
 ### iOS terminal
 
+On iPad the sidebar and the tab strip focus the same window IDs. The sidebar
+leaves at least 600 points for the terminal. Expanding a pane sends the
+existing narrow projection even if the row and column counts stay the same.
+Focus follows the selected window across projections. The split tree and
+session ownership stay with the workspace.
+
 UIKit displays the same app records as Android. A worker thread owns the
 workspace and its direct session. Each run gets two private pipes. The engine
 polls the supplied input descriptor and writes frame deltas to the output

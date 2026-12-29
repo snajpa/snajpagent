@@ -40,6 +40,19 @@ local subprocesses, shell commands, PTYs, helper-based remote commands,
 voice, PDF rendering, video and office conversion. Use a desktop build for
 those workflows. The setup form accepts API keys; it has no device-code login.
 
+## Work on iPad
+
+Wide windows show a **Workspace** sidebar with each open window and its
+status. Tap a row to focus it, or **All sessions** to browse saved work.
+The sidebar button switches between the list and a strip of tabs. When the
+window narrows, tabs appear automatically.
+
+With multiple windows, choose **Expand pane** in the top bar to read one
+pane at full width. Switch to another row to read it in the same space.
+**Show splits** brings back the layout. The terminal needs at least 600
+points of width and 12 rows to show splits. Dismiss the keyboard for more
+room. Expanding a pane leaves the live session running.
+
 ## Work with files
 
 - **… → Import file…** copies a regular file to `~/work/import-NAME`.

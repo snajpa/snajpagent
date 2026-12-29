@@ -41,6 +41,12 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
     private let status = UILabel(), primary = UIButton(type: .system)
     private let more = UIButton(type: .system), create = UIButton(type: .system)
     private let sessions = UIButton(type: .system), edit = UIButton(type: .system)
+    private let sidebar = UIStackView(), windows = UIStackView()
+    private let toggle = UIButton(type: .system), expand = UIButton(type: .system)
+    private let current = UILabel()
+    private var sideWidth: NSLayoutConstraint!
+    private var collapsed = false
+    private var revealTab = false
     private var keyBar: UIView!
     private var files: Files!
     private var workspace: Workspace?
@@ -96,13 +102,27 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
         setup(create, "New session", icon: "plus") { [weak self] in self?.newSession() }
         setup(more, "Menu", icon: "ellipsis") {}
         more.showsMenuAsPrimaryAction = true
-        let head = UIStackView(arrangedSubviews: [sessions, strip(tabs), create, more])
+        setup(toggle, "Hide sidebar", icon: "sidebar.left") { [weak self] in
+            self?.collapsed.toggle()
+            self?.arrangeWindows()
+        }
+        setup(expand, "Expand pane", icon: "arrow.up.left.and.arrow.down.right") { [weak self] in
+            self?.terminal.expanded.toggle()
+            self?.updateExpand()
+        }
+        current.font = .preferredFont(forTextStyle: .headline)
+        current.adjustsFontForContentSizeCategory = true
+        current.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        current.textAlignment = .center
+        let head = UIStackView(arrangedSubviews: [toggle, sessions, strip(tabs), current, expand, create, more])
         head.spacing = 3
-        for b in [sessions, create, more] {
+        for b in [toggle, sessions, expand, create, more] {
             let width = b.widthAnchor.constraint(equalToConstant: 44)
             width.priority = UILayoutPriority(999)
             width.isActive = true
+            b.isPointerInteractionEnabled = true
         }
+        head.heightAnchor.constraint(equalToConstant: 44).isActive = true
         status.font = .preferredFont(forTextStyle: .footnote)
         status.adjustsFontForContentSizeCategory = true
         status.minimumScaleFactor = 0.8
@@ -119,14 +139,17 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
         let body = UIStackView(arrangedSubviews: [head, terminal, status, keyBar])
         body.axis = .vertical
         body.spacing = 4
-        view.addSubview(body)
-        body.translatesAutoresizingMaskIntoConstraints = false
+        buildSidebar()
+        let columns = UIStackView(arrangedSubviews: [sidebar, body])
+        columns.spacing = 8
+        view.addSubview(columns)
+        columns.translatesAutoresizingMaskIntoConstraints = false
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            body.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 7),
-            body.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -7),
-            body.topAnchor.constraint(equalTo: safe.topAnchor, constant: 5),
-            body.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -5)
+            columns.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 7),
+            columns.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -7),
+            columns.topAnchor.constraint(equalTo: safe.topAnchor, constant: 5),
+            columns.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -5)
         ])
         addKeys()
         welcome.axis = .vertical
@@ -181,6 +204,87 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
         if files.configured { start() } else { idle() }
     }
 
+    private func buildSidebar() {
+        sidebar.axis = .vertical
+        sidebar.spacing = 4
+        sidebar.backgroundColor = .systemGroupedBackground
+        sidebar.layer.cornerRadius = 12
+        let title = UILabel()
+        title.text = "Workspace"
+        title.textAlignment = .center
+        title.font = .preferredFont(forTextStyle: .headline)
+        title.adjustsFontForContentSizeCategory = true
+        title.accessibilityTraits = .header
+        title.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        sidebar.addArrangedSubview(title)
+        let scroll = UIScrollView()
+        scroll.delaysContentTouches = false
+        windows.axis = .vertical
+        windows.spacing = 4
+        windows.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(windows)
+        let content = scroll.contentLayoutGuide
+        NSLayoutConstraint.activate([
+            windows.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            windows.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            windows.topAnchor.constraint(equalTo: content.topAnchor),
+            windows.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            windows.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor)
+        ])
+        sidebar.addArrangedSubview(scroll)
+        let all = button("All sessions") { [weak self] in self?.workspace?.send(["tab"]) }
+        all.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        all.configuration?.image = UIImage(systemName: "tray.full")
+        all.configuration?.imagePadding = 7
+        sidebar.addArrangedSubview(all)
+        sideWidth = sidebar.widthAnchor.constraint(equalToConstant: 220)
+        sideWidth.priority = UILayoutPriority(999)
+        sideWidth.isActive = true
+        arrangeWindows()
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        arrangeWindows()
+    }
+
+    private func arrangeWindows() {
+        let size = view.safeAreaLayoutGuide.layoutFrame.size
+        let live = terminal.screen != nil
+        let roomy = live && size.width >= 800 && size.height >= 420
+        let side = roomy && !collapsed
+        // Keep 600 pt for the terminal, plus outer margins and the gap.
+        let width = min(240, size.width - 622)
+        if roomy && sideWidth.constant != width { sideWidth.constant = width }
+        toggle.isHidden = !roomy
+        toggle.accessibilityLabel = side ? "Hide sidebar" : "Show sidebar"
+        sessions.isHidden = !live || side
+        current.isHidden = !side
+        expand.isHidden = size.width < 614 || size.height < 420 || (terminal.screen?.tabs.count ?? 0) < 2
+        if sidebar.isHidden == side {
+            sidebar.isHidden = !side
+            tabs.superview?.isHidden = side
+            revealTab = true
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard revealTab, let screen = terminal.screen,
+              let i = screen.tabs.firstIndex(where: { $0.focused }) else { return }
+        let stack = sidebar.isHidden ? tabs : windows
+        guard i < stack.arrangedSubviews.count, let scroll = stack.superview as? UIScrollView else { return }
+        let item = stack.arrangedSubviews[i]
+        scroll.scrollRectToVisible(item.convert(item.bounds, to: scroll), animated: false)
+        revealTab = false
+    }
+
+    private func updateExpand() {
+        let full = terminal.expanded
+        expand.accessibilityLabel = full ? "Show splits" : "Expand pane"
+        expand.configuration?.image = UIImage(systemName: full ? "rectangle.split.2x1" : "arrow.up.left.and.arrow.down.right")
+    }
+
     private func addKeys() {
         let ctrl = button("Ctrl") { [weak self] in self?.terminal.control.toggle() }
         terminal.controlChanged = { [weak ctrl] in ctrl?.isSelected = $0 }
@@ -222,6 +326,11 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
         terminal.screen = nil
         terminal.isUserInteractionEnabled = false
         for b in tabs.arrangedSubviews { b.removeFromSuperview() }
+        for b in windows.arrangedSubviews { b.removeFromSuperview() }
+        current.text = nil
+        terminal.expanded = false
+        updateExpand()
+        arrangeWindows()
         create.isHidden = true
         sessions.isHidden = true
         keyBar.isHidden = true
@@ -265,14 +374,19 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
             terminal.accessibilityElementsHidden = false
             keyBar.isHidden = false
             create.isHidden = false
-            sessions.isHidden = false
+            arrangeWindows()
             view.layoutIfNeeded()
             terminal.resize(force: true)
         }
         guard old?.tabs != screen.tabs || old?.workspace != screen.workspace else { return }
         if !screen.workspace.isEmpty && saved != screen.workspace { saved = screen.workspace }
         let changed = old?.tabs.map(\.id) != screen.tabs.map(\.id)
-        if changed { for b in tabs.arrangedSubviews { b.removeFromSuperview() } }
+        if changed {
+            for b in tabs.arrangedSubviews { b.removeFromSuperview() }
+            for b in windows.arrangedSubviews { b.removeFromSuperview() }
+            if screen.tabs.count < 2 { terminal.expanded = false; updateExpand() }
+            arrangeWindows()
+        }
         var choices: [UIAction] = []
         for (i, tab) in screen.tabs.enumerated() {
             let name = tab.title == "transcript" ? String(tab.session.prefix(8)) : tab.title
@@ -282,15 +396,27 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
                 self.workspace?.send(["focus", id])
             }
             choices.append(UIAction(title: name, state: tab.focused ? .on : .off) { _ in focus() })
-            let item: UIButton
+            let item: UIButton, row: UIButton
             if changed {
                 item = button(name, action: focus)
                 item.widthAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true
                 item.accessibilityIdentifier = "tab-\(id)"
                 tabs.addArrangedSubview(item)
+                row = button(name, action: focus)
+                row.accessibilityIdentifier = "window-\(id)"
+                row.contentHorizontalAlignment = .leading
+                row.configuration?.imagePadding = 10
+                row.configuration?.contentInsets = .init(top: 6, leading: 12, bottom: 6, trailing: 8)
+                row.configuration?.titleAlignment = .leading
+                row.configuration?.subtitleLineBreakMode = .byTruncatingTail
+                row.isPointerInteractionEnabled = true
+                row.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
+                windows.addArrangedSubview(row)
             } else {
-                guard let existing = tabs.arrangedSubviews[i] as? UIButton else { continue }
+                guard let existing = tabs.arrangedSubviews[i] as? UIButton,
+                      let side = windows.arrangedSubviews[i] as? UIButton else { continue }
                 item = existing
+                row = side
             }
             if !changed && old?.tabs[i] == tab { continue }
             var config = item.configuration
@@ -301,10 +427,22 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
             item.accessibilityLabel = name
             item.accessibilityValue = tab.busy ? "Working" : nil
             item.accessibilityTraits = tab.focused ? [.button, .selected] : .button
-            if tab.focused && (changed || old?.active?.id != id || old?.active?.title != tab.title) {
-                view.layoutIfNeeded()
-                if let scroll = tabs.superview as? UIScrollView {
-                    scroll.scrollRectToVisible(item.convert(item.bounds, to: scroll), animated: false)
+            let detail = tab.session.isEmpty ? "Workspace" : tab.busy ? "Working" : tab.attached ? "Connected" : "Saved"
+            var style = row.configuration
+            style?.image = UIImage(systemName: tab.session.isEmpty ? "list.bullet.rectangle" : "terminal")
+            style?.title = name
+            style?.subtitle = detail
+            style?.baseBackgroundColor = config?.baseBackgroundColor
+            style?.baseForegroundColor = config?.baseForegroundColor
+            row.configuration = style
+            row.accessibilityLabel = name
+            row.accessibilityValue = detail
+            row.accessibilityTraits = item.accessibilityTraits
+            if tab.focused {
+                current.text = name
+                if changed || old?.active?.id != id || old?.active?.title != tab.title {
+                    revealTab = true
+                    view.setNeedsLayout()
                 }
             }
         }

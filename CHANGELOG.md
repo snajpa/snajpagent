@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- Use the iPad sidebar to switch windows, expand a pane and restore splits.
 - Split configuration into private `config.d/*.ini` files. Define machines
   and services in INI. Existing `remotes.json` entries still load.
 - Manage session names with `endpoints`. Resume restores saved connections

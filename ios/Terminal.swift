@@ -53,6 +53,7 @@ final class Terminal: UIView, UIKeyInput {
     private let margin: CGFloat = 6
     private var geometry = CGSize.zero
     private var wide = false
+    var expanded = false { didSet { if expanded != oldValue { resize() } } }
     private var selection: ClosedRange<Int>? {
         didSet { if selection != oldValue { setNeedsDisplay() } }
     }
@@ -94,7 +95,7 @@ final class Terminal: UIView, UIKeyInput {
         let columns = min(1024, max(1, Int((bounds.width - 2 * margin) / cell)))
         let rows = min(512, max(1, Int((bounds.height - 2 * margin) / line)))
         let size = CGSize(width: columns, height: rows)
-        let split = bounds.width >= 600 && rows >= 12
+        let split = !expanded && bounds.width >= 600 && rows >= 12
         if force || size != geometry || split != wide {
             geometry = size
             wide = split

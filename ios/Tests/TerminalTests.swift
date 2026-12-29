@@ -31,7 +31,10 @@ final class TerminalTests: XCTestCase {
         create.tap()
         app.textFields["name"].typeText("Notes")
         app.buttons["Create"].tap()
-        wait(app.buttons["tab-1"], "label == 'Notes'")
+        let tablet = app.frame.width >= 800
+        let tab = app.buttons[tablet ? "window-1" : "tab-1"]
+        let picker = app.buttons[tablet ? "window-2" : "tab-2"]
+        wait(tab, "label == 'Notes'")
         wait(app.buttons["Edit"], "enabled == true")
         app.buttons["Edit"].tap()
         let screen = app.descendants(matching: .any)["terminal"]
@@ -46,22 +49,45 @@ final class TerminalTests: XCTestCase {
         app.buttons["Enter"].tap()
         wait(screen, "value CONTAINS 'mobile-reply'")
         capture("conversation")
-        let tab = app.buttons["tab-1"]
         let position = tab.frame
         app.buttons["Keyboard"].tap()
         wait(screen, "value CONTAINS 'mobile-reply'")
         XCTAssertEqual(tab.frame, position)
         XCTAssertFalse((screen.value as? String ?? "").contains("CoreSimulator"))
         app.buttons["Ctrl"].tap()
-        app.buttons["Switch session"].tap()
+        if tablet {
+            XCTAssertGreaterThanOrEqual(tab.frame.height, 44)
+            XCTAssertLessThanOrEqual(tab.frame.maxX, screen.frame.minX)
+        } else {
+            XCTAssertFalse(app.buttons["Hide sidebar"].exists)
+            app.buttons["Switch session"].tap()
+        }
         app.buttons["All sessions"].tap()
-        XCTAssertTrue(app.buttons["tab-2"].waitForExistence(timeout: 10))
+        XCTAssertTrue(picker.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Ctrl"].isSelected)
         XCTAssertFalse(app.buttons["Edit"].isEnabled)
         tab.tap()
         wait(screen, "value CONTAINS 'mobile-reply'")
         capture("tabs")
-        app.buttons["tab-2"].tap()
+        if tablet {
+            wait(screen, "value CONTAINS 'New session'")
+            app.buttons["Expand pane"].tap()
+            wait(screen, "NOT (value CONTAINS 'New session')")
+            wait(screen, "value CONTAINS 'mobile-reply'")
+            capture("expanded")
+            let width = screen.frame.width
+            app.buttons["Hide sidebar"].tap()
+            XCTAssertTrue(app.buttons["tab-2"].waitForExistence(timeout: 5))
+            XCTAssertGreaterThan(screen.frame.width, width)
+            app.buttons["tab-2"].tap()
+            wait(screen, "value CONTAINS 'New session'")
+            app.buttons["Show sidebar"].tap()
+            XCTAssertTrue(picker.waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["Edit"].isEnabled)
+            app.buttons["Show splits"].tap()
+            wait(screen, "value CONTAINS 'mobile-reply' AND value CONTAINS 'New session'")
+            capture("restored-split")
+        } else { picker.tap() }
         app.buttons["Menu"].tap()
         app.buttons["Close tab"].tap()
         wait(screen, "value CONTAINS 'mobile-reply'")
@@ -74,7 +100,7 @@ final class TerminalTests: XCTestCase {
         wait(screen, "value CONTAINS 'mobile-reply'")
         app.buttons["Menu"].tap()
         app.buttons["Resume session"].tap()
-        wait(app.buttons["tab-1"], "label == 'Notes'")
+        wait(tab, "label == 'Notes'")
         wait(app.buttons["Edit"], "enabled == true")
         app.buttons["Edit"].tap()
         let resumed = screen.value as? String ?? ""
@@ -100,6 +126,8 @@ final class TerminalTests: XCTestCase {
             defer { XCUIDevice.shared.orientation = .portrait }
             wait(screen, "value CONTAINS 'Stream complete.'")
             XCTAssertGreaterThan(app.frame.width, app.frame.height)
+            XCTAssertTrue(tab.isHittable && app.buttons["Hide sidebar"].isHittable)
+            XCTAssertLessThanOrEqual(tab.frame.maxX, screen.frame.minX)
             capture("landscape")
         }
     }

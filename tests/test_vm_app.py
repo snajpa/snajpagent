@@ -82,6 +82,15 @@ class Display(unittest.TestCase):
         self.send('resize', 42, 154, True)
         self.until(lambda: self.visible == 2)
         self.assertEqual(len(self.grid[6:]), 42)
+        # Tablet expansion changes the projection without changing grid size.
+        ids = [t[0] for t in self.tabs]
+        self.send('resize', 42, 154, False)
+        self.until(lambda: self.visible == 1 and self.focus == 1)
+        self.send('focus', 2)
+        self.until(lambda: self.visible == 1 and self.focus == 2)
+        self.send('resize', 42, 154, True)
+        self.until(lambda: self.visible == 2 and self.focus == 2)
+        self.assertEqual([t[0] for t in self.tabs], ids)
         self.send('resize', 23, 54, False)
         self.until(lambda: self.visible == 1)
         self.send('stop')
