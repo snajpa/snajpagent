@@ -14,12 +14,13 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          ref: 407833b3fe3f056f656e6a0e457efdb93ae49df4
           fetch-depth: 0
       - run: xcodebuild -version && xcrun simctl list runtimes
       - run: |
