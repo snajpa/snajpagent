@@ -1,9 +1,9 @@
 {
   "name": "snajpagent",
   "target": "macos-universal",
-  "version": "0.99.10",
-  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.10/snajpagent-0.99.10-macos-universal",
-  "sha256": "fde22faa76ea222ab5be6b0cb885638891da1b0fde9e1c510aaaf79fa790b53f",
-  "size": 65208224,
+  "version": "0.99.11",
+  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.11/snajpagent-0.99.11-macos-universal",
+  "sha256": "aa87e17f891e1b5ab634cc5296215dda6bd7ca8928106c309ea245c8132f49bd",
+  "size": 58411600,
   "changelog": "https://agent.snajpa.net/downloads.html#changelog"
 }

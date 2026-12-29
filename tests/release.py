@@ -890,7 +890,12 @@ for family in families:
     assert family["attrs"]["id"] in " ".join(n["text"].lower() for n in columns)
 feature_rows = [n for n in nodes if n["tag"] == "tr" and matrix in n["parents"]
                 and any(p["tag"] == "tbody" for p in n["parents"])]
-assert len(feature_rows) == 7
+assert len(feature_rows) == 11
+for feature, platforms in {"SSH and SFTP": "1101", "WireGuard client and server": "1100",
+                           "SPICE consoles": "1111", "VNC desktops": "1101"}.items():
+    row, = [r for r in feature_rows if feature in r["text"]]
+    values = [n["text"].strip() for n in nodes if n["tag"] == "td" and n["parents"][-1] is row]
+    assert values == ["Included" if bit == "1" else "Unavailable" for bit in platforms], feature
 assert any("Resident voice (experimental)" in row["text"] for row in feature_rows)
 for row in feature_rows:
     heading = [n for n in nodes if n["tag"] == "th" and n["parents"][-1] is row]

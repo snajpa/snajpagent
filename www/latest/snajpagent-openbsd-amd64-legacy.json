@@ -1,9 +1,9 @@
 {
   "name": "snajpagent",
   "target": "openbsd-amd64-legacy",
-  "version": "0.99.10",
-  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.10/snajpagent-0.99.10-openbsd-amd64-legacy",
-  "sha256": "7a8ce7620ecd8fbe80ca61fc0a12666a460d5cff0db046fb0c596309e03938b4",
-  "size": 36141544,
+  "version": "0.99.11",
+  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.11/snajpagent-0.99.11-openbsd-amd64-legacy",
+  "sha256": "f2a273b4e362f4b9f61974285763554ca5e7ebd8a493503cb7e0c082e1132fe2",
+  "size": 31114216,
   "changelog": "https://agent.snajpa.net/downloads.html#changelog"
 }

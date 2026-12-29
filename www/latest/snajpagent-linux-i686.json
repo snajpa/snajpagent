@@ -1,9 +1,9 @@
 {
   "name": "snajpagent",
   "target": "linux-i686",
-  "version": "0.99.10",
-  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.10/snajpagent-0.99.10-linux-i686",
-  "sha256": "184d9a1194b2d092efee27ccc5a9afeab4ca9e8d8d1ac41684f52896e088068e",
-  "size": 38032832,
+  "version": "0.99.11",
+  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.11/snajpagent-0.99.11-linux-i686",
+  "sha256": "2cf8d1122193cbaa06c3f5f036251d6d8c6f3622b3e1525d8b200394c7e7d3f2",
+  "size": 31933888,
   "changelog": "https://agent.snajpa.net/downloads.html#changelog"
 }

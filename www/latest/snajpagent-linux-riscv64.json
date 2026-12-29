@@ -1,9 +1,9 @@
 {
   "name": "snajpagent",
   "target": "linux-riscv64",
-  "version": "0.99.10",
-  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.10/snajpagent-0.99.10-linux-riscv64",
-  "sha256": "44d78372ad7b304bb608e89ce080daed9d59bc20da9183265edf30750f456e9e",
-  "size": 34232400,
+  "version": "0.99.11",
+  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.11/snajpagent-0.99.11-linux-riscv64",
+  "sha256": "5db6dd435d2f8d88fea4e923f56d77baa20745c9092ed013a0b22af17208a32c",
+  "size": 29018872,
   "changelog": "https://agent.snajpa.net/downloads.html#changelog"
 }
