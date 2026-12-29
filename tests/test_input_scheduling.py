@@ -127,6 +127,16 @@ class InputSchedulingTests(unittest.TestCase):
         self.send(child, '/server stop', 'hosting stopped')
         self.finish(child)
 
+    def test_tab_inside_draft_indents_and_enter_steers(self):
+        child = self.held_turn()
+        os.write(child.master, b'change course now\x01\t\r')
+        child.until(b'INPUT_SCHEDULING_DONE', 5)
+        _, events = self.events()
+        self.assertFalse(any(e['type'] == 'future_turn_queued' for e in events))
+        self.assertEqual([e['data']['text'] for e in events if e['type'] == 'steering_added'],
+                         ['    change course now'])
+        self.finish(child)
+
     def test_idle_queue_remains_unarmed_until_next(self):
         self.started = threading.Event()
         self.hold_release = threading.Event()

@@ -119,7 +119,7 @@ still causes the history reader to return its new page.
 | --- | --- |
 | `reserve` | `reserved` with a `generation`, or `error`. Uses the same exclusive reservation as the classic terminal. |
 | `commit` with `generation` | `bound` with that generation. The client may then submit input. Classic STATUS now reports attached. |
-| `submit` with `generation`, 32-character lowercase hexadecimal `id`, and `text` | `result` with that ID and `pending`, followed by `committed` or `rejected`. Input without `route` addresses the rollout, including when the previous terminal showed IRC. A query route addresses that exact operator conversation. Active work uses existing steering/queue admission. Slash commands use the separate `command` exchange; `/ro` retains the ordinary read-only prompt syntax. |
+| `submit` with `generation`, 32-character lowercase hexadecimal `id`, and `text` | `result` with that ID and `pending`, followed by `committed` or `rejected`. Input without `route` addresses the rollout, including when the previous terminal showed IRC. A query route addresses that exact operator conversation. Ordinary rollout text steers an active turn or starts a direct turn. Use `queue` for a follow-up. Slash commands use the separate `command` exchange; `/ro` retains the ordinary read-only prompt syntax. |
 | `quit_idle` with `generation` | After saving drafts, a bound controller requests normal `quit` only while the owner is idle. A busy owner replies with `error` and `intent: quit_idle` and keeps the controller attached. |
 | `quit_clean` with `generation` | Bound controller requests normal `quit` only if no routed owner draft has text. The model client also checks `unrouted_drafts` at bind. |
 | `send_queued` with `id` and `text` | Independent input with the future-turn policy of `queue`. Requires its own advertised capability. |
@@ -147,6 +147,11 @@ and `event` referencing the existing journal admission (`input_received`,
 `steering_added`, a future-turn admission, or durable private-send admission). Receipt publication follows the
 successful store commit and precedes presentation or provider execution.
 The journal format stays unchanged.
+
+A `rejected` receipt with `event: draft_retained` confirms the owner left the
+prompt unsent. Vim restores the text in the originating editor if it is still
+focused and empty. Otherwise, `:recover` keeps the submission available for
+review without replacing newer typing.
 
 The owner retains request IDs, exact routes, text digests and results across
 connection loss. Repeating the same ID/route/text returns the receipt; changing

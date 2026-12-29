@@ -311,8 +311,8 @@ indivisible group that cannot fit reports its event boundary and byte budget.
 
 Manual compaction uses the existing durable control queue at idle and during
 active work. Its input pump runs with an active composer: empty-draft Ctrl-C
-cancels compaction, while ordinary idle input becomes queued work. A new idle
-operation clears prior turn cancellation. A missing safe prefix leaves the
+cancels compaction. Between turns, Enter records a direct prompt for dispatch
+after compaction. A new idle operation clears prior turn cancellation. A missing safe prefix leaves the
 control pending; turn completion and resume revisit it. Provider errors retain
 old context and keep the interactive session available for retry. Journal-write
 failures keep the control pending and stop further admission.
@@ -532,8 +532,8 @@ sockets even when the engine is busy. Rollout Enter submits immediate steering: 
 interrupts a provider response or returns a running command with a live handle,
 then re-arms the empty active composer before the next model cycle. A stale idle
 composer snapshot does not change Enter into a future-turn submission. Outside
-command/mention completion, Tab appends a future FIFO turn and changes neither the active response nor
-the managed command. Only direct-mention IRC messages
+completion, Tab at the end of an active rollout draft appends a future FIFO
+turn without interrupting the response or managed command. Only direct-mention IRC messages
 remain durably coalesced for their documented urgent boundary. Other room
 traffic is coalesced for a convenient boundary and does not compel a model
 reply.

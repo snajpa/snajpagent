@@ -1609,7 +1609,8 @@ def test_read_only_queries():
 
     child = Child([], DEFAULT_IDLE_PROMPT)
     child.send_wait(b"slow\r", b"working slowly")
-    end = child.send_wait(b"/ro ping\r", b"queued (/next or /q c) " + PROMPT + b"/ro ping")
+    end = child.send_wait(b"/ro ping\r", b"/ro needs a separate turn")
+    end = child.send_wait(b"\t", b"queued (/next or /q c) " + PROMPT + b"/ro ping", start=end)
     child.send_wait(b"/queue /ro repeat\r", b"queued (/next or /q c) " + PROMPT + b"/ro repeat", start=end)
     end = child.send_wait(b"//ro ping\t", b"slow complete")
     end = child.wait(b"pong", start=end)
@@ -1756,7 +1757,8 @@ def test_read_only_multiline_compaction_and_chat():
 
     child = Child([], DEFAULT_IDLE_PROMPT)
     child.send_wait(b"slow\r", b"working slowly")
-    end = child.send_wait(b"\x1b[200~/ro inspect\nmultiline\x1b[201~\r", b"queued (/next or /q c) " + PROMPT)
+    end = child.send_wait(b"\x1b[200~/ro inspect\nmultiline\x1b[201~\r", b"/ro needs a separate turn")
+    end = child.send_wait(b"\t", b"queued (/next or /q c) " + PROMPT, start=end)
     child.send_wait(b"\x1b[200~/queue /ro another\nquery\x1b[201~\r", b"queued (/next or /q c) " + PROMPT, start=end)
     end = child.wait(b"slow complete")
     end = child.wait(b"fixture answer", start=end)
@@ -2755,6 +2757,10 @@ def test_input_survives_preparation_failure():
             assert accepted[0]["data"]["text"] == "ping"
             assert accepted[0]["data"]["read_only"] is True
             assert not any(e["type"] == "turn_started" for e in log)
+            child.send_wait(b"second prompt\r", b"A prompt is waiting to start")
+            log = events(session_id)
+            assert one(log, "input_received") == accepted[0]
+            assert not any(e["type"] == "future_turn_queued" for e in log)
             pinned = child.owner_fd is not None
             child.kill()
             if pinned:

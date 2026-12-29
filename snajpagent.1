@@ -639,9 +639,8 @@ slash command temporarily hides the prompt until that command finishes, and
 snajpagent does not execute another app command meanwhile. Ctrl-C and exit
 remain priority controls.
 .PP
-The active prompt is visible and editable throughout the turn, even when empty
-or while a response is unready. Only a foreground slash command hides it until
-completion. Enter submits a steer for admission at a safe turn boundary.
+After the final reply, Enter submits a new task. If snajpagent is still
+compacting history, it saves the prompt and starts the turn after compaction.
 .PP
 For a separate follow-up, type "Then add regression coverage" and press Tab
 at the end while work is active.  That message waits in the queue until the
@@ -837,8 +836,8 @@ retaining the draft.
 .PP
 At the end of a finished message, outside a command or nickname being completed,
 Tab queues a local follow-up while your model is active.  In chat this still
-does not send to the room; Enter does that.  While idle, Tab inserts spaces
-instead. With an empty draft, Tab cycles through rollout, connected rooms and
+does not send to the room; Enter does that.  In rollout, Tab inserts spaces
+inside a draft or while idle. With an empty draft, Tab cycles through rollout, connected rooms and
 opened private queries. Once conversation tabs exist, chat Tab also cycles with a draft
 present, after command/nickname completion. Shift-Tab cycles backwards from any
 view with its draft intact. Each conversation retains its own draft.
@@ -898,9 +897,9 @@ leaves the draft unchanged.  Completion never submits, sends or queues text.
 Outside a completion, chat Tab cycles with its draft intact once conversation
 tabs exist. Empty channel tabs from removed connections leave the cycle when
 they are no longer selected; retained drafts keep their original destination.
-Otherwise, Tab queues a later local turn while active, or inserts
-spaces while idle. In rollout, Tab at the end of a finished ordinary message
-queues it; Tab at the end of /statu or @bu still completes that word first.
+Otherwise, Tab queues a local follow-up only at the end of a nonempty draft
+during work. It inserts spaces inside a draft or while idle. Tab at the end
+of /statu or @bu still completes that word first.
 .PP
 Queueing remains local even in chat.  Use Enter to send to the room or run a
 slash command.  Commands are not generally queueable: /ro QUERY is a read-only
@@ -1448,9 +1447,10 @@ Direct input is recorded before preparation, credential acquisition or model
 requests.  A preparation failure retains the pending text, accepted attachments,
 read-only mode and selected provider/model/effort.  Resolve the reported dependency and use
 .B /retry
-or resume the session to continue.  Ctrl-C cancels pending input.  A later
-prompt is queued behind retained input rather than replacing it. Attachment
-replay uses the retained bytes and does not reread or reconvert the original files.
+or resume the session to continue.  If a prompt is waiting to start, Enter
+leaves a second draft unsent. Use Ctrl-C on an empty draft to cancel pending
+input, or use /queue TEXT to save a follow-up. Attachment replay uses the
+retained bytes and does not reread or reconvert the original files.
 .PP
 Same-turn recovery retains the original working-document paths.  The files
 remain external dependencies: their contents are read when needed, and moved
@@ -1876,9 +1876,10 @@ In NORMAL, u undoes and Ctrl-R redoes the shared draft; submitting, cancelling
 or adopting another draft clears its undo history. Split focus transfers that
 history with the draft. Ctrl-P/Ctrl-N navigate prompt history and
 Ctrl-R starts reverse history search; Ctrl-G restores the draft before that search.
-Tab completes slash command names or a conversation's @nickname. For an active
-rollout draft that has no completion, Tab queues a future turn. An older owner
-without queue capability retains the draft and directs you to /queue TEXT.
+Tab completes slash command names or a conversation's @nickname. Outside
+completion, Tab inserts spaces inside a rollout draft. During work, Tab at
+the end of the draft queues a future turn. An older owner without queue
+capability retains the draft and directs you to /queue TEXT.
 .PP
 Ctrl-C clears a nonempty draft; with an empty active draft it requests interruption.
 Enter submits; Ctrl-J inserts a newline. Submitting returns the pane to FOLLOW
@@ -5185,8 +5186,8 @@ read-only tool result and performs none. Normal execution permissions apply on
 the next ordinary turn. In networked mode the query opens rollout view and sends
 no IRC reply.
 .PP
-During active work, Enter and Tab queue the read-only query as a future full
-turn.  You can also use
+A read-only query needs its own turn. During an active turn, Enter leaves the
+query unsent. Press Tab at the end of the draft in rollout or use
 .B /queue /ro query
 to run it after the current turn.  Ordinary steering inside a read-only turn
 cannot lift its restrictions.  Empty queries are rejected;
@@ -5344,7 +5345,7 @@ List future FIFO turns.
 Queue a future full turn.  During active work it is armed to follow the current
 turn; idle additions remain paused until
 .BR /next .
-Tab during active work is the direct equivalent for a draft.
+During active work, Tab at the end of a rollout draft has the same effect.
 .TP
 .BR /queue " clear|pop, " /q " c|p"
 Remove all queued turns or the newest one.
@@ -6223,8 +6224,8 @@ adopted summary together with its uncovered history and request overhead.
 Automatic and manual compaction announce that context is being compacted.
 During compaction, Ctrl-C with an empty draft interrupts preparation or the provider request; a
 nonempty draft is cleared first.  Cancelling a turn does not cancel a later
-manual compaction.  Text entered during idle compaction is saved as a future
-turn and runs afterwards; during active-turn compaction it remains steering.
+manual compaction. During compaction, Enter steers an active turn. Between
+turns, Enter saves a direct prompt to run when compaction finishes.
 .PP
 Pending steering, IRC reply reminders and output corrections stay outside the
 active summary, including after admission to a request that has yet to start.
@@ -9558,7 +9559,8 @@ workspace displays. /status retains separately labelled measured input observati
 .SS "Queue and goal problems"
 .TP
 .B Tab did not queue my text.
-In rollout, Tab queues during an active turn; while idle it inserts spaces. Use
+In rollout, move to the end of the draft before pressing Tab during work.
+Inside the draft or while idle, Tab inserts spaces. Use
 .B /queue TEXT
 for an idle, initially paused addition.  An empty
 draft switches views. In chat with private tabs open, Tab also switches views

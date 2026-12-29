@@ -616,9 +616,10 @@ acceptance is resolved at a safe request boundary. A foreground slash command
 is the only reason to hide the composer until that command finishes. In chat,
 Enter sends a room message;
 only a mention of the local agent steers, while ordinary operator messages
-remain background context. Outside completion, Tab durably appends the draft to the
-future-turn FIFO and does not interrupt the response, yield a managed command,
-or expose the text to the current model cycle. Ctrl-C is composer-first in
+remain background context. Outside completion, Tab at the end of an active
+rollout draft appends it to the future-turn FIFO. This does not interrupt the
+response, yield a managed command, or expose the text to the current model
+cycle. Ctrl-C is composer-first in
 both idle and active states: it leaves the displayed draft in scrollback,
 appends literal `^C` and a newline, discards the draft/search state, and opens a
 clean prompt. A nonempty active draft does not interrupt the turn; an empty
@@ -860,8 +861,8 @@ Tab uses the following order in every ordinary composer:
    unchanged. Completion never queues or
    sends text, preserves surrounding text and UTF-8 boundaries, and follows
    joins, departures, reconnects and nick changes through existing owner queues;
-4. other nonempty text retains the existing contextual action: indentation
-   while idle and future-turn queueing while active.
+4. for other nonempty text, Tab queues a future turn only at the end of an
+   active draft. It inserts spaces inside the draft or while idle.
 
 Both views exist even with no network connections. Empty Tab toggles them;
 a nonempty draft never changes views. Queue-edit composers retain their
@@ -896,9 +897,10 @@ bound to their durable identities.
 Ctrl-C, Ctrl-D and `/yield` during a managed-tool wait remain priority controls
 while the ordinary composer is held.
 Configuration, catalog refresh, compaction, retry and lifecycle controls retain
-accepted intent and run at their safe owner boundary. Commands captured under
-an idle prompt are not blocked behind an active turn: ordinary rollout text from
-that prompt enters the durable future queue while following commands proceed.
+accepted intent and run at their safe owner boundary. The owner routes ordinary
+rollout Enter by the turn state at admission, even across a prompt redraw.
+It records `steering_added` during a turn and `input_received` between turns.
+If a direct prompt is already waiting to start, the next draft remains unsent.
 
 The existing control owner drains newly admitted kinds after the current
 operation returns. Repeated requests for the same pending kind coalesce with an
@@ -928,9 +930,9 @@ This conversation history is distinct from the session's prompt-entry history.
 
 `/ro QUERY` is a per-prompt read-only query, not a persistent setting. It works
 at idle and through `-e`; in chat view it explicitly opens local rollout view.
-Active Enter or Tab on `/ro` (including multiline input) accepts a durable
-future read-only turn. It never changes the active turn's tool permissions;
-`/queue /ro QUERY` uses the same future-turn representation. Ordinary steering inside an existing read-only turn
+During an active turn, Enter leaves `/ro` input unsent, including multiline
+queries. Tab at the end of a rollout draft or `/queue /ro QUERY` schedules a
+separate read-only turn. Ordinary steering inside an existing read-only turn
 keeps that turn read-only. `//ro ...` is literal ordinary input. Empty `/ro`
 queries are rejected before turn creation. Incoming IRC text is not parsed as
 a local slash command.
@@ -984,7 +986,7 @@ saving restores the prior armed state when the current turn is still active.
 
 During an active turn, `/queue TEXT` continues to append a future turn. Text
 that is identical to a reserved manipulation expression can still be queued by
-typing it directly and pressing Tab. The draft must be nonempty; empty Tab has
+typing it directly and pressing Tab at the end of the draft. Empty Tab has
 the view-cycle meaning defined above. Direct Tab queueing has the same strict
 non-steering behavior as `/queue TEXT`.
 

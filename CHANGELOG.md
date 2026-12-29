@@ -9,6 +9,11 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Enter steers an active turn or submits a direct prompt, including during
+  post-reply compaction. During work, press Tab at the end of a rollout draft
+  to queue it. Enter leaves a new `/ro` query unsent until you can start a
+  separate turn or explicitly queue it.
+
 - Keep split sessions running when the keyboard opens or a pane shrinks
   to show only the last row of a wrapped line.
 - Find open Android sessions by any part of their name. Press Enter to open

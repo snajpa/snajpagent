@@ -2414,7 +2414,7 @@ class ContextMeterTests(unittest.TestCase):
     def test_compaction_cancellation_retains_previous_context(self):
         self.check_compaction_control_interrupt(cancelled=True)
 
-    def check_post_turn_compaction_interrupt(self, action='reload'):
+    def start_post_turn_compaction(self):
         config = self.owner.config.read_text().replace('auto_compact_input_tokens = 0',
                                                       'auto_compact_input_tokens = 50000')
         self.owner.config.write_text(config)
@@ -2449,6 +2449,60 @@ class ContextMeterTests(unittest.TestCase):
         self.assertEqual(response['data']['usage']['input_tokens'], 60000)
         self.assertGreater(started['seq'], completed['seq'])
         self.assertEqual(started['data']['reason'], 'proactive')
+        return config, compacts, before, completed
+
+    def check_enter_during_post_turn_compaction(self, line, text, read_only=False):
+        _, _, _, completed = self.start_post_turn_compaction()
+        child = self.owner.initial
+        os.write(child.master, line.encode() + b'\r')
+        # Verify admission before allowing the compaction request to finish.
+        received = self.owner.wait_event('input_received', after_seq=completed['seq'])
+        self.assertEqual(received['data']['text'], text)
+        self.assertEqual(received['data']['read_only'], read_only)
+        self.release.set()
+        child.until(b'post-turn-answer-2')
+        self.owner.wait_event('turn_completed', after_seq=completed['seq'])
+        events = self.owner.events()
+        self.assertFalse(any(e['type'] in ('steering_added', 'future_turn_queued') for e in events))
+        turns = [e['data'] for e in events if e['type'] == 'turn_started']
+        self.assertEqual([turn['input_kind'] for turn in turns], ['direct', 'direct'])
+        self.assertEqual(turns[-1]['text'], text)
+        self.assertEqual(turns[-1]['read_only'], read_only)
+        self.assertEqual(len(self.provider.requests), 2)
+        self.assertIn(text, json.dumps(self.provider.requests[-1]['body']))
+        self.assertNotIn(b'queued (/next', child.output)
+        self.owner.finish(child, b'/exit')
+
+    def test_enter_during_post_turn_compaction_starts_direct_turn(self):
+        self.check_enter_during_post_turn_compaction('new direct prompt', 'new direct prompt')
+
+    def test_post_turn_compaction_keeps_literal_slash(self):
+        self.check_enter_during_post_turn_compaction('//ro literal', '/ro literal')
+
+    def test_post_turn_compaction_keeps_read_only_mode(self):
+        self.check_enter_during_post_turn_compaction('/ro inspect', 'inspect', read_only=True)
+
+    def test_post_turn_compaction_keeps_second_enter_editable(self):
+        _, _, _, completed = self.start_post_turn_compaction()
+        child = self.owner.initial
+        os.write(child.master, b'first prompt\r')
+        self.owner.wait_event('input_received', after_seq=completed['seq'])
+        self.command('second prompt', 'A prompt is waiting to start')
+        self.assertFalse(any(e['type'] == 'future_turn_queued' for e in self.owner.events()))
+        # A deliberate Tab on the restored draft is still a queue request.
+        os.write(child.master, b'\t')
+        queued = self.owner.wait_event('future_turn_queued')
+        self.assertEqual(queued['data']['text'], 'second prompt')
+        self.release.set()
+        child.until(b'post-turn-answer-3')
+        turns = [e['data'] for e in self.owner.events()
+                 if e['type'] == 'turn_started' and e['seq'] > completed['seq']]
+        self.assertEqual([(t['input_kind'], t['text']) for t in turns],
+                         [('direct', 'first prompt'), ('queued', 'second prompt')])
+        self.owner.finish(child, b'/exit')
+
+    def check_post_turn_compaction_interrupt(self, action='reload'):
+        config, compacts, before, completed = self.start_post_turn_compaction()
         if action == 'cancel':
             os.write(self.owner.initial.master, b'\x03')
         else:

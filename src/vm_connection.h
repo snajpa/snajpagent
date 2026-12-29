@@ -23,7 +23,7 @@ struct snag_vm_buffer {
     char endpoint[SNAG_CONFIG_IRC_ENDPOINT_MAX + 1u];
     uint64_t receipt_at, request_window, report_seq;
     uint64_t read_seq, read_received, read_after;
-    bool query, submitting, send_pending, reconcile_pending;
+    bool query, submitting, send_pending, reconcile_pending, restore_draft;
     bool draft_ready, draft_dirty, draft_conflict, draft_get;
     bool terminal_result, terminal_auto;
     bool level_ready, opened;

@@ -183,6 +183,7 @@ struct app_state {
     bool history_recovery_rebase;
     bool recovery_wait;
     bool automatic_work_held;
+    bool direct_input_ready; /* Admitted and echoed while servicing work between turns. */
     bool provider_active;
     bool turn_prompt_seen; /* This turn has displayed an active composer. */
     enum snag_policy_stop turn_policy_stopped;

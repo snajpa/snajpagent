@@ -954,7 +954,7 @@ class ControlTests(unittest.TestCase):
         child.finish('workspace detach')
         self.assertEqual(self.owner.provider.requests, [])
 
-    def test_insert_tab_queues_without_steering_active_response(self):
+    def held_rollout(self):
         started = threading.Event()
 
         def respond(handler, request, sequence):
@@ -974,14 +974,36 @@ class ControlTests(unittest.TestCase):
         child.write(b'iactive request\r')
         self.wait_for(started.is_set)
         child.until('»'.encode())
-        child.write(b'later request\t')
+        return child
+
+    def test_insert_read_only_enter_restores_draft_for_tab(self):
+        child = self.held_rollout()
+        child.write(b'/ro inspect\r')
+        child.repaint_until(b'/ro needs a separate turn')
+        self.wait_synced('/ro inspect')
+        self.assertFalse(any(e['type'] in ('steering_added', 'future_turn_queued')
+                             for e in self.owner.events()))
+        child.write(b'\t')
+        queued = self.wait_event('future_turn_queued')['data']
+        self.assertEqual(queued['text'], 'inspect')
+        self.assertTrue(queued['read_only'])
+        child.write(b'\x03')
+        self.wait_event('turn_cancel_requested')
+        self.owner.release.set()
+        self.escape(child)
+        child.finish('workspace detach')
+
+    def test_insert_tab_queues_without_steering_active_response(self):
+        child = self.held_rollout()
+        # Only the final Tab, after moving to the end of the draft, queues it.
+        child.write(b'laterrequest' + b'\x1b[D' * 7 + b'\t\x05\t')
         deadline = time.monotonic() + 5
         queued = []
         while not queued and time.monotonic() < deadline:
             child.read(.02)
             queued = [event for event in self.owner.events()
                       if event['type'] == 'future_turn_queued']
-        self.assertEqual([row['data']['text'] for row in queued], ['later request'],
+        self.assertEqual([row['data']['text'] for row in queued], ['later   request'],
                          (self.snapshots(), bytes(child.output[-3000:])))
         self.assertFalse(any(row['type'] == 'steering_added' for row in self.owner.events()))
         self.assertEqual(len(self.owner.provider.requests), 1)

@@ -553,6 +553,7 @@ commit_event_with_request(struct app_state *app, const char *type, json_t *data,
     if (!committed && accounting) context_observe(app, type, accounting);
     json_decref(accounting);
     if (committed < 0) return -1;
+    if (!strcmp(type, "input_cancelled")) app->direct_input_ready = false;
     if (!strcmp(type, "context_rebased")) app->prompt_context.valid = false;
     if (view_request[0]) {
         /* Receipt publication follows fsync/reducer admission. A disconnected
@@ -699,6 +700,19 @@ commit_input(struct app_state *app, const char *type, json_t *data, const json_t
     }
     json_decref(remaining);
     return rc;
+}
+
+static int
+admit_direct_input(struct app_state *app, const char *text, bool read_only, bool timer,
+    const json_t *content, char *error, size_t size)
+{
+    if (commit_input(app, "input_received",
+            snag_app_input_received_data(app, text, read_only, timer), content, error, size) < 0)
+        return -1;
+    /* A fresh prompt may retry a previously bounded compaction. */
+    app->compaction_failures = 0u;
+    app->compaction_bounded = false;
+    return 0;
 }
 
 static int
@@ -1916,7 +1930,7 @@ snag_app_help_text(struct snag_buf *text, const char *command)
         "\nKeyboard\n"
         "Keys: blank Enter new prompt; Enter submit/steer (chat: send).\n"
         "Empty Tab switch view/channel/query; Shift-Tab reverse.\n"
-        "Tab complete/indent/queue (chat: @nick); query tabs: chat Tab switches.\n"
+        "Tab complete/indent/queue at end (chat: @nick); query tabs: chat Tab switches.\n"
         "Ctrl-C cancel draft or interrupt; empty Ctrl-D exit, otherwise delete.\n"
         "Ctrl-J newline; Up/Down history; Ctrl-R search; Ctrl-L redraw.\n"
         "Verbosity: 0 conversation; 1 tool rows; 2 previews; 3 retained tools;\n"
@@ -4524,20 +4538,48 @@ input_view_toggle(struct app_state *app)
 }
 
 static int
+retain_submission(struct app_state *app, const char *line, bool active, const char *reason)
+{
+    if (snag_ui_view_result(&app->ui, app->ui.view_request, "rejected", 0u, "draft_retained") < 0 ||
+        snag_ui_text(&app->ui, SNAG_UI_ERROR, reason) < 0 || set_input_prompt(app, active) < 0)
+        return -1;
+    /* A semantic controller owns its draft and any newer typing. */
+    return app->ui.input_interface ? 0 : snag_ui_restore_input(&app->ui, line);
+}
+
+static const char pending_prompt[] =
+    "A prompt is waiting to start. Wait for it or use /queue TEXT for a follow-up.";
+static const char read_only_busy[] =
+    "/ro needs a separate turn. Press Tab at the end or use /queue /ro QUERY.";
+
+/* The input pump also runs between turns, e.g. while compacting a final
+ * answer. Persist Enter now and let the normal dispatcher start the turn. */
+static int
+submit_between_turns(struct app_state *app, const char *line, const char *text, bool read_only)
+{
+    char error[256] = {0};
+    if (app->session.pending_input || app->recovery_wait)
+        return retain_submission(app, line, true, pending_prompt);
+    if (snag_app_queue_arm(app, false) < 0 ||
+        admit_direct_input(app, text, read_only, false, app->draft_content, error,
+            sizeof(error)) < 0) {
+        if (app->session.pending_input) return -1;
+        return retain_submission(app, line, true,
+            error[0] ? error : "prompt could not be persisted");
+    }
+    app->direct_input_ready = true;
+    app->automatic_work_held = false;
+    if (!app->ui.input_echoed && snag_ui_submitted(&app->ui, app->ui.label, text, true) < 0)
+        return -1;
+    return set_input_prompt(app, true);
+}
+
+static int
 input_single_command(
     struct app_state *app, const char *line, bool active, bool *handled, bool *prompt_ready)
 {
     bool single_line = strchr(line, '\n') == NULL;
     char error[256] = {0};
-    bool read_only;
-    (void)snag_prompt_parse(line, &read_only);
-    if (active && read_only) {
-        *handled = true;
-        *prompt_ready = false;
-        int rc = queue_future_turn(app, line, true, error, sizeof(error));
-        if (rc && error[0]) (void)app_error(app, error);
-        return rc;
-    }
     if (snag_prompt_command(line) && !app->ui.input_echoed &&
         snag_ui_submitted(&app->ui, app->ui.label, line, true) < 0)
         return -1;
@@ -5100,6 +5142,8 @@ again:;
         bool single_line = strchr(line, '\n') == NULL;
         bool handled = false;
         bool prompt_ready = false;
+        bool read_only;
+        const char *text = snag_prompt_parse(line, &read_only);
         rc = snag_app_input_command(app, line, true, &handled, &prompt_ready);
         if (rc < 0) goto active_done;
         if (handled) {
@@ -5110,11 +5154,17 @@ again:;
                 } else
                     rc = set_input_prompt(app, true);
             }
-        } else if (single_line && line[0] == '/' && line[1] != '/') {
+        } else if (read_only && !*text) {
+            rc = retain_submission(app, line, true, "usage: /ro QUERY");
+        } else if (read_only && app->session.active_turn) {
+            rc = retain_submission(app, line, true, read_only_busy);
+        } else if (!read_only && single_line && line[0] == '/' && line[1] != '/') {
             (void)snag_ui_text(&app->ui, SNAG_UI_ERROR, "unknown slash command");
             rc = set_input_prompt(app, true);
+        } else if (!app->session.active_turn &&
+                   (read_only || app->ui.input_view != SNAG_RENDER_CHAT)) {
+            rc = submit_between_turns(app, line, text, read_only);
         } else {
-            const char *text = line[0] == '/' && line[1] == '/' ? line + 1 : line;
             char steering_id[SNAG_ID_HEX_LEN + 1u];
             size_t len = strlen(text);
             if (!len || len > SNAG_MAX_STEERING_TEXT) {
@@ -5131,9 +5181,6 @@ again:;
                     if (rc == 0) rc = snag_ui_restore_input(&app->ui, line);
                 } else
                     rc = set_input_prompt(app, true);
-            } else if (!app->session.active_turn) {
-                rc = queue_future_turn(app, text, true, error, sizeof(error));
-                if (rc == 0 && app->recovery_wait) app->steering_requested = true;
             } else if (snag_random_id(steering_id) < 0) {
                 rc = -1;
             } else {
@@ -7043,17 +7090,17 @@ run_tracked_turn(struct app_state *app, const char *prompt, const struct snag_qu
             return 2;
         }
         if (!app->session.pending_input) {
-            if (commit_input(app, "input_received",
-                    snag_app_input_received_data(app, prompt, read_only, timer_turn), content,
-                    error, sizeof(error)) < 0) {
+            if (admit_direct_input(app, prompt, read_only, timer_turn, content, error,
+                    sizeof(error)) < 0) {
                 (void)app_error(app, error);
                 return 3;
             }
-            /* New operator input clears the consecutive compaction-failure
-             * bound, so a retry can attempt the summary request again. */
-            app->compaction_failures = 0u;
-            app->compaction_bounded = false;
         } else if (strcmp(prompt, snag_json_string(app->session.pending_input, "text"))) {
+            /* Only one-shot CLI prompts can append behind retained input. */
+            if (!app->execute) {
+                (void)app_error(app, pending_prompt);
+                return 2;
+            }
             struct snag_buf queued_text = {.max = SNAG_MAX_DIRECT_PROMPT + 8u};
             int rc = snag_buf_printf(&queued_text, "%s%s",
                 read_only          ? "/ro "
@@ -7077,10 +7124,11 @@ run_tracked_turn(struct app_state *app, const char *prompt, const struct snag_qu
             json_object_get(app->session.pending_input, "received_at_ms"));
         /* Room traffic admitted as a turn prompt is not a submission: the
          * durable trail and the chat view already show it. */
-        if (!app->execute && !snag_irc_prompt(prompt) &&
+        if (!app->execute && !app->direct_input_ready && !snag_irc_prompt(prompt) &&
             snag_ui_submitted(
                 &app->ui, timer_turn ? "timer › " : app->ui.label, prompt, !timer_turn) < 0)
             return 6;
+        app->direct_input_ready = false;
         if (snag_ui_leaving(&app->ui)) return 0;
     }
     /* A queued entry can be consumed by turn_started: own the input across retries. */
@@ -7469,8 +7517,8 @@ pick_session(struct app_state *app, char *error, size_t error_size)
 static int
 run_queued_chain(struct app_state *app)
 {
-    while (
-        !app->input_closed && app->session.queue_armed && app->session.pending_queue_count != 0u) {
+    while (!app->input_closed && !app->session.pending_input && app->session.queue_armed &&
+        app->session.pending_queue_count != 0u) {
         const struct snag_queued_turn *queued = &app->session.pending_queue[0];
         int turn_rc = run_tracked_turn(
             app, queued->text, queued, false, queued->read_only, queued->content, false);
@@ -7755,7 +7803,7 @@ submit_idle(
     app->interrupt_requested = false;
     if (single_line && snag_prompt_command(prompt))
         starts_ready_chain = command_starts_ready_chain(prompt);
-    if (starts_ready_chain || !snag_prompt_command(prompt))
+    if (starts_ready_chain || (!app->session.pending_input && !snag_prompt_command(prompt)))
         app->automatic_work_held = false;
     rc = snag_app_input_command(app, prompt, app->session.active_turn, &handled, prompt_ready);
     if (rc < 0) return 3;
@@ -7779,6 +7827,12 @@ submit_idle(
         (void)app_error(app, "unknown slash command");
     } else if (!retry && !read_only && input_view == SNAG_RENDER_CHAT) {
         if (send_operator_routed(app, prompt, query, SNAG_IRC_MESSAGE) < 0) return 3;
+    } else if (!retry && (app->session.pending_input || (read_only && app->session.active_turn))) {
+        /* A paused turn can still be active here. Never use a read-only
+         * query as steering for a retained writable turn. */
+        *prompt_ready = true;
+        return retain_submission(app, prompt, app->session.active_turn,
+            app->session.pending_input ? pending_prompt : read_only_busy) < 0 ? 3 : 0;
     } else {
         rc = run_submission(app, query, read_only, retry, app->draft_content);
         if (rc == 2) return 0;
@@ -7883,10 +7937,9 @@ interactive_loop(struct app_state *app, const char *initial)
             }
         }
         if (!prompt && !app->automatic_work_held && snag_app_model_enabled(app) &&
-            !snag_ui_leaving(&app->ui) &&
-            !app->session.active_turn &&
-            app->session.queue_armed &&
-            !app->queue_edit_id[0] && app->session.pending_queue_count) {
+            !snag_ui_leaving(&app->ui) && !app->session.active_turn &&
+            (app->direct_input_ready || (app->session.queue_armed &&
+                !app->queue_edit_id[0] && app->session.pending_queue_count))) {
             rc = run_ready_chains(app);
             if (rc == 3 || rc == 6) goto operation_failed;
             continue;

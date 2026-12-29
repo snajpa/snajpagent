@@ -3150,7 +3150,7 @@ snag_term_feed_byte(
             *action = SNAG_TERM_VIEW;
             return 1;
         }
-        if (term->active)
+        if (term->active && term->cursor == term->draft.len)
             return complete_action(term, SNAG_TERM_QUEUE, action, text);
         else {
             unsigned char spaces[4] = {' ', ' ', ' ', ' '};

@@ -95,7 +95,7 @@ static const char *const help_rows[] = {
     "",
     "Drafts and selection",
     "i or Insert: attach and type    a: after cursor    I: first nonblank    A: line end",
-    "Ctrl-J: newline    INSERT Tab: complete /commands or @nicknames; queue an active draft",
+    "Ctrl-J: newline    INSERT Tab: complete /commands or @nicks; queue at draft end when busy",
     "INSERT Ctrl-P/Ctrl-N: prompt history    Ctrl-R: reverse search",
     "Composer: h/j/k/l w/b/e 0/^/$ gg/G; counts multiply (2d3w deletes six words).",
     "gj/gk: wrapped rows    H/M/L: visible rows    zz: center    Ctrl-U/D/B/F: pages",
@@ -6168,6 +6168,21 @@ connections_step(struct vm *vm)
                 !vm->copying && !vm->navigating && !vm->mode &&
                 !vm->classic_pending && !vm->detach_deadline && !vm->switch_workspace &&
                 !vm->detach_suspend && !vm->quit_all && !vm->quit_window;
+            if (b->restore_draft) {
+                /* A newer draft may still be on the editor channel. Leave
+                 * the rejected submission for :recover if typing won. */
+                b->restore_draft = false;
+                struct vm_native *editor = pane_editor(vm, window);
+                if (origin && (!window->native || (editor && native_checkpoint(vm, editor) == 0)) &&
+                    snag_vm_buffer_recover(b, b) == 0) {
+                    if (editor) {
+                        editor->authoritative = editor->ready = false;
+                        editor->revision = UINT64_MAX;
+                    }
+                    notice(vm, "Draft retained");
+                    changed(vm);
+                }
+            }
             if (b->level_ready) {
                 for (size_t j = 0u; j < vm->count; ++j) {
                     struct vm_window *target = &vm->windows[j];

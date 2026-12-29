@@ -1327,6 +1327,10 @@ receive(struct snag_vm_connection *connection, const json_t *value)
             buffer->query = false;
             buffer->receipt_at = 0u;
             buffer->reconcile_pending = true;
+            buffer->restore_draft = !strcmp(status, "rejected") &&
+                snag_string_in(snag_json_string(value, "event"), "draft_retained") &&
+                !strcmp(connection->instance, snag_json_string(buffer->pending, "instance")) &&
+                !buffer->origin && !json_object_get(buffer->pending, "literal");
             buffer_message(
                 buffer, !strcmp(status, "unknown")
                             ? "Submission outcome unknown; inspect history, then :recover if needed"

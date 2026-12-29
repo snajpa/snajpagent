@@ -39,7 +39,7 @@ const struct snag_term_command snag_commands[] = {
     {"/state goal lock|unlock [ID]", "prevent/allow model rewording of one goal"},
     {"/state goal complete|cancel|clear [ID]", "end one goal; ID required if ambiguous"},
     {"/goal ...", "alias for /state goal ..."},
-    {"/ro QUERY", "one read-only turn; queued during active work"},
+    {"/ro QUERY", "one read-only turn; during work use /queue /ro QUERY"},
     {"/queue [TEXT]", "list/add future turns (alias /q)"},
     {"/queue clear|c", "remove all queued turns"},
     {"/queue pop|p", "remove newest queued turn"},
