@@ -159,6 +159,7 @@ update_sources(struct snag_binary_checkpoint_sources *sources, const struct snag
 {
     if (kind == SNAG_BINARY_SKILLS_UPDATED) sources->skills = sequence;
     if (kind == SNAG_BINARY_WORK_CONTEXT_CHANGED) sources->work_context = sequence;
+    if (kind == SNAG_BINARY_REMOTE_STATE_UPDATED) sources->remote_state = sequence;
     if (kind == SNAG_BINARY_PINNED_COMMANDS_UPDATED) sources->pinned_commands = sequence;
     if (kind == SNAG_BINARY_SESSION_OPTIONS) sources->resume_options = sequence;
     if (!json_object_get(state->strings, "resume_options")) sources->resume_options = 0u;

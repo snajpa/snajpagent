@@ -228,6 +228,7 @@ struct snag_session {
     /* The one-file journal checkpoint's persisted provider view is consumed
      * once on resume. Live checkpoint encoding is supplied by context.c. */
     json_t *checkpoint_context, *checkpoint_state;
+    json_t *remote_state; /* Session aliases and connection names, never keys or sockets. */
     json_t *pinned_commands; /* Durable definitions; live children belong to the owner. */
     json_t *pinned_status; /* Derived request snapshot, never checkpointed. */
     json_t *skills_catalog; /* Derived owner catalog; not checkpointed. */
@@ -383,6 +384,7 @@ typedef int (*snag_store_emit_fn)(void *, const char *, size_t);
 bool snag_session_name_valid(const char *name);
 /* Stored launch-option grammar shared by the JSON and native readers. */
 int snag_session_option_arity(const char *name);
+bool snag_remote_state_valid(const json_t *);
 bool snag_session_options_valid(const json_t *args);
 int snag_store_find_name(struct snag_store *, const char *name, char id[SNAG_ID_HEX_LEN + 1u],
     snag_store_emit_fn matches_emit, void *, char *error, size_t error_size);

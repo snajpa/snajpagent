@@ -628,6 +628,7 @@ copy_sources(struct snag_binary_checkpoint_sources *sources,
     sources->skills = payloads->skills;
     sources->work_context = payloads->work_context;
     sources->pinned_commands = payloads->pinned_commands;
+    sources->remote_state = payloads->remote_state;
     if (sources->process_count) {
         sources->processes = calloc(sources->process_count, sizeof(*sources->processes));
         if (!sources->processes) return -1;
@@ -773,6 +774,8 @@ snag_binary_checkpoint_core_read(int fd, const struct snag_binary_checkpoint_fra
     input_state = (struct snag_binary_checkpoint_inputs_state){0};
     state->pinned_commands = payload_state.pinned_commands;
     payload_state.pinned_commands = NULL;
+    state->remote_state = payload_state.remote_state;
+    payload_state.remote_state = NULL;
     state->work_context = payload_state.work_context;
     payload_state.work_context = NULL;
     if (sources.texts.slots[SNAG_BINARY_TEXT_CWD].declaration == payloads.work_context) {

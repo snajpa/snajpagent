@@ -62,6 +62,98 @@ expect_invalid(const char *path)
 }
 
 static void
+test_dropins(const char *path, const char *dotdir)
+{
+    struct snag_config config;
+    struct snag_top_settings top = {0};
+    char error[512] = {0}, directory[128];
+    enum snag_clipboard_policy clipboard;
+    char *dir = strdup(path);
+    assert(dir);
+    strcpy(strrchr(dir, '.'), ".d");
+    assert(!mkdir(dir, 0700));
+    char *a = snag_path_join(dir, "10-desk.ini"), *b = snag_path_join(dir, "20-lab.ini");
+    char *key = snag_path_join(dir, "lab.key");
+    const char main[] = "[agent]\nprovider=lab\n";
+    const char early[] = "[top]\nsort=4\n[terminal]\nclipboard=off\n[provider alpha]\n"
+        "[service desk/model]\nremote=8800\nconnect=true\n"
+        "[mcp catalog]\nurl=https://catalog.example.test/mcp\nclient_secret=lab.key\n";
+    const char late[] = "[provider lab]\napi_key=lab.key\n[endpoint desk]\n"
+        "host=desk.example.test\nuser=worker\n[remote]\nconnect=desk\nconnect=desk/model\n"
+        "ssh_exec=false\nwireguard=false\nspice=false\nvnc=false\n";
+    assert(a && b && key);
+    write_bytes(path, main, sizeof(main) - 1u);
+    write_bytes(b, late, sizeof(late) - 1u);
+    write_bytes(a, early, sizeof(early) - 1u);
+    load_config(&config, path, dotdir);
+    assert(config.provider_count == 2u && !strcmp(config.providers[0].name, "alpha"));
+    assert(!strcmp(config.providers[1].api_key.path, key));
+    assert(!strcmp(snag_json_string(json_object_get(config.mcp_servers, "catalog"),
+        "client_secret"), key));
+    assert(json_array_size(config.connect) == 3u &&
+        !strcmp(json_string_value(json_array_get(config.connect, 0u)), "desk/model"));
+    assert(!snag_remote_allowed(&config, "ssh_exec") && snag_remote_allowed(&config, "scp"));
+    assert(!config.remote.wireguard && !config.remote.vnc && !config.remote.spice);
+    snag_config_free(&config);
+    assert(!snag_config_top(path, &top, error, sizeof(error)) && top.sort == 4u);
+    assert(!snag_config_terminal(path, NULL, directory, sizeof(directory), &clipboard,
+        error, sizeof(error)) && clipboard == SNAG_CLIP_OFF);
+    assert(!snag_config_save_model(path, false, "lab", "new", "high", error, sizeof(error)));
+    load_config(&config, path, dotdir);
+    assert(!strcmp(config.model, "new") && !strcmp(config.providers[1].api_key.path, key));
+    snag_config_free(&config);
+    assert(snag_config_save_top(path, &top, error, sizeof(error)) < 0);
+    char check[sizeof(early)];
+    int fd = open(a, O_RDONLY);
+    assert(fd >= 0 && read(fd, check, sizeof(check)) == (ssize_t)sizeof(early) - 1);
+    assert(!close(fd) && !memcmp(check, early, sizeof(early) - 1u));
+    assert(!chmod(dir, 0755));
+    expect_invalid(path);
+    assert(!chmod(dir, 0700) && !chmod(b, 0644));
+    expect_invalid(path);
+    assert(!chmod(b, 0600));
+    const char first[] = "[provider alpha]\n";
+    write_bytes(a, first, sizeof(first) - 1u);
+    load_config(&config, path, dotdir);
+    snag_config_free(&config);
+    const char *invalid[] = {"[provider lab]\n[provider alpha]\n", "[agent]\n[provider lab]\n",
+        "[provider lab]\n[remote]\nssh=maybe\n", "[provider lab]\n[remote]\nscp=true\nscp=false\n",
+        "[provider lab]\n[service desk/model]\nremote=80\n",
+        "[provider lab]\n[endpoint desk]\nhost=bad host\nuser=worker\n",
+        "[provider lab]\n[endpoint desk]\nuser=worker\n",
+        "[provider lab]\n[endpoint desk]\nhost=localhost\nuser=x\nport=65536\n"};
+    for (size_t i = 0u; i < sizeof(invalid) / sizeof(*invalid); ++i) {
+        write_bytes(b, invalid[i], strlen(invalid[i]));
+        expect_invalid(path);
+    }
+    assert(!unlink(b) && !symlink(path, b));
+    expect_invalid(path);
+    assert(!unlink(b) && !unlink(a) && !rmdir(dir));
+    free(a);
+    free(b);
+    free(key);
+    free(dir);
+
+    char *root = snag_path_join(dotdir, "standalone");
+    dir = snag_path_join(root, "config.d");
+    a = snag_path_join(dir, "only.ini");
+    assert(root && dir && a && !mkdir(root, 0700) && !mkdir(dir, 0700));
+    const char endpoint[] = "[endpoint node]\nhost=localhost\nuser=worker\n";
+    write_bytes(a, endpoint, sizeof(endpoint) - 1u);
+    load_config(&config, NULL, root);
+    assert(config.provider_count == 1u && !strcmp(config.providers[0].name, "openai"));
+    snag_config_free(&config);
+    write_bytes(a, late, sizeof(late) - 1u);
+    load_config(&config, NULL, root);
+    assert(config.provider_count == 1u && !strcmp(config.providers[0].name, "lab"));
+    snag_config_free(&config);
+    assert(!unlink(a) && !rmdir(dir) && !rmdir(root));
+    free(root);
+    free(dir);
+    free(a);
+}
+
+static void
 test_top_settings(const char *path)
 {
     const struct snag_top_settings expected = {.delay_ms = 375u, .sort = 4u,
@@ -1657,6 +1749,7 @@ main(void)
     test_many_providers_and_limits(path);
     test_context_configuration_save(path);
     test_resident_voice_configuration(path);
+    test_dropins(path, dotdir);
     assert(unlink(path) == 0);
     free(temp);
     puts("test_config: ok");

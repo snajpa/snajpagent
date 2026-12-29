@@ -161,7 +161,7 @@ struct snag_binary_checkpoint_sources {
     size_t queue_count;
     uint64_t compact_start, compact_end, response_start, response_end;
     uint64_t active_compact; /* Current attempt, separate from retained completed output. */
-    uint64_t resume_options, skills, work_context, pinned_commands;
+    uint64_t resume_options, skills, work_context, pinned_commands, remote_state;
     struct snag_binary_checkpoint_download_source *downloads;
     size_t download_count;
     size_t process_capacity, download_capacity; /* Owning memory only. */
@@ -319,7 +319,7 @@ void snag_binary_checkpoint_inputs_free(struct snag_binary_checkpoint_inputs_sta
 
 struct snag_binary_checkpoint_payloads {
     uint64_t turn, compact_start, compact_end, response_start, response_end;
-    uint64_t resume_options, skills, work_context, pinned_commands;
+    uint64_t resume_options, skills, work_context, pinned_commands, remote_state;
     const unsigned char *downloads; /* Borrowed LEu64 receipt sequences. */
     size_t download_count;
     bool downloads_present;
@@ -328,6 +328,7 @@ struct snag_binary_checkpoint_payloads {
 struct snag_binary_checkpoint_payloads_state {
     json_t *instructions, *compact_output, *response_public, *downloads;
     json_t *resume_options, *skills, *work_context, *cwd_recovery, *pinned_commands;
+    json_t *remote_state;
     size_t response_public_bytes;
 };
 

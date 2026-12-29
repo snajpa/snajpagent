@@ -140,7 +140,15 @@ def check(binary):
             base = f.save_config()
             f.key('openai', 'fixture-old', base)
             f.key('other', 'fixture-other-old', f.base + '/other')
+            dropins = f.state / 'config.d'
+            dropins.mkdir(mode=0o700)
+            machines = dropins / 'machines.ini'
+            machines.write_text('[endpoint lab]\nhost=localhost\nuser=worker\n')
+            machines.chmod(0o600)
             a, b = f.start(), f.start()
+            policy = dropins / 'policy.ini'
+            policy.write_text('[remote]\nenabled=false\n')
+            policy.chmod(0o600)
             # Change both files before either owner's first request.
             base = f.save_config('new')
             f.key('openai', 'fixture-new', base)
@@ -153,7 +161,15 @@ def check(binary):
             f.send(a, '/configure', 'configuration reloaded:')
             f.query(a, '/other/v1/responses', 'fixture-other-new', 'gpt-switched')
             assert f.server.connections[-1] != previous_connection
+            disabled = {tool.get('name') for tool in f.server.requests[-1][-1]['tools']}
+            assert {'endpoints', 'ssh_exec', 'spice'}.isdisjoint(disabled)
             f.query(b, '/old/v1/responses', 'fixture-old')
+            original = {tool.get('name') for tool in f.server.requests[-1][-1]['tools']}
+            assert 'endpoints' in original
+            policy.unlink()
+            f.send(a, '/configure', 'configuration reloaded:')
+            f.query(a, '/other/v1/responses', 'fixture-other-new', 'gpt-switched')
+            assert 'endpoints' in {t.get('name') for t in f.server.requests[-1][-1]['tools']}
             f.send(a, '/model openai/gpt-saved/high', 'READY>')
             f.query(a, '/new/v1/responses', 'fixture-new')
             valid = f.config.read_bytes()

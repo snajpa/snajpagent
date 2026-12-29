@@ -220,6 +220,35 @@ snag_session_option_arity(const char *name)
     return -1;
 }
 
+/* Configuration is consulted by the owner at launch, never during replay. */
+bool
+snag_remote_state_valid(const json_t *state)
+{
+    json_t *aliases = json_object_get(state, "aliases");
+    json_t *connections = json_object_get(state, "connect");
+    if (!snag_json_exact_keys(state, "aliases connect") || !json_is_object(aliases) ||
+        !json_is_array(connections)) return false;
+    for (void *it = json_object_iter(aliases); it; it = json_object_iter_next(aliases, it)) {
+        json_t *source = json_object_iter_value(it);
+        if (!snag_remote_name(json_object_iter_key(it)) ||
+            (!json_is_null(source) && !snag_remote_name(json_string_value(source)))) return false;
+    }
+    for (size_t i = 0; i < json_array_size(connections); ++i) {
+        const char *entry = json_string_value(json_array_get(connections, i));
+        if (!entry || !*entry) return false;
+        bool wg = !strncmp(entry, "wireguard:", 10u);
+        char *alias = strdup(entry + (wg ? 10u : 0u));
+        if (!alias) return false;
+        char *name = strchr(alias, '/');
+        if (name) *name++ = '\0';
+        bool ok = snag_remote_name(alias) && (wg ? snag_string_in(name, "client server") :
+            !name || snag_remote_name(name));
+        free(alias);
+        if (!ok) return false;
+    }
+    return true;
+}
+
 bool
 snag_session_options_valid(const json_t *args)
 {
@@ -266,6 +295,7 @@ free_session_state(struct snag_session *session)
     json_decref(session->checkpoint_state);
     json_decref(session->skills_catalog);
     json_decref(session->pinned_commands);
+    json_decref(session->remote_state);
     json_decref(session->pinned_status);
     json_decref(session->work_context);
     json_decref(session->cwd_recovery);
@@ -1407,7 +1437,12 @@ apply_event_one(struct snag_session *session, const char *type, const json_t *da
     const char *diag_call = NULL;
     const char *diag_status = NULL;
 
-    if (!strcmp(type, "pinned_commands_updated")) {
+    if (!strcmp(type, "remote_state_updated")) {
+        json_t *state = json_object_get(data, "state");
+        if (!snag_json_exact_keys(data, "state") || !snag_remote_state_valid(state)) goto invalid;
+        json_decref(session->remote_state);
+        session->remote_state = json_incref(state);
+    } else if (!strcmp(type, "pinned_commands_updated")) {
         json_t *jobs = json_object_get(data, "commands");
         if (!snag_json_exact_keys(data, "commands") ||
             !snag_pinned_commands_valid(jobs)) goto invalid;
@@ -4943,6 +4978,7 @@ clone_session_state(const struct snag_session *source, struct snag_session *stag
     staged->checkpoint_context = json_incref(source->checkpoint_context);
     staged->checkpoint_state = json_incref(source->checkpoint_state);
     staged->skills_catalog = json_incref(source->skills_catalog);
+    staged->remote_state = json_incref(source->remote_state);
     staged->pinned_commands = json_incref(source->pinned_commands);
     staged->pinned_status = json_incref(source->pinned_status);
     staged->work_context = json_incref(source->work_context);

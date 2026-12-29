@@ -49,6 +49,7 @@ struct managed_process {
     struct snag_child child;
     bool pinned;
     bool private_output;
+    json_t *wireguard, *wg_profile;
     bool stdin_open;
     bool child_done;
     bool output_incomplete;
@@ -448,6 +449,8 @@ managed_release(struct managed_process *proc)
     for (size_t i = 0u; i < process_capacity; ++i)
         if (processes[i] == proc) processes[i] = NULL;
     snag_secret_set_free(&proc->secrets);
+    json_decref(proc->wireguard);
+    json_decref(proc->wg_profile);
     free(proc);
 }
 
@@ -844,6 +847,18 @@ out:
     return rc;
 }
 
+/* A yielded up/down may finish in a later write_stdin call. */
+const json_t *
+snag_tools_wireguard(const char *handle, const struct snag_config *config)
+{
+    struct managed_process *proc = find_process(handle);
+    if (!proc || !proc->wireguard || !snag_remote_allowed(config, "wireguard")) return NULL;
+    /* Never apply a late completion to a retargeted or deleted session name. */
+    const char *alias = snag_json_string(proc->wireguard, "endpoint");
+    return json_equal(proc->wg_profile, json_object_get(config->remotes, alias)) ?
+        proc->wireguard : NULL;
+}
+
 void
 snag_tools_collected(const char *handle)
 {
@@ -896,6 +911,11 @@ start_command(const char *handle, const char *command, const struct snag_respons
         if (!strcmp(remote->name, "wireguard")) {
             const char *action = snag_json_string(remote->arguments, "action");
             proc->private_output = strcmp(action, "status") != 0;
+            if (proc->private_output) {
+                const char *alias = snag_json_string(remote->arguments, "endpoint");
+                proc->wireguard = json_incref(remote->arguments);
+                proc->wg_profile = json_incref(json_object_get(config->remotes, alias));
+            }
         }
     } else if (snag_child_spawn(&proc->child, shell, command, workdir, env, pty) < 0) {
         snag_errorf(error, error_size, "cannot start tool process: %s", strerror(errno));

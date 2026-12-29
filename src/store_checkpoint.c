@@ -392,6 +392,7 @@ encode_state(const struct snag_session *s)
     if (json_object_size(s->timers)) JSON_FIELD(timers);
     if (s->active_skills) JSON_FIELD(active_skills);
     if (s->pinned_commands) JSON_FIELD(pinned_commands);
+    if (s->remote_state) JSON_FIELD(remote_state);
     if (s->work_context) JSON_FIELD(work_context);
     if (s->cwd_recovery) JSON_FIELD(cwd_recovery);
 #undef JSON_FIELD
@@ -551,6 +552,11 @@ decode_state(const json_t *data, struct snag_session *s)
             !after || !s->cwd || strcmp(after, s->cwd) ||
             !json_is_null(json_object_get(recovery, "work_context"))) return -1;
         s->cwd_recovery = json_incref(recovery);
+    }
+    json_t *remote = json_object_get(data, "remote_state");
+    if (remote) {
+        if (!snag_remote_state_valid(remote)) return -1;
+        s->remote_state = json_incref(remote);
     }
     json_t *pins = json_object_get(data, "pinned_commands");
     if (pins) {

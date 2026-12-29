@@ -2,6 +2,11 @@
 
 # Implementation status
 
+Current source reads INI drop-ins and named endpoints. Session name changes,
+SSH connections, listeners and WireGuard roles survive owner restart through
+journal replay. The owner checks current `[remote]` permissions before
+connecting. Stable 0.99.11 reads the legacy `remotes.json` inventory.
+
 The Linux, macOS and BSD releases link SSH, SFTP and VNC. Each session can
 open a shared SSH connection for named services before contacting its
 provider or MCP servers. The Linux and macOS builds also link a WireGuard

@@ -8,6 +8,13 @@ struct snag_child;
 char **snag_tools_environment(const struct snag_config *);
 int snag_remote_connect(struct snag_config *, snag_tool_pump_fn, int (*)(void *, const char *),
     void *, char *, size_t);
+const char *snag_remote_device(const json_t *, const char *);
+bool snag_remote_device_required(const struct snag_config *, const char *);
+bool snag_remote_required(const struct snag_config *, const char *, const char *);
+bool snag_remote_fixed(const struct snag_config *, const char *);
+bool snag_remote_open(struct snag_config *, const char *);
+int snag_remote_restore(struct snag_config *, json_t *);
+void snag_remote_prune(struct snag_config *, const struct snag_config *);
 int snag_remote_bind(struct snag_config *, bool, char *, size_t);
 void snag_remote_close(struct snag_config *);
 int snag_remote_route(struct snag_config *, const struct snag_response_item *, snag_tool_pump_fn,

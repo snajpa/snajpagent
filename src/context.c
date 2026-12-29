@@ -2989,6 +2989,10 @@ static int
 remote_schema(json_t *tools, const struct snag_config *config, uint32_t wait, const char *name,
     const char *required, const char *description, json_t *props)
 {
+    if (!snag_remote_allowed(config, name)) {
+        json_decref(props);
+        return 0;
+    }
     json_t *names = json_array();
     struct snag_buf note = {.max = SNAG_MAX_EVENT_LINE};
     bool wg = !strcmp(name, "wireguard");
@@ -3009,7 +3013,8 @@ remote_schema(json_t *tools, const struct snag_config *config, uint32_t wait, co
             if (snag_buf_printf(&note, " %s: %s.", alias,
                     client && server ? "both" : client ? "client" : "server") < 0) goto out;
         } else if (desktop) {
-            if (!json_object_get(profile, "vnc_port")) continue;
+            if (!json_object_get(profile, "vnc_port") || (!snag_remote_allowed(config, "ssh") &&
+                    !json_is_true(json_object_get(profile, "vnc_direct")))) continue;
             if (snag_buf_printf(&note, " %s: %s.", alias,
                     json_is_true(json_object_get(profile, "vnc_direct")) ? "direct" : "SSH") < 0)
                 goto out;
@@ -3060,7 +3065,20 @@ out:
 static int
 remote_schemas(json_t *tools, const struct snag_config *config, uint32_t wait)
 {
-    if (!config || !json_object_size(config->remotes)) return 0;
+    if (!config || !config->remote.enabled) return 0;
+    if (json_object_size(config->inventory) && snag_remote_allowed(config, "endpoints") &&
+        json_array_append_new(tools, tool_schema("endpoints", "action",
+            "Manage endpoint names in this session only. List sources and connections. Show one "
+            "endpoint. Set creates or retargets a name from a configured source. Delete hides it; "
+            "reset restores the configured name. Close its tunnel first. Forget drops its resume "
+            "entries without disconnecting. Startup requirements are fixed. Read-only: list/show.",
+            json_pack("{s:{s:s,s:[s,s,s,s,s,s]},s:{s:[s,s],s:s},s:{s:[s,s],s:s}}",
+                "action", "type", "string", "enum", "list", "show", "set", "delete", "reset",
+                "forget", "endpoint", "type", "string", "null", "description",
+                "Session name for all actions except list. Start with a letter or digit; use "
+                "letters, digits, dot, underscore or dash.", "source", "type", "string", "null",
+                "description", "For set only: a configured name from sources."))) < 0) return -1;
+    if (!json_object_size(config->remotes)) return 0;
     return remote_schema(tools, config, wait, "ssh_exec", "endpoint command",
         "Run one command on the named SSH host. Uses a pinned server key and the configured "
         "client key or agent. No prompts or stdin. Never put secrets in arguments.",
@@ -3652,7 +3670,7 @@ tool_schemas(const struct snag_config *config, const struct snag_session *sessio
                 "List page size (default 20)."))) < 0)) goto fail;
 #endif /* SNAJPAGENT_VM && !_WIN32 */
 #if SNAJPAGENT_SPICE
-    if (!snag_goal_scope_active(session) &&
+    if (!snag_goal_scope_active(session) && snag_remote_allowed(config, "spice") &&
         json_array_append_new(tools, spice_tool_schema(max_wait_ms)) < 0) goto fail;
 #endif
 #ifdef SNAJPAGENT_IOS
@@ -3661,7 +3679,7 @@ tool_schemas(const struct snag_config *config, const struct snag_session *sessio
         const char *name = snag_json_string(json_array_get(tools, i - 1u), "name");
         if (snag_string_in(name,
                 "exec_command write_stdin running_commands set_command_shell ssh_exec scp "
-                "ssh_tunnel route wireguard vnc send_file download_queue voice_output "
+                "endpoints ssh_tunnel route wireguard vnc send_file download_queue voice_output "
                 "view_video listen_audio transcribe_audio speak_text sessions vim_workspace"))
             json_array_remove(tools, i - 1u);
     }

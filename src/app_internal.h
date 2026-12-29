@@ -314,6 +314,9 @@ void snag_app_transfer_close(struct app_state *);
 int snag_app_upload_command(struct app_state *app, bool directory);
 int snag_app_download(
     struct app_state *app, const char *path, json_t **result, char *error, size_t error_size);
+int snag_app_endpoints(struct app_state *, const struct snag_response_item *, json_t **,
+    char *, size_t);
+int snag_app_wireguard_result(struct app_state *, const char *, json_t *, char *, size_t);
 int snag_app_remote_probe(struct app_state *app);
 void snag_app_remote_reply(struct app_state *app, const char *nonce);
 int snag_app_download_pending(struct app_state *app, const json_t *item, bool *unavailable,

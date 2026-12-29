@@ -76,6 +76,7 @@ ssh_start(struct snag_child *child, const struct snag_config *config, const json
     const char *identity = snag_json_string(profile, "identity");
     const char *user = snag_json_string(profile, "user");
     const char *host = snag_json_string(profile, "host");
+    if (!snag_remote_allowed(config, "ssh")) return snag_errorf(error, size, "SSH disabled");
     if (!user || !host || !config->remote_root) return snag_errorf(error, size,
         "SSH is not configured");
     if (!SNAJPAGENT_SSH || !*executable)
@@ -103,6 +104,29 @@ snag_ssh_desktop(struct snag_child *child, const struct snag_config *config,
     return ssh_start(child, config, profile, "desktop", target, NULL, env, error, size);
 }
 
+const char *
+snag_remote_device(const json_t *profiles, const char *entry)
+{
+    if (strncmp(entry, "wireguard:", 10u)) return NULL;
+    const char *key = entry + 10u;
+    const char *slash = strchr(key, '/');
+    if (!slash || !snag_string_in(slash + 1u, "client server")) return NULL;
+    const json_t *p = json_object_getn(profiles, key, (size_t)(slash - key));
+    return snag_json_string(p, !strcmp(slash + 1u, "server") ? "wg_server" : "wg_client");
+}
+
+/* An alias or a second profile can name the very same device. */
+bool
+snag_remote_device_required(const struct snag_config *config, const char *name)
+{
+    for (size_t i = 0; i < json_array_size(config->connect); ++i) {
+        const char *entry = json_string_value(json_array_get(config->connect, i));
+        const char *device = snag_remote_device(config->inventory, entry);
+        if (device && !strcmp(device, name)) return true;
+    }
+    return false;
+}
+
 static int
 wireguard(struct snag_child *child, const struct snag_config *config, const json_t *profile,
     const char *role, const char *action, char **env, char *error, size_t size)
@@ -113,6 +137,8 @@ wireguard(struct snag_child *child, const struct snag_config *config, const json
         return snag_errorf(error, size, "WireGuard role is not configured here");
     if (!SNAJPAGENT_WIREGUARD || !*executable)
         return snag_errorf(error, size, "Native WireGuard is unavailable in this build");
+    if (!strcmp(action, "down") && snag_remote_device_required(config, name))
+        return snag_errorf(error, size, "The startup configuration requires this device");
     const char *argv[] = {executable, "--internal-wireguard", config->remote_root,
         name, role, action, NULL};
     if (snag_child_spawn_host_env(child, argv, env) < 0)
@@ -126,7 +152,9 @@ snag_remote_start(struct snag_child *child, const struct snag_response_item *cal
 {
     const json_t *args = call->arguments;
     const json_t *profile = json_object_get(config->remotes, snag_json_string(args, "endpoint"));
-    if (!profile) return snag_errorf(error, size, "Unknown endpoint in remotes.json");
+    if (!snag_remote_allowed(config, call->name))
+        return snag_errorf(error, size, "Remote capability disabled in [remote]");
+    if (!profile) return snag_errorf(error, size, "Unknown endpoint");
     if (!strcmp(call->name, "wireguard"))
         return wireguard(child, config, profile, snag_json_string(args, "role"),
             snag_json_string(args, "action"), env, error, size);
@@ -303,32 +331,8 @@ http_socket(struct snag_config *config, const char *entry, bool validate)
     return t ? snag_json_string(t->active, name) : NULL;
 }
 
-int
-snag_remote_bind(struct snag_config *config, bool validate, char *error, size_t size)
-{
-    for (size_t i = 0; i < config->provider_count; ++i) {
-        struct snag_provider_config *p = &config->providers[i];
-        if (!p->route[0]) continue;
-        const char *path = http_socket(config, p->route, validate);
-        if (!path || (!validate && !snag_strcpy(p->route_socket, sizeof(p->route_socket), path)))
-            goto invalid;
-    }
-    for (void *it = json_object_iter(config->mcp_servers); it;
-        it = json_object_iter_next(config->mcp_servers, it)) {
-        json_t *server = json_object_iter_value(it);
-        const char *entry = snag_json_string(server, "route");
-        if (!entry || json_is_false(json_object_get(server, "enabled"))) continue;
-        const char *path = http_socket(config, entry, validate);
-        if (!path || (!validate && json_object_set_new(server, "route_socket", json_string(path))))
-            goto invalid;
-    }
-    return 0;
-invalid:
-    return snag_errorf(error, size, "HTTP route requires a private endpoint/service listener");
-}
-
-static bool
-required(const struct snag_config *config, const char *alias, const char *name)
+bool
+snag_remote_required(const struct snag_config *config, const char *alias, const char *name)
 {
     size_t n = strlen(alias);
     for (size_t i = 0; i < json_array_size(config->connect); ++i) {
@@ -350,12 +354,13 @@ snag_remote_route(struct snag_config *config, const struct snag_response_item *c
     const char *name = snag_json_string(args, "service");
     char error[256] = {0};
     char *text = NULL;
-    if (!snag_json_arg_keys(args, service ? "endpoint action service" : "endpoint action",
+    if (!snag_remote_allowed(config, call->name) ||
+        !snag_json_arg_keys(args, service ? "endpoint action service" : "endpoint action",
             "", error, sizeof(error)) || !alias || !action ||
         !snag_json_string(json_object_get(config->remotes, alias), "user") ||
         (service && !name) || !snag_string_in(action, service ? "add remove" : "open close status"))
         goto out;
-    if (snag_string_in(action, "remove close") && required(config, alias, name)) {
+    if (snag_string_in(action, "remove close") && snag_remote_required(config, alias, name)) {
         snag_errorf(error, sizeof(error), "The startup configuration requires this connection");
         goto out;
     }
@@ -399,10 +404,12 @@ connect_one(struct snag_config *config, const char *entry, bool validate, snag_t
     if (name) *name++ = '\0';
     const json_t *profile = json_object_get(config->remotes, alias);
     int rc = -1;
+    if (!snag_remote_allowed(config, wg ? "wireguard" : name ? "route" : "ssh_tunnel")) {
+        snag_errorf(error, size, "Startup connection disabled in [remote]: %.120s", entry);
+        goto out;
+    }
     if (wg) {
-        const char *device = !name ? NULL : !strcmp(name, "client") ?
-            snag_json_string(profile, "wg_client") : !strcmp(name, "server") ?
-            snag_json_string(profile, "wg_server") : NULL;
+        const char *device = snag_remote_device(config->remotes, entry);
         if (!device || !SNAJPAGENT_WIREGUARD) goto invalid;
         if (validate) {
             rc = 0;
@@ -439,15 +446,124 @@ out:
 }
 
 int
+snag_remote_bind(struct snag_config *config, bool validate, char *error, size_t size)
+{
+    for (size_t i = 0; validate && i < json_array_size(config->connect); ++i) {
+        const char *entry = json_string_value(json_array_get(config->connect, i));
+        if (connect_one(config, entry, true, NULL, NULL, error, size) < 0) return -1;
+    }
+    if (!validate && !snag_remote_allowed(config, "route")) {
+        for (struct snag_tunnel *t = config->tunnels; t; t = t->next) {
+            if (json_object_size(t->active) && snag_remote_required(config, t->alias, NULL))
+                return snag_errorf(error, size,
+                    "Remove optional listeners from %s before disabling route", t->alias);
+        }
+    }
+    for (size_t i = 0; i < config->provider_count; ++i) {
+        struct snag_provider_config *p = &config->providers[i];
+        if (!p->route[0]) continue;
+        const char *path = http_socket(config, p->route, validate);
+        if (!path || (!validate && !snag_strcpy(p->route_socket, sizeof(p->route_socket), path)))
+            goto invalid;
+    }
+    for (void *it = json_object_iter(config->mcp_servers); it;
+        it = json_object_iter_next(config->mcp_servers, it)) {
+        json_t *server = json_object_iter_value(it);
+        const char *entry = snag_json_string(server, "route");
+        if (!entry || json_is_false(json_object_get(server, "enabled"))) continue;
+        const char *path = http_socket(config, entry, validate);
+        if (!path || (!validate && json_object_set_new(server, "route_socket", json_string(path))))
+            goto invalid;
+    }
+    return 0;
+invalid:
+    return snag_errorf(error, size, "HTTP route requires a private endpoint/service listener");
+}
+
+bool
+snag_remote_open(struct snag_config *config, const char *alias)
+{
+    struct snag_tunnel **slot = find_tunnel(config, alias);
+    return *slot && !snag_child_exited(&(*slot)->child);
+}
+
+/* A name may be pinned by either a required SSH listener or a WireGuard role. */
+bool
+snag_remote_fixed(const struct snag_config *config, const char *alias)
+{
+    size_t n = strlen(alias);
+    for (size_t i = 0; i < json_array_size(config->connect); ++i) {
+        const char *s = json_string_value(json_array_get(config->connect, i));
+        if (!strncmp(s, "wireguard:", 10u)) s += 10u;
+        if (!strncmp(alias, s, n) && (!s[n] || s[n] == '/')) return true;
+    }
+    return false;
+}
+
+/* Resolve directly against the operator inventory, never against another alias.
+ * Separate profile objects keep each SSH control connection private to its name. */
+int
+snag_remote_restore(struct snag_config *config, json_t *saved)
+{
+    if (!saved || !config->remote.enabled || !config->remote.resume || !config->inventory)
+        return 0;
+    json_t *state = json_pack("{s:{},s:[]}", "aliases", "connect");
+    json_t *aliases = json_object_get(saved, "aliases");
+    json_t *entries = json_object_get(saved, "connect");
+    if (!state) return -1;
+    config->remote_state = state;
+    json_decref(config->remotes);
+    config->remotes = json_copy(config->inventory);
+    if (!config->remotes) return -1;
+    for (void *it = json_object_iter(aliases); it; it = json_object_iter_next(aliases, it)) {
+        const char *key = json_object_iter_key(it);
+        if (!config->remote.endpoints || snag_remote_fixed(config, key)) continue;
+        json_t *source = json_object_iter_value(it);
+        const char *name = json_string_value(source);
+        json_t *profile = name ? json_object_get(config->inventory, name) : NULL;
+        if (json_object_set(json_object_get(state, "aliases"), key, source) < 0) return -1;
+        if (!profile) json_object_del(config->remotes, key);
+        else if (json_object_set_new(config->remotes, key, json_copy(profile)) < 0) return -1;
+    }
+    for (size_t i = 0; i < json_array_size(entries); ++i) {
+        json_t *item = json_array_get(entries, i);
+        const char *entry = json_string_value(item);
+        const char *key = !strncmp(entry, "wireguard:", 10u) ? entry + 10u : entry;
+        size_t len = strcspn(key, "/");
+        /* Never fall through to a different machine if an override was rejected. */
+        if (json_object_getn(aliases, key, len) &&
+            !json_object_getn(json_object_get(state, "aliases"), key, len)) continue;
+        const char *device = snag_remote_device(config->remotes, entry);
+        if (device && snag_remote_device_required(config, device)) continue;
+        char detail[256] = {0};
+        if (connect_one(config, entry, true, NULL, NULL, detail, sizeof(detail)) < 0) continue;
+        if (json_array_append(json_object_get(state, "connect"), item) < 0) return -1;
+    }
+    return 0;
+}
+
+/* A successful reload retires optional listeners whose permission or target
+ * changed. Required connections must still be identical before publication. */
+void
+snag_remote_prune(struct snag_config *config, const struct snag_config *previous)
+{
+    struct snag_tunnel **slot = &config->tunnels;
+    while (*slot) {
+        struct snag_tunnel *t = *slot;
+        if (!snag_remote_allowed(config, "ssh_tunnel") ||
+            (json_object_size(t->active) && !snag_remote_allowed(config, "route")) ||
+            !json_equal(json_object_get(config->remotes, t->alias),
+                json_object_get(previous->remotes, t->alias))) remove_tunnel(slot);
+        else slot = &t->next;
+    }
+}
+
+int
 snag_remote_connect(struct snag_config *config, snag_tool_pump_fn pump,
     int (*notice)(void *, const char *), void *owner, char *error, size_t size)
 {
     if (snag_remote_bind(config, true, error, size) < 0) return -1;
     size_t n = json_array_size(config->connect);
-    for (size_t i = 0; i < n; ++i) {
-        const char *entry = json_string_value(json_array_get(config->connect, i));
-        if (connect_one(config, entry, true, pump, owner, error, size) < 0) return -1;
-    }
     unsigned int delay = 250u;
     size_t i = 0u;
     while (i < n) {
@@ -468,7 +584,22 @@ snag_remote_connect(struct snag_config *config, snag_tool_pump_fn pump,
         if (delay < 8000u) delay *= 2u;
         i = 0u;
     }
-    return snag_remote_bind(config, false, error, size);
+    if (snag_remote_bind(config, false, error, size) < 0) return -1;
+    /* Required routes are ready. Give each optional connection one attempt;
+     * an offline machine must not prevent the owner from closing it. */
+    json_t *saved = json_object_get(config->remote_state, "connect");
+    for (i = 0u; i < json_array_size(saved); ++i) {
+        if (pump(owner, 0u)) return 1;
+        const char *entry = json_string_value(json_array_get(saved, i));
+        char detail[256] = {0};
+        if (!connect_one(config, entry, false, pump, owner, detail, sizeof(detail))) continue;
+        if (pump(owner, 0u)) return 1;
+        char message[384];
+        snprintf(message, sizeof(message), "Could not resume %.96s: %.240s", entry,
+            *detail ? detail : "Cannot connect");
+        if (notice(owner, message) < 0) return -1;
+    }
+    return 0;
 }
 
 void

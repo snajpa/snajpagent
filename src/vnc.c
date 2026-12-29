@@ -336,7 +336,14 @@ snag_vnc(const struct snag_response_item *call, const struct snag_config *config
     snag_child_init(&conn.ssh);
     if (!port || !host || !config->remote_root ||
         !vnc_arguments(args, message, sizeof(message))) goto out;
-    if (vnc_password(config->remote_root, name, user, password, message, sizeof(message)) < 0) {
+    if (!snag_remote_allowed(config, "vnc") || (!snag_remote_allowed(config, "ssh") &&
+            !json_is_true(json_object_get(profile, "vnc_direct")))) {
+        strcpy(message, "Desktop access disabled in [remote]");
+        goto out;
+    }
+    const char *source = snag_json_string(json_object_get(config->remote_state, "aliases"), name);
+    if (vnc_password(config->remote_root, source ? source : name, user, password, message,
+            sizeof(message)) < 0) {
         goto out;
     }
     strcpy(message, "VNC operation failed");

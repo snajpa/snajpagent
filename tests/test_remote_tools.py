@@ -109,6 +109,221 @@ class RemoteTools(unittest.TestCase):
         self.assertNotIn('/private/console', str(tools['route']))
         self.assertNotIn('irc-ui-secret', str(self.outputs(requests[-1])))
 
+    def fragment(self, name, text):
+        directory = self.dotdir / 'config.d'
+        directory.mkdir(mode=0o700, exist_ok=True)
+        path = directory / name
+        path.write_text(text)
+        path.chmod(0o600)
+        return path
+
+    @unittest.skipUnless(WITH_SSH, 'linked SSH not built')
+    def test_inventory_and_policy(self):
+        self.profiles.unlink()
+        self.fragment('20-other.ini', '[endpoint other]\nhost=localhost\nuser=operator\n')
+        self.fragment('10-lab.ini', '[endpoint lab]\nhost=localhost\nuser=operator\n'
+                      '[service lab/chat]\nlocal=9000\nremote=9001\n')
+        self.fragment('ignore.ini.bak', 'not ini')
+        self.fragment('.incomplete.ini', 'not ini')
+        tools = {t.get('name'): t for t in self.run_calls([])[0]['tools']}
+        self.assertIn('endpoints', tools)
+        self.assertEqual(tools['ssh_exec']['parameters']['properties']['endpoint']['enum'],
+                         ['lab', 'other'])
+        self.assertIn('chat', str(tools['route']))
+        self.fragment('30-policy.ini', '[remote]\nenabled=false\n')
+        req = self.run_calls([])
+        names = {t.get('name') for t in req[0]['tools']}
+        self.assertTrue({'endpoints', 'ssh_exec', 'scp', 'route', 'ssh_tunnel', 'spice',
+                         'wireguard', 'vnc'}.isdisjoint(names))
+
+    def ini_desk(self, extra=''):
+        profile = json.loads(self.profiles.read_text())['desk']
+        data = '[endpoint desk]\n' + ''.join(f'{key}={profile[key]}\n'
+                for key in ('host', 'user', 'port', 'identity', 'vnc_port'))
+        path = self.fragment('20-desk.ini', data + extra)
+        self.profiles.unlink()
+        return path
+
+    def resume_calls(self, session, calls, before=None):
+        requests = self.plan(self.provider, calls, before)
+        result = self.execute('Inspect session endpoints.', session)
+        self.assertEqual(result.returncode, 0, result.stderr[-1500:])
+        self.assertEqual(len(requests), len(calls) + 1, result.stdout[-1500:])
+        return requests
+
+    def test_session_names(self):
+        server = self.server()
+        files = [self.dotdir / 'config.ini', self.profiles]
+        before = [f.read_bytes() for f in files]
+        calls = [('endpoints', dict(action='set', endpoint='work', source='store')),
+                 ('endpoints', dict(action='set', endpoint='work', source='desk')),
+                 ('endpoints', dict(action='delete', endpoint='store')),
+                 ('ssh_tunnel', dict(action='open', endpoint='work')),
+                 ('endpoints', dict(action='delete', endpoint='work')),
+                 ('route', dict(action='add', endpoint='work', service='console')),
+                 ('endpoints', dict(action='list'))]
+        req = self.run_calls(calls)
+        self.assertIn('Close the SSH', self.outputs(req[5])[-1])
+        def ssh_names(request):
+            schema = next(t for t in request['tools'] if t.get('name') == 'ssh_tunnel')
+            return schema['parameters']['properties']['endpoint']['enum']
+        self.assertEqual(ssh_names(req[3]), ['desk', 'work'])
+        status = json.loads(self.outputs(req[-1])[-1])
+        self.assertEqual(status['saved'], ['work', 'work/console'])
+        self.assertEqual(status['endpoints']['work']['source'], 'desk')
+        self.assertTrue(status['endpoints']['work']['open'])
+        self.assertNotIn('store', status['endpoints'])
+        self.assertIn('store', status['sources'])
+        self.assertNotIn('/private/', str(status))
+        self.assertNotIn(str(server.identity), str(status))
+        session = next((self.dotdir / 'sessions').iterdir()).name
+        clean = self.run_calls([('endpoints', dict(action='list'))])
+        status = json.loads(self.outputs(clean[1])[-1])
+        self.assertNotIn('work', status['endpoints'])
+        self.assertIn('store', status['endpoints'])
+        self.assertEqual(server.logins(), 1)
+        logins = []
+        req = self.resume_calls(session, [
+            ('endpoints', dict(action='show', endpoint='work')),
+            ('route', dict(action='remove', endpoint='work', service='console')),
+            ('endpoints', dict(action='forget', endpoint='work')),
+            ('ssh_tunnel', dict(action='close', endpoint='work')),
+            ('endpoints', dict(action='reset', endpoint='store')),
+            ('endpoints', dict(action='delete', endpoint='work')),
+        ], lambda i: logins.append(server.logins()))
+        self.assertEqual(logins[0], 2, 'resume must precede the first provider request')
+        self.assertEqual(ssh_names(req[0]), ['desk', 'work'])
+        self.assertTrue(json.loads(self.outputs(req[1])[-1])['endpoints']['work']['open'])
+        status = json.loads(self.outputs(req[3])[-1])
+        self.assertEqual(status['saved'], [])
+        self.assertTrue(status['endpoints']['work']['open'])
+        req = self.resume_calls(session, [('endpoints', dict(action='list'))])
+        status = json.loads(self.outputs(req[1])[-1])
+        self.assertNotIn('work', status['endpoints'])
+        self.assertIn('store', status['endpoints'])
+        self.assertEqual(server.logins(), 2)
+        self.assertEqual(before, [f.read_bytes() for f in files])
+
+    def test_inventory_permissions(self):
+        req = self.run_calls([
+            ('endpoints', dict(action='set', endpoint='a', source='not-in-inventory')),
+            ('endpoints', dict(action='set', endpoint='a', source='desk', host='other')),
+            ('endpoints', dict(action='set', endpoint='a/b', source='desk')),
+            ('endpoints', dict(action='list'))])
+        self.assertIn('Unknown configured source', self.outputs(req[1])[-1])
+        status = json.loads(self.outputs(req[-1])[-1])
+        self.assertEqual(set(status['endpoints']), {'desk', 'link', 'store'})
+        req = self.run_calls([('endpoints', dict(action='delete', endpoint='desk')),
+                              ('endpoints', dict(action='list'))], '/ro inspect names')
+        self.assertIn('read-only', self.outputs(req[1])[-1])
+        self.assertIn('desk', json.loads(self.outputs(req[-1])[-1])['endpoints'])
+        self.fragment('30-policy.ini', '[remote]\nenabled=false\n')
+        calls = [('endpoints', dict(action='list')), ('spice', dict(action='list')),
+                 ('vnc', dict(action='connect', endpoint='desk')),
+                 ('ssh_exec', dict(endpoint='desk', command='pwd')),
+                 ('scp', dict(endpoint='desk', direction='upload', local='/a', remote='/b')),
+                 ('wireguard', dict(endpoint='link', role='client', action='status')),
+                 ('ssh_tunnel', dict(action='open', endpoint='desk')),
+                 ('route', dict(action='add', endpoint='desk', service='api'))]
+        req = self.run_calls(calls)
+        for request in req[1:]:
+            self.assertIn('disabled by [remote]', self.outputs(request)[-1])
+
+    def test_recheck_on_resume(self):
+        server = self.server()
+        self.run_calls([('endpoints', dict(action='set', endpoint='copy', source='desk')),
+                        ('ssh_tunnel', dict(action='open', endpoint='copy'))])
+        session = next((self.dotdir / 'sessions').iterdir()).name
+        self.assertEqual(server.logins(), 1)
+        for policy in ('resume=false', 'endpoints=false', 'ssh=false', 'ssh_tunnel=false'):
+            path = self.fragment('30-policy.ini', f'[remote]\n{policy}\n')
+            req = self.resume_calls(session, [])
+            tools = {t.get('name') for t in req[0]['tools']}
+            if policy == 'ssh=false':
+                self.assertTrue({'vnc', 'ssh_exec', 'scp', 'ssh_tunnel', 'route'}.isdisjoint(tools))
+            if policy == 'ssh_tunnel=false':
+                self.assertTrue({'ssh_tunnel', 'route'}.isdisjoint(tools))
+                self.assertIn('ssh_exec', tools)
+            self.assertEqual(server.logins(), 1)
+            path.unlink()
+        profiles = json.loads(self.profiles.read_text())
+        profiles['copy'] = profiles.pop('desk')
+        self.profiles.write_text(json.dumps(profiles))
+        req = self.resume_calls(session, [('endpoints', dict(action='list'))])
+        self.assertNotIn('copy', json.loads(self.outputs(req[-1])[-1])['endpoints'])
+        self.assertEqual(server.logins(), 1)
+
+    def test_ini_startup(self):
+        server = self.server()
+        self.ini_desk('[service desk/console]\nsocket=/private/console.sock\nconnect=true\n')
+        req = self.run_calls([('endpoints', dict(action='delete', endpoint='desk')),
+                              ('ssh_tunnel', dict(action='status', endpoint='desk'))])
+        self.assertIn('startup configuration', self.outputs(req[1])[-1])
+        self.assertIn('console', json.loads(self.outputs(req[-1])[-1])['listeners'])
+        self.assertEqual(server.logins(), 1)
+        self.fragment('30-policy.ini', '[remote]\nroute=false\n')
+        req = self.plan(self.provider, [])
+        result = self.execute('Invalid global service')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('disabled in [remote]', result.stderr)
+        self.assertFalse(req)
+        self.assertEqual(server.logins(), 1)
+
+    def test_required_ssh_with_optional_service(self):
+        server = self.server()
+        self.ini_desk('connect=true\n[service desk/console]\nsocket=/private/console.sock\n')
+        status = ('ssh_tunnel', dict(action='status', endpoint='desk'))
+        req = self.run_calls([('route', dict(action='add', endpoint='desk', service='console')),
+                              ('endpoints', dict(action='list'))])
+        self.assertEqual(json.loads(self.outputs(req[-1])[-1])['saved'], ['desk/console'])
+        session = next((self.dotdir / 'sessions').iterdir()).name
+        req = self.resume_calls(session, [status,
+            ('route', dict(action='remove', endpoint='desk', service='console')),
+            ('ssh_tunnel', dict(action='close', endpoint='desk'))])
+        self.assertIn('console', json.loads(self.outputs(req[1])[-1])['listeners'])
+        self.assertIn('startup configuration', self.outputs(req[-1])[-1])
+        req = self.resume_calls(session, [status])
+        last = json.loads(self.outputs(req[1])[-1])
+        self.assertTrue(last['open'])
+        self.assertEqual(last['listeners'], {})
+        self.assertEqual(server.logins(), 3)
+
+    def test_temporary_names(self):
+        server = self.server()
+        path = self.fragment('30-policy.ini', '[remote]\nresume=false\n')
+        req = self.run_calls([('endpoints', dict(action='set', endpoint='work', source='desk')),
+                              ('ssh_tunnel', dict(action='open', endpoint='work')),
+                              ('endpoints', dict(action='list'))])
+        live = json.loads(self.outputs(req[-1])[-1])
+        self.assertTrue(live['endpoints']['work']['open'])
+        self.assertFalse(live['resume'])
+        path.unlink()
+        session = next((self.dotdir / 'sessions').iterdir()).name
+        req = self.resume_calls(session, [('endpoints', dict(action='list'))])
+        self.assertNotIn('work', json.loads(self.outputs(req[1])[-1])['endpoints'])
+        self.assertEqual(server.logins(), 1)
+
+    def test_resume_connections(self):
+        server = self.server()
+        config = self.dotdir / 'config.ini'
+        before = (config.read_bytes(), self.profiles.read_bytes())
+        self.run_calls([('ssh_tunnel', dict(action='open', endpoint='desk')),
+                        ('route', dict(action='add', endpoint='desk', service='console'))])
+        session = next((self.dotdir / 'sessions').iterdir()).name
+        req = self.plan(self.provider, [('ssh_tunnel', dict(action='status', endpoint='desk')),
+                                      ('ssh_tunnel', dict(action='close', endpoint='desk'))])
+        result = self.execute('Inspect the connections.', session)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(server.logins(), 2)
+        status = json.loads(self.outputs(req[1])[-1])
+        self.assertTrue(status['open'])
+        self.assertIn('console', status['listeners'])
+        self.plan(self.provider, [])
+        result = self.execute('Check after close.', session)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(server.logins(), 2)
+        self.assertEqual(before, (config.read_bytes(), self.profiles.read_bytes()))
+
     def test_native_terminal(self):
         import fcntl
         import shlex
@@ -116,6 +331,7 @@ class RemoteTools(unittest.TestCase):
         import termios
         from test_remote_terminal import RemoteProcess
         server = self.server(terminal=True)
+        self.ini_desk()
         args = ['--attach', "session's name $1; echo"]
         child = RemoteProcess(self.home, [skills.BINARY, 'remote', '--dotdir', str(self.dotdir),
             '--ssh', 'desk', *args], wrapped=None, extra_env={'PATH': str(self.root)},
@@ -173,6 +389,40 @@ class RemoteTools(unittest.TestCase):
             self.assertNotIn('unexpectedly-ran', self.outputs(requests[-1])[-1])
             self.assertEqual(server.hosts.read_bytes(), before)
             self.assertEqual(server.logins(), 0)
+
+    @unittest.skipUnless(WITH_WG, 'linked WireGuard not built')
+    def test_wireguard_resume(self):
+        # A local control fixture stands in for an already running device. No
+        # interface, configuration key or change to the host routing table.
+        root = self.dotdir / 'wireguard'
+        root.mkdir(mode=0o700)
+        seen = []
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.bind(str(root / 'outbound.sock'))
+            listener.listen()
+            listener.settimeout(7)
+
+            def answer():
+                for _ in range(3):
+                    with listener.accept()[0] as child:
+                        child.settimeout(3)
+                        seen.append(child.recv(1))
+                        child.sendall(b'\0')
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                fixture = pool.submit(answer)
+                self.run_calls([('wireguard', dict(action='up', endpoint='link', role='client'))])
+                session = next((self.dotdir / 'sessions').iterdir()).name
+                req = self.resume_calls(session, [
+                    ('endpoints', dict(action='list')),
+                    ('endpoints', dict(action='set', endpoint='lab', source='link')),
+                    ('wireguard', dict(action='down', endpoint='lab', role='client')),
+                    ('endpoints', dict(action='list'))])
+                self.assertEqual(json.loads(self.outputs(req[1])[-1])['saved'],
+                                 ['wireguard:link/client'])
+                self.assertEqual(json.loads(self.outputs(req[-1])[-1])['saved'], [])
+                fixture.result(timeout=3)
+        self.assertEqual(seen, [b'U', b'U', b'D'])
 
     @unittest.skipUnless(WITH_WG, 'linked WireGuard not built')
     def test_wireguard(self):
@@ -449,24 +699,37 @@ class RemoteTools(unittest.TestCase):
         server = self.server()
         fixture = MCPServer()
         self.addCleanup(fixture.close)
-        profiles = json.loads(self.profiles.read_text())
-        profiles['desk']['services'].update(model={'remote': self.provider.port},
-            catalog={'remote': fixture.server.server_address[1]})
-        self.profiles.write_text(json.dumps(profiles))
+        self.ini_desk(f'[service desk/model]\nremote={self.provider.port}\n'
+                      f'[service desk/catalog]\nremote={fixture.server.server_address[1]}\n')
         config = self.dotdir / 'config.ini'
         config.write_text(config.read_text().replace(
             f'base_url=http://127.0.0.1:{self.provider.port}',
             'base_url=http://127.0.0.1:39101\nroute=desk/model') +
             '[mcp fixture]\nurl=http://127.0.0.1:39102/mcp\nroute=desk/catalog\n')
-        for _ in range(2):
-            req = self.run_calls([('mcp_details', {'server': 'fixture'}),
-                                  ('route', dict(endpoint='desk', service='model', action='remove')),
-                                  ('ssh_tunnel', dict(endpoint='desk', action='close'))])
+        calls = [('mcp_details', {'server': 'fixture'}),
+                 ('route', dict(endpoint='desk', service='model', action='remove')),
+                 ('ssh_tunnel', dict(endpoint='desk', action='close'))]
+        fresh = self.run_calls(calls)
+        session = next((self.dotdir / 'sessions').iterdir()).name
+        for req in (fresh, self.resume_calls(session, calls)):
             self.assertTrue(any(t.get('name', '').startswith('mcp_w_') for t in req[1]['tools']))
             self.assertIn('startup configuration', self.outputs(req[-1])[-1])
             self.assertIn('startup configuration', self.outputs(req[-2])[-1])
         self.assertEqual(server.logins(), 2)
         self.assertTrue(any(r['method'] == 'tools/list' for r, _ in fixture.requests))
+        before = len(fixture.requests)
+        self.fragment('30-policy.ini', '[remote]\nssh=false\n')
+        pending = self.plan(self.provider, [])
+        failed = self.execute('Inspect without SSH.', session)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn('disabled in [remote]', failed.stderr)
+        self.assertFalse(pending)
+        self.assertEqual(len(fixture.requests), before)
+        terminal = subprocess.run([skills.BINARY, 'remote', '--dotdir', str(self.dotdir),
+            '--ssh', 'desk'], env=self.environment, capture_output=True, timeout=5)
+        self.assertNotEqual(terminal.returncode, 0)
+        self.assertIn(b'SSH disabled', terminal.stderr)
+        self.assertEqual(server.logins(), 2)
 
     def test_private_configuration(self):
         for mode, value in [(0o644, self.profiles.read_text()), (0o600, '{"bad":{"host":"-o"}}'),

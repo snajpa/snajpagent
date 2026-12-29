@@ -2269,8 +2269,10 @@ behind a remote shell, Screen or tmux, use mosh --predict=never explicitly.
 This uses confirmed remote rendering, so keyboard echo includes network latency.
 .PP
 Client mode reads the workstation configuration's terminal section.
-With --ssh, it also reads remotes.json and known_hosts in the workstation
-dotdir. The agent, its providers and session journal stay on the remote machine. Configuration lookup uses --config, then --dotdir/config.ini,
+With --ssh, it also reads configured endpoints and the workstation's
+known_hosts. The client skips provider settings and startup connections.
+The agent, its providers and session journal stay on the remote machine.
+Configuration lookup uses --config, then --dotdir/config.ini,
 then ~/.snajpagent/config.ini. An explicit --config path must be absolute.
 Client mode does not use SNAJPAGENT_DOTDIR.
 A missing default file uses
@@ -4073,7 +4075,10 @@ to fetch a new catalog from providers. MCP configuration and catalog replacement
 apply at the next turn; an unfinished turn retains its pinned tool contract.
 During pre-response compaction, the reload interrupts the compact operation,
 retains previous context and resumes request preparation with the reloaded settings.
-Stop local audio before reloading.
+Stop local audio before reloading. The reload includes INI drop-ins and
+rechecks session names against the current inventory. It closes optional
+SSH connections that lost permission or changed destination, and closes
+SPICE clients when disabled. Restart to change required startup connections.
 .TP
 .B /config
 Open the active configuration with
@@ -5933,6 +5938,26 @@ The numeric forms 1 and 0 are also accepted for boolean settings.
 Command-line values override file values.  A missing default configuration
 uses built-ins; an explicit file must exist.  Configuration must be a regular
 file, not a symlink.  Section names below go in square brackets.
+.SS "Configuration drop-ins"
+Place additional sections in
+.B config.d/*.ini
+beside config.ini. For example, keep agent defaults in config.ini,
+providers in config.d/10-providers.ini and machines in config.d/20-desk.ini.
+Create the directory with mode 700 and its files with mode 600. Own both.
+Use regular files and a real directory. Each file can hold up to 64 KiB.
+.PP
+The main file loads first. Visible .ini files follow in bytewise filename
+order. Each starts a new section; a section name may appear only once across
+the entire configuration. References can point to later sections. Resolve
+relative secret paths from the directory of the file that contains them.
+When config.ini is absent, drop-ins retain the built-in provider until a
+provider section replaces it. With an explicit --config, the main
+file must exist: /work/lab.ini reads /work/lab.d, and /work/profile reads
+/work/profile.d. The active dotdir still holds credentials and host keys.
+.PP
+Use /configure to load edits. The editor and settings commands write the
+main file. To update a section held in a drop-in, edit that file directly.
+A save that would duplicate the section fails and leaves both files intact.
 .SS terminal
 .TP
 .B download_dir
@@ -7462,7 +7487,8 @@ exec_command, write_stdin, read_tool_output, set_command_shell, running_commands
 See Pinned PTY jobs for restart behavior.
 .TP
 .B Configured machines
-ssh_exec, scp, wireguard, ssh_tunnel, route, vnc. Each appears for configured endpoints.
+endpoints, ssh_exec, scp, wireguard, ssh_tunnel, route, vnc. Each appears for
+configured endpoints with the corresponding permission.
 .TP
 .B Filesystem exploration
 list_files, read_file, grep.
@@ -7606,37 +7632,49 @@ Linux, macOS and BSD releases include native SSH and VNC clients. Linux
 and macOS also include a WireGuard client and server. For a virtual machine
 with a private display socket, see SPICE VM console.
 .PP
-Add the machines you want the model to administer to
-.B remotes.json
-in the active dotdir (normally ~/.snajpagent). Start with a file you own,
-mode 600. A missing file or an empty object enables no machine tools. A bad
-file stops configuration loading. Restart the session owner after editing.
-For example, to reach a workstation at its WireGuard address:
+Add trusted machines to config.ini or a drop-in such as
+.BR config.d/20-desk.ini .
+Use mode 600. Each endpoint selects an account, destination and optional
+services. The following example uses a workstation's WireGuard address.
+Omit settings and services you do not need.
 .PP
 .nf
-  {
-    "desk": {
-      "host": "10.20.0.2", "user": "operator",
-      "identity": "/home/me/.ssh/desk_ed25519",
-      "vnc_port": 5900, "vnc_user": "operator",
-      "services": {
-        "chat": {"local": 7100, "remote": 7200},
-        "host": {"local": 7100, "remote": 7200, "reverse": true},
-        "vm": {"socket": "/run/user/1000/console.sock"},
-        "model": {"remote": 8080},
-        "catalog": {"remote": 8081}
-      },
-      "wg_client": "deskout", "wg_server": "deskin"
-    }
-  }
+  [endpoint desk]
+  host = 10.20.0.2
+  user = operator
+  identity = /home/me/.ssh/desk_ed25519
+  vnc_port = 5900
+  vnc_user = operator
+  wg_client = deskout
+  wg_server = deskin
+
+  [service desk/chat]
+  local = 7100
+  remote = 7200
+
+  [service desk/host]
+  local = 7100
+  remote = 7200
+  reverse = true
+
+  [service desk/vm]
+  socket = /run/user/1000/console.sock
+
+  [service desk/model]
+  remote = 8080
+
+  [service desk/catalog]
+  remote = 8081
 .fi
 .PP
-The file holds up to 64 KiB of JSON. Use unique names starting with a
-letter or digit, followed by letters, digits, periods, underscores or
-hyphens. The model sees applicable names in each tool's endpoint list,
+The owner also reads the previous 0.99.11 inventory, remotes.json, from the
+active dotdir. Keep it private (mode 600, up to 64 KiB). Move each endpoint
+and its services together. Duplicate names across inventories stop startup.
+Use unique names starting with a letter or digit, followed by letters, digits,
+periods, underscores or hyphens. The model sees applicable names in each tool's endpoint list,
 including available roles, services and desktop transport where relevant.
-Omit unused fields. Specify ports as integers from 1 to 65535.
-Machine tools require a writable turn. Treat these tools as granting the
+Specify ports as integers from 1 to 65535.
+Connection and name changes require a writable turn. Treat these tools as granting the
 model the account's permissions. Machine names select settings for these
 tools; ordinary command and file access still apply. Protect the dotdir,
 PATH and tools from other users. Keep secrets out of arguments and prompts:
@@ -7647,6 +7685,77 @@ each running handle with write_stdin, including after a timeout. Set terminate
 on that call to request cancellation. Inspect the machine before retrying an
 interrupted change. A successful local launch alone cannot establish the
 outcome on the other machine.
+.SS "Remote permissions"
+Use one [remote] section to control the built-in tools. Each switch defaults
+to true. A false setting removes the corresponding tool and rejects calls
+even from an earlier tool list. Changes take effect on startup or /configure.
+For example, to keep SSH but disable desktop and interface control:
+.PP
+.nf
+  [remote]
+  wireguard = false
+  vnc = false
+  spice = false
+.fi
+.TP
+.B enabled
+Master switch for the tools below, built-in remote --ssh, and machine
+connections at startup. Remove conflicting connect and route entries first:
+a disabled prerequisite stops startup before any provider request.
+.TP
+.B endpoints
+Allow the model to inspect and change session names. Turning this off
+also skips saved name changes. Configured names remain available to permitted tools.
+.TP
+.B resume
+Save session names and successful connection changes and restore them on
+resume. Set false for changes limited to the running owner. This skips
+existing saved state and leaves the journal history intact.
+.TP
+.B ssh
+Control native SSH including remote --ssh, file copies, shared connections,
+routes and SSH desktops. Direct VNC has its own switch.
+.TP
+.B ssh_exec, scp, ssh_tunnel, route
+Control each SSH tool separately. A route needs ssh_tunnel. Provider and
+MCP services using route need both switches. Before disabling route, remove
+optional listeners on any required SSH connection.
+.TP
+.B wireguard, vnc, spice
+Control native WireGuard, VNC and SPICE separately. Disabling WireGuard
+leaves running host interfaces in place. Use down to stop a profile first.
+.PP
+These settings apply to the built-in clients. Use operating system access
+controls to restrict programs the account can run and files it can change.
+.SS "Manage session endpoints"
+Ask the model to list endpoints, give desk the session name work, open
+work and add its vm service. The
+.B endpoints
+tool changes names for this session. Its actions are:
+.TP
+.B list, show
+List configured sources, current names, required and saved connections,
+and open SSH connections. Use show with endpoint to inspect one name.
+Both actions work in read-only turns.
+.TP
+.B set
+Create or change a name, for example endpoint=work, source=desk.
+The source must be a configured endpoint. Its account, host key checks,
+desktop credentials and services apply to the new name.
+.TP
+.B delete, reset
+Delete a session name or hide a configured name. Reset restores the
+configured definition or removes a session-only name. Close the SSH
+connection before changing a name. Changing a name clears its saved
+connections. Names required at startup are fixed.
+.TP
+.B forget
+Remove saved connections for one endpoint while keeping the current
+connections open. Use ssh_tunnel close or wireguard down to disconnect.
+.PP
+The owner records names and connection choices in the session journal.
+It leaves the configuration files unchanged. Other sessions keep their own
+names. Use a matching or newer executable to resume a journal with these records.
 .SS "SSH commands and file copies"
 Set host to a host name or address (bare IPv6), user to the remote account
 and optionally port (default 22). Use the same name rules for user as for
@@ -7690,7 +7799,7 @@ on Linux or a utun interface on macOS and install routes. These changes
 apply to the whole machine. Use an account with only the permissions it
 needs. Keep an independent administrative connection for recovery.
 .PP
-Set wg_client or wg_server in remotes.json to a profile name of up to
+Set wg_client or wg_server in the endpoint section to a profile name of up to
 15 characters. Use distinct names for the two roles. Leave out the path
 and the .conf suffix. The names all and interfaces are reserved. An endpoint may
 contain only WireGuard settings.
@@ -7769,11 +7878,13 @@ on the SSH machine. Allow Unix socket forwarding there. For vm, pass the
 returned path as socket to spice with action=connect and a client name on
 a build with SPICE support. Disconnect the console before removing its route.
 .SS "Connect at startup"
-The selected configuration file controls which connections each new or
-resumed session opens. Set mode 600. For example, with the desk entry above:
+Set connect = true in an endpoint section for SSH, or in a service section
+for SSH with that listener. For several connections, repeat connect in
+[remote] in dependency order. Existing [tool] connect entries also work.
+Use mode 600. For example, with the desk entry above:
 .PP
 .nf
-  [tool]
+  [remote]
   connect = wireguard:desk/client
   connect = desk/vm
 
@@ -7788,8 +7899,8 @@ resumed session opens. Set mode 600. For example, with the desk entry above:
 .fi
 .PP
 Merge these keys into your existing sections. Select lab as the provider
-and replace the example URLs with the names the services expect. Repeat
-connect in dependency order. Use wireguard:desk/server for the listening
+and replace the example URLs with the names the services expect.
+Use wireguard:desk/server for the listening
 profile, desk for SSH alone, or desk/service for SSH plus a listener. Omit
 the WireGuard entry for a tunnel managed outside snajpagent. Startup
 reuses a running native profile in the same dotdir.
@@ -7810,8 +7921,21 @@ up to eight seconds until success or Ctrl-C. This waits for the tunnel and
 listeners; application login and request retries are separate. A fixed TCP
 port in use will keep retrying. Use private sockets for concurrent sessions.
 The model cannot remove a required listener or close its SSH connection.
-Restart to change startup connections. Routes added by the model last only
-until removed or the owner exits.
+Restart to change startup connections.
+.PP
+A new owner opens the required connections first. On resume it then tries
+saved connections in order, before starting pinned commands, MCP discovery
+or model work. Attaching to a running owner reuses its connections.
+SSH open and route add save names for the next resume. Close removes
+that connection and its services; route remove drops just one service.
+A successful wireguard up saves the role and down clears it. WireGuard
+interfaces outlive the session. Reconnect desktop clients separately.
+.PP
+The owner checks saved names against current configuration and skips
+missing or disabled entries. If a saved machine is offline, the owner
+reports the failure and continues after one attempt per entry. Check
+ssh_tunnel status for live listener addresses. To require a connection
+before work can proceed, add it to the startup configuration.
 .SS "IRC over WireGuard or SSH"
 For WireGuard, use irc_host on the local tunnel address and irc_connect on
 the other machine with that address and port. Restrict access to trusted
@@ -8933,6 +9057,12 @@ The \-\-dotdir option replaces the .snajpagent root on every platform.
 .TP
 .I $HOME/.snajpagent/config.ini
 Default configuration.
+.TP
+.I $HOME/.snajpagent/config.d/*.ini
+Private configuration drop-ins, loaded after config.ini in filename order.
+.TP
+.I $HOME/.snajpagent/remotes.json
+Legacy endpoint inventory. See Configured machines.
 .TP
 .I $HOME/.snajpagent/auth/PROVIDER.json
 Private credentials bound to provider, endpoint, and auth method.  Files must

@@ -1988,6 +1988,15 @@ all core/provider fields together. This component performs no reduction, dispatc
 or live input admission. Active-turn instructions and provider-view state remain
 outside this pending-input block.
 
+`remote_state_updated` (kind 275) replaces the session's immutable `state`.
+`aliases` maps session names to operator inventory names or null (hidden).
+`connect` holds ordered SSH names, service names and WireGuard role names.
+Replay validates their syntax without loading configuration or opening sockets.
+Startup resolves them against the current inventory and policy. Payload block
+version 6 adds one LEu64 source sequence after the version 5 pinned commands
+sequence, at byte offset 83. The checkpoint closure retains this declaration.
+Owners without remote state continue to write the earlier block versions.
+
 The test-linked dynamic-core payload block stores version1 in a 59-byte header:
 LEu16 version, then six LEu64 values (accepting turn, compaction start, compaction
 completion, response start, last streamed output, download count), followed by a

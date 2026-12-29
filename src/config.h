@@ -197,6 +197,11 @@ struct snag_audio_config {
 };
 struct snag_rules;
 
+struct snag_remote_policy {
+    bool enabled, endpoints, resume, ssh, ssh_exec, scp, ssh_tunnel, route;
+    bool wireguard, vnc, spice;
+};
+
 struct snag_config {
     struct snag_audio_config audio;
     char provider[SNAG_CONFIG_PROVIDER_NAME_MAX + 1u];
@@ -239,7 +244,10 @@ struct snag_config {
     uint32_t display_output_bytes;
     uint32_t output_cache_bytes;
     struct snag_rules *rules;
+    struct snag_remote_policy remote;
+    json_t *inventory; /* Operator definitions. Session names refer only to these. */
     json_t *remotes, *connect;
+    json_t *remote_state; /* Session overlay, held separately from startup requirements. */
     struct snag_tunnel *tunnels; /* Session-owned, never shared between loaded configs. */
     char *remote_root;
     json_t *skills_roots; /* NULL selects only dotdir/skills; [] disables lookup. */
@@ -255,7 +263,9 @@ struct snag_config {
 extern const char snag_default_prompt[];
 void snag_config_init(struct snag_config *config);
 /* Read the endpoint inventory alone, without any startup connections. */
-int snag_config_remotes(struct snag_config *, const char *, char *, size_t);
+int snag_config_remotes(struct snag_config *, const char *, const char *, char *, size_t);
+bool snag_remote_name(const char *);
+bool snag_remote_allowed(const struct snag_config *, const char *);
 /* Read only [terminal] settings, without provider/agent initialization. */
 /* Monitor preferences are loaded separately: top never needs provider credentials. */
 #define SNAG_TOP_FIELDS 8u

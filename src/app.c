@@ -3153,9 +3153,21 @@ reload_config(struct app_state *app, char *error, size_t error_size)
     if (snag_config_load(&candidate, app->config_allow_create ? NULL : app->config_path,
             app->store.root_path, error, error_size) < 0)
         goto out;
-    if ((app->config->tunnels && !json_equal(app->config->remotes, candidate.remotes)) ||
-        ((candidate.connect || app->config->connect) &&
-            !json_equal(candidate.connect, app->config->connect))) {
+#ifndef _WIN32
+    if (snag_remote_restore(&candidate, app->config->remote_state) < 0 ||
+        snag_remote_bind(&candidate, true, error, error_size) < 0) goto out;
+    for (void *it = json_object_iter(app->config->remotes); it;
+        it = json_object_iter_next(app->config->remotes, it)) {
+        const char *name = json_object_iter_key(it);
+        if (snag_remote_fixed(app->config, name) &&
+            !json_equal(json_object_iter_value(it), json_object_get(candidate.remotes, name))) {
+            snag_errorf(error, error_size, "Restart to change a required endpoint");
+            goto out;
+        }
+    }
+#endif
+    if ((candidate.connect || app->config->connect) &&
+        !json_equal(candidate.connect, app->config->connect)) {
         snag_errorf(error, error_size, "Restart to change startup connections or live tunnels");
         goto out;
     }
@@ -3217,6 +3229,12 @@ reload_config(struct app_state *app, char *error, size_t error_size)
     snag_provider_transport_close(&app->provider_transport);
     app->irc_summary_attempt_count = 0;
     previous = *app->config;
+#ifndef _WIN32
+    snag_remote_prune(&candidate, &previous);
+#endif
+#if SNAJPAGENT_SPICE
+    if (!snag_remote_allowed(&candidate, "spice")) snag_spice_close(&app->spice);
+#endif
     *app->config = candidate;
     memset(&candidate, 0, sizeof(candidate));
     app->prompt_context.valid = false;
@@ -5365,6 +5383,12 @@ finish_call(struct app_state *app, const char *turn_id, const struct snag_respon
         }
         snag_buf_free(&text);
     }
+#ifndef _WIN32
+    if (handle && snag_app_wireguard_result(app, handle, result, error, error_size) < 0) {
+        json_decref(result);
+        return -1;
+    }
+#endif
     struct snag_process_state *process = snag_session_process(&app->session, handle);
     json_t *ref = json_object_get(result, "output_ref");
     if (ref && process &&
@@ -5567,6 +5591,12 @@ run_call_batch(struct app_state *app, const char *turn_id, const struct snag_cre
             if (app->session.active_read_only && !snag_read_only_tool(call->name)) {
                 result = snag_tool_result(
                     "not_run", "read_only", "Tool unavailable: this turn is read-only.", -1, 0u);
+                if (!result) return -1;
+            } else if (snag_string_in(call->name,
+                           "endpoints ssh_exec scp ssh_tunnel route wireguard vnc spice") &&
+                !snag_remote_allowed(app->config, call->name)) {
+                result = snag_tool_result("not_run", "rule_rejected",
+                    "Tool disabled by [remote] configuration.", -1, 0u);
                 if (!result) return -1;
             } else if (calls[i].process) {
                 uint32_t yield_ms = 0u;
@@ -8196,7 +8226,11 @@ run_owner(const struct snag_cli *cli, const char *program, struct snag_session_p
     if (snag_auth_config_open(app.store.root_fd, &config, error, sizeof(error)) < 0) {
         goto invalid;
     }
-    if (config.connect && !cli->list) {
+#ifndef _WIN32
+    if (!cli->list && snag_remote_restore(&config, app.session.remote_state) < 0) goto invalid;
+#endif
+    if (!cli->list && (config.connect ||
+            json_array_size(json_object_get(config.remote_state, "connect")))) {
 #ifndef _WIN32
         int connected = snag_remote_connect(&config, connection_wait, connection_notice, &app,
             error, sizeof(error));

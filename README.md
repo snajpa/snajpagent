@@ -160,20 +160,27 @@ reserves Ctrl-W, press F2 followed by the window key. See the
 
 ## Administer a configured machine
 
-On Linux, macOS and BSD, name trusted machines in the active dotdir’s
-`remotes.json`. The built-in SSH client checks the server key against
-`known_hosts` in that directory. Use it for commands, SFTP file copies
-and VNC desktops. Screen captures go to the model provider.
+On Linux, macOS and BSD, name trusted machines in `config.ini` or
+[`config.d/20-desk.ini`](examples/endpoints.ini). Use mode 700 for the
+directory and 600 for the file. Pin the SSH server key in `known_hosts`
+in the active dotdir. Stable 0.99.11 uses `remotes.json`.
 
-Linux and macOS also include a WireGuard client and server. Each profile
-needs permission to create a tunnel interface and add routes.
+```ini
+[endpoint desk]
+host = desk.example.test
+user = operator
+connect = true
+```
 
-Use `ssh_tunnel` to open a shared connection and `route` to add
-or remove named services. In `config.ini`, `connect = desk/vm` under `[tool]`
-opens a console route at startup. `route = desk/catalog` under an MCP server
-or provider opens a private socket before its first request.
+This opens SSH before work begins. Ask the agent to list endpoints, name
+`desk` as `work` for this session, or open and close named services. On
+resume, saved connections follow the required ones. Use `[remote]` to
+disable individual tools or set `resume = false` for temporary changes.
+
+VNC and SPICE send screen captures to the model provider. WireGuard on
+Linux and macOS requires permission to create an interface and add routes.
 See [Configured machines](https://agent.snajpa.net/manual.html#Configured_machines)
-for credentials and a complete example.
+for credentials and provider and MCP routes.
 
 ## Work together
 

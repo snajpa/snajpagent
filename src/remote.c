@@ -1075,7 +1075,8 @@ remote_mosh_command(int argc, char **argv)
 /* The remote account's POSIX shell receives a fixed program and quoted
  * arguments. Client-only mode reads no provider secrets or startup routes. */
 static int
-remote_login(const char *program, const char *root, const char *alias, int argc, char **args,
+remote_login(const char *program, const char *root, const char *path, const char *alias,
+    int argc, char **args,
     const char *downloads, enum snag_clipboard_policy clipboard, char *error, size_t size)
 {
     if (!SNAJPAGENT_SSH) return snag_errorf(error, size, "native SSH unavailable in this build");
@@ -1083,13 +1084,17 @@ remote_login(const char *program, const char *root, const char *alias, int argc,
     struct snag_buf command = {.max = SIZE_MAX};
     char *exe = snag_program_path(program);
     int rc = -1;
-    if (!exe || snag_config_remotes(&config, root, error, size) < 0) goto out;
+    if (!exe || snag_config_remotes(&config, path, root, error, size) < 0) goto out;
+    if (!snag_remote_allowed(&config, "ssh")) {
+        snag_errorf(error, size, "SSH disabled by [remote]");
+        goto out;
+    }
     const json_t *profile = json_object_get(config.remotes, alias);
     const char *user = snag_json_string(profile, "user");
     const char *host = snag_json_string(profile, "host");
     const char *identity = snag_json_string(profile, "identity");
     if (!user || !host || !config.remote_root) {
-        snag_errorf(error, size, "unknown SSH endpoint in remotes.json");
+        snag_errorf(error, size, "unknown SSH endpoint");
         goto out;
     }
     char port[16];
@@ -1164,7 +1169,7 @@ snag_remote_main(int argc, char **argv, const char *program)
     free(home);
     if (alias) {
         int rc = remote_login(program, dotdir ? dotdir : (char *)default_dotdir.data,
-            alias, argc - at, argv + at, downloads, clipboard, error, sizeof(error));
+            config_path, alias, argc - at, argv + at, downloads, clipboard, error, sizeof(error));
         snag_buf_free(&default_dotdir);
         if (rc < 0) { (void)fprintf(stderr, "snajpagent remote: %s\n", error); return 1; }
         return rc;

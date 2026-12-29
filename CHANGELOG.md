@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- Split configuration into private `config.d/*.ini` files. Define machines
+  and services in INI. Existing `remotes.json` entries still load.
+- Manage session names with `endpoints`. Resume restores saved connections
+  after required startup connections and before model work. Use `[remote]`
+  to disable individual tools, including VNC and SPICE, or skip restoration.
+
 ## 0.99.11 — December 29, 2026
 
 - Configure named machines in `remotes.json`. Share one native SSH login

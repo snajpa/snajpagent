@@ -5602,6 +5602,12 @@ test_pinned_commands_checkpoint(struct snag_store *store, const char *cwd)
         assert(jobs && snag_pinned_commands_valid(jobs));
         commit_data(&session, "pinned_commands_updated", json_pack("{s:O}", "commands", jobs));
         assert(json_equal(jobs, session.pinned_commands));
+        json_t *remote = phase ? json_pack("{s:{s:s},s:[s]}", "aliases", "lab", "build",
+            "connect", "lab/console") : NULL;
+        if (phase) {
+            assert(snag_remote_state_valid(remote));
+            commit_data(&session, "remote_state_updated", json_pack("{s:O}", "state", remote));
+        }
         struct snag_binary_checkpoint_sources sources = {0};
         struct snag_binary_anchor anchor;
         struct snag_binary_index_tree tree;
@@ -5614,6 +5620,7 @@ test_pinned_commands_checkpoint(struct snag_store *store, const char *cwd)
         struct snag_session decoded;
         assert(state && !snag_checkpoint_state_decode(state, &decoded));
         assert(json_equal(decoded.pinned_commands, jobs));
+        assert(!phase || json_equal(decoded.remote_state, remote));
         snag_session_close(&decoded);
         json_decref(state);
         assert(!snag_session_checkpoint(&session, error, sizeof(error)));
@@ -5621,6 +5628,8 @@ test_pinned_commands_checkpoint(struct snag_store *store, const char *cwd)
         snag_session_init(&session);
         assert(!snag_session_open(store, &session, id, error, sizeof(error)));
         assert(json_equal(session.pinned_commands, jobs));
+        assert(!phase || json_equal(session.remote_state, remote));
+        json_decref(remote);
         assert(!session.process_count && !session.active_turn && !session.pinned_status);
         json_decref(jobs);
     }

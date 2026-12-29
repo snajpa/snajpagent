@@ -47,6 +47,7 @@ bool snag_tools_pinned_busy(void);
 const char *snag_tools_handoff(const char *handle);
 int snag_tools_collect(
     const char *handle, const char *reason, json_t **result, char *error, size_t error_size);
+const json_t *snag_tools_wireguard(const char *, const struct snag_config *);
 void snag_tools_collected(const char *handle);
 void snag_tools_process_state(struct snag_process_state *state);
 void snag_tools_close_all(bool user_interrupt);

@@ -753,9 +753,8 @@ snag_app_tool_run(struct app_state *app, const struct snag_response_item *call,
     if (call && call->name && !strcmp(call->name, "list_goals"))
         return snag_app_goal_list(app, call, result, error, error_size);
 #ifndef _WIN32
-    if (call && call->name && !app->session.active_read_only &&
-        snag_string_in(call->name, "ssh_tunnel route"))
-        return snag_remote_route(app->config, call, snag_app_active_input_pump, app, result);
+    if (call && call->name && snag_string_in(call->name, "endpoints ssh_tunnel route"))
+        return snag_app_endpoints(app, call, result, error, error_size);
 #endif
     if (call && call->name && !strcmp(call->name, "running_commands"))
         return snag_app_running_tool(app, call, credential, result, error, error_size);

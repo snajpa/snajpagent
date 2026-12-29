@@ -33,6 +33,10 @@ enum section {
     SECTION_RULE,
     SECTION_MCP,
     SECTION_SKILLS,
+    SECTION_REMOTE,
+    SECTION_ENDPOINT,
+    SECTION_SERVICE,
+    SECTION_SKIP,
     SECTION_COUNT
 };
 
@@ -52,6 +56,9 @@ struct parse_state {
     json_t *rules;
     size_t rule_index;
     json_t *mcp_server;
+    json_t *target, *services;
+    const char *path, *entry;
+    bool inventory_only, private_file, implicit_provider;
 };
 
 static int
@@ -99,10 +106,34 @@ const char snag_default_prompt[] =
     "{rollout-idle:{provider}/{model}/{effort} {context:3}% {queued:({queue}) }›}"
     "{rollout-active:{provider}/{model}/{effort} {context:3}% {queued:({queue}) }»}";
 
+static const struct snag_remote_policy remote_defaults = {
+    .enabled = true, .endpoints = true, .resume = true, .ssh = true, .ssh_exec = true,
+    .scp = true, .ssh_tunnel = true, .route = true, .wireguard = true, .vnc = true,
+    .spice = true};
+
+/* Check the same operator policy at catalog generation and execution. */
+bool
+snag_remote_allowed(const struct snag_config *config, const char *name)
+{
+    const struct snag_remote_policy *p = config ? &config->remote : &remote_defaults;
+    if (!p->enabled) return false;
+    if (!strcmp(name, "endpoints")) return p->endpoints;
+    if (!strcmp(name, "spice")) return p->spice;
+    if (!strcmp(name, "vnc")) return p->vnc;
+    if (!strcmp(name, "wireguard")) return p->wireguard;
+    if (!p->ssh) return false;
+    if (!strcmp(name, "ssh")) return true;
+    if (!strcmp(name, "ssh_exec")) return p->ssh_exec;
+    if (!strcmp(name, "scp")) return p->scp;
+    if (!strcmp(name, "ssh_tunnel")) return p->ssh_tunnel;
+    return !strcmp(name, "route") && p->ssh_tunnel && p->route;
+}
+
 void
 snag_config_init(struct snag_config *config)
 {
     memset(config, 0, sizeof(*config));
+    config->remote = remote_defaults;
     (void)snag_strcpy(
         config->terminal_download_dir, sizeof(config->terminal_download_dir), "~/Downloads");
     memcpy(config->model, "default", 8u);
@@ -188,6 +219,8 @@ snag_config_free(struct snag_config *config)
 {
     snag_rules_free(config->rules);
     json_decref(config->skills_roots);
+    json_decref(config->inventory);
+    json_decref(config->remote_state);
     json_decref(config->remotes);
     json_decref(config->connect);
     free(config->remote_root);
@@ -524,12 +557,29 @@ grow_model_limits(struct snag_config *config)
     return 0;
 }
 
+static void
+clear_providers(struct snag_config *config)
+{
+    /* A present file has only its declared providers, including zero. */
+    for (size_t i = 0; i < config->provider_count; ++i) {
+        snag_secret_source_free(&config->providers[i].api_key);
+        free(config->providers[i].models);
+    }
+    if (config->providers)
+        memset(config->providers, 0, config->provider_capacity * sizeof(*config->providers));
+    config->provider_count = 0u;
+}
+
 static int
 set_provider_section(struct parse_state *state, const char *name)
 {
     struct snag_config *config = state->config;
 
     if (!snag_config_name_valid(name)) goto invalid;
+    if (state->implicit_provider) {
+        clear_providers(config);
+        state->implicit_provider = false;
+    }
     for (size_t i = 0; i < config->provider_count; ++i)
         if (strcmp(config->providers[i].name, name) == 0) goto invalid;
     if (grow_providers(config) < 0) return -1;
@@ -657,10 +707,38 @@ set_mcp_section(struct parse_state *state, const char *name)
 }
 
 static int
+set_endpoint_section(struct parse_state *state, char *name, bool service)
+{
+    char *slash = strchr(name, '/');
+    if (!state->private_file || service != (slash != NULL)) return snag_errno(EINVAL);
+    if (slash) *slash = '\0';
+    if (!snag_remote_name(name) || (slash && !snag_remote_name(slash + 1u)))
+        return snag_errno(EINVAL);
+    if (slash) *slash = '/';
+    json_t **entries = service ? &state->services : &state->config->remotes;
+    if (!*entries) *entries = json_object();
+    if (!*entries || json_object_get(*entries, name)) return snag_errno(EINVAL);
+    if (json_object_set_new(*entries, name, json_object()) < 0) return -1;
+    state->entry = name;
+    state->target = json_object_get(*entries, name);
+    state->section = service ? SECTION_SERVICE : SECTION_ENDPOINT;
+    return 0;
+}
+
+static int
 set_section(struct parse_state *state, char *name)
 {
     enum section section;
-    if (strcmp(name, "agent") == 0)
+    if (!strncmp(name, "endpoint ", 9u))
+        return set_endpoint_section(state, trim(name + 9u), false);
+    if (!strncmp(name, "service ", 8u))
+        return set_endpoint_section(state, trim(name + 8u), true);
+    if (!strcmp(name, "remote"))
+        section = SECTION_REMOTE;
+    else if (state->inventory_only) {
+        state->section = SECTION_SKIP;
+        return 0;
+    } else if (strcmp(name, "agent") == 0)
         section = SECTION_AGENT;
     else if (strcmp(name, "terminal") == 0)
         section = SECTION_TERMINAL;
@@ -700,8 +778,9 @@ set_section(struct parse_state *state, char *name)
 static int
 claim_key(struct parse_state *state, const char *key)
 {
-    /* Keys live through parse_file: borrowed text or canonical alias literals. */
-    if ((state->section == SECTION_IRC && strcmp(key, "client") == 0) ||
+    /* Keys live through this section: borrowed text or canonical alias literals. */
+    if ((state->section == SECTION_REMOTE && !strcmp(key, "connect")) ||
+        (state->section == SECTION_IRC && strcmp(key, "client") == 0) ||
         (state->section == SECTION_TOOL && snag_string_in(key, "secret connect")))
         return 0;
     for (size_t i = 0; i < sizeof(state->seen_keys) / sizeof(state->seen_keys[0]); ++i) {
@@ -831,11 +910,13 @@ parse_mcp(struct parse_state *state, const char *key, const char *value)
         if (!*value) return snag_errno(EINVAL);
         if (!strcmp(key, "client_secret")) {
             struct snag_secret_source source = {0};
-            int rc = snag_secret_source_parse(&source, value, state->config->source_path, NULL, 0u);
+            int rc = snag_secret_source_parse(&source, value, state->path, NULL, 0u);
+            /* MCP resolves later. Keep relative files tied to their own fragment. */
+            if (!rc && source.kind == SNAG_SECRET_LITERAL && !state->private_file) rc = -1;
+            if (!rc) parsed = json_string(source.path ? source.path : value);
             snag_secret_source_free(&source);
             if (rc < 0) return -1;
-        }
-        parsed = json_string(value);
+        } else parsed = json_string(value);
     } else {
         return snag_errno(EINVAL);
     }
@@ -900,8 +981,60 @@ top_setting(struct snag_top_settings *settings, const char *key, const char *val
 }
 
 static int
+add_connection(struct parse_state *state, const char *entry)
+{
+    if (state->inventory_only) return 0;
+    if (!*entry || !state->private_file) return snag_errno(EINVAL);
+    json_t **list = &state->config->connect;
+    if (!*list) *list = json_array();
+    return *list ? json_array_append_new(*list, json_string(entry)) : -1;
+}
+
+static int
+parse_remote(struct parse_state *state, const char *key, const char *value)
+{
+    if (!*key || !*value || claim_key(state, key) < 0) return snag_errno(EINVAL);
+    bool flag;
+    if (state->section == SECTION_REMOTE) {
+        if (!strcmp(key, "connect")) return add_connection(state, value);
+        struct snag_remote_policy *p = &state->config->remote;
+        struct {
+            const char *name;
+            bool *setting;
+        } settings[] = {{"enabled", &p->enabled}, {"endpoints", &p->endpoints},
+            {"resume", &p->resume}, {"ssh", &p->ssh}, {"ssh_exec", &p->ssh_exec},
+            {"scp", &p->scp}, {"ssh_tunnel", &p->ssh_tunnel}, {"route", &p->route},
+            {"wireguard", &p->wireguard}, {"vnc", &p->vnc}, {"spice", &p->spice}};
+        for (size_t i = 0u; i < sizeof(settings) / sizeof(*settings); ++i)
+            if (!strcmp(key, settings[i].name)) return parse_bool(value, settings[i].setting);
+        return snag_errno(EINVAL);
+    }
+    if (!strcmp(key, "connect")) {
+        if (parse_bool(value, &flag) < 0) return -1;
+        return flag ? add_connection(state, state->entry) : 0;
+    }
+    json_t *parsed;
+    if (snag_string_in(key, "port irc_local irc_remote vnc_port local remote")) {
+        uint32_t port;
+        if (parse_u32(value, 1u, 65535u, &port) < 0) return -1;
+        parsed = json_integer(port);
+    } else if (snag_string_in(key, "vnc_direct reverse")) {
+        if (parse_bool(value, &flag) < 0) return -1;
+        parsed = json_boolean(flag);
+    } else if (snag_string_in(key, "host user identity vnc_user wg_client wg_server socket")) {
+        parsed = json_string(value);
+    } else return snag_errno(EINVAL);
+    return json_object_set_new(state->target, key, parsed);
+}
+
+static int
 parse_setting(struct parse_state *state, const char *key, const char *value)
 {
+    if (state->section == SECTION_REMOTE || state->section == SECTION_ENDPOINT ||
+        state->section == SECTION_SERVICE) return parse_remote(state, key, value);
+    if (!state->private_file && !strcmp(key, "route") &&
+        (state->section == SECTION_PROVIDER || state->section == SECTION_MCP))
+        return snag_errno(EACCES);
     if (state->section == SECTION_MCP) return parse_mcp(state, key, value);
     if (state->section == SECTION_AUDIO) return parse_audio(state, key, value);
     if ((state->section == SECTION_TOOL && !strcmp(key, "max_output_tokens")) ||
@@ -1118,7 +1251,7 @@ parse_setting(struct parse_state *state, const char *key, const char *value)
             return copy_base_url(provider->base_url, sizeof(provider->base_url), value);
         if (!strcmp(key, "api_key"))
             return snag_secret_source_parse(
-                &provider->api_key, value, config->source_path, NULL, 0);
+                &provider->api_key, value, state->path, NULL, 0);
         if (!strcmp(key, "exact_token_count"))
             return parse_token_count(value, &provider->exact_token_count);
         break;
@@ -1166,13 +1299,7 @@ parse_setting(struct parse_state *state, const char *key, const char *value)
         }
         break;
     case SECTION_TOOL:
-        if (!strcmp(key, "connect")) {
-            if (!*value) goto invalid;
-            if (!config->connect) config->connect = json_array();
-            if (!config->connect || json_array_append_new(config->connect, json_string(value)) < 0)
-                return -1;
-            return 0;
-        }
+        if (!strcmp(key, "connect")) return add_connection(state, value);
         if (!strcmp(key, "shell")) {
             if (!snag_path_root_len(value)) goto invalid;
             char *copy = snag_strdup_checked(value, SNAG_CONFIG_PATH_MAX);
@@ -1182,7 +1309,7 @@ parse_setting(struct parse_state *state, const char *key, const char *value)
             return 0;
         }
         if (!strcmp(key, "secret")) {
-            if (snag_config_add_secret(config, value, config->source_path, NULL, 0u) < 0)
+            if (snag_config_add_secret(config, value, state->path, NULL, 0u) < 0)
                 goto invalid;
             return 0;
         }
@@ -1232,34 +1359,28 @@ invalid:
 static void
 free_parse_state(struct parse_state *state)
 {
+    json_decref(state->services);
     json_decref(state->rules);
     state->rules = NULL;
     free(state->models);
     state->models = NULL;
 }
 
+static bool remote_valid(const json_t *);
+static bool expand_irc(json_t *);
+static bool config_has_literals(const struct snag_config *);
+static int read_fragments(const char *, struct parse_state *, struct snag_buf *, char *, size_t);
+
 static int
-parse_file(struct snag_config *config, char *text, char *error, size_t error_size)
+parse_lines(struct parse_state *state, const char *path, char *text, bool private_file,
+    char *error, size_t error_size)
 {
-    struct parse_state state;
+    state->path = path;
+    state->private_file = private_file;
+    state->section = state->inventory_only ? SECTION_SKIP : SECTION_NONE;
+    memset(state->seen_keys, 0, sizeof(state->seen_keys));
     char *line = text;
     unsigned int number = 1u;
-
-    memset(&state, 0, sizeof(state));
-    state.config = config;
-    /* The settings table borrows the current alias row even outside an alias
-     * section, so the growable list starts allocated. */
-    state.model_capacity = 8u;
-    state.models = malloc(state.model_capacity * sizeof(*state.models));
-    if (!state.models) return -1;
-    /* A present file has only its declared providers, including zero. */
-    for (size_t i = 0; i < config->provider_count; ++i) {
-        snag_secret_source_free(&config->providers[i].api_key);
-        free(config->providers[i].models);
-    }
-    if (config->providers)
-        memset(config->providers, 0, config->provider_capacity * sizeof(*config->providers));
-    config->provider_count = 0u;
     for (;;) {
         char *next = strchr(line, '\n');
         char *clean;
@@ -1273,31 +1394,88 @@ parse_file(struct snag_config *config, char *text, char *error, size_t error_siz
                     rc = -1;
                 else {
                     clean[len - 1u] = '\0';
-                    rc = set_section(&state, clean + 1u);
+                    rc = set_section(state, clean + 1u);
                     /* Every section is unique; only its current keys can repeat. */
-                    memset(state.seen_keys, 0, sizeof(state.seen_keys));
+                    memset(state->seen_keys, 0, sizeof(state->seen_keys));
                 }
+            } else if (state->section == SECTION_SKIP) {
+                rc = 0;
             } else {
                 char *equal = strchr(clean, '=');
                 rc = -1;
                 if (equal) {
                     *equal = '\0';
-                    rc = parse_setting(&state, trim(clean), trim(equal + 1u));
+                    rc = parse_setting(state, trim(clean), trim(equal + 1u));
                 } else
                     errno = EINVAL;
             }
             if (rc < 0) {
-                snag_errorf(error, error_size,
-                    "invalid configuration at line %u; check named [provider NAME] or [mcp NAME], "
-                    "api_key with ${ENV}, quoted literal or path, and repeatable tool secret",
-                    number);
-                free_parse_state(&state);
-                return -1;
+                return snag_errorf(error, error_size,
+                    "invalid configuration at line %u in %s; check section names, keys, "
+                    "values and owner-only permissions", number, path);
             }
         }
         if (!next) break;
         line = next + 1u;
         ++number;
+    }
+    return 0;
+}
+
+/* Resolve services after all sections, including those in later files. */
+static int
+finish_inventory(struct parse_state *state, char *error, size_t size)
+{
+    json_t *profiles = state->config->remotes;
+    for (void *it = json_object_iter(state->services); it;
+        it = json_object_iter_next(state->services, it)) {
+        const char *entry = json_object_iter_key(it), *slash = strchr(entry, '/');
+        json_t *profile = json_object_getn(profiles, entry, (size_t)(slash - entry));
+        if (!profile) return snag_errorf(error, size, "unknown endpoint for service %s", entry);
+        if (!json_object_get(profile, "services") &&
+            json_object_set_new(profile, "services", json_object()) < 0) return -1;
+        if (json_object_set(json_object_get(profile, "services"), slash + 1u,
+                json_object_iter_value(it)) < 0) return -1;
+    }
+    for (void *it = json_object_iter(profiles); it; it = json_object_iter_next(profiles, it)) {
+        json_t *profile = json_object_iter_value(it);
+        if (!remote_valid(profile) || !expand_irc(profile))
+            return snag_errorf(error, size, "invalid endpoint or service for %s",
+                json_object_iter_key(it));
+    }
+    return 0;
+}
+
+static int
+parse_file(struct snag_config *config, char *text, bool private_file, bool imports,
+    bool inventory_only, char *error, size_t error_size)
+{
+    struct parse_state state;
+
+    memset(&state, 0, sizeof(state));
+    state.config = config;
+    state.inventory_only = inventory_only;
+    /* The settings table borrows the current alias row even outside an alias
+     * section, so the growable list starts allocated. */
+    state.model_capacity = 8u;
+    state.models = malloc(state.model_capacity * sizeof(*state.models));
+    if (!state.models) return -1;
+    /* An endpoint-only drop-in must not remove the built-in provider when
+     * config.ini is absent. The first provider section replaces that default. */
+    state.implicit_provider = !text;
+    if (text) clear_providers(config);
+    if (text && parse_lines(&state, config->source_path, text, private_file, error,
+            error_size) < 0) goto invalid;
+    if (!private_file && config_has_literals(config)) {
+        snag_fail(error, error_size, EACCES,
+            "literal secrets require an owner-private configuration file (0600)");
+        goto invalid;
+    }
+    if ((imports && read_fragments(config->source_path, &state, NULL, error, error_size) < 0) ||
+        finish_inventory(&state, error, error_size) < 0) goto invalid;
+    if (inventory_only) {
+        free_parse_state(&state);
+        return 0;
     }
     for (size_t i = 0; i < state.model_count; ++i) {
         struct snag_provider_config *provider = NULL;
@@ -1344,6 +1522,9 @@ parse_file(struct snag_config *config, char *text, char *error, size_t error_siz
     }
     free_parse_state(&state);
     return 0;
+invalid:
+    free_parse_state(&state);
+    return -1;
 }
 
 char *
@@ -1382,15 +1563,17 @@ unavailable:
 }
 
 static int
-read_config(const char *path, bool require_file, struct snag_buf *text, snag_file_info *file_stat,
+read_config_at(int parent, const char *path, bool require_file, struct snag_buf *text,
+    snag_file_info *file_stat,
     bool *private_file, struct snag_permissions *permissions, char *error, size_t error_size)
 {
     snag_file_info st;
     int fd;
     int rc = -1;
 
-    fd = snag_open_read_security_at(-1, path, false);
-    if (fd < 0 && !permissions && errno == EACCES) fd = snag_open_read(path, false);
+    fd = snag_open_read_security_at(parent, path, false);
+    if (fd < 0 && parent < 0 && !permissions && errno == EACCES)
+        fd = snag_open_read(path, false);
     if (fd < 0) {
         if (!require_file && errno == ENOENT) return 1;
         return snag_errorf(
@@ -1440,12 +1623,102 @@ out: {
     return rc;
 }
 
+static int
+fragment_order(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+/* Hold the directory while opening sorted children. Explicit foo.ini has
+ * its own foo.d so that an unrelated config.d never joins that profile. */
+static int
+read_fragments(const char *path, struct parse_state *state, struct snag_buf *text,
+    char *error, size_t size)
+{
+    size_t len = strlen(path);
+    struct snag_buf dir = {.max = SNAG_CONFIG_PATH_MAX + 1u};
+    if (len >= 4u && !strcmp(path + len - 4u, ".ini")) len -= 4u;
+    if (snag_buf_append(&dir, path, len) < 0 || snag_buf_printf(&dir, ".d") < 0) {
+        snag_buf_free(&dir);
+        return snag_errorf(error, size, "configuration directory path too long");
+    }
+    const char *root = (char *)dir.data;
+    int fd = snag_open_read_security_at(-1, root, true);
+    struct snag_directory *directory = NULL;
+    struct snag_file_privacy privacy;
+    int rc = -1;
+    if (fd < 0 && errno == ENOENT) {
+        rc = 0;
+        goto done;
+    }
+    if (fd < 0 || snag_fd_privacy(fd, &privacy) || !privacy.effective_owner ||
+        !privacy.private_access || !(directory = snag_directory_open(fd))) {
+        snag_errorf(error, size, "%s must be an owner-only directory (0700)", root);
+        goto done;
+    }
+    json_t *names = json_array();
+    const char *name;
+    rc = names ? 0 : -1;
+    while (!rc && (name = snag_directory_next(directory))) {
+        size_t n = strlen(name);
+        if (*name != '.' && n > 4u && !strcmp(name + n - 4u, ".ini"))
+            rc = json_array_append_new(names, json_string(name));
+    }
+    if (!rc && errno) rc = -1;
+    size_t count = json_array_size(names);
+    const char **sorted = calloc(count ? count : 1u, sizeof(*sorted));
+    if (!sorted) rc = -1;
+    if (rc) snag_errorf(error, size, "cannot enumerate %s", root);
+    for (size_t i = 0; !rc && i < count; ++i)
+        sorted[i] = json_string_value(json_array_get(names, i));
+    if (!rc) qsort(sorted, count, sizeof(*sorted), fragment_order);
+    for (size_t i = 0; !rc && i < count; ++i) {
+        bool private_file = false;
+        struct snag_buf part = {.max = SNAG_CONFIG_FILE_MAX + 1u};
+        char *file = snag_path_join(root, sorted[i]);
+        if (!file || read_config_at(fd, sorted[i], true, &part, NULL, &private_file, NULL,
+                error, size) < 0) rc = -1;
+        else if (!private_file)
+            rc = snag_errorf(error, size, "%s must be an owner-only file (0600)", file);
+        else if (state) {
+            rc = parse_lines(state, file, (char *)part.data, true, error, size);
+            state->path = state->entry = NULL;
+        } else if (snag_buf_printf(text, "\n[]\n") < 0 ||
+            snag_buf_append(text, part.data, part.len) < 0 || snag_buf_terminate(text) < 0)
+            rc = snag_errorf(error, size, "cannot load %s", file);
+        free(file);
+        snag_secret_clear(part.data, part.len);
+        snag_buf_free(&part);
+    }
+    free(sorted);
+    json_decref(names);
+    if (rc == 0 && count) rc = 1;
+done:
+    if (directory) {
+        if (snag_directory_close(directory) < 0) rc = -1;
+    } else if (fd >= 0) close(fd);
+    snag_buf_free(&dir);
+    return rc;
+}
+
+/* The terminal and monitor have deliberately narrow readers. A neutral
+ * heading prevents an assignment from crossing a file boundary. */
+static int
+read_sections(const char *path, bool required, struct snag_buf *text, char *error, size_t size)
+{
+    int main = read_config_at(-1, path, required, text, NULL, NULL, NULL, error, size);
+    if (main < 0) return -1;
+    text->max = SIZE_MAX;
+    int parts = read_fragments(path, NULL, text, error, size);
+    return parts < 0 ? -1 : parts ? 0 : main;
+}
+
 int
 snag_config_top(const char *path, struct snag_top_settings *settings, char *error, size_t size)
 {
     struct snag_buf text = {.max = SNAG_CONFIG_FILE_MAX + 1u};
     int rc = -1;
-    int loaded = read_config(path, false, &text, NULL, NULL, NULL, error, size);
+    int loaded = read_sections(path, false, &text, error, size);
     if (loaded > 0) return 0;
     if (loaded < 0) goto done;
     bool selected = false, found = false, legacy = false;
@@ -1507,7 +1780,7 @@ snag_config_terminal(const char *explicit_path, const char *dotdir, char *downlo
     *clipboard = SNAG_CLIP_NATIVE;
     if (!snag_strcpy(downloads, capacity, "~/Downloads")) goto done;
     int loaded =
-        read_config(path, explicit_path != NULL, &text, NULL, NULL, NULL, error, error_size);
+        read_sections(path, explicit_path != NULL, &text, error, error_size);
     if (loaded < 0) goto done;
     if (loaded == 1) {
         rc = 0;
@@ -1547,6 +1820,7 @@ snag_config_terminal(const char *explicit_path, const char *dotdir, char *downlo
     rc = 0;
 done:
     free(path);
+    snag_secret_clear(text.data, text.len);
     snag_buf_free(&text);
     return rc;
 }
@@ -1589,11 +1863,8 @@ config_has_literals(const struct snag_config *config)
 }
 
 static int
-validate_config(struct snag_config *config, bool private_file, char *error, size_t error_size)
+validate_config(struct snag_config *config, char *error, size_t error_size)
 {
-    if (config_has_literals(config) && !private_file)
-        return snag_fail(error, error_size, EACCES,
-            "literal secrets require an owner-private configuration file (0600)");
     for (size_t i = 0; i < config->provider_count; ++i) {
         if (snag_auth_uses_codex(config->providers[i].auth) &&
             (strcmp(config->providers[i].base_url, SNAG_CHATGPT_BASE) != 0 ||
@@ -1670,8 +1941,8 @@ validate_config(struct snag_config *config, bool private_file, char *error, size
     return 0;
 }
 
-static bool
-remote_name(const char *s)
+bool
+snag_remote_name(const char *s)
 {
     if (!s || !isalnum((unsigned char)*s)) return false;
     for (; *s; ++s)
@@ -1692,7 +1963,7 @@ remote_services(json_t *services)
     if (!json_is_object(services)) return false;
     for (void *it = json_object_iter(services); it; it = json_object_iter_next(services, it)) {
         const json_t *service = json_object_iter_value(it);
-        if (!remote_name(json_object_iter_key(it))) return false;
+        if (!snag_remote_name(json_object_iter_key(it))) return false;
         const char *path = snag_json_string(service, "socket");
         if (path) {
             if (json_object_size(service) != 1u || *path != '/' || strpbrk(path, ":\\\r\n"))
@@ -1733,16 +2004,16 @@ remote_valid(const json_t *profile)
             if (!strcmp(key, "identity") && *text != '/') return false;
         }
     }
-    if ((client && (!remote_name(client) || strlen(client) > 15u ||
+    if ((client && (!snag_remote_name(client) || strlen(client) > 15u ||
             snag_string_in(client, "all interfaces"))) ||
-        (server && (!remote_name(server) || strlen(server) > 15u ||
+        (server && (!snag_remote_name(server) || strlen(server) > 15u ||
             snag_string_in(server, "all interfaces"))) ||
         (client && server && !strcmp(client, server))) return false;
     if (!host) return (client || server) && json_object_size(profile) ==
         (size_t)(!!client + !!server);
-    if (!remote_name(host) && (!strchr(host, ':') ||
+    if (!snag_remote_name(host) && (!strchr(host, ':') ||
             strspn(host, "0123456789ABCDEFabcdef:.") != strlen(host))) return false;
-    if (user && !remote_name(user)) return false;
+    if (user && !snag_remote_name(user)) return false;
     if (!user && (json_object_get(profile, "irc_local") || json_object_get(profile, "identity") ||
             json_object_get(profile, "port"))) return false;
     if (!json_object_get(profile, "vnc_port") &&
@@ -1774,14 +2045,14 @@ expand_irc(json_t *profile)
             json_pack("{s:O,s:O,s:b}", "local", local, "remote", remote, "reverse", 1));
 }
 
-int
-snag_config_remotes(struct snag_config *config, const char *dotdir, char *error, size_t size)
+static int
+load_inventory(struct snag_config *config, const char *dotdir, char *error, size_t size)
 {
     char *path = snag_path_join(dotdir, "remotes.json");
     struct snag_buf text = {.max = SNAG_CONFIG_FILE_MAX + 1u};
     bool private_file = false;
     if (!path) return -1;
-    int rc = read_config(path, false, &text, NULL, &private_file, NULL, error, size);
+    int rc = read_config_at(-1, path, false, &text, NULL, &private_file, NULL, error, size);
     free(path);
     if (rc == 0) {
         json_t *profiles = snag_json_load_strict(text.data, text.len, SNAG_CONFIG_FILE_MAX,
@@ -1789,7 +2060,7 @@ snag_config_remotes(struct snag_config *config, const char *dotdir, char *error,
         bool valid = private_file && json_is_object(profiles);
         for (void *it = valid ? json_object_iter(profiles) : NULL; it;
             it = json_object_iter_next(profiles, it)) {
-            if (!remote_name(json_object_iter_key(it)) ||
+            if (!snag_remote_name(json_object_iter_key(it)) ||
                 !remote_valid(json_object_iter_value(it)) ||
                 !expand_irc(json_object_iter_value(it))) {
                 valid = false;
@@ -1801,13 +2072,49 @@ snag_config_remotes(struct snag_config *config, const char *dotdir, char *error,
             rc = snag_errorf(error, size,
                 "remotes.json must be an owner-only object of valid named endpoints");
         } else {
-            config->remotes = profiles;
-            config->remote_root = snag_realpath(dotdir);
-            if (!config->remote_root) rc = -1;
+            if (!config->remotes) config->remotes = json_object();
+            for (void *it = json_object_iter(profiles); it;
+                it = json_object_iter_next(profiles, it)) {
+                const char *name = json_object_iter_key(it);
+                if (json_object_get(config->remotes, name)) {
+                    rc = snag_errorf(error, size, "duplicate endpoint %s in remotes.json", name);
+                    break;
+                }
+                if ((rc = json_object_set(config->remotes, name, json_object_iter_value(it))) < 0)
+                    break;
+            }
+            json_decref(profiles);
         }
     }
     snag_buf_free(&text);
-    return rc < 0 ? -1 : 0;
+    if (rc < 0) return -1;
+    if (config->remotes) {
+        config->inventory = json_incref(config->remotes);
+        config->remote_root = snag_realpath(dotdir);
+        if (!config->remote_root) return snag_errorf(error, size, "cannot resolve endpoint root");
+    }
+    return 0;
+}
+
+int
+snag_config_remotes(struct snag_config *config, const char *explicit_path, const char *dotdir,
+    char *error, size_t size)
+{
+    char *path = snag_config_path(explicit_path, dotdir, error, size);
+    if (!path) return -1;
+    config->remote = remote_defaults;
+    snag_strcpy(config->source_path, sizeof(config->source_path), path);
+    struct snag_buf text = {.max = SNAG_CONFIG_FILE_MAX + 1u};
+    bool private_file = false;
+    int rc = read_config_at(-1, path, explicit_path != NULL, &text, NULL, &private_file, NULL,
+        error, size);
+    if (rc >= 0) rc = parse_file(config, (char *)text.data, rc != 0 || private_file,
+        true, true, error, size);
+    if (rc == 0) rc = load_inventory(config, dotdir, error, size);
+    snag_secret_clear(text.data, text.len);
+    snag_buf_free(&text);
+    free(path);
+    return rc;
 }
 
 int
@@ -1828,10 +2135,11 @@ snag_config_load(struct snag_config *config, const char *explicit_path, const ch
     (void)snag_strcpy(config->source_path, sizeof(config->source_path), path);
     struct snag_buf text = {.max = SNAG_CONFIG_FILE_MAX + 1u};
     bool private_file = false;
-    read_rc = read_config(
-        path, explicit_path != NULL, &text, &file_stat, &private_file, NULL, error, error_size);
+    read_rc = read_config_at(-1, path, explicit_path != NULL, &text, &file_stat, &private_file,
+        NULL, error, error_size);
     if (read_rc < 0) goto out;
-    if (read_rc == 0 && parse_file(config, (char *)text.data, error, error_size) < 0) goto out;
+    if (parse_file(config, (char *)text.data, read_rc != 0 || private_file, true, false,
+            error, error_size) < 0) goto out;
     /* Explicit prerequisites (e.g. WireGuard) always precede URL routes. */
     for (size_t i = 0; i < config->provider_count; ++i) {
         const char *route = config->providers[i].route;
@@ -1848,13 +2156,9 @@ snag_config_load(struct snag_config *config, const char *explicit_path, const ch
         if (!config->connect) config->connect = json_array();
         if (!config->connect || json_array_append(config->connect, route) < 0) goto out;
     }
-    if (config->connect && !private_file) {
-        snag_errorf(error, error_size, "Startup connections require an owner-only config");
-        goto out;
-    }
-    rc = validate_config(config, read_rc != 0 || private_file, error, error_size);
+    rc = validate_config(config, error, error_size);
     if (rc == 0 && dotdir) {
-        rc = snag_config_remotes(config, dotdir, error, error_size);
+        rc = load_inventory(config, dotdir, error, error_size);
         for (size_t i = 0u; i < config->provider_count; ++i) {
             struct snag_provider_config *provider = &config->providers[i];
             int n = snprintf(provider->ca_bundle, sizeof(provider->ca_bundle),
@@ -1882,8 +2186,8 @@ same_file(const snag_file_info *left, const snag_file_info *right)
 }
 
 static int
-validate_config_text(const struct snag_buf *text, const char *path, bool private_file, char *error,
-    size_t error_size)
+validate_config_text(const struct snag_buf *text, const char *path, bool private_file, bool imports,
+    char *error, size_t error_size)
 {
     struct snag_config candidate;
     char *copy;
@@ -1899,8 +2203,8 @@ validate_config_text(const struct snag_buf *text, const char *path, bool private
         snag_errorf(error, error_size, "cannot initialize configuration defaults");
         goto out;
     }
-    if (parse_file(&candidate, copy, error, error_size) < 0) goto out;
-    rc = validate_config(&candidate, private_file, error, error_size);
+    if (parse_file(&candidate, copy, private_file, imports, false, error, error_size) < 0) goto out;
+    rc = validate_config(&candidate, error, error_size);
 out:
     snag_config_free(&candidate);
     snag_secret_clear(copy, text->len);
@@ -2042,7 +2346,7 @@ snag_config_validate_provider(
     struct snag_buf text = {.max = SNAG_CONFIG_FILE_MAX};
     if (snag_buf_printf(&text, "[provider %s]\n", provider->name) == 0 &&
         provider_settings(&text, provider) == 0)
-        rc = validate_config_text(&text, "/config.ini", true, error, error_size);
+        rc = validate_config_text(&text, "/config.ini", true, false, error, error_size);
     snag_secret_clear(text.data, text.len);
     snag_buf_free(&text);
     return rc;
@@ -2109,8 +2413,8 @@ save_config_settings(const char *path, bool allow_create, const char *provider, 
         goto out;
     }
     bool private_file = false;
-    read_rc = read_config(
-        path, !allow_create, &input, &before, &private_file, &permissions, error, error_size);
+    read_rc = read_config_at(-1, path, !allow_create, &input, &before, &private_file,
+        &permissions, error, error_size);
     if (read_rc < 0) goto out;
     const char *values[9] = {provider, model, effort};
     const char *const context_keys[] = {"context_window_tokens"};
@@ -2198,8 +2502,8 @@ save_config_settings(const char *path, bool allow_create, const char *provider, 
         snag_buf_free(&output);
         output = selected;
     }
-    if (validate_config_text(&output, path, read_rc != 0 || private_file, error, error_size) < 0)
-        goto out;
+    if (validate_config_text(&output, path, read_rc != 0 || private_file, true, error,
+            error_size) < 0) goto out;
     if (snag_random_id(id) < 0) goto out;
     (void)snprintf(temp, sizeof(temp), ".snajpagent-config-%s.tmp", id);
     fd = snag_create_private_at(parent_fd, temp, true);

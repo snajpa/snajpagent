@@ -21,9 +21,20 @@ runtime, invalid process handles, and configured tool rules.
 
 ## Configured machines
 
-On POSIX the operator enables machine tools in the active dotdir’s
-`remotes.json`. Each schema lists only aliases with that capability.
-Read-only turns see the same schemas and reject machine calls before launch.
+The owner reads `config.ini` and private `config.d/*.ini` fragments in
+bytewise order. `[endpoint NAME]` and `[service NAME/SERVICE]` supply the
+inventory alongside legacy `remotes.json` entries. Duplicate names fail.
+`[remote]` switches gate schemas, admission and startup. `ssh` covers
+SSH-backed desktops, while `vnc` covers both VNC transports. `spice` applies
+to the independent console client. Shell and file access remain separate.
+
+On POSIX, `endpoints` lists configured sources and session names. A name
+references a configured source directly. The source selects credentials;
+each name has its own SSH master. Read-only turns allow list and show.
+Session edits publish a new overlay without rewriting operator settings.
+The owner resolves startup names before applying that overlay, then opens
+required connections before optional session connections. A removed source
+cannot fall through to a different machine with the same session name.
 
 `ssh_exec`, `scp` and `wireguard` share ordinary command admission, handles,
 output paging, cancellation and replay. WireGuard profile changes discard

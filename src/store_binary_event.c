@@ -3857,6 +3857,7 @@ static const struct archive_schema archive_schemas[] = {
     ARCHIVE_SCHEMA(SNAG_BINARY_DOWNLOAD_REMOVED, "id", "reason"),
     ARCHIVE_SCHEMA(SNAG_BINARY_DOWNLOADS_CLEARED, "reason"),
     ARCHIVE_SCHEMA(SNAG_BINARY_PINNED_COMMANDS_UPDATED, "commands"),
+    ARCHIVE_SCHEMA(SNAG_BINARY_REMOTE_STATE_UPDATED, "state"),
     ARCHIVE_SCHEMA(SNAG_BINARY_SKILLS_UPDATED, "active"),
     ARCHIVE_SCHEMA(SNAG_BINARY_WORK_CONTEXT_CHANGED,
         "old_cwd", "new_cwd", "work_context", "active", "instructions"),
@@ -4538,6 +4539,7 @@ encode_fields(struct snag_buf *out, const struct snag_binary_event *event)
         return snag_buf_append(out, value->data, value->size);
     }
     if (event->kind == SNAG_BINARY_SKILLS_UPDATED ||
+        event->kind == SNAG_BINARY_REMOTE_STATE_UPDATED ||
         event->kind == SNAG_BINARY_PINNED_COMMANDS_UPDATED) {
         const struct snag_binary_result_value *value = &event->data.skills_updated;
         struct snag_binary_result_value checked;
@@ -4782,6 +4784,7 @@ static const struct {
     {SNAG_BINARY_DOWNLOAD_REMOVED, "download_removed"},
     {SNAG_BINARY_DOWNLOADS_CLEARED, "downloads_cleared"},
     {SNAG_BINARY_PINNED_COMMANDS_UPDATED, "pinned_commands_updated"},
+    {SNAG_BINARY_REMOTE_STATE_UPDATED, "remote_state_updated"},
     {SNAG_BINARY_SKILLS_UPDATED, "skills_updated"},
     {SNAG_BINARY_WORK_CONTEXT_CHANGED, "work_context_changed"},
     {SNAG_BINARY_RULE_LOG, "rule_log"},
@@ -4819,7 +4822,7 @@ uint16_t
 snag_binary_event_version(enum snag_binary_kind kind)
 {
     if (kind == SNAG_BINARY_SKILLS_UPDATED || kind == SNAG_BINARY_RESPONSE_STARTED) return 2u;
-    if (kind == SNAG_BINARY_PINNED_COMMANDS_UPDATED ||
+    if (kind == SNAG_BINARY_REMOTE_STATE_UPDATED || kind == SNAG_BINARY_PINNED_COMMANDS_UPDATED ||
         kind == SNAG_BINARY_WORK_CONTEXT_CHANGED || control_kind(kind) ||
         kind == SNAG_BINARY_RULE_LOG || kind == SNAG_BINARY_RULE_TRANSFORM ||
         kind == SNAG_BINARY_AUDIO_USAGE || kind == SNAG_BINARY_VOICE_EVENT ||
@@ -4891,6 +4894,7 @@ decode_fields(struct fields *fields, struct snag_binary_event *event)
         return true;
     }
     if (event->kind == SNAG_BINARY_SKILLS_UPDATED ||
+        event->kind == SNAG_BINARY_REMOTE_STATE_UPDATED ||
         event->kind == SNAG_BINARY_PINNED_COMMANDS_UPDATED) {
         if (snag_binary_rule_value_decode(fields->data + fields->offset,
             fields->size - fields->offset, &event->data.skills_updated) < 0) return false;
