@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
 
-# snajpagent 0.99.11 — December 28, 2026
+# snajpagent 0.99.11 — December 29, 2026
 
 The new SSH, VNC and SPICE clients run inside snajpagent. Linux and macOS
 also include a native WireGuard client and server.

@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-## 0.99.11 — December 28, 2026
+## 0.99.11 — December 29, 2026
 
 - Configure named machines in `remotes.json`. Share one native SSH login
   across commands, SFTP file copies, VNC and named services on Linux, macOS
