@@ -7,6 +7,11 @@ goal and its state and chooses useful work among active goals. The session owner
 runs one model turn at a time. A final answer is a checkpoint while any goal is
 active. These multi-goal controls describe current source.
 
+Start with the [command grammar](#command-grammar) and [model controls](#model-controls).
+Trace [continuation](#continuation-and-recovery), [timers](#independent-model-timers)
+and [input after recovery](#recovery-and-input-provenance) separately. A denied
+automatic turn follows the [isolation rules](goal-denial-isolation.md).
+
 ## Command grammar
 
 ```text

@@ -2,6 +2,10 @@
 
 # Skills and temporary working contexts
 
+Start with the [working skill example](../examples/README.md). For a tool call
+made while a skill is active, check the [tool catalog](tool-capabilities.md)
+and [I/O rules](io-rules.md) separately.
+
 ## Purpose
 
 An existing session can take on a project's developing-agent role or use a task

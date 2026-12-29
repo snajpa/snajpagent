@@ -2,12 +2,12 @@
 #include "commands.h"
 
 const struct snag_term_command snag_commands[] = {
-    {"/skills [list|show ID|use ID -- REQUEST|clear [ID]|refresh|prompt ID]",
-        "browse and invoke reusable task guidance"},
     {"/help", "commands and keys (alias /?)"},
     {"/?", "same as /help"},
     {"/status", "session and next-turn settings"},
     {"/config", "edit/reload configuration at a safe boundary"},
+    {"/skills [list|show ID|use ID -- REQUEST|clear [ID]|refresh|prompt ID]",
+        "browse and invoke reusable task guidance"},
     {"/mcp list", "list configured native MCP servers"},
     {"/mcp status SERVER", "MCP protocol, credential and catalog diagnostics"},
     {"/mcp tools SERVER", "inspect exact remote tool declarations and filtering"},

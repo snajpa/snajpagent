@@ -6,6 +6,12 @@ This experimental app runs the session engine on the device. It needs iOS or
 iPadOS 16 or later and a network connection to your provider. Use the Simulator
 build on an Apple Silicon Mac. A physical device requires a signed build.
 
+[Start a conversation](#start-a-conversation) · [iPad layout](#work-on-ipad) ·
+[Files](#work-with-files) · [Build and install](#build-and-install)
+
+Use the app controls below for the on-device session. For a terminal session
+running on a computer, use the [terminal guide](../DOCUMENTATION.md) instead.
+
 ## Start a conversation
 
 1. Open **snajpagent** and tap **Set up a provider**. Enter the HTTPS base URL

@@ -1,11 +1,19 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
 # Provider authentication and setup
 
+For sign-in and configuration see [accounts](../README.md#credentials-and-configuration)
+and the [provider example](../examples/README.md#provider-settings).
+Follow the credential from [setup](#setup-and-account-selection) through
+[storage](#credential-storage-and-locking) to [use](#codex-requests-and-compaction).
+MCP has a [separate credential store](mcp.md#oauth-credentials).
+
 Provider requests, authentication and the updater use libcurl through the shared
 `http.h`/`http.c` initialization and trust boundary. `provider.c` owns Responses,
 count, compaction and catalog transfers; `auth_http.c` owns bounded device/token
 exchanges; the updater owns its independent background transfer. These owners
 share the dependency and certificate policy rather than a second network library.
+
+## Setup and account selection
 
 Authentication belongs to a named provider, independently of model selection.
 `auth=api_key` reads the explicit `api_key` source, or a private stored key when
@@ -30,6 +38,8 @@ present config; config-free OpenAI key use has an ordinary `openai` preset.
 First setup chooses the initial provider/model. Config replacement preserves
 unrelated settings, is bounded and atomic, and checks for concurrent edits.
 
+## Credential storage and locking
+
 Managed credentials live in `DOTDIR/auth/PROVIDER.json`, with private user-owned regular
 files and directories, no symlink following, bounded strict JSON, and exact
 endpoint/method binding. Access tokens and API keys are limited to 16 KiB;
@@ -42,8 +52,7 @@ explicit `/configure` reload. Missing inactive credentials remain unavailable
 until reload; model changes use the existing snapshot. Config and selected-login
 validation precede swapping the snapshot. Failed reloads keep the working state.
 Voice, including offline handoff validation, borrows the same provider snapshot;
-reload remains excluded while local
-audio is open. Snapshot memory is cleared at replacement and owner shutdown.
+reload remains excluded while local audio is open. Snapshot memory is cleared at replacement and owner shutdown.
 
 Each provider has an advisory lock for store writes and a process-local mutex
 for renewal. Expired OAuth tokens renew before use, and one pre-output HTTP 401
@@ -67,6 +76,8 @@ new credential only if it still matches the owned write; newer concurrent
 credentials are preserved. A crash between writes can leave an orphaned private
 credential that can be reused or replaced on the next explicit login.
 
+## Device and enterprise login
+
 Native Codex login implements the public client's device HTTP flow independently:
 request a code, poll, exchange authorization code and PKCE verifier, retain the
 access/refresh token with account identity and expiry. Token claims are decoded
@@ -88,6 +99,8 @@ Explicit `api_key` sources remain exclusive to API-key routes. A shell pipe from
 fallback. Existing provider method changes require logout first.
 `tests/test_access_token.py` drives a real transport-enabled CLI against loopback
 for login, rotation, rejection, route/headers/body, secret redaction and logout.
+
+## Codex requests and compaction
 
 Direct Codex requests use native endpoint paths and the account header. Create
 requests keep `store=false`, streaming, existing developer instructions and
@@ -114,6 +127,8 @@ change rebuilds covered history from the journal when its capsule cannot cross
 the binding; the rebuilt projection is cached for subsequent requests. Interrupted,
 missing, duplicate or malformed results preserve the prior context. Compaction never dispatches returned tools. Login probes this
 same protocol. API-key providers retain `/v1/responses/compact`.
+
+## Compatibility and fixtures
 
 The Codex protocol follows upstream
 [`compact_remote_v2_attempt.rs`](https://github.com/openai/codex/blob/b7a76bce20feac9e54d5a9b0c01ed463aa2fbf36/codex-rs/core/src/compact_remote_v2_attempt.rs)

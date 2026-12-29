@@ -8,6 +8,12 @@ Android executable and keep separate state. These development builds target
 Android 9 or later on ARM64 (`arm64-v8a`). The Linux AArch64 download can print
 its version on Android and still fail to start a workspace.
 
+- **App:** [start](#start-the-app), [settings](#settings), [tabs and files](#work-with-tabs-and-files),
+  [tablet layouts](#work-on-a-tablet), [background sessions](#keep-a-session-running).
+- **Shell:** [run the CLI](#run-the-cli), then try the [session controls](../DOCUMENTATION.md#where-do-i-type).
+- **Development:** [troubleshoot](#troubleshooting), [build](#build-from-source),
+  [test on an emulator](#test-on-an-emulator).
+
 ## Start the app
 
 1. Verify the checksums in the build directory. On your development device,

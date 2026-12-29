@@ -619,7 +619,14 @@ snag_cli_usage(int fd)
         "                               (default 10; zero for running only)\n"
         "  -h                           show short help\n"
         "      --help                   open the manual (short help if unavailable)\n"
-        "  -V                           show version\n";
+        "  -V                           show version\n"
+        "\nFirst session: " SNAJPAGENT_NAME " -N build    List sessions: "
+        SNAJPAGENT_NAME " -l\n"
+        "At the prompt: /help for commands, /status for settings, /exit to stop.\n"
+#if SNAJPAGENT_VM
+        "In a workspace: Esc then :help for keys, i to type in a session.\n"
+#endif
+        ;
     (void)snag_write_full(fd, text, sizeof(text) - 1u);
 }
 

@@ -10,6 +10,11 @@ when a background descendant still holds the child PTY open.
 It creates no local session, provider, tools, IRC runtime or media state.
 `[terminal] download_dir` defaults to `~/Downloads`.
 
+Follow a [session attachment](#session-attachment-transport) or a
+[file transfer](#transfer-handoff) to its owner. For an interrupted export,
+check the [durable outbox](#durable-outbox); for a display problem, compare
+[tmux output](#tmux-client-output) with a [workspace view](session-view.md).
+
 When the directly wrapped command's basename is `mosh`, the wrapper inserts `--`
 before the hostname. It skips values of documented Mosh options, accepts attached
 `--option=value` forms and preserves an existing separator. Unknown or abbreviated

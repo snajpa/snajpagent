@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
 # Native MCP tools
 
+For configuration and login use the [server example](../examples/README.md#mcp-servers).
+If a tool is missing, check server selection, the turn's catalog and the
+[tool rules](io-rules.md) in that order.
+
 A session owns a native HTTP client. At the start of a turn, the Responses
 function catalog lists enabled server names in the local `mcp_details` function.
 Each call selects one named server. Its permitted tools join the next provider
@@ -14,6 +18,8 @@ A matching server whose catalog and authorization have not been checked can
 appear as `configured`. Skill activation does not probe dependencies; request
 the relevant server by name with `mcp_details` to discover its tools.
 
+## Transport and negotiation
+
 Streamable HTTP supports the stateless 2026-07-28 protocol and initialized 2025
 servers. HTTP uses the existing libcurl trust configuration and SSE parser. Each
 operation has a deadline from its first network operation and pumps the session's
@@ -25,6 +31,8 @@ By default discovery tries the stateless protocol first. A configured 2025
 `protocol_version` starts with `initialize` instead. The negotiated version
 applies after the handshake. A successful `notifications/initialized` completes
 that handshake even if the server does not issue a session ID.
+
+## Catalog and turn boundaries
 
 Once selected, a server's catalog is immutable for the rest of the turn. When
 requested again in a later turn, it is refreshed if missing, expired or marked
@@ -46,6 +54,8 @@ Transport loss after dispatch reports outcome unknown; a successful MCP result
 reports server acceptance and preserves the server's data without inferring that
 an external object was delivered or read back.
 
+## OAuth credentials
+
 OAuth credentials use a separate private directory under the application store,
 bound to server name, resource and configured client identity. Discovery validates
 protected-resource and issuer metadata. Authorization-code flow uses PKCE S256,
@@ -61,6 +71,8 @@ OAuth codes and tokens never enter a session command, prompt or event journal.
 metadata lists only confidential clients. The token exchange uses no client
 secret. A public registration has a separate credential binding. Changing the
 initial transport revision does not change that binding.
+
+## Fixtures and schema fidelity
 
 Qualification uses isolated HTTP/OAuth/SSE fixtures through the production CLI and
 model dispatch. The production matrix remains the portability contract. Live

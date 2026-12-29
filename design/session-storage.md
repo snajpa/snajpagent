@@ -2,6 +2,19 @@
 
 # Binary session storage
 
+Use [status and purpose](#status-and-purpose) for the formats in use and
+[writeback and recovery](#writeback-and-recovery) for the failure model.
+For operator commands see **Sessions and files** in the [manual](../snajpagent.1).
+
+| Question | Read in this order |
+| --- | --- |
+| Where is a session created? | [Discovery](#discovery-and-display-catalog) → [concurrent creation](#concurrent-native-session-creation) → [directory publication](#prepared-native-directory-publication) |
+| What does one event mean? | [Binary representation](#binary-representation) → [typed controls](#typed-control-payloads) → [turn start](#turn-start-payload) → [outcomes](#turn-control-recovery-and-completion-payloads) |
+| Which state can resume? | [Open](#existing-native-session-opening) → [checkpoint and suffix](#joint-pinned-checkpoint-and-bounded-suffix-restoration) → [live capture](#live-acknowledged-coreprovider-capture) |
+| Which records go to the provider? | [Replay capture](#provider-capture-during-full-replay) → [provider checkpoint](#provider-checkpoint-recipe) → [context lifecycle](context-lifecycle.md) |
+| How does a reader move through history? | [Index](#index-and-bounded-navigation) → [forward](#native-forward-history-queries) or [reverse](#native-reverse-history-queries) → [pinned snapshots](#native-explicit-history-snapshots) |
+| How does a legacy session change format? | [Format evolution](#format-evolution-and-compatibility) → [legacy staging](#legacy-journal-staging) → [stopped conversion](#stopped-legacy-conversion-publication) |
+
 ## Writeback and recovery
 
 Storage uses kernel-managed asynchronous disk writeback across

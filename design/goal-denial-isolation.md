@@ -4,6 +4,10 @@
 
 Status: implemented for attributed automatic goal turns.
 
+Use [goal continuation](goals.md#continuation-and-recovery) for scheduling and
+[I/O rules](io-rules.md) for the decision that denied an action. This note
+covers which goal the owner can hold responsible.
+
 A session can keep independent goals active for weeks without operator input.
 Previously, an automatic turn projected all active goals without identifying
 an owner. A terminal refusal paused the entire set. Merely restarting that

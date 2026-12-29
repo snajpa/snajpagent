@@ -1,0 +1,73 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Find and recover work — snajpagent</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="guide">
+  <a class="skip-link" href="#lesson">Skip to lesson</a>
+  <header>
+    <nav aria-label="Documentation">
+      <a href="index.html">snajpagent</a>
+      <a href="guides.html">Guides</a>
+      <a href="manual.html">Manual</a>
+      <a href="manual.html#command-index">Commands</a>
+    </nav>
+    <p class="position">Guide 10 of 10</p>
+    <h1>Find and recover work</h1>
+  </header>
+  <main id="lesson" tabindex="-1">
+    <p>Before resending work, check the session ID, whether its owner is running,
+      and which view has the keyboard. In a shell on the same host, run:</p>
+    <pre><code>snajpagent -V
+snajpagent -l</code></pre>
+    <p>Use the same account and <code>--dotdir</code> as before for the list. Add a count
+      after <code>-l</code> for more than ten stored sessions. Use IDs if names repeat.</p>
+    <h2 id="return">I closed the window</h2>
+    <dl>
+      <dt>Detached</dt><dd>The agent is still running. In an interactive terminal on Linux or macOS,
+        run <code>snajpagent --attach ID</code>. Check <code>/session</code> and <code>/history 5</code>.</dd>
+      <dt>Attached or running</dt><dd>Look for the original terminal. Use <code>/s d</code> there,
+        or <code>:detach</code> in its workspace. If an SSH connection dropped, allow time for
+        <a href="manual.html#Silent_SSH_network_loss">the old terminal to release</a>.</dd>
+      <dt>Stored</dt><dd>Use <code>snajpagent --resume ID</code>. Active goals and armed work can continue.
+        A stopped owner needs a compatible binary. Keep a backup before
+        <a href="manual.html#Convert_stored_sessions">converting stored sessions</a>.</dd>
+      <dt>Missing layout</dt><dd>List workspaces with <code>snajpagent vm -l</code>. Run
+        <code>snajpagent vm --resume NAME</code> with the layout name. On Linux and macOS
+        this can restart multiple agents. Add <code>--no-web</code> to return to a terminal.</dd>
+    </dl>
+    <h2 id="input">Typing goes to the wrong place</h2>
+    <p>Close any pager. Check the focused pane and the mode. In a workspace press
+      <kbd>Esc</kbd> and use <code>:help</code> for navigation. Press <kbd>q</kbd> there to return.
+      In a live pane <kbd>i</kbd> enters INSERT once you have control. A history view alone
+      can’t submit work. Use <code>:session ID</code> to resume a stopped session.</p>
+    <p>Use <code>/rollout</code> for local work, <code>/chat</code> for the room and
+      <code>/names</code> to check membership. <code>/verbose 1</code> shows tool activity in rollout.</p>
+    <h2 id="idle">Nothing is happening</h2>
+    <ol>
+      <li>Check <code>/status</code>. Model <code>none</code> discards prompts. Select a model
+        and submit the prompt again. For login errors, run <code>snajpagent login status</code> in a shell.</li>
+      <li>Check <code>/queue</code> for paused work and <code>/goal</code> for a blocker.
+        Use <code>/next</code> only if the queued turns should run.</li>
+      <li>Check <code>/r</code> for a running command. After a failure, inspect files and
+        external effects before <code>/retry</code>. A repeated request can duplicate a change.</li>
+    </ol>
+    <h2 id="upgrade">The new command is missing</h2>
+    <p>Check <code>snajpagent -V</code> and your executable path. Reattaching keeps the original process.
+      Pause goals, check queued work and let jobs finish. Use <code>/exit</code> and run the printed
+      resume command with the updated executable. Compare <code>/help</code> with the matching manual.</p>
+
+    <h2>Reference</h2>
+    <p><a href="manual.html#Troubleshooting">All symptoms</a> · <a href="manual.html#Provider_failures">Provider errors</a> ·
+      <a href="manual.html#Browser_and_workspace_problems">Browser and voice</a> · <a href="manual.html#Security">Security</a></p>
+  </main>
+  <footer>
+    <a rel="prev" href="automation.html">Back: Scripts and monitoring</a>
+    <a href="guides.html">All guides</a>
+  </footer>
+</body>
+</html>

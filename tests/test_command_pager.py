@@ -166,7 +166,7 @@ class CommandPagerTests(unittest.TestCase):
         child.read_until(b"cache updated:")
         child.read_until("›".encode())
         reports = (
-            ("/help", "Help and settings", "/status"),
+            ("/help", "Start in /rollout", "Help and settings", "/status", "Running commands"),
             ("/?", "Keyboard", "/send PATH"),
             ("/state", "session:", "no goal has been set", "goal actions:"),
             ("/state goal", "no goal has been set", "goal actions:"),

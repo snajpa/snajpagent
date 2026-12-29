@@ -9,6 +9,12 @@ providers, synthetic speech and fresh synthetic session state. Audio stays in
 memory or private files; no microphone, speaker or existing conversation journal
 is opened.
 
+[Prepare](#prepare) a fresh run, choose the [protocol cases](#run-with-explicit-opt-in)
+or the [application replay](#replay-through-the-complete-application-owner),
+then [review the evidence](#review-evidence). For offline checks, start with the
+[resident library](../native/speech/README.md#build-and-check) and
+[fixture suite](../CONTRIBUTING.md#choose-a-test).
+
 ## Prepare
 
 Build with device/RTC support and the same dependencies as the candidate:

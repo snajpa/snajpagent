@@ -9,6 +9,10 @@ or closing either listener never closes a descriptor on its lock inode.
 `WITH_VM=0` omits the semantic server and endpoint. Windows has no native-owner
 endpoint. The terminal protocol remains SA/5.
 
+Use [workspace behavior](vim-mode.md) for pane selection,
+[terminal attachment](remote-terminal.md#session-attachment-transport) for byte streams
+and [session storage](session-storage.md) for replay after the owner stops.
+
 The current backend provides observation, exclusive control, plain rollout
 submission, receipts, cancellation, detach and normal owner shutdown. The
 workspace frontend uses these capabilities for live attachment and prompt editing.

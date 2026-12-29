@@ -1,0 +1,65 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scripts and monitoring — snajpagent</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="guide">
+  <a class="skip-link" href="#lesson">Skip to lesson</a>
+  <header>
+    <nav aria-label="Documentation">
+      <a href="index.html">snajpagent</a>
+      <a href="guides.html">Guides</a>
+      <a href="manual.html">Manual</a>
+      <a href="manual.html#command-index">Commands</a>
+    </nav>
+    <p class="position">Guide 9 of 10</p>
+    <h1>Scripts and monitoring</h1>
+  </header>
+  <main id="lesson" tabindex="-1">
+    <p>Use a shell for these examples. Choose a project you can share and check the
+      configured account first. Commands run with your permissions. Provider calls can incur charges.</p>
+    <h2 id="once">Run a single prompt</h2>
+    <pre><code>snajpagent -e -- 'List the build targets in ~/src/parser'</code></pre>
+    <p>The reply goes to standard output. Diagnostics and the resume command
+      go to standard error. Check the <a href="manual.html#Exit_status">exit status</a>
+      before using the result.</p>
+    <p>To keep a multiline request intact, use standard input instead. In a POSIX shell:</p>
+    <pre><code>snajpagent -e &lt;&lt;'END'
+In ~/src/parser, locate the test instructions.
+List the commands without running them.
+END
+printf 'Exit status: %s\n' "$?"</code></pre>
+    <p>A zero exit status means the run completed. Check the answer separately.
+      A prompt is an instruction to the model. Enforce access restrictions with account permissions.</p>
+    <h2 id="watch">Watch running sessions</h2>
+    <p>Open a second shell on the same host. Run <code>snajpagent -l 0</code> for the live IDs,
+      then <code>snajpagent top</code> to watch activity. Redirected output is a single snapshot.
+      Keep the report private: IDs, names and prompt previews can identify a project.</p>
+    <h2 id="send">Send to a running agent</h2>
+    <p>Replace <code>SESSION_ID</code> with the intended live ID. This adds work without taking over its terminal.</p>
+    <pre><code>snajpagent send SESSION_ID -- 'Summarize the test results.'</code></pre>
+    <p>Check the receipt. If delivery is uncertain, inspect the session before you resend.
+      A receipt confirms an input step; check the transcript for the actual result.</p>
+    <h2 id="jobs">Track a long command</h2>
+    <p>In rollout, ask the agent to keep a long build in a named pinned job. Run <code>/r</code>,
+      then <code>/r ID</code> with the job ID to read its output. <code>/r kill ID</code>
+      stops that job and disables its resume hook. Check the command’s effects before retrying.</p>
+    <p>To continue unfinished stored work from a script, inspect its goal and queue first.
+      <code>snajpagent -e --resume SESSION_ID &lt;/dev/null</code> can continue that work without
+      a new prompt. A saved goal can keep the process running across turns.</p>
+
+    <h2>Reference</h2>
+    <p><a href="manual.html#Scripting">Scripting</a> · <a href="manual.html#Monitoring_sessions">Monitor keys and metrics</a> ·
+      <a href="manual.html#Pinned_PTY_jobs">Pinned jobs</a> · <a href="manual.html#Signals">Signals</a></p>
+  </main>
+  <footer>
+    <a rel="prev" href="machines.html">Back: Remote machines</a>
+    <a href="guides.html">All guides</a>
+    <a rel="next" href="recovery.html">Next: Find and recover work</a>
+  </footer>
+</body>
+</html>

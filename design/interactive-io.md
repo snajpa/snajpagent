@@ -5,6 +5,12 @@
 This note defines how streamed model output and the active input composer share
 the terminal, and how users inspect and modify queued turns.
 
+Trace a keystroke from the [session or workspace](#single-session-and-vim-consistency)
+to the [command line](#command-lines). For redraws, check [typing during output](#streamed-output-and-typing)
+and [prompt identity and Tab](#prompt-identity-and-tab). For work that keeps
+running, compare the [turn queue](#queue-commands) with
+[jobs and monitors](#running-jobs-and-monitor-preferences).
+
 ## Single-session and Vim consistency
 
 A session should behave the same in a standalone terminal and in a Vim pane,

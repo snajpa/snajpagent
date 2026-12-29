@@ -6,6 +6,11 @@ A small, stateless policy filter for what the model may do. Rules live in the
 normal configuration file as one ordered list, are checked at a real trust
 boundary, and either allow or deny each proposed action.
 
+Read the [decision model](#1-the-model-in-one-page) and [examples](#2-worked-examples)
+before changing a rule. Check [limits](#3-semantics-and-limits) and
+[migration](#5-migration-from-0997) against an existing configuration.
+[Tool capabilities](tool-capabilities.md) explains what the model can request.
+
 This is **filtering, not containment**. A rule decides whether a proposed action
 is admitted. It never makes an underlying interpreter safe: matching a command
 string with a regular expression is not a sandbox, and a denied operation is

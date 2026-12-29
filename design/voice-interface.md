@@ -2,6 +2,15 @@
 
 # Persistent voice interface
 
+- **Capture:** [microphone ownership](#exclusive-microphone-access),
+  [spoken input and task control](#spoken-input-and-task-control),
+  [attachments](#shared-attachment-transition).
+- **Audio path:** [resident speech](#resident-speech-integration) and its
+  [library](../native/speech/README.md), [native streaming](#native-stream-redesign),
+  [matching concurrent requests](#concurrent-request-correlation).
+- **Reproduction:** [opt-in diagnostics](#opt-in-diagnostics) and the
+  [voice evaluation procedure](../tools/voice-evaluation.md).
+
 ## Exclusive microphone access
 
 Session owners sharing a state directory use a nonblocking lock on the private

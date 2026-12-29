@@ -1,5 +1,11 @@
 # Unconditional model tool capabilities
 
+Use the first section for the catalog contract. For dispatch, choose
+[local owners](#local-session-and-workspace-control), [machines](#configured-machines),
+[consoles](#spice-console), [IRC](#irc-lifecycle), [timers](#timer),
+[file delivery](#workstation-file-delivery) or [pinned commands](#pinned-commands).
+Check the [I/O rules](io-rules.md) before changing an authorization decision.
+
 ## 0.99.7 contract
 
 Every ordinary provider request receives the complete native tool catalog. Goal

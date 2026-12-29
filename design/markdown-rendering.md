@@ -6,6 +6,9 @@ This note defines the presentation-only Markdown renderer for model text. It
 extends the existing streamed terminal renderer and IRC transcript renderer;
 it does not add another output subsystem.
 
+For text that moves as you type, check [composer redraws](interactive-io.md#streamed-output-and-typing).
+For the same text in another pane, check the [session view](session-view.md).
+
 ## Controls And Defaults
 
 Markdown rendering is enabled by default. `[ui] markdown = true|false`

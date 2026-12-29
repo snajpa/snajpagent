@@ -1900,6 +1900,11 @@ int
 snag_app_help_text(struct snag_buf *text, const char *command)
 {
     static const char legend[] = "Syntax: [optional], A|B alternatives, UPPERCASE values.\n";
+    static const char start[] =
+        "Start in /rollout for local work. In /chat, Enter sends to the room.\n"
+        "While busy: Enter steers; /queue TEXT adds a later turn. See /r for running tools.\n"
+        "Return: /session shows the ID. /s d detaches where supported; /exit stops work.\n"
+        "In a Vim pane: Esc then :help for navigation, i to type.\n";
     static const char settings[] =
         "\nNotes\n"
         "Model/effort: next response onward, until changed; save (s) also writes config.\n"
@@ -1924,6 +1929,7 @@ snag_app_help_text(struct snag_buf *text, const char *command)
         {"/help", "Help and settings"},
         {"/model [list|cache]", "Models and context"},
         {"/state", "Goals and queued work"},
+        {"/r", "Running commands"},
         {"/session", "Session history"},
         {"/cat PATH", "Files and media"},
         {"/chat [ADDRESS]", "Network chat"},
@@ -1931,6 +1937,7 @@ snag_app_help_text(struct snag_buf *text, const char *command)
     size_t prefix = command ? strlen(command) : 0u;
 
     if (snag_buf_append(text, legend, sizeof(legend) - 1u) < 0) return -1;
+    if (!command && snag_buf_append(text, start, sizeof(start) - 1u) < 0) return -1;
     for (size_t i = 0u; i < snag_command_count(); ++i) {
         if (command &&
             (strncmp(snag_commands[i].syntax, command, prefix) ||

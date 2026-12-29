@@ -19,3 +19,7 @@ to a temporary path and validate it before replacement.
 The crate is GPL-2.0-only under the repository's `COPYING`. It contains no
 implementation code from the Apache-2.0 tensor library. Native-engine wiring
 and the complete runtime dependency audit remain part of voice integration.
+
+To check tensor loading in the [resident speech library](../speech/README.md),
+run the [library checks](../speech/README.md#build-and-check) and compare
+[model load errors](../speech/README.md#model-files-and-errors).

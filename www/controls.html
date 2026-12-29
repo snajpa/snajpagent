@@ -1,0 +1,80 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Control a turn — snajpagent</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="guide">
+  <a class="skip-link" href="#lesson">Skip to lesson</a>
+  <header>
+    <nav aria-label="Documentation">
+      <a href="index.html">snajpagent</a>
+      <a href="guides.html">Guides</a>
+      <a href="manual.html">Manual</a>
+      <a href="manual.html#command-index">Commands</a>
+    </nav>
+    <p class="position">Guide 2 of 10</p>
+    <h1>Control a turn</h1>
+  </header>
+  <main id="lesson" tabindex="-1">
+    <p>Start in an interactive session, in <code>/rollout</code>. In a Vim pane,
+      press <kbd>i</kbd> first. A turn lasts from your request to the final reply.
+      One turn can involve many commands.</p>
+    <h2 id="keys">Read the prompt</h2>
+    <p>At the default prompt, <code>›</code> means idle and <code>»</code> means busy.
+      Typing changes the draft. The agent sees it when you send it.</p>
+    <dl>
+      <dt>Correct this turn</dt>
+      <dd>While tests run, type <code>Only investigate parser failures.</code>
+        Press <kbd>Enter</kbd> to steer. Check the acknowledgement. A command already
+        running can finish before the correction takes effect.</dd>
+      <dt>Give the next turn a new task</dt>
+      <dd>Use <code>/queue Summarize the test coverage.</code> During work this runs
+        after the current turn. <kbd>Tab</kbd> at the end of ordinary text can also
+        queue it; use <code>/queue</code> explicitly if Tab offers a completion.</dd>
+      <dt>See what is happening</dt>
+      <dd>Use <code>/r</code> for running calls and pinned commands. <code>/yield</code>
+        lets the model continue while a tool runs. It leaves the process running.</dd>
+    </dl>
+    <h2 id="queue">Practice with a paused queue</h2>
+    <p>Wait until the session is idle and the queue is empty. Enter one line at a time:</p>
+    <pre><code>/queue /ro What tests cover empty input?
+/queue</code></pre>
+    <p>Look for a paused entry at position 1. Use <code>/queue 1 edit</code> to bring
+      it back into the draft. To practice removing it instead, choose <code>/queue 1 delete</code>.
+      To run the queued entry as written, choose <code>/next</code>. This arms the whole queue.</p>
+    <h2 id="stop">Interrupt or stop</h2>
+    <p>In a standalone session <kbd>Ctrl-C</kbd> clears a draft first. With an empty draft,
+      it interrupts work and pauses goals. In a workspace use <kbd>Esc</kbd> then
+      <code>:cancel</code> for the focused session. Check <code>/queue</code> and <code>/r</code>:
+      queued work and independent jobs may still run. Inspect files before retrying.</p>
+    <h2 id="goals">Keep a task running</h2>
+    <p>A normal prompt ends with a final reply. A goal lets the agent
+      continue across turns. State the condition for completion.</p>
+    <pre><code>/goal Fix the empty-input case and run the parser tests.</code></pre>
+    <p>Use <code>/goal</code> to check progress and find the ID. A blocked goal shows what it needs.</p>
+    <ul>
+      <li><code>/goal pause ID</code> pauses one goal. Running commands can finish.
+        Omit the ID to pause all goals.</li>
+      <li><code>/goal resume ID</code> restarts one goal. <code>/goal clear ID</code> cancels it.</li>
+    </ul>
+    <h2 id="history">Find an earlier decision</h2>
+    <p>Use <code>/history 5</code> in rollout for the last five turns. In chat the same
+      command shows conversation records. <kbd>Ctrl-R</kbd> searches prompts you typed.
+      <code>/context</code> reports the current model window. <code>/compact</code>
+      summarizes model context and keeps the saved transcript.</p>
+
+    <h2>Reference</h2>
+    <p><a href="manual.html#Editing_keys">Keys</a> · <a href="manual.html#Queue">Queue</a> ·
+      <a href="manual.html#Goals">Goals</a> · <a href="manual.html#Retry_a_turn">Retry and recovery</a></p>
+  </main>
+  <footer>
+    <a rel="prev" href="sessions.html">Back: First session</a>
+    <a href="guides.html">All guides</a>
+    <a rel="next" href="workspace.html">Next: Vim and web</a>
+  </footer>
+</body>
+</html>

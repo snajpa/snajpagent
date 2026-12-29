@@ -2,6 +2,18 @@
 
 # Qualification ledger
 
+Match evidence to the exact version, target and build options. To run tests
+on a checkout, see [Contributing](CONTRIBUTING.md#choose-a-test).
+
+- **Release:** [0.99.11](#09911-release-checks), [0.99.10](#09910-release-checks),
+  [0.99.9](#0999-native-regression-scope), [kernel baselines](#download-page-kernel-baselines).
+- **Interactive use:** [workspaces](#development-vim-workspace), [terminal panes](#standalone-terminal-panes),
+  [transfers](#native-terminal-transfers), [jobs](#pinned-commands-and-monitor-controls),
+  [IRC](#irc-server-capacity-and-rejection), [voice](#opt-in-native-voice-evaluations).
+- **Record results:** [release checks](#release-qualification),
+  [documentation](#documentation-and-current-source-coverage),
+  [source archives](#source-archive-evidence), [evidence layout](#evidence-bundle-layout).
+
 ## Opt-in native voice evaluations
 
 Run the [native voice evaluation suite](tools/voice-evaluation.md) before a
@@ -760,8 +772,12 @@ production matrix; its earlier emulated checks do not imply shipment.
 
 ## Documentation and current-source coverage
 
-The current manual and design contracts are checked against source behavior;
-that review does not add runtime qualification to any platform or provider.
+[Render both manuals](CONTRIBUTING.md#preview-the-documentation) from the
+same revision. Check the [practice session](DOCUMENTATION.md#practice-without-a-provider)
+in a private directory. Compare the ID before exit, in the listing and after
+resume. Record the version, platform and actual interfaces tried with the result.
+Keep this evidence separate from live-provider and release checks.
+
 September 9 source follow-ups have focused local HTTP/PTY/tmux and component
 coverage for active command admission, manual compaction, transcript/queue
 rendering and history totals. Those commits postdate the immutable 0.99.4

@@ -7,6 +7,12 @@ C interface in `src/speech_native.h`. It owns no audio device or model conversat
 The caller supplies text, retains any output needed after interruption, and owns
 the generation thread and callback lifetime.
 
+[Build and check](#build-and-check) the library first. For playback, trace the
+[application owner](#application-owner) and [voice interface](../../design/voice-interface.md).
+For a load error, check [model files](#model-files-and-errors), the
+[tokenizer](../speech-tokenizer/README.md) and [tensor reader](../tensor-file/README.md).
+Distribution covers [library](NOTICE.md) and [asset](../voice-assets/NOTICE.md) notices.
+
 Each utterance consumes one request. Cancellation can precede generation or arrive
 while it runs. The caller must release a blocked sink and join generation before
 freeing either handle. A failed or cancelled generation can have a partial prefix;

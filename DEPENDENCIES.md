@@ -2,6 +2,20 @@
 
 # Dependency and vendoring inventory
 
+For a first build, follow [Contributing](CONTRIBUTING.md#choose-a-build).
+Use this inventory to reproduce a target, change a dependency or check which
+parts of a build ship together.
+
+| Build | Requirements |
+| --- | --- |
+| Development | [Nix](#native-nix-development), [machine tools](#optional-machine-tools), [workspace](#optional-vim-workspace), [skills](#skill-metadata), [Unicode](#unicode-text-data) |
+| Files and media | [Office](#linked-office-import-native-development), [images](#image-token-bounds), [linked codecs](#linked-multimodal-dependencies-feature-branch), [adapters](#multimodal-development-adapters) |
+| Audio and consoles | [Recognition and speech](#resident-recognition-and-speech), [SPICE](#spice-console) |
+| Desktop and server | [Linux](#self-contained-linux-builds), [macOS](#macos-arm64-and-intel-cross-builds), [Windows](#experimental-native-windows-x86-64-and-arm64) |
+| BSD | [FreeBSD](#freebsd-amd64), [OpenBSD](#openbsd-amd64), [NetBSD](#netbsd-multimedia-cross-builds) |
+| Mobile | [iOS](#ios-development-builds), [Android](#android-arm64-development-builds) |
+| Distribution | [Parallel builds](#parallel-production-matrix), [required matrix](RELEASE.md#required-matrix), [qualification](QUALIFICATION.md#release-qualification) |
+
 ## Optional machine tools
 
 Linux, macOS and BSD releases link the client and SFTP parts of libssh

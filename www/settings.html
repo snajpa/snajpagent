@@ -1,0 +1,88 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Configure a project — snajpagent</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="guide">
+  <a class="skip-link" href="#lesson">Skip to lesson</a>
+  <header>
+    <nav aria-label="Documentation">
+      <a href="index.html">snajpagent</a>
+      <a href="guides.html">Guides</a>
+      <a href="manual.html">Manual</a>
+      <a href="manual.html#command-index">Commands</a>
+    </nav>
+    <p class="position">Guide 7 of 10</p>
+    <h1>Configure a project</h1>
+  </header>
+  <main id="lesson" tabindex="-1">
+    <p>Use a session command to try a change. Save a setting when you want it on later launches.
+      A running session keeps its own provider and model selection.</p>
+    <h2 id="model">Choose a model</h2>
+    <ol>
+      <li>In the shell, run <code>snajpagent login status</code> to see where credentials come from.
+        Use <a href="manual.html#Login">login</a> to set up an account. Keep secrets out of prompts and command arguments.</li>
+      <li>In rollout, enter <code>/status</code> and note the current model. Use <code>/model list</code>.
+        If the catalog is stale, <code>/model cache</code> contacts providers to refresh it.</li>
+      <li>Choose a row by number, for example <code>/model 3</code> if there is a row 3.
+        Check <code>/status</code> for the next turn. To make the selection a default,
+        append <code>save</code>. To switch back, choose the original entry.</li>
+    </ol>
+    <p>Inspect <code>/effort</code> and <code>/context</code> before changing reasoning effort or the context window.
+      See <a href="manual.html#Choose_a_fallback_model">fallback models</a> for handling failures.</p>
+    <h2 id="speed">Choose a service tier</h2>
+    <p>Run <code>/model list</code> to see which models advertise Ultrafast.
+      To keep your current model and request
+      Ultrafast, use <code>/fast ultra</code>. Use <code>/fast on</code>
+      for priority or <code>/fast off</code> for standard service.
+      Availability and cost depend on your provider.</p>
+    <p>After a reply, use <code>/status</code> to compare the requested and
+      reported tiers and check the time to first output. The
+      <a href="manual.html#Choose_a_service_tier">service tier reference</a>
+      explains what the provider’s labels mean.</p>
+
+    <h2 id="reload">Change one setting</h2>
+    <p>In the standard POSIX setup, <code>~/.snajpagent/config.ini</code> holds settings.
+      Back it up privately. Use <code>/config</code> to open the editor. Add this key to the
+      existing section, or create the section once:</p>
+    <pre><code>[ui]
+resume_history_turns = 5</code></pre>
+    <p>Save and close the editor. If you edited the file outside the program, use <code>/configure</code>
+      in each session. A failed reload keeps the previous settings. Correct the reported line and retry.
+      The next resume can show up to five turns. Set the value to 1 to restore the default.</p>
+    <p>After 0.99.11 you can split complete sections across <code>config.d/*.ini</code>. The main
+      file loads first, then visible fragments in filename order. A section belongs to one file.
+      Edit a fragment directly. Keep directories private (700) and files owner-only (600).</p>
+    <h2 id="project">Give a project instructions</h2>
+    <p>Use a project’s <code>AGENTS.md</code> for build commands and local conventions.
+      To include another documentation root, launch with <code>snajpagent -d /path/to/notes</code>.
+      Tell the agent where the project lives. For a temporary visit, ask it to take on a task
+      there and return when finished. See <a href="manual.html#Take_on_temporary_project_work">project roles</a>.</p>
+    <h2 id="skills">Reuse a workflow</h2>
+    <p>Use <code>/skills paths</code> to find the search roots and <code>/skills list</code> to see
+      packages. Inspect one with <code>/skills show ID</code>. Choose a trusted package, then use
+      <code>/skills use ID -- REQUEST</code>. Check <code>/skills</code> for loaded guidance and
+      <code>/skills clear ID</code> to unload it.</p>
+    <h2 id="mcp">Connect an external tool</h2>
+    <p>A skill supplies instructions. A Model Context Protocol (MCP) server supplies callable tools.
+      Review the server, data access and tool policy before adding the
+      <a href="https://github.com/snajpa/snajpagent/tree/master/examples">example configuration</a>.
+      Run <code>/configure</code>, then <code>/mcp list</code> and <code>/mcp status SERVER</code>.
+      Follow the login instructions if needed. Inspect <code>/mcp tools SERVER</code> before use.
+      <code>/mcp reload SERVER</code> refreshes the catalog at a turn boundary.</p>
+
+    <h2>Reference</h2>
+    <p><a href="manual.html#Configuration">Settings</a> · <a href="manual.html#Project_roles_and_skills">Skills</a> ·
+      <a href="manual.html#Native_MCP">MCP</a> · <a href="manual.html#rule_NAME">Tool rules</a></p>
+  </main>
+  <footer>
+    <a rel="prev" href="irc.html">Back: Agent swarms over IRC</a>
+    <a href="guides.html">All guides</a>
+    <a rel="next" href="machines.html">Next: Remote machines</a>
+  </footer>
+</body>
+</html>

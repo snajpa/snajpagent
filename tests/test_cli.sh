@@ -127,6 +127,7 @@ PYVERSION
 
 $bin -h >"$root/help" 2>"$root/help.err"
 [ ! -s "$root/help.err" ]
+grep -q -- 'At the prompt: /help' "$root/help"
 grep -q -- '-s, --listen\[=ENDPOINT\]' "$root/help"
 grep -q -- '-c, --client\[=ENDPOINT\]' "$root/help"
 grep -q -- '--model-nick NICK' "$root/help"

@@ -9,6 +9,12 @@ do both in the same foreground process. IRC is a first-class input, output,
 tool, event-loop, durability, context, and rendering path inside snajpagent;
 it is not a wrapper script, helper service, or terminal-only adapter.
 
+For a connection, follow [launch](#command-line-contract) and
+[runtime commands](#runtime-commands). For a message, trace who sees it:
+[operator displays](#operator-chat-and-rollout-ui), [model input](#model-input-and-steering),
+[stored events and failure handling](#durability-bounds-and-failure-semantics).
+[Session views](session-view.md) carry the owner's display into a workspace.
+
 ## Command Line Contract
 
 The network options are:

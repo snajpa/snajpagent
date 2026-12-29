@@ -1,0 +1,81 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Remote machines — snajpagent</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="guide">
+  <a class="skip-link" href="#lesson">Skip to lesson</a>
+  <header>
+    <nav aria-label="Documentation">
+      <a href="index.html">snajpagent</a>
+      <a href="guides.html">Guides</a>
+      <a href="manual.html">Manual</a>
+      <a href="manual.html#command-index">Commands</a>
+    </nav>
+    <p class="position">Guide 8 of 10</p>
+    <h1>Remote machines</h1>
+  </header>
+  <main id="lesson" tabindex="-1">
+    <p>Use a named endpoint to select a machine. SSH and VNC are available in the Linux,
+      macOS and BSD release builds. The account on that machine determines what a command can do.</p>
+    <p><strong>Check your build with <code>snajpagent -V</code>.</strong> Stable 0.99.11 reads
+      <code>remotes.json</code>. Use its <a href="https://github.com/snajpa/snajpagent/blob/0.99.11/snajpagent.1">matching reference</a>.
+      The INI and session settings below require a later build.</p>
+    <h2 id="setup">Add an optional SSH host</h2>
+    <ol>
+      <li>Choose an account with the access you need. Pin the independently verified server key
+        in <code>known_hosts</code> in the active snajpagent directory. Unknown and changed keys are rejected.</li>
+      <li>Load the login key into your SSH agent before launch, or configure a private
+        <a href="manual.html#SSH_commands_and_file_copies">identity file</a>. The native client ignores <code>ssh_config</code>.</li>
+      <li>Create <code>~/.snajpagent/config.d</code> with mode 700. Save this as <code>20-desk.ini</code>
+        there, mode 600. Replace the example DNS name and user. If migrating from JSON,
+        move the endpoint and its services together. Duplicate names stop startup.</li>
+    </ol>
+    <pre><code>[endpoint desk]
+host = desk.example.test
+user = operator</code></pre>
+    <p>Use <code>/configure</code>. Ask <code>/ro List the configured endpoints and show desk.</code>
+      Check the name and roles before opening a connection. To try the login in an ordinary turn,
+      ask the agent to run <code>pwd</code> on <code>desk</code> over SSH. Check the returned directory.</p>
+    <h2 id="session">Name it for one session</h2>
+    <p>Ask the agent to give <code>desk</code> the session name <code>work</code> and list endpoints again.
+      You should see the new name with the original account and services. The INI file stays unchanged.
+      Close the connection before changing a name. Ask to reset <code>work</code> to remove the alias.</p>
+    <h2 id="startup">Choose what opens on resume</h2>
+    <dl>
+      <dt>Every launch</dt><dd>After verifying access, set <code>connect = true</code> in the endpoint.
+        Startup waits for required connections before work begins. If a host is unavailable,
+        fix the connection or remove the requirement in the file before starting again.</dd>
+      <dt>Only this session</dt><dd>Successful connection changes and names are saved by default.
+        On resume the owner checks the current configuration after opening required connections.
+        Ask to forget a saved connection to leave it open now but skip restoration.</dd>
+      <dt>Only until exit</dt><dd>Use <code>resume = false</code> under <code>[remote]</code>.
+        This skips old choices and leaves the journal intact.</dd>
+    </dl>
+    <h2 id="limits">Limit built-in clients</h2>
+    <p>Merge these switches into the one <code>[remote]</code> section and reload. The settings
+      control native clients. Use operating system permissions to restrict shell commands and files.</p>
+    <pre><code>[remote]
+vnc = false
+spice = false
+wireguard = false</code></pre>
+    <p>VNC and SPICE can send screen images to the provider. WireGuard needs interface and route
+      permissions on Linux or macOS. Bring an active profile down before disabling it. Remove conflicting
+      required connections and routes before switching off their prerequisites.</p>
+
+    <h2>Reference</h2>
+    <p><a href="manual.html#Remote_permissions">All switches</a> · <a href="manual.html#Connect_at_startup">Services</a> ·
+      <a href="manual.html#VNC_desktop_client">VNC</a> · <a href="manual.html#SPICE_VM_console">SPICE</a> ·
+      <a href="manual.html#WireGuard_profiles">WireGuard</a></p>
+  </main>
+  <footer>
+    <a rel="prev" href="settings.html">Back: Configure a project</a>
+    <a href="guides.html">All guides</a>
+    <a rel="next" href="automation.html">Next: Scripts and monitoring</a>
+  </footer>
+</body>
+</html>

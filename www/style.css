@@ -101,6 +101,12 @@ footer {
 .guide { max-width: 42rem; }
 .guide header, .guide footer, .guide h2, .guide code, .guide kbd { font-family: var(--mono); }
 .guide h1 { margin-top: 2rem; font-size: clamp(1.7rem, 5vw, 2.2rem); }
+.guide .position { color: #a8eeb0; margin: 2rem 0 0; font-size: 0.9rem; }
+.guide .position + h1 { margin-top: 0.25rem; }
+.guide li { margin-bottom: 0.55rem; }
+.guide .lessons li { margin-bottom: 1.15rem; }
+.guide .lessons a { font: bold 1.05rem var(--mono); }
+.guide footer { gap: 0.7rem 1.2rem; justify-content: space-between; }
 .guide h2 { font-size: 1.3rem; margin-top: 2.25rem; scroll-margin-top: 1rem; }
 .guide [aria-current] { color: var(--fg); text-decoration: none; }
 .guide code, .guide kbd { font-size: 0.93em; }
@@ -137,10 +143,12 @@ footer {
   line-height: 1.4;
 }
 .manual-toc h2 { margin: 0 0 0.75rem; font-size: 1rem; border: 0; padding: 0; }
+.manual-toc h3 { font-size: 0.95rem; margin: 1rem 0 0; color: #a8eeb0; }
 .manual-toc ul { list-style: none; padding: 0; margin: 0; }
 .manual-toc li { margin: 0.45rem 0; }
 .manual-toc details ul { margin: 0.5rem 0 0.75rem 0.8rem; padding-left: 0.8rem; border-left: 1px solid var(--rule); }
 .manual-toc summary { cursor: pointer; }
+.manual-toc summary:hover { color: var(--link); }
 .manual-toc a { text-decoration: none; }
 .manual-toc a:hover { text-decoration: underline; }
 .manual-text { max-width: 72ch; min-width: 0; overflow-wrap: anywhere; }
@@ -174,18 +182,26 @@ footer {
   white-space: pre;
   overflow-x: auto;
 }
+.command-list {
+  list-style: none;
+  padding: 0;
+  columns: 10rem;
+  font-family: var(--mono);
+  line-height: 2;
+}
+.command-index :target { outline: 2px solid var(--link); }
 .manual-text .RS { margin-left: 1rem; }
 .skip-link { position: absolute; left: -10000px; }
 .skip-link:focus { position: static; }
 @media (max-width: 64rem) {
   .manual-layout { display: block; }
   .manual-toc { position: static; max-height: none; padding: 0 0 2rem; }
-  .manual-toc > ul { columns: 2; column-gap: 1.5rem; }
-  .manual-toc > ul > li { break-inside: avoid; }
+  .manual-toc > div > ul { columns: 2; column-gap: 1.5rem; }
+  .manual-toc > div > ul > li { break-inside: avoid; }
   .manual-text { max-width: 72ch; }
 }
 @media (max-width: 36rem) {
-  .manual-toc > ul { columns: 1; }
+  .manual-toc > div > ul { columns: 1; }
   .manual-toc li { margin: 0.65rem 0; }
   .manual-text pre { padding: 0.65rem; white-space: pre-wrap; }
   .manual-text dd { margin-left: 0.5rem; }

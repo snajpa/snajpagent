@@ -1,0 +1,70 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Files and transfers — snajpagent</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="guide">
+  <a class="skip-link" href="#lesson">Skip to lesson</a>
+  <header>
+    <nav aria-label="Documentation">
+      <a href="index.html">snajpagent</a>
+      <a href="guides.html">Guides</a>
+      <a href="manual.html">Manual</a>
+      <a href="manual.html#command-index">Commands</a>
+    </nav>
+    <p class="position">Guide 4 of 10</p>
+    <h1>Files and transfers</h1>
+  </header>
+  <main id="lesson" tabindex="-1">
+    <p>Start by locating the file. The <em>host</em> runs the agent. The <em>workstation</em>
+      is where you type. They may be different machines. In a browser the host runs the command.</p>
+    <h2 id="inspect">Read a host file yourself</h2>
+    <p>In the classic terminal, use <code>/cat PATH</code> with a small text file. For example,
+      <code>/cat ~/src/parser/README.md</code> opens the file in the pager. Close it to return.
+      In a workspace, use <code>:reports</code> to reopen command output.</p>
+    <h2 id="attach">Stage an image</h2>
+    <p>Choose an image you can share with your model provider. In rollout, enter these commands
+      one at a time. Replace the path with an absolute path on the host. Spaces are literal;
+      leave off quotes. Use the actual file, not a symbolic link.</p>
+    <pre><code>/attach /home/me/screens/empty input.png
+/attachments</code></pre>
+    <p>Check the number and size. To remove an unsent item, use <code>/detach NUMBER</code>.
+      To send it, enter a prompt such as <code>Which field is empty?</code> and press
+      <kbd>Enter</kbd>. An attachment travels with that input, including a queued prompt.
+      Sending a chat message leaves the attachment private.</p>
+    <p>Images go to the provider when sent. Other files use retained references.
+      Ask for a page, sheet range, frame or interval. Inspecting a sample leaves the rest
+      unread. Check support for <a href="manual.html#Document_and_sampled_video_inspection">documents and video</a> in your build.</p>
+    <h2 id="move">Move files between machines</h2>
+    <p>For a configured SSH endpoint with snajpagent on the remote host, run this in the
+      workstation shell. Replace <code>desk</code> with your <a href="machines.html">endpoint</a>.</p>
+    <pre><code>snajpagent remote --ssh desk</code></pre>
+    <dl>
+      <dt>Workstation to host</dt>
+      <dd>In the wrapped session, <code>/receive</code> starts a transfer. Check
+        <code>/attachments</code> before submitting the files. A plain terminal needs
+        <a href="manual.html#Terminal_file_transfers">a compatible transfer client</a>.</dd>
+      <dt>Host to workstation</dt>
+      <dd>Use <code>/send PATH</code> for a regular host file. The transfer sends the actual bytes.
+        Check the receipt for the saved path; the native client defaults to <code>~/Downloads</code>.
+        If the transfer waits, <a href="manual.html#Pending_downloads_and_reattachment">inspect pending downloads</a>
+        before sending another copy.</dd>
+    </dl>
+    <p>Use <code>/s d</code> to detach the terminal on supported hosts. Wait for transfers to finish first.
+      <code>/detach</code> changes the attachment list.</p>
+
+    <h2>Reference</h2>
+    <p><a href="manual.html#Files_and_attachments">Attachment handling</a> ·
+      <a href="manual.html#Files_through_tmux">tmux</a> · <a href="manual.html#Workstation_clipboard">Clipboard</a></p>
+  </main>
+  <footer>
+    <a rel="prev" href="workspace.html">Back: Vim and web</a>
+    <a href="guides.html">All guides</a>
+    <a rel="next" href="voice.html">Next: Voice control</a>
+  </footer>
+</body>
+</html>

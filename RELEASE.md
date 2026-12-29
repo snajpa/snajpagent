@@ -2,6 +2,20 @@
 
 # Release policy
 
+Choose the operation before preparing files:
+
+- **Ship a change:** [version authority](#version-authority),
+  [integration branch](AGENTS.md), [documentation](#documentation-shipment)
+  and [local preview](CONTRIBUTING.md#preview-the-documentation).
+- **Prepare release files:** [tag-driven process](#canonical-tag-driven-release),
+  [staging directory](#staging), [target matrix](#required-matrix),
+  [assets and identity](#assets-and-identity), [evidence](QUALIFICATION.md#release-qualification).
+- **Publish an authorized release:** [website checklist](#website-and-publication-checklist)
+  and [updater channels](#official-updater-builds-and-development-channel).
+
+The `staging` branch holds source changes. The staging directory holds assembled
+release files.
+
 Every new version ships downloadable production binaries for **all implemented
 targets**, not just the host platform. This includes patch releases and
 prereleases. A tag, source push, successful local build, or source-only release

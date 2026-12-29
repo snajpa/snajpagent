@@ -8,18 +8,18 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="guide">
+  <a class="skip-link" href="#lesson">Skip to lesson</a>
   <header>
-    <nav aria-label="Guides">
+    <nav aria-label="Documentation">
       <a href="index.html">snajpagent</a>
-      <a href="sessions.html">Sessions</a>
-      <a href="workspace.html">Workspaces</a>
-      <a href="irc.html">IRC</a>
-      <a href="voice.html" aria-current="page">Voice</a>
+      <a href="guides.html">Guides</a>
       <a href="manual.html">Manual</a>
+      <a href="manual.html#command-index">Commands</a>
     </nav>
+    <p class="position">Guide 5 of 10</p>
     <h1>Voice control</h1>
   </header>
-  <main>
+  <main id="lesson" tabindex="-1">
     <p>Use dictation to edit a prompt before sending it. Use a voice
       conversation to ask about progress, steer work or queue a task.</p>
     <p>Both require audio support and a compatible provider. Audio can leave
@@ -43,6 +43,9 @@
     <p>The terminal confirms when a voice request is queued or accepted as a
       follow-up. The final transcript can arrive later.</p>
 
+    <p>Try asking which task is active. Check rollout before giving another instruction:
+      a voice reply and a completed coding turn are different events. Switch voice off,
+      then check <code>/voice</code> before changing sessions.</p>
     <h2 id="web">Switch panes or use a browser</h2>
     <p>Voice in Vim and the browser requires a POSIX build with Vim and
       audio support. Voice stays with the session where you started it. Muting
@@ -54,10 +57,15 @@
       microphone and speakers. Denying access leaves the host microphone off.</p>
     <p>Closing or reloading the tab stops audio. To reconnect, run
       <code>/voice on</code> again and grant microphone access.</p>
+
+    <h2>Reference</h2>
+    <p><a href="manual.html#Voice_conversations">Voice providers and privacy</a> ·
+      <a href="manual.html#Dictation_and_playback">Dictation and playback</a></p>
   </main>
   <footer>
-    <a href="manual.html#Voice_conversations">Voice providers and privacy</a>
-    <a href="manual.html#Dictation_and_playback">Dictation and playback</a>
+    <a rel="prev" href="files.html">Back: Files and transfers</a>
+    <a href="guides.html">All guides</a>
+    <a rel="next" href="irc.html">Next: Agent swarms over IRC</a>
   </footer>
 </body>
 </html>

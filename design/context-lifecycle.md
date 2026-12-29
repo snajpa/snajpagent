@@ -12,6 +12,9 @@ defines the native layout, paired replacement checkpoints, indexes and grouped I
 Current source creates native sessions. Embedded checkpoints and JSONL record
 navigation described here apply to retained legacy sessions.
 
+For a resume problem, compare the [session on disk](session-storage.md) with the
+context rebuilt here. For another turn after recovery, check [goal continuation](goals.md#continuation-and-recovery).
+
 ## Requirements
 
 Durable journal length and lifetime event count have no application quota.

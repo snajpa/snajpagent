@@ -1026,6 +1026,7 @@ class WorkspaceTests(unittest.TestCase):
         child = self.start('-N', 'only-help')
         child.command('help; only')
         child.repaint_until(b'q or :q')
+        child.repaint_until(b'/help for session commands')
         child.finish()
         child = self.start('--resume', 'only-help', expect=b'q or :q')
         child.command('q')

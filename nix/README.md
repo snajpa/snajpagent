@@ -7,6 +7,10 @@ ARM64. It tracks the NixOS 26.11 stable release branch. Install Nix with the
 `nix-command` and `flakes` experimental features
 enabled, then enter the shell from this checkout:
 
+Check the [dependency profile](#dependency-profile) before comparing a local
+build with a download. For a pin change, run the [Nix checks](#checks-and-updates).
+For standalone builds, use the [target inventory](../DEPENDENCIES.md).
+
 ```sh
 nix develop
 ./configure --debug --require-av --require-pdf --require-audio-device

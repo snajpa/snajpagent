@@ -8,18 +8,18 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="guide">
+  <a class="skip-link" href="#lesson">Skip to lesson</a>
   <header>
-    <nav aria-label="Guides">
+    <nav aria-label="Documentation">
       <a href="index.html">snajpagent</a>
-      <a href="sessions.html">Sessions</a>
-      <a href="workspace.html" aria-current="page">Workspaces</a>
-      <a href="irc.html">IRC</a>
-      <a href="voice.html">Voice</a>
+      <a href="guides.html">Guides</a>
       <a href="manual.html">Manual</a>
+      <a href="manual.html#command-index">Commands</a>
     </nav>
+    <p class="position">Guide 3 of 10</p>
     <h1>Vim and web</h1>
   </header>
-  <main>
+  <main id="lesson" tabindex="-1">
     <p>A session holds one agent and its history. A workspace saves the
       arrangement of panes. Several panes can show the same session.</p>
     <p>These examples use a POSIX build with Vim support.</p>
@@ -41,6 +41,19 @@
       <code>/s d</code> first. To move it from a different workspace,
       use <code>:session detach</code> in the old pane. Then retry the attachment.</p>
 
+    <h2 id="read">Read without sending a prompt</h2>
+    <p>Press <kbd>Esc</kbd> before a colon command. In NORMAL mode try <code>:help</code>.
+      Press <kbd>q</kbd> to get back. Use <code>:sessions</code> to select a session,
+      then <kbd>o</kbd> to inspect history without taking control. Move with <kbd>j</kbd>
+      and <kbd>k</kbd>. Search with <kbd>/</kbd>, then <kbd>n</kbd> for the next match.</p>
+    <p>Press <kbd>i</kbd> in the attached session to enter INSERT. Now <code>/status</code>
+      is a session command. Use <kbd>Esc</kbd> then <code>:reports</code> to find earlier
+      command output. Check the mode and focused pane before sending new work.</p>
+    <p>To practice moving a running session into this layout, use <code>/s d</code> in its
+      standalone terminal. Get the ID with <code>snajpagent -l 0</code> in your shell.
+      In the workspace, split, then enter <code>:attach ID</code> in the new pane.
+      Compare <code>/session</code> in INSERT with the ID you noted.</p>
+
     <h2 id="save">Save and leave</h2>
     <dl>
       <dt><code>:w</code> or <code>:wa</code></dt><dd>Save the focused session or save the layout and all drafts, respectively.</dd>
@@ -51,9 +64,9 @@
     <p>Append <code>!</code> to <code>:wq</code> or <code>:wqa</code> to interrupt
       busy agents after saving.</p>
     <p><strong>Upgrading from 0.99.9?</strong> Replace <code>:qa!</code> with
-      <code>:wqa!</code> to save and stop all workspace agents. In 0.99.10,
+      <code>:wqa!</code> to save and stop all workspace agents. Since 0.99.10,
       <code>:qa!</code> detaches without a final save. Use <code>:qa</code>
-      to save and detach on either version.</p>
+      to save and detach across versions.</p>
     <pre><code>snajpagent vm --resume review</code></pre>
     <p>On Linux and macOS, resume restores the splits, focus and drafts. Each
       session pane follows live output. Running agents reattach and stopped
@@ -84,11 +97,16 @@
       <code>-w 0</code> for a free port or <code>--no-web</code> to return to
       the terminal:</p>
     <pre><code>snajpagent vm --no-web --resume review</code></pre>
+
+    <h2>Reference</h2>
+    <p><a href="manual.html#Vim_workspace">Workspace commands</a> ·
+      <a href="manual.html#Browser_terminal">Browser and SSH</a> ·
+      <a href="irc.html">Agent swarms</a></p>
   </main>
   <footer>
-    <a href="manual.html#Vim_workspace">Workspace commands</a>
-    <a href="manual.html#Browser_terminal">Browser and SSH</a>
-    <a href="irc.html">Agent swarms</a>
+    <a rel="prev" href="controls.html">Back: Control a turn</a>
+    <a href="guides.html">All guides</a>
+    <a rel="next" href="files.html">Next: Files and transfers</a>
   </footer>
 </body>
 </html>

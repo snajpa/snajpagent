@@ -2,6 +2,12 @@
 
 # Architecture
 
+For a first trace, follow the [session owner](#session-owners-and-frontends),
+[request projection](#request-projection), [stream](#response-stream),
+[tool dispatch](#tools) and [storage](#storage). A retry returns to
+[request preparation](#failure-and-retry); a new frontend can attach without
+rebuilding the owner. See the [design map](README.md) for related contracts.
+
 The common context requirements and transition rules are maintained in
 [Context lifecycle](context-lifecycle.md). Component details below must agree
 with that contract across live operation, checkpoint restore and history tools.
@@ -9,6 +15,8 @@ The [binary storage design](session-storage.md) defines replacement checkpoints
 and indexed history. Current source creates native sessions and opens them
 through bounded checkpoint admission. Existing JSONL sessions retain their legacy
 recovery path until explicitly converted. Release 0.99.8c uses that legacy format.
+
+## Session owners and frontends
 
 The [Vim workspace and pager-retention design](vim-mode.md) provides an explicit
 full-screen window manager. Each attached POSIX pane runs an independent ordinary
@@ -52,6 +60,8 @@ with that absolute path immediately after the compact output. The notice is
 rebuilt during replay and does not modify the provider-produced compact output
 or its recorded hash and token count.
 
+### Naming and selecting a session
+
 `session_named` records a session's display name in the journal. The checkpoint's
 existing string table retains it; older checkpoints have no name. `-N` names new
 sessions and selects an exact name for attach/resume. Name lookup reads snapshots
@@ -89,6 +99,8 @@ journal suffix before checkpoint recent events and stop at their snapshot;
 older checkpoints fall back to verified journal traversal. Metadata parsing
 stops before history.
 Stored sessions retain their last recorded topology and identities.
+
+### Monitoring
 
 Owner observability is file-backed under `$DOTDIR/metrics`. Each owner writes
 `<session-id>.prom` by syncing a temporary file and atomically replacing the
@@ -152,6 +164,8 @@ apply on subsequent request snapshots without changing an in-flight request.
 
 ## Runtime Loop
 
+### Request projection
+
 Input timing, steering boundaries, recovery/correction notices and process
 closure records travel as labelled host conversation data. Current process,
 goal, display, banner and work-note facts form a labelled snapshot at the
@@ -199,6 +213,8 @@ The engine retains that projection through its response cycle, including hashes,
 byte counts and request views, rather than copying it into unrelated locals.
 Mutable session state is staged once per event and adopted only after durable
 append; a failed append leaves the live session unchanged.
+
+### Storage and request admission
 
 New sessions use native storage. Legacy JSONL format-4 checkpoints and format-2/3
 records remain readable; checkpoint creation preserves their original prefix.
@@ -248,6 +264,8 @@ receives the immediate-steer boundary and input timing metadata. Live requests,
 durable replay and compaction use this same ordering, including journals whose
 snapshots were recorded between a tool start and finish. Journal order remains
 unchanged; replay preserves the recorded result and its matching call identity.
+
+### Capacity and compaction
 
 Capacity resolution keeps an advertised normal working window distinct from a
 larger maximum context on the same source. The normal window is the usable hard
@@ -299,6 +317,8 @@ control pending; turn completion and resume revisit it. Provider errors retain
 old context and keep the interactive session available for retry. Journal-write
 failures keep the control pending and stop further admission.
 
+### Response stream
+
 The stream decoder validates response creation, output structure, public
 text/refusals, function arguments, reasoning completion and terminal success
 or failure. Completed reasoning items remain bounded provider continuation
@@ -341,6 +361,8 @@ Historical starts without a scope retain their monotonic-boundary validation,
 and legacy unbound compact records retain their existing behavior. The private
 0600 journal retains plaintext reasoning when supplied by the provider. Display/history and redacted protocol traces
 omit reasoning payloads, while token usage remains available.
+
+### Failure and retry
 
 Read `provider_errors[]` in `src/provider_retry.c` across a row to see what
 happens on the primary, on fallback, and during counting or compaction.
@@ -432,6 +454,8 @@ publishes idle or acknowledges an editor-only cancellation with an active prompt
 Automatic compaction announces its work before source
 preparation, including when the provider supplies no visible summary deltas.
 
+### Goals and tool calls
+
 An active persistent goal schedules another ordinary turn after a normal final
 answer. Durable queued user turns take precedence over that continuation.
 All goal states remain projected during queued and read-only turns with an
@@ -479,10 +503,12 @@ Tool effects use the existing admitted-call lifecycle. Before a tool runs, snajp
 durable start event. After the tool finishes, snajpagent records the bounded
 result and sends that result into the next provider cycle.
 
-`/ro QUERY` selects a per-turn read-only toolset: `list_files`, `read_file`,
-and `grep`, implemented in `tools_read.c` using native file/directory APIs and
-POSIX regex, with no subprocesses, plus the same provider-hosted `web_search`
-available in ordinary turns. Hosted search is executed by the provider, not
+### Read-only turns
+
+`/ro QUERY` restricts execution for one turn. The model still sees the
+[tool catalog](tool-capabilities.md). Native inspection includes `list_files`,
+`read_file` and `grep`, implemented in `tools_read.c` using native file and
+directory APIs and POSIX regex, without subprocesses. Hosted search is executed by the provider, not
 the local dispatcher; it sends queries to the provider and depends on its
 model/tool support. Both file and web contents are untrusted data.
 The existing `turn_started`,
@@ -492,13 +518,13 @@ and queued origin from the durable turn-start event and clears both on closure.
 The application dispatcher rejects every non-read-only tool before lifecycle,
 IRC, fixture, and ordinary handlers. A forged local function named
 `web_search` is rejected by the response graph before dispatch.
-Request/count/accounting tool schemas expose the three native
-functions and the hosted search tool only. A fresh read-only controller
-survives compaction; no active
+A fresh read-only controller survives compaction; no active
 goal or IRC-reply controller is projected in this mode. See the manual for
 literal path handling, no-follow semantics, regular-text requirements, and
 fixed pagination/scan/output bounds. This is a capability restriction, not a
 filesystem confidentiality sandbox or a freeze of independent processes.
+
+### Steering and command concurrency
 
 The active input pump admits queued UI and IRC events during provider streams
 and tool execution. Independent UI and IRC owners service the terminal and

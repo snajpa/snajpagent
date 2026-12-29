@@ -2,6 +2,19 @@
 
 # Pager retention and the Vim workspace
 
+The [workspace walkthrough](../README.md#vim-workspaces) covers operation.
+Use the first four sections for the browser, live layout and current pane
+implementations. The [numbered design](#1-outcome-and-decisions) retains
+the original failure analysis, alternatives and implementation sequence.
+
+| Investigate | Follow the boundary |
+| --- | --- |
+| A focused key or mouse event | [Browser](#browser-terminal) → [attached panes](#attached-terminal-panes) → [interaction](#8-interaction-contract) |
+| An owner that is already running | [Selection](#43-agent-session-and-buffer-pickers) → [authority](#61-endpoint-and-authority) → [view protocol](session-view.md) |
+| A lost reply or draft | [Conversation frontend](#conversation-frontend-and-drafts) → [routing](#51-irc-connections-channels-and-direct-queries) → [history](#7-history-projection-and-retention) |
+| Quitting and restoring | [Quit semantics](#84-windows-and-quit-semantics) → [saved state](#42-saved-state-and-workspace-listing) |
+| Copy and paste | [Selection](#selection-and-copy) → [clipboard and transport](#10-clipboard-and-transport-behavior) |
+
 A **session** is one agent run, with its own owner, model context and history. A
 **workspace** is the saved Vim layout containing panes that view sessions and
 conversations. A **pane/window** is a view, so two panes can share one session.
@@ -209,6 +222,8 @@ inactive prompts use the cyan reverse style. Automatic frame updates cover curso
 without depending on a later key or a forced redraw.
 
 
+### Transcript projection and input
+
 Presentation checkpoint: transcript projection sends typed journal content through
 `render.c`, which supplies the standalone text, wrapping and styles to a typed
 workspace sink. The grid consumes inert text and style runs; provider escape
@@ -258,6 +273,8 @@ A permanent two-pane regression and the retained 2 GiB Linux fixture cover live
 completion, cancellation, tiny resize and idle behavior; measurements are in
 [QUALIFICATION.md](../QUALIFICATION.md).
 
+### Platform and transfer adapters
+
 Windows adapter checkpoint: the private in-process channel and direct semantic
 server share SV/1 framing, validation, draft revisions and admission receipts with
 native owners. One queued frame per direction preserves backpressure; peer loss
@@ -302,6 +319,8 @@ When Screen or tmux retains the VM after tunnel loss, a new native wrapper can
 reattach to that same workspace. Ctrl-C ends the previous terminal transaction;
 its receipt resolves before an explicit new /receive. Both splits and the newer
 draft survive; the successful retry retains its file until private submission.
+
+### Cross-session commands and activity
 
 Cross-session command checkpoint: qualified /query, /msg, /notice, /chat, /join,
 /part and /connections resolve a saved session name or unique ID prefix in the
@@ -362,6 +381,8 @@ or a query's peer/local identity; an unmatched mention can cycle conversations.
 Vim INSERT uses the standalone Tab completion, Ctrl-P/Ctrl-N history and Ctrl-R
 reverse search through the shared terminal input engine.
 Roster changes beyond abbreviated status text still reach completion.
+
+### Channel state and delivery receipts
 
 External channel-state checkpoint: each client identity keeps separate channel
 membership, names and topics. JOIN/PART/KICK are channel-scoped; NICK/QUIT update
@@ -424,6 +445,8 @@ same states. A send to the local nick suppresses its separate delivered self-cop
 when echo-message supplies the receipt. Operator queries remain private in both
 interfaces, including builds with WITH_VM=0.
 
+### Conversation frontend and drafts
+
 Conversation frontend checkpoint: version11 workspace snapshots retain exact
 query, channel and connection routes per window and separate draft/editor/pending state per buffer,
 with one owner connection per session. Earlier flat rollout snapshots remain
@@ -448,6 +471,8 @@ Classic tabs keep drafts through both cycle directions. VM channel history inclu
 both local roles and compatible legacy room records while excluding private queries.
 Version11 reads earlier snapshots; exact five-key query routes remain compatible.
 Qualified buffer addresses resolve saved session names and select operator buffers.
+
+### Selection and copy
 
 Selection checkpoint: character, line and rectangular transcript/report selection
 now uses original source endpoints and a pinned history boundary. The background
@@ -482,6 +507,8 @@ retain pointers to edited trees. SGR button-motion reporting is runtime-toggleab
 with :set mouse/nomouse and is restored through terminal handoffs.
 Clipboard publication and IRC/remote integration are implemented below;
 platform qualification remains active.
+
+### Asynchronous paging and retention
 
 Implementation checkpoint: asynchronous pager ownership and retained rendering
 are implemented in this branch. Held-pager regressions cover IRC delivery and

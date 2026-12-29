@@ -7,6 +7,10 @@ selection. The cache is only a convenience catalog. A model identifier supplied
 by the user is trusted, is not checked against that catalog, and is passed to
 the selected provider even when it is absent from the cache.
 
+For a missing model, check [provider setup](authentication.md#setup-and-account-selection)
+first. For a model that appears but fails at request time, check the owner's
+[credential snapshot](authentication.md#credential-storage-and-locking).
+
 ## Dotdir And Files
 
 snajpagent has one private application directory, called the **dotdir**:

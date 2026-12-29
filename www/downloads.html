@@ -15,25 +15,21 @@
     <p><strong>0.99.11</strong> · December 29, 2026 · Latest stable</p>
     <nav aria-label="Project">
       <a href="index.html">Home</a> · <a href="sessions.html">Quick start</a> ·
-      <a href="manual.html">Manual</a> ·
+      <a href="guides.html">Guides</a> · <a href="manual.html">Manual</a> ·
       <a href="https://github.com/snajpa/snajpagent/releases">Older releases</a>
     </nav>
   </header>
   <main>
-    <p>Choose your OS and architecture. Download the executable, then verify its
+    <nav aria-label="Operating systems">
+      <a href="#linux">Linux</a> · <a href="#macos">macOS</a> · <a href="#windows">Windows</a> ·
+      <a href="#freebsd">FreeBSD</a> · <a href="#openbsd">OpenBSD</a> · <a href="#netbsd">NetBSD</a>
+    </nav>
+    <p>Expand your OS and choose your architecture. Download the executable, then verify its
       <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/SHA256SUMS">SHA-256</a>.
       <a href="https://github.com/snajpa/snajpagent/releases/tag/0.99.11">Symbols and release notes</a>.</p>
-    <p>Companion downloads:
-      <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/snajpagent.1">manual source</a> ·
-      <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/snajpagent-0.99.11-source.tar.gz">application source</a> ·
-      <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/snajpagent-0.99.11-dependency-sources.tar.gz">dependency sources and patches</a> ·
-      <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/THIRD_PARTY_NOTICES.txt">dependency license notices</a> ·
-      <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/COPYING">GPL-2.0 license</a>.</p>
-    <p>Resident voice notices:
-      <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/snajpagent-0.99.11-linux-x86_64-notices.tar.gz">Linux x86-64</a> ·
-      <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/snajpagent-0.99.11-macos-arm64-notices.tar.gz">Mac Apple Silicon</a> ·
-      <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/snajpagent-0.99.11-macos-x86_64-notices.tar.gz">Mac Intel</a> ·
-      <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/snajpagent-0.99.11-macos-universal-notices.tar.gz">Mac universal</a>.</p>
+    <p>Follow the <a href="manual.html#Choose_a_download">verification and installation steps</a>.
+      Run <code>snajpagent -V</code>, then <a href="sessions.html#practice">try a local session</a>.
+      See also <a href="#companions">source and notices</a> and <a href="#build-features">build features</a>.</p>
     <p>Check the <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/QUALIFICATION.md">test coverage and limitations</a>
       for this release. Before upgrading a Vim workspace, see the
       <a href="#changelog">new quit commands</a>.</p>
@@ -268,6 +264,20 @@
         <p><a href="manual.html#Install_on_NetBSD">Install on NetBSD</a></p>
       </div>
     </details>
+    <section aria-labelledby="companions">
+      <h2 id="companions">Source and notices</h2>
+      <p>Companion downloads:
+        <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/snajpagent.1">manual source</a> ·
+        <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/snajpagent-0.99.11-source.tar.gz">application source</a> ·
+        <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/snajpagent-0.99.11-dependency-sources.tar.gz">dependency sources and patches</a> ·
+        <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/THIRD_PARTY_NOTICES.txt">dependency license notices</a> ·
+        <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/COPYING">GPL-2.0 license</a>.</p>
+      <p>Resident voice notices:
+        <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/snajpagent-0.99.11-linux-x86_64-notices.tar.gz">Linux x86-64</a> ·
+        <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/snajpagent-0.99.11-macos-arm64-notices.tar.gz">Mac Apple Silicon</a> ·
+        <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/snajpagent-0.99.11-macos-x86_64-notices.tar.gz">Mac Intel</a> ·
+        <a href="https://github.com/snajpa/snajpagent/releases/download/0.99.11/snajpagent-0.99.11-macos-universal-notices.tar.gz">Mac universal</a>.</p>
+    </section>
     <section aria-labelledby="build-features">
       <h2 id="build-features">Build features</h2>
       <p>This matrix describes the <strong>0.99.11 downloads above</strong>, including

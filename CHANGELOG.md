@@ -2,7 +2,16 @@
 
 # Changelog
 
+Compare [current source](#unreleased) with [0.99.11](#09911--december-29-2026),
+[0.99.10](#09910--december-26-2026) or [0.99.9](#0999--november-8-2026).
+For a specific build, check its [release notes](RELEASE-NOTES.md) and
+[test coverage](QUALIFICATION.md).
+
 ## Unreleased
+
+- Learn the controls in a [practice session](DOCUMENTATION.md#practice-without-a-provider).
+  The guides now cover ten tasks. Use `-h`, `/help` or `:help` at the matching
+  prompt and look up slash commands by name in the web manual.
 
 - Switch windows from a sidebar on iPad and Android tablets. Expand one
   pane to read it at full width and return to the same split layout.

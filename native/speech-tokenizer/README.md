@@ -19,3 +19,7 @@ against its pinned reference before changing the tokenizer asset.
 
 The implementation is GPL-2.0-only under the repository's `COPYING`. It contains no
 implementation code from the reference tokenizer or SentencePiece libraries.
+
+To check tokenization in the [resident speech library](../speech/README.md),
+run the [library checks](../speech/README.md#build-and-check) and compare
+[model load errors](../speech/README.md#model-files-and-errors).

@@ -8,64 +8,56 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="guide">
+  <a class="skip-link" href="#lesson">Skip to lesson</a>
   <header>
-    <nav aria-label="Guides">
+    <nav aria-label="Documentation">
       <a href="index.html">snajpagent</a>
-      <a href="sessions.html" aria-current="page">Sessions</a>
-      <a href="workspace.html">Workspaces</a>
-      <a href="irc.html">IRC</a>
-      <a href="voice.html">Voice</a>
+      <a href="guides.html">Guides</a>
       <a href="manual.html">Manual</a>
+      <a href="manual.html#command-index">Commands</a>
     </nav>
+    <p class="position">Guide 1 of 10</p>
     <h1>First session</h1>
   </header>
-  <main>
-    <p><a href="downloads.html">Download</a> the executable for your system.
-      Follow the <a href="manual.html#Choose_a_download">installation instructions</a>
-      to check its SHA-256 and put it on your PATH.</p>
-    <p>Start a session named <code>build</code>. On first use, select a provider
-      and a model, then sign in.</p>
-    <pre><code>snajpagent -N build</code></pre>
-    <p>Tools run with your account’s permissions. They can read files, write
-      changes and run commands without asking first.</p>
-
+  <main id="lesson" tabindex="-1">
+    <p>A session holds one conversation, its working directory and its history.
+      <a href="downloads.html">Choose a download</a>, <a href="manual.html#Choose_a_download">check the checksum</a>
+      and put the executable on your PATH. Run <code>snajpagent -V</code> in a shell to check it.</p>
+    <p>Use a separate account if you need isolation. An agent can read and write files
+      and run programs with your permissions without asking first.</p>
+    <h2 id="practice">Try the controls without a provider</h2>
+    <p>Optional, in a POSIX shell. Start with an empty private configuration.
+      Keep this shell open: <code>lab</code> holds the path to your practice session.</p>
+    <pre><code>lab=$(mktemp -d "$HOME/snag.XXXXXXXX") &amp;&amp;
+(umask 077; : &gt; "$lab/config.ini") &amp;&amp;
+snajpagent --dotdir "$lab" -m none -N practice</code></pre>
+    <ol>
+      <li>Look for <code>none</code> in the prompt. Local controls work. The program discards model input.</li>
+      <li>Type <code>/session</code> and press <kbd>Enter</kbd>. Note the ID. Try <code>/help</code>.
+        If a pager opens, close it to return to the prompt (<kbd>q</kbd> in less).</li>
+      <li>Type <code>/exit</code>. Wait for the resume hint and your shell prompt.</li>
+    </ol>
+    <p>In the same shell, list the sessions. You should see <code>practice</code> marked
+      <code>stored</code>. Reopen it with the second command.</p>
+    <pre><code>snajpagent --dotdir "$lab" -l
+snajpagent --dotdir "$lab" -m none --resume -N practice</code></pre>
+    <p>Check <code>/session</code> again. The same ID means you recovered your session.
+      Use <code>/exit</code> to finish. Its files stay in <code>$lab</code>.</p>
     <h2 id="prompt">Give the agent a task</h2>
-    <p>The main view is called <em>rollout</em>. The agent starts in your
-      home directory. Give it the project path and a specific result to check.</p>
-    <pre><code>In ~/src/parser, add a test for empty input.
-Run it and show the result.</code></pre>
-    <p>Press <kbd>Enter</kbd> to send. While work is in progress, send a
-      correction with <kbd>Enter</kbd> or queue an ordinary follow-up with
-      <kbd>Tab</kbd> at the end of the line.</p>
-    <dl>
-      <dt><code>/verbose 1</code></dt>
-      <dd>Show tool calls. Use <code>/verbose 2</code> for previews or <code>/verbose 0</code> for conversation only.</dd>
-      <dt><code>/history 5</code></dt>
-      <dd>Read the last five turns.</dd>
-      <dt><code>/ro Where is the parser defined?</code></dt>
-      <dd>Ask a read-only question. The agent can inspect files but cannot run commands or edit them.</dd>
-      <dt><code>/help</code></dt>
-      <dd>List commands and keys.</dd>
-    </dl>
-
-    <h2 id="speed">Choose a service tier</h2>
-    <p>Run <code>/model list</code> to see which models advertise Ultrafast.
-      To keep your current model and request
-      Ultrafast, use <code>/fast ultra</code>. Use <code>/fast on</code>
-      for priority or <code>/fast off</code> for standard service.
-      Availability and cost depend on your provider.</p>
-    <p>After a reply, use <code>/status</code> to compare the requested and
-      reported tiers and check the time to first output. The
-      <a href="manual.html#Choose_a_service_tier">service tier reference</a>
-      explains what the provider’s labels mean.</p>
-
-    <h2 id="goals">Keep a task running</h2>
-    <p>A normal prompt ends with a final reply. A goal lets the agent
-      continue across turns. State the condition for completion.</p>
-    <pre><code>/goal Fix the empty-input case and run the parser tests.</code></pre>
-    <p>Use <code>/goal</code> to check progress. Append an ID to <code>/goal pause</code>
-      or <code>/goal resume</code> to select one goal. Pausing a goal lets
-      running commands finish. A blocked goal shows what it needs.</p>
+    <p>Start a new session with your normal configuration. In your shell:</p>
+    <pre><code>snajpagent -N build</code></pre>
+    <p>Choose a provider, sign in and pick a model if prompted. If you already
+      have an unnamed session open after setup, use <code>/session name build</code> there.</p>
+    <p>Use <code>/rollout</code> for the local conversation. Check <code>/status</code>
+      for the selected model. A new session starts in your home directory.
+      Replace the path below with a project you can share with your provider, then type:</p>
+    <pre><code>/ro In ~/src/parser, which file describes how to run tests?</code></pre>
+    <p>This read-only turn can inspect files. It cannot run commands or edit the project.
+      Check the answer against the file. Try <code>/history 1</code> to read that exchange again.</p>
+    <p>Ready to run the tests? Use <code>/verbose 1</code> to show tool calls, then enter an ordinary prompt:</p>
+    <pre><code>Run the documented tests in ~/src/parser. Report failures.</code></pre>
+    <p>Look for the command and its result. Ask for the exit status if the outcome is unclear.
+      Use <code>/verbose 0</code> to return to conversation only.</p>
 
     <h2 id="detach">Leave and reconnect</h2>
     <p>On Linux and macOS, enter <code>/s d</code> in an interactive ANSI
@@ -79,16 +71,20 @@ snajpagent --attach -N build</code></pre>
       <code>snajpagent --resume -N build</code>. Active goals can continue
       on resume. Pause them before exit to keep them paused.</p>
 
-    <h2>Run a single prompt</h2>
-    <pre><code>snajpagent -e -- 'List the build targets in ~/src/parser' &gt; targets.txt</code></pre>
-    <p>The reply goes to standard output. Diagnostics and the resume command
-      go to standard error. Check the <a href="manual.html#Exit_status">exit status</a>
-      before using the result.</p>
+    <h2 id="goals">What happens after a reply?</h2>
+    <p>An ordinary task ends with a final reply. Learn to <a href="controls.html#goals">set a goal</a>
+      to continue across turns, or <a href="automation.html">run one prompt from a script</a>.</p>
+    <h2 id="speed">Change the model or service tier</h2>
+    <p>Use <code>/model list</code> to see available choices. See
+      <a href="settings.html#speed">service tiers and cost</a> before changing speed.</p>
+
+    <h2>Reference</h2>
+    <p><a href="manual.html#Getting_started">Getting started</a> ·
+      <a href="manual.html#Troubleshooting">Troubleshooting</a></p>
   </main>
   <footer>
-    <a href="manual.html#Getting_started">Getting started</a>
-    <a href="manual.html#Troubleshooting">Troubleshooting</a>
-    <a href="workspace.html">Vim and web</a>
+    <a href="guides.html">All guides</a>
+    <a rel="next" href="controls.html">Next: Control a turn</a>
   </footer>
 </body>
 </html>
