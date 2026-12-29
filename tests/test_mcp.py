@@ -1352,6 +1352,8 @@ class MCPTests(unittest.TestCase):
         self.assertIn(b'client_secret', failed.stderr)
         self.assertNotIn(b'Waiting for the loopback', failed.stderr)
         self.policy = 'client_secret = "fixture-client-secret"\n'
+        # Literal credentials require a private file, regardless of the caller's umask.
+        self.config.chmod(0o600)
         self.write_config()
         self.login()
         self.assertEqual(self.server.tokens[-1][1]['client_secret'], ['fixture-client-secret'])
