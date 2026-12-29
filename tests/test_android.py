@@ -229,7 +229,9 @@ class Emulator:
         self.shell('input text ' + name + '; sleep .4')
         self.tap('Create')
         self.hide_keyboard()
-        wait(lambda: f'{tab}  {name}' in self.ui(), 'named session missing')
+        title = f'{tab}  {name}'
+        ui = wait(lambda: tree if title in (tree := self.ui()) else None, 'named session missing')
+        assert ui['Switch session'][2] <= ui[title][0] < ui[title][2] <= ui['New session'][0]
 
     def swarm(self):
         self.new(4, 'lead')
@@ -376,10 +378,42 @@ class Emulator:
         self.shell('input keyevent ESCAPE; sleep .5')
         self.enter(':sp')
         self.enter(':sessions')
+        before = self.pids()
         self.shell('wm size 1800x1280; wm density 240; sleep 2')
-        assert '3  sessions' in self.ui() and '2  orbit' in self.ui()
+        self.hide_keyboard()
+        ui = self.ui()
+        assert 'Hide sidebar' in ui and 'All sessions' in ui
+        left = ui['Workspace terminal'][0]
+        for name in ['1  review', '2  orbit', '3  sessions']:
+            x, y, right, bottom = ui[name]
+            assert right <= left and bottom - y >= 72, (name, ui[name])
         self.shot('tablet')
+        self.tap('1  review')
+        self.tap('Expand pane')
+        ui = self.ui()
+        assert 'Show splits' in ui and any('Stream complete.' in k for k in ui)
+        assert not any('Ready for another prompt.' in k for k in ui)
+        self.shot('expanded')
+        self.tap('Hide sidebar')
+        ui = self.ui()
+        assert 'Show sidebar' in ui and ui['Workspace terminal'][0] < left
+        self.tap('2  orbit')
+        assert any('Ready for another prompt.' in k for k in self.ui())
+        self.shot('wide-tabs')
+        self.tap('Show sidebar')
+        self.tap('Show splits')
+        assert any('Ready for another prompt.' in k and 'Stream complete.' in k for k in self.ui())
+        self.shot('restored-split')
+        self.shell('wm size 1280x1800; sleep 2')
+        self.tap('Edit')
+        ui = self.ui()
+        assert 'Hide sidebar' in ui and 'Esc' in ui and 'Enter' in ui
+        self.shot('portrait')
         self.shell('wm size reset; wm density reset; sleep 2')
+        ui = self.ui()
+        assert 'Hide sidebar' not in ui and 'Expand pane' not in ui and '2  orbit' in ui
+        assert self.pids() == before, 'resize restarted a live session'
+        print('PASS: tablet sidebar, expand, switch, restore splits, portrait keyboard and compact tabs', flush=True)
         self.tap('2  orbit')
         self.hide_keyboard()
         self.shell('input keyevent ESCAPE; sleep .4')

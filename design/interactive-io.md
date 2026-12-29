@@ -39,9 +39,10 @@ the user encounters it.
 
 ### iOS terminal
 
-On iPad the sidebar and the tab strip focus the same window IDs. The sidebar
-leaves at least 600 points for the terminal. Expanding a pane sends the
-existing narrow projection even if the row and column counts stay the same.
+On iPad and Android the sidebar and the tab strip focus the same window
+IDs. The sidebar leaves at least 600 points or dp for the terminal. Expanding
+a pane sends the existing narrow projection even if the row and column
+counts stay the same.
 Focus follows the selected window across projections. The split tree and
 session ownership stay with the workspace.
 

@@ -34,7 +34,7 @@ final class TerminalView extends View {
     private final float margin;
     private Screen frame;
     private int rows, columns;
-    private boolean wide, ctrl;
+    private boolean wide, expanded, ctrl;
     private float scroll;
     private int anchor = -1, end;
 
@@ -99,11 +99,16 @@ final class TerminalView extends View {
         geometry(width, height);
     }
 
+    void expand(boolean value) {
+        expanded = value;
+        geometry(getWidth(), getHeight());
+    }
+
     private void geometry(int width, int height) {
         if (width <= 0 || height <= 0) return;
         int cols = Math.max(1, Math.min(1024, (int)((width - 2 * margin) / cell)));
         int count = Math.max(1, Math.min(512, (int)((height - 2 * margin) / line)));
-        boolean split = width >= activity.dp(600) && count >= 12;
+        boolean split = !expanded && width >= activity.dp(600) && count >= 12;
         if (columns == cols && rows == count && wide == split) return;
         columns = cols;
         rows = count;

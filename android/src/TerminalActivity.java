@@ -47,7 +47,11 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
     private static final int ACCENT = 0xff74dacc, MUTED = 0xffb3bec9, PANEL = 0xff192028;
     private TerminalService service;
     private TerminalView terminal;
-    private LinearLayout tabs;
+    private LinearLayout tabs, sidebar, windows;
+    private ScrollView list;
+    private TextView toggle, expand, current;
+    private boolean collapsed, expanded, reveal;
+    private int available;
     private HorizontalScrollView strip;
     private TextView edit, editKey, ctrl, message, sessions, plus, mic, shortcut, mute, off, keyboard;
     private ScrollView intro;
@@ -90,11 +94,33 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (state != null) {
+            collapsed = state.getBoolean("collapsed");
+            expanded = state.getBoolean("expanded");
+        }
+        LinearLayout columns = new LinearLayout(this) {
+            @Override protected void onMeasure(int width, int height) {
+                int space = MeasureSpec.getSize(width) - getPaddingLeft() - getPaddingRight();
+                if (available != space) {
+                    available = space;
+                    reveal = true;
+                    arrange();
+                }
+                super.onMeasure(width, height);
+            }
+
+            @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+                super.onLayout(changed, l, t, r, b);
+                // A posted callback can run before a new tab has a measured position.
+                if (reveal || changed) revealActive();
+                reveal = false;
+            }
+        };
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
-            root.setOnApplyWindowInsetsListener((v, insets) -> {
+            columns.setOnApplyWindowInsetsListener((v, insets) -> {
                 android.graphics.Insets edges = insets.getInsets(WindowInsets.Type.systemBars() |
                     WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 v.setPadding(edges.left, edges.top, edges.right, edges.bottom);
@@ -111,6 +137,11 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
             });
         }
         LinearLayout header = row();
+        toggle = button(header, "", () -> {
+            collapsed = !collapsed;
+            arrange();
+        });
+        toggle.setCompoundDrawablesWithIntrinsicBounds(R.drawable.sidebar, 0, 0, 0);
         sessions = button(header, "", this::switcher);
         sessions.setCompoundDrawablesWithIntrinsicBounds(R.drawable.sessions, 0, 0, 0);
         sessions.setContentDescription("Switch session");
@@ -119,6 +150,15 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
         strip.setHorizontalScrollBarEnabled(false);
         strip.addView(tabs);
         header.addView(strip, new LinearLayout.LayoutParams(0, -2, 1));
+        current = new TextView(this);
+        current.setTextSize(17);
+        current.setTextColor(0xffdae2ea);
+        current.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        current.setSingleLine(true);
+        current.setEllipsize(TextUtils.TruncateAt.END);
+        current.setPadding(dp(8), 0, dp(8), 0);
+        header.addView(current, new LinearLayout.LayoutParams(0, -2, 1));
+        expand = button(header, "", () -> setExpanded(!expanded));
         plus = button(header, "+", this::createSession);
         plus.setContentDescription("New session");
         plus.setTextSize(24);
@@ -172,6 +212,7 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
         message.setOnClickListener(v -> start());
         root.addView(message, -1, -2);
         terminal = new TerminalView(this);
+        setExpanded(expanded);
         root.addView(terminal, new LinearLayout.LayoutParams(-1, 0, 1));
         dock = row();
         mic = button(dock, "Voice", this::voice);
@@ -225,8 +266,11 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
         bar.addView(keys);
         root.addView(bar, -1, -2);
         if (state != null) pendingVoice = state.getString("voice");
+        buildSidebar();
+        columns.addView(sidebar, dp(240), -1);
+        columns.addView(root, new LinearLayout.LayoutParams(0, -1, 1));
         controls(null);
-        setContentView(root);
+        setContentView(columns);
         showWelcome(!configured() && (state == null || state.getBoolean("welcome")));
         // Rotation can recreate a stopped Activity. Only an explicit launch starts work.
         if (state == null) start();
@@ -235,6 +279,73 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
             !getPreferences(MODE_PRIVATE).getBoolean("asked", false)) {
             getPreferences(MODE_PRIVATE).edit().putBoolean("asked", true).apply();
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTICE);
+        }
+    }
+
+    private void buildSidebar() {
+        sidebar = new LinearLayout(this);
+        sidebar.setOrientation(LinearLayout.VERTICAL);
+        sidebar.setBackgroundColor(PANEL);
+        sidebar.setPadding(dp(8), 0, dp(8), dp(8));
+        TextView title = new TextView(this);
+        title.setText("Workspace");
+        title.setAccessibilityHeading(true);
+        title.setTextColor(MUTED);
+        title.setTextSize(15);
+        title.setPadding(dp(12), 0, 0, 0);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        sidebar.addView(title, -1, dp(48));
+        windows = new LinearLayout(this);
+        windows.setOrientation(LinearLayout.VERTICAL);
+        list = new ScrollView(this);
+        list.addView(windows, -1, -2);
+        sidebar.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        TextView all = button(sidebar, "All sessions", this::allSessions);
+        all.setTextColor(ACCENT);
+        all.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(48)));
+    }
+
+    private void setExpanded(boolean value) {
+        expanded = value;
+        expand.setContentDescription(value ? "Show splits" : "Expand pane");
+        expand.setTooltipText(expand.getContentDescription());
+        expand.setCompoundDrawablesWithIntrinsicBounds(value ? R.drawable.split : R.drawable.expand, 0, 0, 0);
+        terminal.expand(value);
+    }
+
+    private void arrange() {
+        boolean live = previous != null && intro.getVisibility() == View.GONE;
+        boolean tall = getResources().getConfiguration().screenHeightDp >= 420;
+        boolean roomy = live && tall && available >= dp(800);
+        boolean side = roomy && !collapsed;
+        toggle.setVisibility(roomy ? View.VISIBLE : View.GONE);
+        toggle.setContentDescription(side ? "Hide sidebar" : "Show sidebar");
+        toggle.setTooltipText(toggle.getContentDescription());
+        expand.setVisibility(live && tall && available >= dp(600) && previous.ids.length > 1
+            ? View.VISIBLE : View.GONE);
+        current.setVisibility(side ? View.VISIBLE : View.GONE);
+        strip.setVisibility(side ? View.GONE : live ? View.VISIBLE : View.INVISIBLE);
+        if (side) sidebar.getLayoutParams().width = Math.min(dp(240), available - dp(600));
+        if (side != (sidebar.getVisibility() == View.VISIBLE)) {
+            sidebar.setVisibility(side ? View.VISIBLE : View.GONE);
+            reveal = true;
+        }
+    }
+
+    private void revealActive() {
+        if (previous == null) return;
+        if (sidebar.getVisibility() == View.VISIBLE) {
+            View row = windows.getChildAt(previous.active);
+            int top = list.getScrollY();
+            if (row.getTop() < top) list.scrollTo(0, row.getTop());
+            else if (row.getBottom() > top + list.getHeight())
+                list.scrollTo(0, row.getBottom() - list.getHeight());
+        } else {
+            View tab = tabs.getChildAt(previous.active);
+            int left = strip.getScrollX();
+            if (tab.getLeft() < left) strip.scrollTo(tab.getLeft(), 0);
+            else if (tab.getRight() > left + strip.getWidth())
+                strip.scrollTo(tab.getRight() - strip.getWidth(), 0);
         }
     }
 
@@ -297,7 +408,7 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
     private void controls(Screen s) {
         boolean welcome = intro.getVisibility() == View.VISIBLE;
         sessions.setVisibility(welcome ? View.GONE : View.VISIBLE);
-        strip.setVisibility(welcome ? View.INVISIBLE : View.VISIBLE);
+        arrange();
         plus.setVisibility(welcome ? View.GONE : View.VISIBLE);
         if (welcome) s = null;
         boolean live = s != null, active = live && s.owner >= 0;
@@ -334,6 +445,8 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
         if (screen == null) {
             message.setText(service.status() + (service.running() ? "" : "\n\nTap to reopen."));
             tabs.removeAllViews();
+            windows.removeAllViews();
+            current.setText("");
             previous = null;
             controls(null);
             return;
@@ -352,7 +465,12 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
             bar.scrollTo(0, 0);
         }
         boolean rebuild = old == null || !Arrays.equals(old.ids, screen.ids);
-        if (rebuild) tabs.removeAllViews();
+        if (rebuild) {
+            tabs.removeAllViews();
+            windows.removeAllViews();
+            if (expanded && screen.ids.length < 2) setExpanded(false);
+        }
+        current.setText(screen.name(screen.active));
         for (int i = 0; i < screen.ids.length; ++i) {
             long id = screen.ids[i];
             String title = id + "  " + screen.name(i);
@@ -370,15 +488,30 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
             tab.setTextColor(i == screen.active ? ACCENT : MUTED);
             if (Build.VERSION.SDK_INT >= 30)
                 tab.setStateDescription(screen.owner == i ? screen.mic() : screen.busy[i] ? "Working" : null);
-            if (i == screen.active) {
-                if (focus) strip.post(() -> {
-                    if (tab.getParent() != tabs) return;
-                    int left = strip.getScrollX();
-                    if (tab.getLeft() < left) strip.scrollTo(tab.getLeft(), 0);
-                    else if (tab.getRight() > left + strip.getWidth())
-                        strip.scrollTo(tab.getRight() - strip.getWidth(), 0);
-                });
+            TextView row;
+            if (rebuild) {
+                row = button(windows, title, () -> focus(id));
+                row.setSingleLine(false);
+                row.setMaxLines(2);
+                row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                row.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(60)));
+            } else row = (TextView)windows.getChildAt(i);
+            String state = screen.voice[i] != 0 ? screen.mic() : screen.busy[i] ? "Working" :
+                screen.attached[i] ? "Connected" : screen.sessions[i].isEmpty() ? "Workspace" : "Saved";
+            String text = title + "\n" + state;
+            if (!text.contentEquals(row.getText())) {
+                android.text.SpannableString lines = new android.text.SpannableString(text);
+                lines.setSpan(new android.text.style.RelativeSizeSpan(.85f), title.length() + 1, text.length(), 0);
+                row.setText(lines);
+                row.setContentDescription(title);
+                if (Build.VERSION.SDK_INT >= 30) row.setStateDescription(state);
             }
+            row.setSelected(i == screen.active);
+            row.setTextColor(row.isSelected() || screen.voice[i] != 0 ? ACCENT : MUTED);
+        }
+        if (focus || rebuild) {
+            reveal = true;
+            terminal.requestLayout();
         }
     }
 
@@ -589,6 +722,8 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
         state.putBoolean("welcome", intro.getVisibility() == View.VISIBLE);
         state.putString("export", exportName);
         state.putString("voice", pendingVoice);
+        state.putBoolean("collapsed", collapsed);
+        state.putBoolean("expanded", expanded);
     }
 
     private void chooseExport() {

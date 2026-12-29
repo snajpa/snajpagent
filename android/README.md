@@ -53,6 +53,18 @@ base_url = https://provider.example/v1
 api_key = "your-key"
 ```
 
+### Work on a tablet
+
+Wide windows show a **Workspace** sidebar. Tap a row to focus a window.
+The row shows its connection, work or voice status. **All sessions** opens
+the session picker. Hide the sidebar to use tabs and give the terminal
+more space. Narrow windows switch to tabs automatically.
+
+With more than one window, use **Expand pane** in the top bar to see one
+pane at full width. Switch between windows while expanded, then choose
+**Show splits** to return to the layout. The split tree stays intact and
+voice stays with its original session. Dismiss the keyboard for more rows.
+
 ### Work with tabs and files
 
 - Scroll the tab strip and tap a tab to switch windows. Tap the list at
