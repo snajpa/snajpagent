@@ -52,7 +52,7 @@ remember(struct app_state *app, const json_t *args, bool wg, char *error, size_t
     if (!wg && add && snag_remote_required(config, alias, name)) return 0;
     json_t *state = copy_state(config);
     json_t *entries = json_object_get(state, "connect");
-    json_t *entry = json_sprintf("%s%s%s%s", wg ? "wireguard:" : "", alias,
+    json_t *entry = json_pack("s+++", wg ? "wireguard:" : "", alias,
         name ? "/" : "", name ? name : "");
     int rc = -1;
     if (!entry || !entries) goto out;

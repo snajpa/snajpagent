@@ -52,8 +52,10 @@ size_t json_dumpb(const json_t *, char *, size_t, size_t);
 char *json_dumps(const json_t *, size_t);
 typedef int (*json_dump_callback_t)(const char *, size_t, void *);
 int json_dump_callback(const json_t *, json_dump_callback_t, void *, size_t);
+#define JSON_INDENT(width) ((width) & 31u)
 #define JSON_COMPACT 0x20
 #define JSON_ENSURE_ASCII 0x40
+#define JSON_SORT_KEYS 0x80
 #define JSON_ENCODE_ANY 0x200
 
 json_t *json_pack(const char *fmt, ...);
@@ -92,6 +94,8 @@ json_t *json_object_getn(const json_t *object, const char *key, size_t key_len);
 int json_object_set_new(json_t *object, const char *key, json_t *value);
 int json_object_setn_new(json_t *object, const char *key, size_t key_len, json_t *value);
 int json_object_del(json_t *object, const char *key);
+int json_object_clear(json_t *object);
+int json_object_update(json_t *object, json_t *other);
 void *json_object_iter(json_t *object);
 void *json_object_iter_next(json_t *object, void *iter);
 const char *json_object_iter_key(void *iter);
@@ -113,8 +117,19 @@ size_t json_array_size(const json_t *array);
 json_t *json_array_get(const json_t *array, size_t index);
 int json_array_append_new(json_t *array, json_t *value);
 int json_array_set_new(json_t *array, size_t index, json_t *value);
+int json_array_insert_new(json_t *array, size_t index, json_t *value);
 int json_array_remove(json_t *array, size_t index);
 int json_array_clear(json_t *array);
+#define json_array_foreach(array, index, item) \
+    for ((index) = 0u; ((item) = json_array_get((array), (index))) != NULL; ++(index))
+static inline int json_array_set(json_t *array, size_t index, json_t *value)
+{
+    return json_array_set_new(array, index, json_incref(value));
+}
+static inline int json_array_insert(json_t *array, size_t index, json_t *value)
+{
+    return json_array_insert_new(array, index, json_incref(value));
+}
 static inline int json_array_append(json_t *array, json_t *value)
 {
     return json_array_append_new(array, json_incref(value));
@@ -125,6 +140,7 @@ size_t json_string_length(const json_t *string);
 int json_string_set(json_t *string, const char *value);
 json_int_t json_integer_value(const json_t *integer);
 double json_real_value(const json_t *real);
+double json_number_value(const json_t *value);
 
 int json_equal(const json_t *value1, const json_t *value2);
 json_t *json_deep_copy(const json_t *value);
@@ -134,6 +150,7 @@ json_t *json_deep_copy(const json_t *value);
 #define JSON_ALLOW_NUL          0x10
 
 json_t *json_loadb(const char *buffer, size_t buflen, size_t flags, json_error_t *error);
+json_t *json_loads(const char *text, size_t flags, json_error_t *error);
 
 typedef void *(*json_malloc_t)(size_t);
 typedef void (*json_free_t)(void *);

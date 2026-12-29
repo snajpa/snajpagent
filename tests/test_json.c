@@ -543,6 +543,34 @@ test_ascii_json_uses_the_existing_output_buffer(void)
     json_decref(value);
 }
 
+/* Run the owner and checkpoint operations with both Jansson include paths. */
+static void
+test_owner_json_operations(void)
+{
+    json_t *state = json_loads("{\"z\":2,\"a\":1}", 0u, NULL);
+    json_t *copy = json_object();
+    json_t *items = json_array();
+    assert(state && copy && items && !json_object_update(copy, state));
+    assert(!json_object_clear(state) && !json_object_size(state));
+    assert(!json_array_insert(items, 0u, state));
+    assert(!json_array_set(items, 0u, copy));
+    assert(!json_array_insert_new(items, 0u, json_pack("s+++", "", "desk", "/", "console")));
+    size_t i, seen = 0u;
+    json_t *item;
+    json_array_foreach(items, i, item) {
+        if (!i) assert(!strcmp(json_string_value(item), "desk/console"));
+        else assert(json_number_value(json_object_get(item, "z")) == 2.0);
+        ++seen;
+    }
+    assert(seen == 2u);
+    char *text = json_dumps(copy, JSON_SORT_KEYS | JSON_INDENT(2));
+    assert(text && !strncmp(text, "{\n  \"a\"", 7u));
+    free(text);
+    json_decref(items);
+    json_decref(copy);
+    json_decref(state);
+}
+
 int
 main(void)
 {
@@ -608,6 +636,7 @@ main(void)
     test_sorted_keys_borrow_existing_storage();
     test_immutable_references_cross_threads();
     test_object_iteration();
+    test_owner_json_operations();
     test_strict_accepts_wire_json();
     test_arguments_resolve_duplicate_keys_last_wins();
     test_arguments_reject_decoded_nul();
