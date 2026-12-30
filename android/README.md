@@ -67,7 +67,8 @@ the session picker. Hide the sidebar to use tabs and give the terminal
 more space. Narrow windows switch to tabs automatically.
 
 With more than one window, use **Expand pane** in the top bar to see one
-pane at full width. Switch between windows while expanded, then choose
+pane at full width. If a new pane would have fewer than 25 columns, it
+opens at full width automatically. Switch between windows, then choose
 **Show splits** to return to the layout. The split tree stays intact and
 voice stays with its original session. Dismiss the keyboard for more rows.
 

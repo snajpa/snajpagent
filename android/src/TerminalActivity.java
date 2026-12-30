@@ -470,6 +470,13 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
             tabs.removeAllViews();
             windows.removeAllViews();
             if (expanded && screen.ids.length < 2) setExpanded(false);
+            // Make room for "Attached session " and the short ID. Only do this on
+            // opening a window: Show splits and ordinary focus changes must stick.
+            if (old != null && screen.ids.length > old.ids.length && screen.panes.length > 1) {
+                for (int[] pane : screen.panes) {
+                    if (pane[4] != 0 && pane[2] < 25) setExpanded(true);
+                }
+            }
         }
         current.setText(screen.name(screen.active));
         for (int i = 0; i < screen.ids.length; ++i) {

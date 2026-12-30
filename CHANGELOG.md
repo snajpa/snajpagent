@@ -13,7 +13,8 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
   to show only the last row of a wrapped line.
 - Find open Android sessions by any part of their name. Press Enter to open
   a single match. An empty search result now says **No matching sessions**.
-
+- On Android tablets, a new pane opens at full width if its split would
+  leave too little room to read. Tap **Show splits** to see all panes again.
 - Learn the controls in a [practice session](DOCUMENTATION.md#practice-without-a-provider).
   The guides now cover ten tasks. Use `-h`, `/help` or `:help` at the matching
   prompt and look up slash commands by name in the web manual.

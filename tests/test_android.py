@@ -235,8 +235,18 @@ class Emulator:
 
     def swarm(self):
         self.new(4, 'lead')
+        self.shell('wm size 1800x1280; wm density 240; sleep 2')
+        self.tap('Hide sidebar')
         for index in range(1, 8):
             self.new(index + 4, 'agent' + str(index))
+            if index == 3:
+                # The seventh session used to get a sliver only a few columns wide.
+                before = self.pids()
+                assert 'Show splits' in self.ui(), 'new session squeezed into a narrow split'
+                self.shot('many-expanded')
+                self.tap('Show splits')
+                assert 'Expand pane' in self.ui() and before == self.pids()
+                self.shell('wm size reset; wm density reset; sleep 2')
         before = self.pids()
         self.shell('wm density 510; sleep 1')
         self.tap('Switch session')
