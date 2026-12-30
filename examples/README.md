@@ -65,6 +65,11 @@ files into the unsent draft. `/attachments` shows them before submission.
 
 ## Remote machines
 
+For a management controller on Linux or macOS, edit [ipmi.ini](ipmi.ini)
+and save it in `config.d` with mode 0600. Set the password variable or use
+an absolute path to a private password file. Run `snajpagent ipmi rack1 mc info`
+with the current build. Each controller has its own access settings.
+
 Stable 0.99.11 uses `remotes.json`. For newer builds review
 [endpoints.ini](endpoints.ini). Replace the host and user. Remove services
 you do not need. Keep startup connections optional until you know they work.

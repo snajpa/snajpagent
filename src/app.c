@@ -5657,7 +5657,7 @@ run_call_batch(struct app_state *app, const char *turn_id, const struct snag_cre
                     "not_run", "read_only", "Tool unavailable: this turn is read-only.", -1, 0u);
                 if (!result) return -1;
             } else if (snag_string_in(call->name,
-                           "endpoints ssh_exec scp ssh_tunnel route wireguard vnc spice") &&
+                           "endpoints ssh_exec scp ssh_tunnel route wireguard vnc spice ipmi") &&
                 !snag_remote_allowed(app->config, call->name)) {
                 result = snag_tool_result("not_run", "rule_rejected",
                     "Tool disabled by [remote] configuration.", -1, 0u);

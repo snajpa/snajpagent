@@ -67,8 +67,12 @@ snag_secret_set_build(struct snag_secret_set *set, const struct snag_config *con
     }
     for (size_t i = 0; i < config->secret_count; ++i) {
         char *value = NULL;
-        if (snag_secret_source_resolve(&config->secrets[i], &value, error, error_size) < 0)
+        const struct snag_secret_source *source = &config->secrets[i];
+        if (snag_secret_source_resolve(source, &value, source->optional ? NULL : error,
+                source->optional ? 0u : error_size) < 0) {
+            if (source->optional) continue;
             return -1;
+        }
         if (append_secret(set, value) < 0) goto failed;
     }
     return 0;

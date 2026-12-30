@@ -41,6 +41,23 @@ snag_remote_arguments(const struct snag_response_item *call, char *error, size_t
     const char *endpoint;
     if (!snag_json_arg_text(args, "endpoint", 1u, SNAG_CONFIG_FILE_MAX, false, &endpoint,
             error, size)) return false;
+    if (!strcmp(call->name, "ipmi")) {
+        const json_t *words = json_object_get(args, "command");
+        if (!snag_json_arg_keys(args, "endpoint command", "yield_ms", error, size)) return false;
+        if (json_array_size(words) < 2u) {
+            snag_errorf(error, size, "IPMI command needs a group and operation");
+            return false;
+        }
+        for (size_t i = 0u; i < json_array_size(words); ++i) {
+            const char *word = snag_json_bounded_string(json_array_get(words, i),
+                SNAG_TOOL_COMMAND_MAX);
+            if (!word || strpbrk(word, "\r\n")) {
+                snag_errorf(error, size, "Expected nonempty IPMI arguments");
+                return false;
+            }
+        }
+        return true;
+    }
     if (!strcmp(call->name, "ssh_exec")) {
         const char *command;
         return snag_json_arg_keys(args, "endpoint command", "yield_ms", error, size) &&
@@ -146,6 +163,48 @@ wireguard(struct snag_child *child, const struct snag_config *config, const json
     return 0;
 }
 
+/* A helper sees the same named controller and permissions as the live owner.
+ * Supply an environment/file password on stdin, never in argv or tool data. */
+static int
+ipmi_start(struct snag_child *child, const struct snag_config *config, const json_t *args,
+    char **env, char *error, size_t size)
+{
+    const char *name = snag_json_string(args, "endpoint");
+    const json_t *profile = json_object_get(config->ipmi, name);
+    const json_t *words = json_object_get(args, "command");
+    char digest[SNAG_SHA256_HEX_LEN + 1u], *secret = NULL;
+    if (!SNAJPAGENT_IPMI || !*executable || !config->remote_root || !profile ||
+        snag_json_digest(profile, digest) < 0)
+        return snag_errorf(error, size, "Unknown IPMI controller or unsupported build");
+    size_t n = json_array_size(words);
+    const char **argv = calloc(n + 7u, sizeof(*argv));
+    if (!argv) return -1;
+    argv[0] = executable;
+    argv[1] = "--internal-ipmi";
+    argv[2] = config->remote_root;
+    argv[3] = config->source_path;
+    argv[4] = digest;
+    argv[5] = name;
+    for (size_t i = 0u; i < n; ++i) argv[6u + i] = json_string_value(json_array_get(words, i));
+    int rc = -1;
+    if (snag_ipmi_password(config, profile, &secret) < 0 || (secret && strlen(secret) > 20u)) {
+        snag_errorf(error, size, "Controller password unavailable or too long");
+    } else if (snag_child_spawn_host_env(child, argv, env) < 0) {
+        snag_errorf(error, size, "Cannot start IPMI: %s", strerror(errno));
+    } else {
+        rc = 0;
+        if (secret) {
+            size_t length = strlen(secret) + 1u;
+            ssize_t sent;
+            do sent = snag_child_write(child, secret, length); while (sent < 0 && errno == EINTR);
+            if (sent != (ssize_t)length) rc = snag_errorf(error, size, "IPMI helper closed");
+        }
+    }
+    snag_secret_bytes_free(secret);
+    free(argv);
+    return rc;
+}
+
 int
 snag_remote_start(struct snag_child *child, const struct snag_response_item *call,
     const struct snag_config *config, char **env, char *error, size_t size)
@@ -154,6 +213,7 @@ snag_remote_start(struct snag_child *child, const struct snag_response_item *cal
     const json_t *profile = json_object_get(config->remotes, snag_json_string(args, "endpoint"));
     if (!snag_remote_allowed(config, call->name))
         return snag_errorf(error, size, "Remote capability disabled in [remote]");
+    if (!strcmp(call->name, "ipmi")) return ipmi_start(child, config, args, env, error, size);
     if (!profile) return snag_errorf(error, size, "Unknown endpoint");
     if (!strcmp(call->name, "wireguard"))
         return wireguard(child, config, profile, snag_json_string(args, "role"),

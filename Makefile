@@ -163,7 +163,7 @@ BINARY_RUNTIME_SRC += src/store_binary_import.c
 COMMON_SRC += $(BINARY_RUNTIME_SRC)
 COMMON_SRC += src/store_binary_context.c
 COMMON_SRC += src/work_context.c src/app_work_context.c src/app_running.c src/app_endpoints.c
-COMMON_OBJ = $(COMMON_SRC:.c=.o) $(PDF_OBJ) $(AUDIO_DEVICE_OBJ) $(WG_OBJS)
+COMMON_OBJ = $(COMMON_SRC:.c=.o) $(PDF_OBJ) $(AUDIO_DEVICE_OBJ) $(WG_OBJS) $(IPMI_OBJS)
 HEADERS = src/tmux.h src/session_host.h src/session_relay.h src/session_client.h src/snajpagent.h src/base.h src/fs.h src/term_host.h src/wake.h src/net.h src/config.h src/secret_source.h src/credential.h src/auth.h src/login.h src/secret.h src/instructions.h src/json.h src/snag_jansson.h src/snag_jansson_abi.h src/wire.h src/context.h src/provider_retry.h src/http.h src/update.h src/provider.h src/model_cache.h src/tools.h src/tools_remote.h src/process_host.h src/tools_patch.h src/irc.h src/irc_internal.h src/sse.h src/responses.h src/turn.h src/store.h src/store_internal.h src/store_record.h src/term.h src/render.h src/cli.h src/app.h src/app_internal.h src/metrics.h src/top.h src/ui.h src/history.h src/history_view.h src/vm_reader.h src/vm_grid.h src/unicode.h src/unicode_tables.inc src/base64.h src/convert.h src/media.h src/rules.h src/tools_write.h src/tools_file.h
 DEPFLAGS = -MMD -MP
 HEADERS += src/session_view.h src/vm_connection.h src/vm_report.h
@@ -212,6 +212,10 @@ endif
 TEST_BIN += tests/test_irc_send
 
 all: $(BIN)
+
+ifeq ($(WITH_IPMI),1)
+include native/ipmi/ipmi.mk
+endif
 
 ifeq ($(WITH_WIREGUARD),1)
 build/wireguard/.prepared: native/wireguard/prepare.sh $(WIREGUARD_ARCHIVE)
@@ -321,7 +325,7 @@ $(BUILD_INPUTS): FORCE
 		printf '%s\n' 'DSYMUTIL=$(DSYMUTIL)'; \
 		printf '%s\n' 'CPPFLAGS=$(COMMON_CPPFLAGS)'; \
 		printf '%s\n' 'JANSSON_CFLAGS=$(JANSSON_CFLAGS)'; \
-		printf '%s\n' 'WIREGUARD_ARCHIVE=$(WIREGUARD_ARCHIVE)' 'SSH_CFLAGS=$(if $(filter 1,$(SSH_ENABLED)),$(SSH_CFLAGS))'; \
+		printf '%s\n' 'IPMITOOL_ARCHIVE=$(IPMITOOL_ARCHIVE)' 'WIREGUARD_ARCHIVE=$(WIREGUARD_ARCHIVE)' 'SSH_CFLAGS=$(if $(filter 1,$(SSH_ENABLED)),$(SSH_CFLAGS))'; \
 		printf '%s\n' 'CURL_CFLAGS=$(CURL_CFLAGS)' 'VNC_CFLAGS=$(if $(filter 1,$(VNC_ENABLED)),$(VNC_CFLAGS))'; \
 		printf '%s\n' 'CFLAGS=$(CFLAGS)'; \
 		printf '%s\n' 'CXX=$(CXX)' 'CXXFLAGS=$(CXXFLAGS)' 'PDF_CFLAGS=$(PDF_CFLAGS)'; \
@@ -635,6 +639,7 @@ endif
 	python3 tests/test_irc_client.py
 ifeq ($(TLS_ENABLED),1)
 	SNAJPAGENT_TEST_WITH_VM=$(WITH_VM) python3 tests/test_tls.py ./$(BIN)
+	python3 tests/test_ipmi.py ./$(BIN)
 endif
 	python3 tests/test_irc_queries.py ./$(BIN)
 	python3 tests/test_irc_hosted_channels.py ./$(BIN)

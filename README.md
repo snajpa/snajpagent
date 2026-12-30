@@ -231,6 +231,11 @@ for Mosh, tmux and pending files.
 VNC and SPICE can send screen images to the provider. WireGuard on Linux and
 macOS needs permission to create an interface and add routes.
 
+Current Linux and macOS builds can also talk to a server's management
+controller. Set up a [private IPMI profile](examples/ipmi.ini), then try
+`snajpagent ipmi rack1 power status`. Power changes and Serial-over-LAN
+require separate opt-ins. See *IPMI controllers* in snajpagent(1).
+
 ## Project settings and tools
 
 - Put local instructions in `AGENTS.md`. Pass `-d DIR` for each additional

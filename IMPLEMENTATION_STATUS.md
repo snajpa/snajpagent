@@ -233,6 +233,11 @@ provider or MCP servers. The Linux and macOS builds also link a WireGuard
 implementation for IPv4 client and server profiles. The system must permit
 interface and route changes. See *Configured machines* in snajpagent(1).
 
+Current Linux and macOS builds include named IPMI 2.0 and 1.5 management
+and Linux local device access. CLI and managed tool commands use the same
+operation list and controller policy. Serial-over-LAN takes the operator's
+terminal. See *IPMI controllers* in snajpagent(1).
+
 ### IRC membership and replay
 
 Hosted rooms accept 1,024 remote client sockets plus two local identities. Paired

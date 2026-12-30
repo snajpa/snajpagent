@@ -73,6 +73,30 @@ class RemoteTools(unittest.TestCase):
         self.assertFalse(self.log.exists(), 'ran a host utility')
         return requests
 
+    def test_ipmi(self):
+        if ' ipmi ' not in subprocess.check_output([skills.BINARY, '-h'], text=True):
+            self.skipTest('IPMI not linked')
+        self.profiles.unlink()
+        self.environment['BMC_TEST_SECRET'] = 'BmcTestSecret'
+        self.fragment('ipmi.ini', '[ipmi bmc]\nhost=127.0.0.1\nuser=demo\n'
+                      'password=${BMC_TEST_SECRET}\n')
+        calls = [('ipmi', dict(endpoint='bmc', command=['power', 'cycle'])),
+                 ('ipmi', dict(endpoint='bmc', command=['sol', 'activate'])),
+                 ('ipmi', dict(endpoint='desk', command=['mc', 'info'])),
+                 ('ipmi', dict(endpoint='bmc', command=['power', 'on'], host='other')),
+                 ('exec_command', dict(command='echo "env=${BMC_TEST_SECRET-unset}"'))]
+        req = self.run_calls(calls)
+        schema = next(t for t in req[0]['tools'] if t.get('name') == 'ipmi')
+        self.assertEqual(schema['parameters']['properties']['endpoint']['enum'], ['bmc'])
+        self.assertNotIn('127.0.0.1', str(schema))
+        self.assertNotIn('BMC_TEST_SECRET', str(schema))
+        for request, want in zip(req[1:], ['control disabled', 'operator terminal',
+                                           'Unknown IPMI', 'host', 'env=unset']):
+            self.assertIn(want, self.outputs(request)[-1])
+        self.assertNotIn('BmcTestSecret', str(req))
+        self.fragment('policy.ini', '[remote]\nipmi=false\n')
+        self.assertNotIn('ipmi', {t.get('name') for t in self.run_calls([])[0]['tools']})
+
     def test_catalog(self):
         usage = subprocess.check_output([skills.BINARY, '-h'], env=self.environment, text=True)
         self.assertEqual('--ssh NAME [AGENT_ARG...]' in usage, WITH_SSH)

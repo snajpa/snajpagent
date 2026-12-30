@@ -86,6 +86,14 @@ override CPPFLAGS += $(TLS_CFLAGS)
 override LDLIBS += $(TLS_LIBS)
 endif
 override CPPFLAGS += -DSNAJPAGENT_TLS=$(TLS_ENABLED)
+WITH_IPMI = $(if $(strip $(IPMITOOL_ARCHIVE)),1,0)
+override CPPFLAGS += -DSNAJPAGENT_IPMI=$(WITH_IPMI)
+ifeq ($(WITH_IPMI),1)
+override LDLIBS += -lm
+ifneq ($(TLS_ENABLED),1)
+$(error IPMITOOL_ARCHIVE requires WITH_TLS=1)
+endif
+endif
 WITH_SPICE ?= 1
 ifeq ($(WITH_SPICE),1)
 SPICE_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags mbedcrypto 2>/dev/null)

@@ -578,6 +578,9 @@ snag_cli_usage(int fd)
         "       " SNAJPAGENT_NAME " remote [--config PATH] [--dotdir PATH] "
         "--ssh NAME [AGENT_ARG...]\n"
 #endif
+#if SNAJPAGENT_IPMI
+        "       " SNAJPAGENT_NAME " ipmi [--config PATH] [--dotdir DIR] NAME COMMAND...\n"
+#endif
         "       " SNAJPAGENT_NAME " top [--config PATH] [--dotdir PATH] [OPTIONS]\n"
         "       " SNAJPAGENT_NAME " [OPTIONS] login [PROVIDER] [AUTH_OPTION]\n"
         "       AUTH_OPTION: --openai-device-auth | --meta-device-auth |\n"

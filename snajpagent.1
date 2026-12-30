@@ -1,5 +1,5 @@
 .\" SPDX-License-Identifier: GPL-2.0-only
-.TH SNAJPAGENT 1 "December 29, 2026" "snajpagent" "User Commands"
+.TH SNAJPAGENT 1 "December 30, 2026" "snajpagent" "User Commands"
 .SH NAME
 snajpagent \- terminal coding agent with built-in IRC
 .SH SYNOPSIS
@@ -55,6 +55,12 @@ snajpagent \- terminal coding agent with built-in IRC
 .B snajpagent skills
 .RI [ options ]
 .RI [ command " [target]]"
+.br
+.B snajpagent ipmi
+.RI [ --dotdir " DIR]"
+.RI [ --config " PATH]"
+.I name command
+.RI [ argument ...]
 .br
 .B snajpagent remote
 .RI [ --config " PATH]"
@@ -2242,6 +2248,11 @@ are reconciled through the existing command receipt, without automatic replay.
 Owners lacking terminal-command support require :recover and manual execution
 through :classic. An owner without semantic command support preserves the draft.
 .SS "Use an owner's full terminal"
+.B :sol NAME
+Give the local terminal to a configured Serial-over-LAN console on Linux
+or macOS. Press Enter then ~. to return. Turn off web mode first. See
+.BR "IPMI controllers" .
+.TP
 .B :classic [SESSION_ID]
 opens an existing native owner's terminal, including owners started before
 workspace support. With no operand, it uses the current transcript or selected
@@ -4445,6 +4456,10 @@ Control each SSH tool separately. A route needs ssh_tunnel. Provider and
 MCP services using route need both switches. Before disabling route, remove
 optional listeners on any required SSH connection.
 .TP
+.B ipmi
+Allow IPMI queries to configured controllers, subject to each controller's
+control and sol settings. This switch also controls the CLI and :sol.
+.TP
 .B wireguard, vnc, spice
 Control native WireGuard, VNC and SPICE separately. Disabling WireGuard
 leaves running host interfaces in place. Use down to stop a profile first.
@@ -4517,6 +4532,76 @@ files and an interrupted copy can leave partial data.
   {"endpoint":"desk","direction":"download",
    "local":"/home/me/report.txt","remote":"/tmp/report.txt"}
 .fi
+.SS "IPMI controllers"
+On Linux and macOS, use
+.B snajpagent ipmi
+for a baseboard management controller (BMC). Put the controller in a
+private INI file such as ~/.snajpagent/config.d/30-ipmi.ini (mode 0600).
+Use a dedicated account on a trusted management network.
+.PP
+.nf
+    [ipmi rack1]
+    host = bmc.example.org
+    user = monitor
+    password = ${RACK1_BMC_PASSWORD}
+.fi
+.PP
+Set the variable before starting the program or give the absolute path
+of a private password file instead. The last line ending is removed.
+Keep passwords out of command arguments and prompts. Start with a query:
+.PP
+.nf
+    snajpagent ipmi rack1 power status
+    snajpagent ipmi rack1 sensor list
+    snajpagent ipmi rack1 sel elist last 10
+.fi
+.PP
+The CLI reads the inventory without starting an agent. Use
+.B snajpagent ipmi \-\-help
+for the command list. The ipmi tool takes endpoint (the fixed controller
+name) and command (an array of separate arguments, for example
+["sensor", "get", "CPU Temp"]). Session endpoint names cannot redirect a
+controller. Tool results, including inventory, serial numbers and event
+logs, can reach the provider. Treat device output as untrusted text.
+.TP
+.B interface, port, cipher, privilege
+The default is lanplus (IPMI 2.0), UDP port 623, encrypted suite 17 and
+user privilege. Set cipher = 3 for a controller requiring that older
+suite. Privilege can be user, operator or admin. A controller can require
+higher privilege even for status. User names allow 16 bytes, passwords 20.
+.IP
+Set interface = lan only for legacy IPMI 1.5 on an isolated network.
+This mode uses MD5 authentication, allows 16 password bytes and sends data
+without encryption. Omit cipher. No automatic fallback takes place.
+.IP
+On Linux, use interface = open for a local device. Omit network and
+credential settings. The device number defaults to 0 (/dev/ipmi0);
+set device to select another. Access depends on device permissions.
+.TP
+.B control
+False by default. Set true to permit power on, off, soft, cycle and reset,
+chassis identify and chassis bootdev. This permits the model as well as
+the operator to change the machine without a further prompt. An abrupt
+power change can lose data. Inspect the result after a timeout before
+retrying. To select a one-time network boot, run
+.B snajpagent ipmi rack1 chassis bootdev pxe
+and append options=efiboot for UEFI. Selecting the boot device does not
+restart the system. Other devices include disk, cdrom, bios and none.
+.TP
+.B sol
+False by default. Set true on a lanplus controller to let the operator
+run
+.B snajpagent ipmi rack1 sol activate
+or use :sol rack1 from a local Vim workspace. The console takes the
+terminal, outside the agent conversation. Press Enter then ~? for help
+or Enter then ~. to leave. Use sol deactivate to end a stale console.
+The model tool can request sol info but cannot attach or disconnect a console.
+.PP
+Other queries include mc info, chassis status, chassis bootparam get 5,
+sdr list, fru print, lan print, pef status and dcmi power reading.
+Availability depends on the controller. The built-in interface accepts
+named management operations only. Raw requests, file commands, firmware
+updates and account changes are outside its command set.
 .SS "WireGuard profiles"
 The built-in IPv4 client and server need permission to create a TUN device
 on Linux or a utun interface on macOS and install routes. These changes

@@ -42,6 +42,10 @@
 #ifndef _WIN32
 #include <poll.h>
 #include <sys/socket.h>
+#if SNAJPAGENT_IPMI
+#include <spawn.h>
+#include <sys/wait.h>
+#endif
 #endif
 
 #if SNAJPAGENT_VM
@@ -64,6 +68,9 @@ static const char *const help_rows[] = {
     "Enter/:session [ID]: resume owner    :new [NAME]: create owner",
     ":attach [ID]: control a running owner    o/:history SESSION: read-only",
     ":classic [SESSION]: use its full terminal; /s d returns to this workspace",
+#if SNAJPAGENT_IPMI
+    ":sol NAME: take the terminal for Serial-over-LAN; Enter then ~. returns",
+#endif
     ":workspace    :workspace name NAME    :workspace save",
     "On POSIX, workspace resume reattaches or restarts each displayed agent.",
     "",
@@ -274,6 +281,7 @@ struct vm {
     bool dirty, save_dirty, buffers_dirty, meaningful, quit, suspend, entering, paste_failed;
     enum insert_state insert;
     bool composer, quit_all, detach_suspend, command_failed, skip_exit_save;
+    const char *sol; /* Borrowed config name until terminal handoff. */
     bool classic_pending, classic_ready, classic_uncertain, resume_panes;
     bool mouse, mouse_reported, mouse_down, mouse_select, mouse_follow, unfocused;
     uint64_t mouse_window;
@@ -3205,7 +3213,7 @@ command_single(struct vm *vm, const char *text, bool remote)
     if (remote && (ex.action == EX_EXIT || ex.action == EX_WQ || ex.force ||
         (ex.action == EX_QUIT && (ex.all || vm->count == 1u)) ||
         (ex.action == EX_CLOSE && vm->count == 1u) ||
-        snag_string_in(word, "classic draft recover web") ||
+        snag_string_in(word, "classic draft recover web sol") ||
         (!strcmp(word, "workspace") && snag_string_in(rest, "detach d")) ||
         (!strcmp(word, "sessions") && *rest) ||
         (!strcmp(word, "session") && (!strcmp(rest, "quit!") ||
@@ -3227,6 +3235,17 @@ command_single(struct vm *vm, const char *text, bool remote)
         return;
     }
     if (!strcmp(word, "web")) web_command(vm, rest);
+#if SNAJPAGENT_IPMI
+    else if (!strcmp(word, "sol")) {
+        void *it = json_object_iter_at(vm->config.ipmi, rest);
+        if (vm->web_input || vm->browser || vm->app || vm->web)
+            command_error(vm, "Use :sol NAME from the terminal with web mode off");
+        else if (!snag_remote_allowed(&vm->config, "ipmi") || !it ||
+            !json_is_true(json_object_get(json_object_iter_value(it), "sol")))
+            command_error(vm, "Use :sol NAME with an IPMI controller enabled for SOL");
+        else vm->sol = json_object_iter_key(it);
+    }
+#endif
     else if (!strcmp(word, "focus")) {
         uint64_t id;
         size_t index = 0u;
@@ -3440,7 +3459,8 @@ command(struct vm *vm, const char *text, bool remote)
         vm->command_failed = false;
         command_single(vm, part, remote);
         if (vm->command_failed || vm->quit || vm->quit_all || vm->detach_deadline ||
-            vm->quit_window || vm->classic_pending || vm->switch_workspace || stopped) break;
+            vm->quit_window || vm->classic_pending || vm->switch_workspace || vm->sol || stopped)
+            break;
         if (!strcmp(part, "session d") || !strcmp(part, "session detach") ||
             !strcmp(part, "detach")) {
             if (remote && i + 1u < commands.count)
@@ -7788,6 +7808,47 @@ leave_screen(struct vm *vm, bool restore_input)
     if (restore_input) (void)snag_term_input_restore(&vm->terminal, false);
 }
 
+#if SNAJPAGENT_IPMI
+/* Only the local operator can give the console the physical terminal. Keep
+ * terminal bytes outside the workspace journal, model and browser stream. */
+static int
+sol_run(struct vm *vm)
+{
+    const char *name = vm->sol;
+    vm->sol = NULL;
+    if (save(vm, NULL) < 0 || vm->web) return -1;
+    char **env = snag_environment_entries();
+    if (!env) return -1;
+    char *args[] = {vm->program, "ipmi", "--dotdir", vm->store.root_path, (char *)name,
+        "sol", "activate", NULL};
+    leave_screen(vm, true);
+    pid_t pid;
+    int rc = posix_spawn(&pid, vm->program, NULL, NULL, args, env);
+    snag_environment_entries_free(env);
+    if (!rc) {
+        int status = 0;
+        for (;;) {
+            if (stopped) (void)kill(pid, SIGTERM);
+            pid_t done = waitpid(pid, &status, WUNTRACED);
+            if (done == -1 && errno == EINTR) continue;
+            if (done == pid && WIFSTOPPED(status)) {
+                (void)kill(pid, SIGCONT);
+                continue;
+            }
+            rc = done != pid || !WIFEXITED(status) || WEXITSTATUS(status);
+            break;
+        }
+    }
+    if (stopped) return 0;
+    if (enter_screen(vm, true) < 0) return -1;
+    memset(&vm->input, 0, sizeof(vm->input));
+    vm->prefix = vm->mode = 0;
+    notice(vm, rc ? "Serial-over-LAN failed; check the controller and credentials" :
+        "Serial-over-LAN closed");
+    return 0;
+}
+#endif
+
 static int
 classic_run(struct vm *vm)
 {
@@ -7924,6 +7985,11 @@ interactive(struct vm *vm)
                 vm->dirty = true;
             }
         }
+#if SNAJPAGENT_IPMI
+        stage = "Serial-over-LAN handoff";
+        if (vm->sol && sol_run(vm) < 0) goto out;
+        if (stopped) break;
+#endif
         stage = "classic handoff";
         if (vm->classic_ready && classic_run(vm) < 0) goto out;
         if (stopped) break;

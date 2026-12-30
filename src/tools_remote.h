@@ -24,6 +24,7 @@ int snag_remote_start(struct snag_child *, const struct snag_response_item *,
     const struct snag_config *, char **, char *, size_t);
 
 void snag_remote_program(const char *);
+int snag_ipmi_main(int, char **, bool);
 int snag_ssh_main(int, char **);
 int snag_wireguard_main(int, char **);
 int snag_ssh_desktop(struct snag_child *, const struct snag_config *, const json_t *, int,

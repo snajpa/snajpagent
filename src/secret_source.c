@@ -151,6 +151,11 @@ snag_secret_source_resolve(
         if (fd < 0 || snag_fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size < 0 ||
             (uintmax_t)st.st_size > SNAG_SECRET_MAX + 2u)
             goto done;
+        if (source->private_file) {
+            struct snag_file_privacy access;
+            if (snag_fd_privacy(fd, &access) < 0 || !access.effective_owner ||
+                !access.private_access) goto done;
+        }
         value = calloc(SNAG_SECRET_MAX + 4u, 1u);
         if (!value) goto done;
         while (len < SNAG_SECRET_MAX + 3u) {

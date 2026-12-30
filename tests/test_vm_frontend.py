@@ -442,6 +442,24 @@ class WorkspaceTests(unittest.TestCase):
         child.until(expect)
         return child
 
+    def test_operator_sol_return(self):
+        if b' ipmi ' not in subprocess.check_output([BINARY, '-h']):
+            self.skipTest('IPMI not linked')
+        conf = self.root / 'state' / 'config.d'
+        conf.parent.mkdir(mode=0o700)
+        conf.mkdir(mode=0o700)
+        controller = conf / 'controller.ini'
+        controller.write_text('[ipmi lab]\nhost=127.0.0.1\nuser=user\nsol=true\n'
+                              'password=${SNAG_LAB_PASSWORD_NOT_SET}\n')
+        controller.chmod(0o600)
+        child = self.start('--no-web')
+        child.command('sol missing')
+        child.until(b'enabled for SOL')
+        child.command('sol lab')
+        child.until(b'password unavailable')
+        child.until(b'Serial-over-LAN failed')
+        child.finish()
+
     def snapshots(self):
         return {path.parent.name: json.loads(path.read_text()) for path in
                 (self.root / 'state' / 'workspaces').glob('*/workspace.json')}

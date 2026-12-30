@@ -18,6 +18,7 @@ struct snag_secret_source {
     char *path;
     char *snapshot;
     bool retained;
+    bool private_file, optional; /* Per-controller credentials are only required on use. */
 };
 
 void snag_secret_bytes_free(char *value);

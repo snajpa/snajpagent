@@ -36,6 +36,18 @@ pkg-config. Configure also checks the headers and SFTP linkage.
 Use `--with-ssh` to require it or `--without-ssh` to omit it.
 Use `SSH_CFLAGS` and `SSH_LIBS` for a nonstandard installation.
 
+Current Linux and macOS builds link selected IPMItool sources from
+`d62a996c8bad` (BSD-style terms, see `LICENSE_SCOPE`). `nix/ipmi.nix` pins
+the upstream archive and digest. For a local build set `IPMITOOL_ARCHIVE`
+to the verified tarball's absolute path and `WITH_TLS=1`. The make rules
+in `native/ipmi/ipmi.mk` select LAN, LAN+ and, on Linux, OpenIPMI. They
+omit the CLI and replace the OpenSSL adapter with `src/ipmi_crypto.c` and
+the existing Mbed TLS libraries. No installed ipmitool is needed. A local
+build without the archive omits IPMI. Use `snajpagent -h` to check.
+For an independent loopback test, run `python3 tests/ipmi_interop.py ./snajpagent`
+with pyghmi 1.6.20 in a test environment. It simulates power and boot changes,
+checks the managed tool, and exchanges serial data through a Vim workspace.
+
 Linux and macOS releases also compile wireguard-lwip at `cfba91666590`
 (BSD-3-Clause and the notices in `src/crypto`). `nix/wireguard.nix` pins
 the upstream source archive and SHA-256. For a local build, set

@@ -2,6 +2,9 @@
 #ifndef SNAJPAGENT_CONFIG_H
 #define SNAJPAGENT_CONFIG_H
 
+#ifndef SNAJPAGENT_IPMI
+#define SNAJPAGENT_IPMI 0
+#endif
 #ifndef SNAJPAGENT_TLS
 #define SNAJPAGENT_TLS 0
 #endif
@@ -202,7 +205,7 @@ struct snag_rules;
 
 struct snag_remote_policy {
     bool enabled, endpoints, resume, ssh, ssh_exec, scp, ssh_tunnel, route;
-    bool wireguard, vnc, spice;
+    bool wireguard, vnc, spice, ipmi;
 };
 
 struct snag_config {
@@ -249,6 +252,7 @@ struct snag_config {
     uint32_t output_cache_bytes;
     struct snag_rules *rules;
     struct snag_remote_policy remote;
+    json_t *ipmi; /* Private, fixed controller profiles. No session aliases. */
     json_t *inventory; /* Operator definitions. Session names refer only to these. */
     json_t *remotes, *connect;
     json_t *remote_state; /* Session overlay, held separately from startup requirements. */
@@ -269,6 +273,7 @@ void snag_config_init(struct snag_config *config);
 /* Read the endpoint inventory alone, without any startup connections. */
 int snag_config_remotes(struct snag_config *, const char *, const char *, char *, size_t);
 bool snag_remote_name(const char *);
+int snag_ipmi_password(const struct snag_config *, const json_t *, char **);
 bool snag_remote_allowed(const struct snag_config *, const char *);
 /* Read only [terminal] settings, without provider/agent initialization. */
 /* Monitor preferences are loaded separately: top never needs provider credentials. */

@@ -42,6 +42,14 @@ run(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "--internal-wireguard"))
         return snag_wireguard_main(argc - 2, argv + 2);
 #endif
+    if (argc > 1 && (!strcmp(argv[1], "ipmi") || !strcmp(argv[1], "--internal-ipmi"))) {
+#if SNAJPAGENT_IPMI
+        return snag_ipmi_main(argc - 2, argv + 2, argv[1][0] == '-');
+#else
+        fputs("snajpagent: IPMI unavailable in this build\n", stderr);
+        return 1;
+#endif
+    }
     snag_remote_program(argv[0]);
     if (argc > 1 && !strcmp(argv[1], "--internal-providers"))
         return snag_app_providers(argc - 2, argv + 2);

@@ -9,6 +9,10 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Query named IPMI controllers on Linux and macOS with `snajpagent ipmi`
+  or the `ipmi` tool. Enable power and boot changes per controller. A separate
+  switch enables Serial-over-LAN in the terminal and `:sol NAME` in Vim.
+
 - Use `ircs://host[:port]` for IRC with server verification. Set `[tls]`
   `certificate` and `private_key` for HTTPS in `-w`, `vm -w` and `:web on`
   and for hosting IRC over TLS. Keep IRC on a trusted network: room

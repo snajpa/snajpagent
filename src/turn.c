@@ -334,7 +334,7 @@ snag_response_graph_set_provider_id(
 bool
 snag_process_start_tool(const char *name)
 {
-    return snag_string_in(name, "exec_command ssh_exec scp wireguard");
+    return snag_string_in(name, "exec_command ssh_exec scp wireguard ipmi");
 }
 
 bool

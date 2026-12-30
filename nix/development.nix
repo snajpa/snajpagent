@@ -55,6 +55,7 @@ let
     export SSH_CFLAGS="-I${ssh}/include"
     export SSH_LIBS="${ssh}/lib/libssh.a $(pkg-config --static --libs mbedcrypto)"
     export WITH_SSH=1
+    export IPMITOOL_ARCHIVE=${import ./ipmi.nix { inherit pkgs; }}
     export WIREGUARD_ARCHIVE=${import ./wireguard.nix { inherit pkgs; }}
     export MINIAUDIO_CFLAGS="-isystem ${miniaudio}"
     export RTC_CFLAGS="-DRTC_STATIC -I${lib.getDev voice.rtc}/include"

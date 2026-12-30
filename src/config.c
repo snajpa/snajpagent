@@ -35,6 +35,7 @@ enum section {
     SECTION_MCP,
     SECTION_SKILLS,
     SECTION_REMOTE,
+    SECTION_IPMI,
     SECTION_ENDPOINT,
     SECTION_SERVICE,
     SECTION_SKIP,
@@ -110,7 +111,7 @@ const char snag_default_prompt[] =
 static const struct snag_remote_policy remote_defaults = {
     .enabled = true, .endpoints = true, .resume = true, .ssh = true, .ssh_exec = true,
     .scp = true, .ssh_tunnel = true, .route = true, .wireguard = true, .vnc = true,
-    .spice = true};
+    .spice = true, .ipmi = true};
 
 /* Check the same operator policy at catalog generation and execution. */
 bool
@@ -120,6 +121,7 @@ snag_remote_allowed(const struct snag_config *config, const char *name)
     if (!p->enabled) return false;
     if (!strcmp(name, "endpoints")) return p->endpoints;
     if (!strcmp(name, "spice")) return p->spice;
+    if (!strcmp(name, "ipmi")) return p->ipmi;
     if (!strcmp(name, "vnc")) return p->vnc;
     if (!strcmp(name, "wireguard")) return p->wireguard;
     if (!p->ssh) return false;
@@ -221,6 +223,7 @@ snag_config_free(struct snag_config *config)
     snag_rules_free(config->rules);
     json_decref(config->skills_roots);
     json_decref(config->inventory);
+    json_decref(config->ipmi);
     json_decref(config->remote_state);
     json_decref(config->remotes);
     json_decref(config->connect);
@@ -733,6 +736,17 @@ static int
 set_section(struct parse_state *state, char *name)
 {
     enum section section;
+    if (!strncmp(name, "ipmi ", 5u)) {
+        char *alias = trim(name + 5u);
+        if (!state->private_file || !snag_remote_name(alias)) return snag_errno(EINVAL);
+        json_t **profiles = &state->config->ipmi;
+        if (!*profiles) *profiles = json_object();
+        if (!*profiles || json_object_get(*profiles, alias) ||
+            json_object_set_new(*profiles, alias, json_object()) < 0) return snag_errno(EINVAL);
+        state->target = json_object_get(*profiles, alias);
+        state->section = SECTION_IPMI;
+        return 0;
+    }
     if (!strncmp(name, "endpoint ", 9u))
         return set_endpoint_section(state, trim(name + 9u), false);
     if (!strncmp(name, "service ", 8u))
@@ -1010,10 +1024,38 @@ parse_remote(struct parse_state *state, const char *key, const char *value)
         } settings[] = {{"enabled", &p->enabled}, {"endpoints", &p->endpoints},
             {"resume", &p->resume}, {"ssh", &p->ssh}, {"ssh_exec", &p->ssh_exec},
             {"scp", &p->scp}, {"ssh_tunnel", &p->ssh_tunnel}, {"route", &p->route},
-            {"wireguard", &p->wireguard}, {"vnc", &p->vnc}, {"spice", &p->spice}};
+            {"wireguard", &p->wireguard}, {"vnc", &p->vnc}, {"spice", &p->spice},
+            {"ipmi", &p->ipmi}};
         for (size_t i = 0u; i < sizeof(settings) / sizeof(*settings); ++i)
             if (!strcmp(key, settings[i].name)) return parse_bool(value, settings[i].setting);
         return snag_errno(EINVAL);
+    }
+    if (state->section == SECTION_IPMI) {
+        json_t *item;
+        if (!strcmp(key, "password")) {
+            /* Never store the secret in inventory, arguments or session state. */
+            if ((*value != '/' && strncmp(value, "${", 2u)) ||
+                snag_config_add_secret(state->config, value, state->path, NULL, 0u) < 0)
+                return snag_errno(EINVAL);
+            struct snag_secret_source *source =
+                &state->config->secrets[state->config->secret_count - 1u];
+            source->optional = true;
+            source->private_file = true;
+            item = json_string(value);
+        } else if (snag_string_in(key, "control sol")) {
+            if (parse_bool(value, &flag) < 0) return -1;
+            item = json_boolean(flag);
+        } else if (snag_string_in(key, "port device")) {
+            uint32_t number;
+            bool port = !strcmp(key, "port");
+            /* IPMItool's longest device path holds four decimal digits. */
+            if (parse_u32(value, port ? 1u : 0u, port ? 65535u : 9999u, &number) < 0)
+                return -1;
+            item = json_integer(number);
+        } else if (snag_string_in(key, "interface host user cipher privilege")) {
+            item = json_string(value);
+        } else return snag_errno(EINVAL);
+        return json_object_set_new(state->target, key, item);
     }
     if (!strcmp(key, "connect")) {
         if (parse_bool(value, &flag) < 0) return -1;
@@ -1036,7 +1078,8 @@ parse_remote(struct parse_state *state, const char *key, const char *value)
 static int
 parse_setting(struct parse_state *state, const char *key, const char *value)
 {
-    if (state->section == SECTION_REMOTE || state->section == SECTION_ENDPOINT ||
+    if (state->section == SECTION_REMOTE || state->section == SECTION_IPMI ||
+        state->section == SECTION_ENDPOINT ||
         state->section == SECTION_SERVICE) return parse_remote(state, key, value);
     if (!state->private_file && !strcmp(key, "route") &&
         (state->section == SECTION_PROVIDER || state->section == SECTION_MCP))
@@ -1441,10 +1484,50 @@ parse_lines(struct parse_state *state, const char *path, char *text, bool privat
     return 0;
 }
 
+int
+snag_ipmi_password(const struct snag_config *config, const json_t *profile, char **secret)
+{
+    const char *expression = snag_json_string(profile, "password");
+    *secret = NULL;
+    if (!expression) return 0; /* Local device. */
+    for (size_t i = 0u; i < config->secret_count; ++i) {
+        const struct snag_secret_source *s = &config->secrets[i];
+        if (s->private_file && !strcmp(expression, s->expression))
+            return snag_secret_source_resolve(s, secret, NULL, 0u);
+    }
+    return snag_errno(EINVAL);
+}
+
+static bool
+controller_valid(const json_t *profile)
+{
+    const char *type = snag_json_string(profile, "interface");
+    const char *host = snag_json_string(profile, "host");
+    const char *user = snag_json_string(profile, "user");
+    const char *cipher = snag_json_string(profile, "cipher");
+    const char *priv = snag_json_string(profile, "privilege");
+    if (type && !strcmp(type, "open"))
+        return snag_json_arg_keys(profile, "interface", "device control", NULL, 0u);
+    if ((type && !snag_string_in(type, "lan lanplus")) || json_object_get(profile, "device") ||
+        (cipher && !snag_string_in(cipher, "3 17")) ||
+        (priv && !snag_string_in(priv, "user operator admin")) ||
+        (type && !strcmp(type, "lan") && (cipher || json_is_true(json_object_get(profile, "sol")))))
+        return false;
+    return host && (snag_remote_name(host) || (strchr(host, ':') &&
+               strspn(host, "0123456789ABCDEFabcdef:.") == strlen(host))) &&
+           user && strlen(user) <= 16u && !strpbrk(user, "\r\n") &&
+           json_object_get(profile, "password");
+}
+
 /* Resolve services after all sections, including those in later files. */
 static int
 finish_inventory(struct parse_state *state, char *error, size_t size)
 {
+    for (void *it = json_object_iter(state->config->ipmi); it;
+        it = json_object_iter_next(state->config->ipmi, it)) {
+        if (!controller_valid(json_object_iter_value(it)))
+            return snag_errorf(error, size, "invalid IPMI controller %s", json_object_iter_key(it));
+    }
     json_t *profiles = state->config->remotes;
     for (void *it = json_object_iter(state->services); it;
         it = json_object_iter_next(state->services, it)) {
@@ -2107,7 +2190,7 @@ load_inventory(struct snag_config *config, const char *dotdir, char *error, size
     }
     snag_buf_free(&text);
     if (rc < 0) return -1;
-    if (config->remotes) {
+    if (config->remotes || config->ipmi) {
         config->inventory = json_incref(config->remotes);
         config->remote_root = snag_realpath(dotdir);
         if (!config->remote_root) return snag_errorf(error, size, "cannot resolve endpoint root");
