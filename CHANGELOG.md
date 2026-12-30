@@ -9,6 +9,11 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Use `ircs://host[:port]` for IRC with server verification. Set `[tls]`
+  `certificate` and `private_key` for HTTPS in `-w`, `vm -w` and `:web on`
+  and for hosting IRC over TLS. Keep IRC on a trusted network: room
+  members still join without a login.
+
 - Enter steers an active turn or submits a direct prompt, including during
   post-reply compaction. During work, press Tab at the end of a rollout draft
   to queue it. Enter leaves a new `/ro` query unsent until you can start a

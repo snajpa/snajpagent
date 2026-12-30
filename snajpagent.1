@@ -114,8 +114,8 @@ The browser link grants terminal control.  Keep it private.
 .PP
 Each interactive session can host one IRC room and connect to up to 16
 servers.  The built-in client joins the room, keeps history and reconnects.
-IRC has no authentication or TLS.  Use loopback, a trusted network or a
-secure tunnel.
+IRC accepts anyone who can reach the listener. Use loopback or a trusted
+network. Use ircs:// for encryption and server verification.
 .SH "Find your way"
 For a first run, start at Getting started. To learn the controls without
 an account, install the executable and try Practice without a model.
@@ -2604,6 +2604,27 @@ complete link printed by the command in your browser:
 Use a port number, :PORT, localhost:PORT or 127.0.0.1:PORT after -w.
 For example, -w 127.0.0.1:8080 listens on port 8080. Use -- before a
 numeric initial prompt.
+.SS "HTTPS and IRC certificates"
+In current source, set both paths in config.ini or a config.d file to use
+HTTPS for every browser terminal and to enable encrypted IRC listeners:
+.PP
+.nf
+    [tls]
+    certificate = /home/alice/certs/server.pem
+    private_key = /home/alice/certs/server.key
+.fi
+.PP
+Use absolute paths. Supply the PEM certificate chain, leaf first, and a
+matching unencrypted PEM key. Keep the key in a private regular file owned
+by the user running snajpagent (mode 0600). Restart after changing TLS settings
+or replacing files. Keep keys outside workspaces and model input.
+.PP
+The browser still connects to 127.0.0.1. Use a certificate trusted by your
+browser with that IP address in its subject alternative names. HTTPS keeps
+the same private link and origin checks. Without this pair a new listener
+uses HTTP. Resuming a saved HTTPS listener requires a valid pair; use
+--no-web to return to the terminal. Stable 0.99.11 supports plain HTTP and
+IRC only for these listeners.
 .SS "Resume in the browser or terminal"
 A session or Vim workspace remembers the port it actually used, even when
 -w picked it. After detaching, run the printed --resume command or use
@@ -3659,7 +3680,7 @@ Each hosted server accepts up to 1,024 remote TCP client connections, plus its
 local agent and operator identities. Each connecting snajpagent instance uses two
 connections, so the limit accommodates 512 remote instances. The process must have
 enough file descriptors for those sockets and its other open files.
-A full server sends an IRC ERROR before closing the extra connection. Clients
+A full server closes extra connections, sending ERROR on plain IRC. Clients
 show the server's reason once per outage and retry automatically. The chat prompt
 shows connecting during a handshake and disconnected; retrying between attempts.
 An installed update takes effect when the hosting process is relaunched; existing
@@ -3912,8 +3933,30 @@ rejects that send, with no channel fallback; inspect irc_state before choosing
 a fresh target. Direct-message records use the new session/checkpoint format;
 older binaries refuse to resume a session containing them.
 .PP
-The built-in IRC subset has no TLS or authentication.  A non-loopback listener
-is suitable only for a trusted network or a separately secured tunnel.
+The server accepts anyone who can reach it. Room members can direct work.
+Limit access to trusted participants even with TLS.
+.SS "IRC over TLS"
+Use the ircs:// prefix on the listener and every connecting client.
+The default TLS port is 6697. For example, on a server with the certificate
+and key from HTTPS and IRC certificates, then on a client:
+.PP
+.nf
+    snajpagent -s ircs://127.0.0.1 -r work
+    snajpagent -c ircs://127.0.0.1 -r work
+.fi
+.PP
+For a private CA, set irc_ca in the client's [tls] section to the absolute
+path of its PEM trust file. A client alone needs no key. With irc_ca unset,
+clients use SSL_CERT_FILE, then bundled or system roots if that variable is
+empty or unset. The certificate must match the requested name or IP address.
+Clients retry with TLS after a failed handshake. There is no plaintext fallback.
+Use the same address with /server start, /connect, irc_host or irc_connect.
+For /msg, a destination such as ircs://localhost/#work also accepts the
+escaped form ircs:%2F%2Flocalhost/#work.
+.PP
+A bare endpoint always uses plain IRC, even with a configured certificate.
+TLS protects the connection to the server. It does not authenticate room
+members or hide messages from the server.
 .SH "Options"
 .SS "Session selection and batch mode"
 .TP
@@ -4099,7 +4142,8 @@ An endpoint is
 .IR [IPv6] ,
 or
 .IR [IPv6]:port .
-The default port is 6667.  In networked mode initial chat text must follow
+The default port is 6667. Prefix the endpoint with ircs:// for TLS
+(default 6697). In networked mode initial chat text must follow
 .BR \-\- .
 .SS "Project directories and labels"
 .TP
@@ -4630,7 +4674,7 @@ machine's client to 127.0.0.1:7200. The SSH client runs here in both cases.
 Use irc_state to check membership. Keep the SSH server's GatewayPorts set
 to no or clientspecified so that a remote listener stays on loopback. Permit
 only the intended ports. Other users of either machine can reach its loopback
-listener. IRC has no built-in authentication or encryption. Existing profiles
+listener. IRC accepts connections without a login. Existing profiles
 with irc_local and irc_remote supply the service names irc-client and irc-server.
 .SS "VNC desktop client"
 Enable Screen Sharing or an existing VNC service on the other machine. Set
@@ -9257,7 +9301,7 @@ mode when present.
 .TP
 .B SSL_CERT_FILE
 A nonempty value selects a CA file for provider, login and refresh HTTPS
-connections, including HTTPS proxies.  It replaces the standalone build's
+connections, including HTTPS proxies, and IRC over TLS unless irc_ca is set.  It replaces the standalone build's
 embedded CA data, or the native build's default CA file.  Certificate and
 hostname verification remain enabled.  Keep this file trusted and current.
 .PP
@@ -9490,9 +9534,9 @@ sources are removed from tool environments when environment-backed, and resolved
 values are redacted before tool output is
 stored and displayed.  This does not decide which file contents are sent to a provider or published.
 .PP
-Provider redirects are not followed.  The IRC server is unauthenticated and
-unencrypted; keep its default local listener unless the surrounding network is
-trusted or independently secured.
+Provider redirects are not followed. Keep the IRC listener local unless the
+network is trusted or independently secured. Plain IRC is unencrypted;
+ircs:// verifies the server but accepts clients without authentication.
 .PP
 Verbosity 5 exposes prompts, source, tool output, and model content.  Review
 terminal capture before sharing it.

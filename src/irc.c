@@ -3,6 +3,7 @@
 #include "json.h"
 #include "snajpagent.h"
 #include "net.h"
+#include "tls.h"
 
 #include <errno.h>
 #include <stdarg.h>
@@ -86,6 +87,7 @@ struct irc_cursor {
 struct irc_conn {
     struct snag_irc_core *owner;
     snag_socket fd;
+    struct snag_tls *tls;
     struct snag_buf output;
     struct snag_buf pending;
     size_t output_offset;
@@ -174,6 +176,7 @@ struct snag_irc_core {
     bool deferred;
     struct snag_buf publications;
     snag_socket listener;
+    struct snag_tls_config *tls;
     bool hosting;
     char listen[SNAG_CONFIG_IRC_ENDPOINT_MAX + 1u];
     char server_name[SNAG_CONFIG_IRC_NICK_MAX + 1u];
@@ -369,6 +372,12 @@ normalize_room(char *dst, size_t size, const char *room)
     return 0;
 }
 
+static bool
+secure(const char *endpoint)
+{
+    return endpoint && !strncmp(endpoint, "ircs://", 7u);
+}
+
 static int
 split_endpoint(const char *endpoint, char *host, size_t host_size, char *port, size_t port_size)
 {
@@ -379,6 +388,11 @@ split_endpoint(const char *endpoint, char *host, size_t host_size, char *port, s
     unsigned long parsed = 0u;
 
     if (!endpoint || !*endpoint || strlen(endpoint) > SNAG_CONFIG_IRC_ENDPOINT_MAX) goto invalid;
+    if (secure(endpoint)) {
+        endpoint += 7u;
+        host_begin = endpoint;
+        port_begin = "6697";
+    }
     if (endpoint[0] == '[') {
         host_begin = endpoint + 1u;
         host_end = strchr(host_begin, ']');
@@ -439,7 +453,8 @@ snag_irc_endpoint_equal(const char *a, const char *b)
     char aport[6u];
     char bport[6u];
 
-    return split_endpoint(a, ahost, sizeof(ahost), aport, sizeof(aport)) == 0 &&
+    return secure(a) == secure(b) &&
+           split_endpoint(a, ahost, sizeof(ahost), aport, sizeof(aport)) == 0 &&
            split_endpoint(b, bhost, sizeof(bhost), bport, sizeof(bport)) == 0 &&
            strcasecmp(ahost, bhost) == 0 && strcmp(aport, bport) == 0;
 }
@@ -628,6 +643,7 @@ conn_release(struct irc_conn *conn)
 {
     (void)private_discard(conn, false);
     receipt_batches_free(conn);
+    snag_tls_close(conn->tls);
     if (conn->fd != SNAG_SOCKET_INVALID) (void)snag_socket_close(conn->fd);
     snag_buf_free(&conn->output);
     snag_buf_free(&conn->pending);
@@ -661,6 +677,13 @@ queue_line(struct irc_conn *conn, const char *fmt, ...)
     return 0;
 }
 
+static ssize_t
+write_conn(struct irc_conn *conn, const void *data, size_t length)
+{
+    return conn->tls ? snag_tls_write(conn->tls, data, length) :
+        snag_socket_send(conn->fd, data, length);
+}
+
 static int
 flush_conn(struct irc_conn *conn)
 {
@@ -669,7 +692,7 @@ flush_conn(struct irc_conn *conn)
         if (conn->private_active) return 0;
     }
     while (conn->output_offset < conn->output.len) {
-        ssize_t written = snag_socket_send(conn->fd, conn->output.data + conn->output_offset,
+        ssize_t written = write_conn(conn, conn->output.data + conn->output_offset,
             conn->output.len - conn->output_offset);
 
         if (written > 0) {
@@ -884,15 +907,25 @@ private_remove(struct irc_conn *conn, struct irc_private_send **previous)
     free(send);
 }
 
+/* A TLS record can already be partially on the wire when its plaintext
+ * offset is still zero. Treat a cancelled retry as uncertain and retire it. */
+static bool
+private_started(struct irc_conn *conn, struct irc_private_send *send)
+{
+    return send->offset || (send == conn->private_active && snag_tls_writing(conn->tls));
+}
+
 static int
 private_discard(struct irc_conn *conn, bool record)
 {
     int rc = 0;
     while (conn->private_sends) {
         struct irc_private_send *send = conn->private_sends;
-        if (send->offset && send->offset < send->length) conn->private_broken = true;
+        if (private_started(conn, send) && send->offset < send->length)
+            conn->private_broken = true;
         if (record &&
-            private_state(conn, send, send->offset ? SNAG_IRC_UNCERTAIN : SNAG_IRC_FAILED) < 0)
+            private_state(conn, send,
+                private_started(conn, send) ? SNAG_IRC_UNCERTAIN : SNAG_IRC_FAILED) < 0)
             rc = -1;
         private_remove(conn, &conn->private_sends);
     }
@@ -944,7 +977,7 @@ private_flush(struct irc_conn *conn)
         }
         if (!private_current(conn, &send->event) ||
             (!conn->owner->hosting && send->length > conn->line_limit)) {
-            bool partial = send->offset != 0u;
+            bool partial = private_started(conn, send);
             int rc = private_state(conn, send, partial ? SNAG_IRC_UNCERTAIN : SNAG_IRC_FAILED);
             private_remove(conn, previous);
             if (rc < 0 || partial) return snag_errno(ESTALE);
@@ -952,7 +985,7 @@ private_flush(struct irc_conn *conn)
         }
         conn->private_active = send;
         ssize_t written =
-            snag_socket_send(conn->fd, send->wire + send->offset, send->length - send->offset);
+            write_conn(conn, send->wire + send->offset, send->length - send->offset);
         if (written < 0 && errno == EINTR) continue;
         if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;
         if (written <= 0) return -1;
@@ -981,8 +1014,10 @@ query_cancel_sends(struct snag_irc_core *irc, const char *id)
                 previous = &send->next;
                 continue;
             }
-            if (send->offset && send->offset < send->length) conn->private_broken = true;
-            if (private_state(conn, send, send->offset ? SNAG_IRC_UNCERTAIN : SNAG_IRC_FAILED) < 0)
+            if (private_started(conn, send) && send->offset < send->length)
+                conn->private_broken = true;
+            if (private_state(conn, send,
+                private_started(conn, send) ? SNAG_IRC_UNCERTAIN : SNAG_IRC_FAILED) < 0)
                 return -1;
             private_remove(conn, previous);
         }
@@ -2469,6 +2504,11 @@ client_handshake(struct snag_irc_core *irc, struct irc_conn *link)
     const char *role_text = link->role == LINK_AGENT ? "agent" : "operator";
 
     link->connecting = false;
+    if (irc->tls) {
+        char host[SNAG_CONFIG_IRC_ENDPOINT_MAX + 1u], port[6u];
+        if (split_endpoint(link->endpoint, host, sizeof(host), port, sizeof(port)) < 0 ||
+            !(link->tls = snag_tls_open(irc->tls, link->fd, host))) return 1;
+    }
     link->registered = false;
     link->joined = false;
     link->historical = false;
@@ -2684,8 +2724,10 @@ private_capabilities_changed(struct irc_conn *link)
             previous = &send->next;
             continue;
         }
-        if (send->offset && send->offset < send->length) link->private_broken = true;
-        if (private_state(link, send, send->offset ? SNAG_IRC_UNCERTAIN : SNAG_IRC_FAILED) < 0)
+        if (private_started(link, send) && send->offset < send->length)
+            link->private_broken = true;
+        if (private_state(link, send,
+                private_started(link, send) ? SNAG_IRC_UNCERTAIN : SNAG_IRC_FAILED) < 0)
             return -1;
         private_remove(link, previous);
     }
@@ -3403,6 +3445,9 @@ link_disconnect(struct snag_irc_core *irc, struct irc_conn *link, const char *re
     struct snag_irc_event event;
 
     bool was_registered = link->registered;
+    if (link->tls && private_discard(link, true) < 0) irc->callback_failed = true;
+    snag_tls_close(link->tls);
+    link->tls = NULL;
     if (link->fd != SNAG_SOCKET_INVALID) (void)snag_socket_close(link->fd);
     link->fd = SNAG_SOCKET_INVALID;
     link->connecting = false;
@@ -3441,7 +3486,9 @@ read_conn(struct snag_irc_core *irc, struct irc_conn *conn)
         size_t available = sizeof(conn->input) - conn->input_len;
 
         if (!available) return 1;
-        got = snag_socket_recv(conn->fd, conn->input + conn->input_len, available);
+        unsigned char *dst = conn->input + conn->input_len;
+        got = conn->tls ? snag_tls_read(conn->tls, dst, available) :
+            snag_socket_recv(conn->fd, dst, available);
         if (got > 0) {
             conn->input_len += (size_t)got;
         } else if (got == 0) {
@@ -3499,12 +3546,16 @@ accept_peers(struct snag_irc_core *irc)
         if (!peer) {
             static const char full[] = "ERROR :Server full (1024 client connections)\r\n";
             /* Rejection must not allocate another peer or stall the room. */
-            (void)snag_socket_send(fd, full, sizeof(full) - 1u);
+            if (!irc->tls) (void)snag_socket_send(fd, full, sizeof(full) - 1u);
             (void)snag_socket_close(fd);
             continue;
         }
         conn_init(peer, irc);
         peer->fd = fd;
+        if (irc->tls && !(peer->tls = snag_tls_open(irc->tls, fd, NULL))) {
+            conn_release(peer);
+            continue;
+        }
         snag_socket_nodelay(fd);
         peer->used = true;
     }
@@ -3669,6 +3720,16 @@ snag_irc_core_open(struct snag_irc_core **out, const struct snag_config *config,
             sanitize_text(irc->topic, sizeof(irc->topic), topic) < 0)
             irc->topic[0] = '\0';
     }
+    if (network && secure(irc->hosting ? irc->listen : config->irc.clients[0])) {
+        irc->tls = snag_tls_config(config, irc->hosting);
+        if (!irc->tls) {
+            (void)snag_errorf(error, error_size, !SNAJPAGENT_TLS ?
+                "this build lacks IRC TLS" : irc->hosting ?
+                "IRC TLS needs a valid [tls] certificate and a matching private_key" :
+                "cannot load IRC TLS trust anchors; check [tls] irc_ca and SSL_CERT_FILE");
+            goto fail;
+        }
+    }
     if (network && irc->hosting) {
         irc->listener = open_listener(irc->listen, error, error_size);
         if (irc->listener == SNAG_SOCKET_INVALID) goto fail;
@@ -3687,6 +3748,7 @@ snag_irc_core_close(struct snag_irc_core *irc)
     if (!irc) return;
     if (irc->listener != SNAG_SOCKET_INVALID) (void)snag_socket_close(irc->listener);
     for (size_t i = 0; irc->conns && i < irc->conn_count; ++i) conn_release(&irc->conns[i]);
+    snag_tls_config_free(irc->tls);
     while (irc->cursors) {
         struct irc_cursor *next = irc->cursors->next;
         free(irc->cursors);
@@ -3903,6 +3965,8 @@ snag_irc_core_tick(
             (link->connecting || link->output_offset < link->output.len || private_ready(link)
                     ? SNAG_NET_WRITE
                     : 0);
+        if (link->tls)
+            fds[count].events = snag_tls_poll(link->tls, fds[count].events, &timeout_ms);
         fds[count].revents = 0;
         owners[count++] = link;
     }
@@ -3914,6 +3978,15 @@ snag_irc_core_tick(
         struct irc_conn *conn = owners[i];
         int rc = 0;
 
+        if (conn && conn->fd != fds[i].fd) continue;
+        if (conn && conn->tls) {
+            fds[i].revents = snag_tls_step(conn->tls, fds[i].revents);
+            if (fds[i].revents & SNAG_NET_ERROR) {
+                if (conn->outgoing) link_disconnect(irc, conn, "TLS failed; retrying");
+                else server_drop_peer(irc, conn, "TLS closed");
+                continue;
+            }
+        }
         if (!fds[i].revents) continue;
         if (!conn) {
             if (accept_peers(irc) < 0) goto fail;
@@ -3927,6 +4000,7 @@ snag_irc_core_tick(
                 link_disconnect(irc, conn, "connect failed; retrying");
                 continue;
             }
+            if (conn->tls) continue;
         }
         if (conn->fd != SNAG_SOCKET_INVALID && (fds[i].revents & SNAG_NET_READ))
             rc = read_conn(irc, conn);

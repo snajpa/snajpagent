@@ -15,7 +15,7 @@ if [[ ! -f $prefix/cacert.pem ]]; then ios/deps.sh "$sdk"; fi
 flags=(-target "$target" -isysroot "$SDKROOT" -I"$prefix/include")
 make -f ios/Engine.mk -j4 IOS_BUILD="$out" CC="$(xcrun --sdk "$sdk" -f clang)" \
     CFLAGS="-std=c11 -Os -g -Wall -Wextra -Wpedantic -Werror ${flags[*]}" \
-    YAML_CFLAGS= ZSTD_CFLAGS= VTERM_CFLAGS= JANSSON_CFLAGS= "$out/engine.a"
+    WITH_TLS=1 TLS_CFLAGS= TLS_LIBS= YAML_CFLAGS= ZSTD_CFLAGS= VTERM_CFLAGS= JANSSON_CFLAGS= "$out/engine.a"
 
 # Generate a regular Xcode project so the operator's own team can provision it.
 if [[ ! -x build/ios/xcodegen/bin/xcodegen ]]; then

@@ -217,6 +217,11 @@ behaviors are included in 0.99.8c; older release assets remain unchanged.
 
 ## Machines, IRC and transfers
 
+Current source supports HTTPS on the browser loopback listener and verified
+`ircs://` connections to the built-in server or another IRC server. Both use
+Mbed TLS. Stable 0.99.11 uses HTTP and plain IRC for these features. IRC
+listeners accept clients without a login.
+
 The program reads INI drop-ins and named endpoints. Session endpoint aliases,
 SSH connections, listeners and WireGuard roles survive owner restart through
 journal replay. The owner checks current `[remote]` permissions before

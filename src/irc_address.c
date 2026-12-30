@@ -40,6 +40,13 @@ snag_irc_address_parse(struct snag_irc_address *out, const char *text,
     const char *parts[3] = {text};
     size_t lengths[3] = {0}, count = 1u;
     for (const char *at = text;; ++at) {
+        /* Accept the literal transport prefix in endpoint/target as well
+         * as the canonical escaped form saved in workspace addresses. */
+        if (at == parts[count - 1u] && !strncmp(at, "ircs://", 7u) &&
+            (count == 2u || (count == 1u && form == SNAG_IRC_MESSAGE_ADDRESS))) {
+            at += 6u;
+            continue;
+        }
         if (*at != '/' && *at) continue;
         lengths[count - 1u] = (size_t)(at - parts[count - 1u]);
         if (!*at) break;

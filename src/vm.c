@@ -1573,7 +1573,8 @@ install_workspace(struct vm *vm, struct snag_vm_workspace *next)
 #ifndef _WIN32
     if (!vm->browser && (vm->output >= 0 || vm->app)) {
         snag_web_close(vm->web);
-        vm->web = vm->web_port < 0 ? NULL : snag_web_open(&vm->web_port, vm->workspace->dir_fd);
+        vm->web = vm->web_port < 0 ? NULL :
+            snag_web_open(&vm->web_port, vm->workspace->dir_fd, &vm->config);
         vm->show_link = false;
         if (vm->web_port >= 0)
             notice(vm, vm->web ? "Workspace restored; use :web link" :
@@ -3159,7 +3160,7 @@ web_command(struct vm *vm, const char *args)
                 command_error(vm, "Change the port in the launching terminal with -w PORT");
                 return;
             }
-            struct snag_web *next = snag_web_open(&port, vm->workspace->dir_fd);
+            struct snag_web *next = snag_web_open(&port, vm->workspace->dir_fd, &vm->config);
             if (!next) {
                 command_error(vm, "Cannot start web server; check the port or use :web on 0");
                 return;
@@ -8179,7 +8180,7 @@ snag_vm_run(int argc, char **argv, const char *program, int input_fd, int frame_
     stopped = 0;
     if (vm.web_port >= 0) {
 #ifndef _WIN32
-        vm.web = snag_web_open(&vm.web_port, vm.workspace->dir_fd);
+        vm.web = snag_web_open(&vm.web_port, vm.workspace->dir_fd, &vm.config);
         if (!vm.web) {
             (void)snprintf(error, sizeof(error), "web server: %s; use -w 0 or --no-web",
                 strerror(errno));

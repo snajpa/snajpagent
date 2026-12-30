@@ -298,6 +298,9 @@ in {
         'WITH_SPICE=1'
         "SPICE_CFLAGS=$($PKG_CONFIG --cflags mbedcrypto)"
         "SPICE_LIBS=$($PKG_CONFIG --static --libs mbedcrypto)"
+        'WITH_TLS=1'
+        "TLS_CFLAGS=$($PKG_CONFIG --cflags mbedtls)"
+        "TLS_LIBS=$($PKG_CONFIG --static --libs mbedtls mbedx509 mbedcrypto)"
         'WITH_VM=1' 'WITH_AV=1' 'WITH_PDF=1'
         'WITH_AUDIO_DEVICE=1'
         ${pkgs.lib.optionalString (updateBase != "") "'UPDATE_BASE_URL=${updateBase}' 'UPDATE_TARGET=${updateTarget}'"}

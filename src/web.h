@@ -9,12 +9,13 @@
 #define SNAG_WEB_HOST "snajpagent-web"
 
 struct snag_cli;
+struct snag_config;
 struct snag_web;
 #ifndef _WIN32
 struct snag_vm_grid;
 struct snag_buf;
 struct pollfd;
-struct snag_web *snag_web_open(int *port, int directory);
+struct snag_web *snag_web_open(int *port, int directory, const struct snag_config *);
 int snag_web_save(const struct snag_web *, int directory);
 void snag_web_close(struct snag_web *);
 const char *snag_web_audio(const struct snag_web *);

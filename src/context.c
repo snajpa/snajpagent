@@ -3510,13 +3510,14 @@ tool_schemas(const struct snag_config *config, const struct snag_session *sessio
                        "Connect the agent to an IRC endpoint using the configured identity and "
                        "room. The runtime owns sockets, joining and retries.",
                        json_pack("{s:{s:s,s:s}}", "endpoint", "type", "string", "description",
-                           "IRC host:port endpoint to connect."))) < 0 ||
+                           "IRC host:port or ircs://host[:port] for verified TLS."))) < 0 ||
         json_array_append_new(
             tools, tool_schema("irc_host", "endpoint",
                        "Host an IRC endpoint as the agent identity. The runtime owns the listener, "
                        "joining and retries.",
                        json_pack("{s:{s:s,s:s}}", "endpoint", "type", "string", "description",
-                           "Local host:port (1..65535); prefer 127.0.0.1 for local peers."))) < 0 ||
+                           "Local host:port or ircs://host[:port] with [tls] identity; "
+                           "prefer 127.0.0.1 for local peers."))) < 0 ||
         json_array_append_new(tools,
             tool_schema("irc_disconnect", "endpoint hosting",
                 "Disconnect a runtime-owned IRC client or hosted endpoint. Existing room history "

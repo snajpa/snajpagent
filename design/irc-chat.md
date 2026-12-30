@@ -205,11 +205,14 @@ and change the topic with standard `TOPIC`; the resulting topic and actor are
 broadcast and retained in history. The model is told that current `+o` status,
 not a nick pattern or connection origin, marks operator input it must respect.
 
-The default listener is local-only in practical effect through the
-`localhost` default. The initial implementation deliberately provides neither
-TLS nor authentication. Binding to a non-loopback address is therefore an
-explicit trusted-network choice; deployments needing transport security use a
-separate trusted tunnel or proxy.
+The default listener is `localhost:6667`. Each `ircs://` endpoint has a
+separate identity from the same host and port in plain mode. Both client
+identities share one TLS configuration. A listener shares its server
+configuration across peers. Each secure socket advances its own handshake
+and encrypted records on the existing poll loop. A private send with a
+partially flushed TLS record counts as started even before a plaintext
+byte count is available. The client verifies the server. The server accepts
+any peer on its network, so restrict reachability to trusted participants.
 
 ## IRC Wire Behavior
 
@@ -785,7 +788,7 @@ outbound chat is bounded rather than allowed to grow without limit.
 ## Compatibility And Non-Goals
 
 - The implementation does not support multiple hosted rooms, room discovery,
-  direct messages as model control, file transfer, IRC services, TLS, accounts,
+  direct messages as model control, file transfer, IRC services, accounts,
   persistence independent of the snajpagent session, or server-to-server IRC.
 - Combined server/client mode does not relay third-party messages between
   servers. It gives one local agent and operator access to several endpoints.

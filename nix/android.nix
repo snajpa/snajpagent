@@ -272,6 +272,9 @@ in {
           'WITH_SPICE=1'
           "SPICE_CFLAGS=$(pkg-config --cflags mbedcrypto)"
           "SPICE_LIBS=$(pkg-config --static --libs mbedcrypto)"
+          'WITH_TLS=1'
+          "TLS_CFLAGS=$(pkg-config --cflags mbedtls)"
+          "TLS_LIBS=$(pkg-config --static --libs mbedtls mbedx509 mbedcrypto)"
           'WITH_VNC=1'
           "VNC_CFLAGS=$(pkg-config --cflags mbedcrypto libpng)"
           "VNC_LIBS=$(pkg-config --static --libs mbedcrypto libpng)"

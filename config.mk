@@ -71,6 +71,21 @@ ifeq ($(VNC_ENABLED),1)
 override LDLIBS += $(VNC_LIBS)
 endif
 override CPPFLAGS += -DSNAJPAGENT_VNC=$(VNC_ENABLED)
+WITH_TLS ?= auto
+TLS_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags mbedtls 2>/dev/null)
+TLS_LIBS ?= $(shell $(PKG_CONFIG) --libs mbedtls mbedx509 mbedcrypto 2>/dev/null || printf '%s' '-lmbedtls -lmbedx509 -lmbedcrypto')
+ifeq ($(WITH_TLS),auto)
+TLS_ENABLED := $(shell $(PKG_CONFIG) --atleast-version=3.6 mbedtls && printf 1 || printf 0)
+else ifneq ($(filter $(WITH_TLS),0 1),)
+TLS_ENABLED := $(WITH_TLS)
+else
+$(error WITH_TLS must be auto, 1 or 0)
+endif
+ifeq ($(TLS_ENABLED),1)
+override CPPFLAGS += $(TLS_CFLAGS)
+override LDLIBS += $(TLS_LIBS)
+endif
+override CPPFLAGS += -DSNAJPAGENT_TLS=$(TLS_ENABLED)
 WITH_SPICE ?= 1
 ifeq ($(WITH_SPICE),1)
 SPICE_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags mbedcrypto 2>/dev/null)

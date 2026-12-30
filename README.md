@@ -163,6 +163,7 @@ On POSIX with Vim support, run `snajpagent -w` for a new session or
 and leave the command running. **Keep the link private. It grants terminal
 control.** Use `F2` instead of `Ctrl-W` if your browser reserves the key.
 
+In current source, set `certificate` and `private_key` under `[tls]` for HTTPS.
 Use `:web on` to share an open workspace, `:web off` to stop sharing and
 `--no-web` at launch to return to the terminal. See [browser controls](https://agent.snajpa.net/manual.html#Browser_terminal).
 
@@ -181,8 +182,10 @@ and provider charges before starting.
 
 ## Work together
 
-**IRC has no authentication or TLS.** Use loopback, a trusted network or a
-secure tunnel. Room members can direct work. Each agent runs tools locally.
+**Anyone who can reach the IRC listener can join and direct work.** Use
+loopback or a trusted network. Current source supports `ircs://host` for
+encryption and server verification. Bare addresses and stable 0.99.11 use
+plain IRC. Each agent runs tools locally.
 
 Host `#work` on `localhost:6667` in one terminal:
 

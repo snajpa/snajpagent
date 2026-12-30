@@ -2,6 +2,9 @@
 #ifndef SNAJPAGENT_CONFIG_H
 #define SNAJPAGENT_CONFIG_H
 
+#ifndef SNAJPAGENT_TLS
+#define SNAJPAGENT_TLS 0
+#endif
 #ifndef SNAJPAGENT_SSH
 #define SNAJPAGENT_SSH 0
 #endif
@@ -234,6 +237,7 @@ struct snag_config {
     uint32_t prompt_spinner_per_second, prompt_tool_spinner_off_delay_ms;
     struct snag_irc_config irc;
     char *shell;
+    char *tls_certificate, *tls_private_key, *irc_ca;
     uint32_t default_yield_ms;
     uint32_t max_wait_ms;
     uint32_t max_parallel_commands;

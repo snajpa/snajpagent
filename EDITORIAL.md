@@ -46,7 +46,7 @@ Every paragraph must answer a question relevant to that location:
 
 Preserve concrete facts that affect safety, compatibility, privacy or execution.
 State the condition and consequence where the reader needs them. A warning such
-as “IRC has no authentication or TLS” is required information. On introductory
+as “Anyone who can reach the IRC listener can join” is required information. On introductory
 surfaces, give runtime requirements, known compatibility limits and concise status
 labels such as “experimental”. Keep test coverage and outstanding checks in
 qualification or release records. Do not replace unsupported claims with implied

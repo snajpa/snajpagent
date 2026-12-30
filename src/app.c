@@ -3187,6 +3187,16 @@ reload_config(struct app_state *app, char *error, size_t error_size)
         }
     }
 #endif
+    /* Live owners retain their TLS contexts, including trust anchors. */
+    if (strcmp(candidate.irc_ca ? candidate.irc_ca : "",
+            app->config->irc_ca ? app->config->irc_ca : "") ||
+        strcmp(candidate.tls_certificate ? candidate.tls_certificate : "",
+            app->config->tls_certificate ? app->config->tls_certificate : "") ||
+        strcmp(candidate.tls_private_key ? candidate.tls_private_key : "",
+            app->config->tls_private_key ? app->config->tls_private_key : "")) {
+        snag_errorf(error, error_size, "Restart to change [tls] settings");
+        goto out;
+    }
     if ((candidate.connect || app->config->connect) &&
         !json_equal(candidate.connect, app->config->connect)) {
         snag_errorf(error, error_size, "Restart to change startup connections or live tunnels");

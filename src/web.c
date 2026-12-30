@@ -8,6 +8,7 @@
 #include "cli.h"
 #include "json.h"
 #include "net.h"
+#include "tls.h"
 #include "term_host.h"
 #include "vm_terminal.h"
 #include "wake.h"
@@ -42,6 +43,7 @@ static const unsigned char script[] = {
 
 struct client {
     int fd;
+    struct snag_tls *tls;
     struct snag_buf in, out;
     size_t body, length, sent;
     bool input;
@@ -57,6 +59,7 @@ struct web_return {
 
 struct snag_web {
     int port;
+    struct snag_tls_config *tls;
     struct web_return ticket;
     const char *const *argv;
     int channel;
@@ -100,6 +103,7 @@ drop(struct snag_web *s, struct client *c)
         web_audio_stop(s);
     }
     if (s->callback == c) web_audio_stop(s);
+    snag_tls_close(c->tls);
     if (c->fd >= 0) (void)snag_socket_close(c->fd);
     snag_buf_free(&c->in);
     snag_buf_free(&c->out);
@@ -263,7 +267,7 @@ number(const char *text, size_t max, size_t *value)
 #define WEB_STATE "web.resume"
 
 static int
-load_listener(int dir, struct web_return *ticket)
+load_listener(int dir, struct web_return *ticket, bool *secure)
 {
     if (dir < 0) return -1;
     int fd = snag_open_read_security_at(dir, WEB_STATE, false);
@@ -277,6 +281,10 @@ load_listener(int dir, struct web_return *ticket)
     char *fields = strchr(data, '\n');
     if (!fields) return -1;
     *fields++ = '\0';
+    if (!strncmp(fields, "tls:", 4u)) {
+        if (secure) *secure = true;
+        fields += 4u;
+    }
     size_t port;
     if (!number(data, USHRT_MAX, &port) || !port) return -1;
     if (ticket && snag_hex_is_lower(fields, 2u * SNAG_ID_HEX_LEN + SNAG_SHA256_HEX_LEN)) {
@@ -293,7 +301,8 @@ snag_web_save(const struct snag_web *s, int dir)
     if (!s) return snag_unlink_at(dir, WEB_STATE, false) < 0 && errno != ENOENT ? -1 : 0;
     char data[160], temp[SNAG_ID_HEX_LEN + 1u];
     const struct web_return *t = &s->ticket;
-    int n = snprintf(data, sizeof(data), "%d\n%s%s%s", s->port, t->tag, t->proof, t->digest);
+    int n = snprintf(data, sizeof(data), "%d\n%s%s%s%s", s->port,
+        s->tls ? "tls:" : "", t->tag, t->proof, t->digest);
     if (n < 0 || (size_t)n >= sizeof(data) || snag_random_id(temp) < 0) return -1;
     int fd = snag_create_private_at(dir, temp, true);
     if (fd < 0) return -1;
@@ -424,7 +433,7 @@ parse(struct snag_web *s, struct client *c)
         if (*slot) return empty(c, "400 Bad Request");
         *slot = value;
     }
-    if (!host || strcmp(host, s->origin + 7u)) return empty(c, "403 Forbidden");
+    if (!host || strcmp(host, s->origin + (s->tls ? 8u : 7u))) return empty(c, "403 Forbidden");
     if (!strcmp(start, "GET / HTTP/1.1"))
         return reply(c, "200 OK", "text/html; charset=utf-8", page, sizeof(page));
     if (!strcmp(start, "GET /terminal.js HTTP/1.1"))
@@ -462,7 +471,10 @@ service(struct snag_web *s, struct client *c, short events)
         return 0;
     }
     if (events & POLLOUT) {
-        ssize_t n = snag_socket_send(c->fd, c->out.data + c->sent, c->out.len - c->sent);
+        const unsigned char *data = c->out.data + c->sent;
+        size_t length = c->out.len - c->sent;
+        ssize_t n = c->tls ? snag_tls_write(c->tls, data, length) :
+            snag_socket_send(c->fd, data, length);
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) return 0;
         if (n > 0) {
             c->sent += (size_t)n;
@@ -476,7 +488,8 @@ service(struct snag_web *s, struct client *c, short events)
         drop(s, c);
     } else if (events & POLLIN) {
         unsigned char bytes[16384];
-        ssize_t n = snag_socket_recv(c->fd, bytes, sizeof(bytes));
+        ssize_t n = c->tls ? snag_tls_read(c->tls, bytes, sizeof(bytes)) :
+            snag_socket_recv(c->fd, bytes, sizeof(bytes));
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) return 0;
         if (n <= 0 || c == s->display || c == s->callback ||
             snag_buf_append(&c->in, bytes, (size_t)n) < 0)
@@ -495,6 +508,10 @@ admit(struct snag_web *s, int listener)
         struct client *c = s->slots + i;
         if (c->fd >= 0) continue;
         c->fd = fd;
+        if (s->tls && !(c->tls = snag_tls_open(s->tls, fd, NULL))) {
+            drop(s, c);
+            return;
+        }
         snag_socket_nodelay(fd);
         c->deadline = snag_monotonic_ms() + 10000u;
         snag_buf_init(&c->in, WEB_HEADERS + WEB_BODY + 1u);
@@ -524,8 +541,9 @@ snag_web_poll(struct snag_web *s, struct pollfd *fds, int *timeout)
             else if (*timeout < 0 || c->deadline - now < (uint64_t)*timeout)
                 *timeout = (int)(c->deadline - now);
         }
-        fds[i + 1u] = (struct pollfd){.fd = c->fd,
-            .events = c->input && writing ? 0 : c->out.len ? POLLOUT : POLLIN};
+        short events = c->input && writing ? 0 : c->out.len ? POLLOUT : POLLIN;
+        if (c->tls) events = snag_tls_poll(c->tls, events, timeout);
+        fds[i + 1u] = (struct pollfd){.fd = c->fd, .events = events};
     }
     fds[WEB_FDS - 2u] = (struct pollfd){.fd = s->devices, .events = POLLIN};
     fds[WEB_FDS - 1u] = (struct pollfd){.fd = s->audio, .events = POLLIN |
@@ -540,11 +558,14 @@ snag_web_step(struct snag_web *s, const struct pollfd *fds, struct snag_buf *inp
     if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) return snag_errno(EIO);
     for (size_t i = 0u; i < WEB_CLIENTS; ++i) {
         struct client *c = s->slots + i;
-        if (c->fd < 0 || !fds[i + 1u].revents) continue;
-        if (service(s, c, fds[i + 1u].revents) < 0) {
+        if (c->fd < 0) continue;
+        short events = fds[i + 1u].revents;
+        if (c->tls) events = snag_tls_step(c->tls, events);
+        if (!events) continue;
+        if (service(s, c, events) < 0) {
             if (!s->vim) return -1;
             drop(s, c);
-        } else if (s->vim && c->input && (fds[i + 1u].revents & POLLIN)) {
+        } else if (s->vim && c->input && (events & POLLIN)) {
             /* :web off and :qa may close the listener in this turn. */
             (void)service(s, c, POLLOUT);
         }
@@ -618,16 +639,25 @@ snag_web_close(struct snag_web *s)
     web_audio_close(s);
     (void)snag_socket_close(s->listener);
     for (size_t i = 0u; i < WEB_CLIENTS; ++i) drop(s, s->slots + i);
+    snag_tls_config_free(s->tls);
     snag_buf_free(&s->input);
     snag_vm_grid_free(&s->grid);
     free(s);
 }
 
 struct snag_web *
-snag_web_open(int *port, int directory)
+snag_web_open(int *port, int directory, const struct snag_config *config)
 {
     struct snag_web *s = calloc(1u, sizeof(*s));
     if (!s) return NULL;
+    bool secure = false;
+    int previous = load_listener(directory, &s->ticket, &secure);
+    if (config->tls_certificate) s->tls = snag_tls_config(config, true);
+    if ((config->tls_certificate || secure) && !s->tls) {
+        free(s);
+        if (!config->tls_certificate) errno = EACCES;
+        return NULL;
+    }
     s->devices = s->audio = -1;
     s->vim = true;
     s->input.max = WEB_BODY;
@@ -649,10 +679,11 @@ snag_web_open(int *port, int directory)
         return NULL;
     }
     s->port = ntohs(address.sin_port);
-    if (*port && load_listener(directory, &s->ticket) != s->port)
+    if (!*port || previous != s->port || secure != !!s->tls)
         memset(&s->ticket, 0, sizeof(s->ticket));
     *port = s->port;
-    (void)snprintf(s->origin, sizeof(s->origin), "http://127.0.0.1:%d", s->port);
+    (void)snprintf(s->origin, sizeof(s->origin), "%s://127.0.0.1:%d",
+        s->tls ? "https" : "http", s->port);
     (void)snprintf(s->link, sizeof(s->link), "%s/#%s", s->origin, s->bearer + 7u);
     return s;
 }
@@ -775,7 +806,7 @@ snag_web_run(const char *program, int argc, char **argv, const struct snag_cli *
         (void)fprintf(stderr, "%s: %s\n", program, error[0] ? error : strerror(errno));
         return 3;
     }
-    int port = snag_cli_web_choice(load_listener(directory, NULL), cli->web != NULL,
+    int port = snag_cli_web_choice(load_listener(directory, NULL, NULL), cli->web != NULL,
         cli->no_web, cli->web_listen);
     if (port < 0) {
         struct snag_cli selected = *cli;
@@ -787,11 +818,20 @@ snag_web_run(const char *program, int argc, char **argv, const struct snag_cli *
         free(id);
         return result;
     }
-    struct snag_web *s = snag_web_open(&port, directory);
+    struct snag_config config;
+    snag_config_init(&config);
+    char *dotdir = snag_app_dotdir(cli->dotdir, error, sizeof(error));
+    struct snag_web *s = NULL;
+    if (dotdir && !snag_config_load(&config, cli->config_path, dotdir, error, sizeof(error)))
+        s = snag_web_open(&port, directory, &config);
+    int saved = errno;
+    free(dotdir);
+    snag_config_free(&config);
     if (directory >= 0) (void)close(directory);
     if (!s) {
-        (void)fprintf(stderr, "snajpagent: web server: %s; use -w 0 or --no-web\n",
-            strerror(errno));
+        (void)fprintf(stderr,
+            "snajpagent: web server: %s; check [tls] or use -w 0 or --no-web\n",
+            *error ? error : strerror(saved));
         free(id);
         return 1;
     }

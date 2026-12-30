@@ -29,6 +29,7 @@ enum section {
     SECTION_UI,
     SECTION_METRICS,
     SECTION_IRC,
+    SECTION_TLS,
     SECTION_TOOL,
     SECTION_RULE,
     SECTION_MCP,
@@ -231,6 +232,9 @@ snag_config_free(struct snag_config *config)
     }
     json_decref(config->mcp_credentials);
     free(config->shell);
+    free(config->tls_certificate);
+    free(config->tls_private_key);
+    free(config->irc_ca);
     for (size_t i = 0; i < config->provider_count; ++i) {
         snag_secret_source_free(&config->providers[i].api_key);
         free(config->providers[i].models);
@@ -760,6 +764,8 @@ set_section(struct parse_state *state, char *name)
         section = SECTION_UI;
     else if (strcmp(name, "metrics") == 0)
         section = SECTION_METRICS;
+    else if (strcmp(name, "tls") == 0)
+        section = SECTION_TLS;
     else if (strcmp(name, "irc") == 0)
         section = SECTION_IRC;
     else if (strcmp(name, "skills") == 0)
@@ -1271,6 +1277,19 @@ parse_setting(struct parse_state *state, const char *key, const char *value)
                        ? -1
                        : parse_prompt(config->prompt, 3u, NULL, 0u, NULL);
         break;
+    case SECTION_TLS: {
+        char **target;
+        if (!strcmp(key, "certificate")) target = &config->tls_certificate;
+        else if (!strcmp(key, "private_key")) target = &config->tls_private_key;
+        else if (!strcmp(key, "irc_ca")) target = &config->irc_ca;
+        else goto invalid;
+        if (!snag_path_root_len(value)) goto invalid;
+        char *copy = snag_strdup_checked(value, SNAG_CONFIG_PATH_MAX);
+        if (!copy) return -1;
+        free(*target);
+        *target = copy;
+        return 0;
+    }
     case SECTION_IRC:
         if (!strcmp(key, "client")) {
             if (irc->client_count >= SNAG_CONFIG_IRC_CLIENT_MAX) goto invalid;
@@ -2140,6 +2159,11 @@ snag_config_load(struct snag_config *config, const char *explicit_path, const ch
     if (read_rc < 0) goto out;
     if (parse_file(config, (char *)text.data, read_rc != 0 || private_file, true, false,
             error, error_size) < 0) goto out;
+    if (!!config->tls_certificate != !!config->tls_private_key) {
+        (void)snag_fail(error, error_size, EINVAL,
+            "[tls] requires certificate and private_key together");
+        goto out;
+    }
     /* Explicit prerequisites (e.g. WireGuard) always precede URL routes. */
     for (size_t i = 0; i < config->provider_count; ++i) {
         const char *route = config->providers[i].route;

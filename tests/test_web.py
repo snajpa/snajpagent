@@ -20,6 +20,8 @@ import test_session_view as owners
 
 
 class Terminal(unittest.TestCase):
+    tls = None
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='web-')
         self.addCleanup(temp.cleanup)
@@ -58,9 +60,9 @@ class Terminal(unittest.TestCase):
 
     def link(self, link):
         url = urlsplit(link)
-        self.assertEqual((url.scheme, url.hostname), ('http', '127.0.0.1'))
+        self.assertEqual((url.scheme, url.hostname), ('https' if self.tls else 'http', '127.0.0.1'))
         self.host = url.netloc
-        self.headers = {'Origin': 'http://' + self.host, 'Authorization': 'Bearer ' + url.fragment}
+        self.headers = {'Origin': url.scheme + '://' + self.host, 'Authorization': 'Bearer ' + url.fragment}
 
     def stop(self, process):
         if process.poll() is None:
@@ -76,7 +78,8 @@ class Terminal(unittest.TestCase):
             process.stderr.close()
 
     def request(self, path, body=b'', status=200, headers=None, method='POST'):
-        connection = http.client.HTTPConnection(self.host, timeout=6)
+        connection = (http.client.HTTPSConnection(self.host, timeout=6, context=self.tls)
+                      if self.tls else http.client.HTTPConnection(self.host, timeout=6))
         self.addCleanup(connection.close)
         connection.request(method, path, body, self.headers if headers is None else headers)
         response = connection.getresponse()

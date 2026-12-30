@@ -287,6 +287,9 @@ in {
         'WITH_SPICE=1'
         "SPICE_CFLAGS=$($PKG_CONFIG --cflags mbedcrypto)"
         "SPICE_LIBS=$($PKG_CONFIG --static --libs mbedcrypto)"
+        'WITH_TLS=1'
+        "TLS_CFLAGS=$($PKG_CONFIG --cflags mbedtls)"
+        "TLS_LIBS=$($PKG_CONFIG --static --libs mbedtls mbedx509 mbedcrypto)"
         "WIREGUARD_ARCHIVE=${import ./wireguard.nix { inherit pkgs; }}"
         'WITH_SSH=1'
         "SSH_CFLAGS=-I${ssh}/include"

@@ -124,7 +124,7 @@ endif
 COMMON_SRC += src/store_convert.c src/send.c
 COMMON_SRC += src/mcp.c src/mcp_http.c src/mcp_catalog.c src/mcp_snapshot.c src/mcp_auth.c src/mcp_cli.c
 COMMON_SRC += src/irc_address.c src/app_irc.c src/edit_history.c
-COMMON_SRC += src/vm.c src/web.c
+COMMON_SRC += src/vm.c src/web.c src/tls.c src/trust.c
 ifeq ($(VNC_ENABLED),1)
 COMMON_SRC += src/vnc_rfb.c
 endif
@@ -178,7 +178,7 @@ HEADERS += src/vm_layout.h
 HEADERS += src/vm_input.h
 HEADERS += src/vm_text.h
 HEADERS += src/vm_public.h
-HEADERS += src/vm.h src/web.h
+HEADERS += src/vm.h src/web.h src/tls.h src/trust.h
 HEADERS += src/vm_transcript.h src/vm_document.h src/vm_terminal.h
 HEADERS += src/irc_address.h src/commands.h
 HEADERS += src/skills.h src/work_context.h
@@ -365,13 +365,13 @@ tests/test_metrics: $(PLATFORM_SRC) src/base.c src/metrics.c tests/test_metrics.
 
 tests/test_config: $(PLATFORM_SRC) src/config.c src/secret_source.c src/json.c src/rules.c tests/test_config.c src/base.h src/fs.h src/term_host.h src/wake.h src/net.h src/config.h src/secret_source.h src/rules.h
 
-tests/test_irc: $(PLATFORM_SRC) src/json.c src/rules.c src/irc_event.c src/config.c src/secret_source.c src/irc.c src/irc_runtime.c tests/test_irc.c src/base.h src/fs.h src/term_host.h src/wake.h src/net.h src/config.h src/secret_source.h src/cli.h src/irc.h src/irc_internal.h src/snajpagent.h
+tests/test_irc: src/tls.c src/trust.c src/tls.h src/trust.h $(PLATFORM_SRC) src/json.c src/rules.c src/irc_event.c src/config.c src/secret_source.c src/irc.c src/irc_runtime.c tests/test_irc.c src/base.h src/fs.h src/term_host.h src/wake.h src/net.h src/config.h src/secret_source.h src/cli.h src/irc.h src/irc_internal.h src/snajpagent.h
 
 tests/test_irc_send_core.o: src/irc.c $(HEADERS) $(BUILD_INPUTS)
 	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CFLAGS) -Isrc \
 		-Dsnag_socket_send=snag_test_irc_socket_send -c src/irc.c -o $@
 
-tests/test_irc_send: $(PLATFORM_SRC) src/json.c src/rules.c src/irc_event.c src/config.c src/secret_source.c tests/test_irc_send.c tests/test_irc_send_core.o $(HEADERS)
+tests/test_irc_send: src/tls.c src/trust.c $(PLATFORM_SRC) src/json.c src/rules.c src/irc_event.c src/config.c src/secret_source.c tests/test_irc_send.c tests/test_irc_send_core.o $(HEADERS)
 	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CFLAGS) $(LDFLAGS) -Isrc \
 		-o $@ $(filter %.c %.o,$^) $(LDLIBS)
 
@@ -633,6 +633,9 @@ endif
 	./tests/test_irc_send
 	python3 tests/test_mcp.py ./$(BIN)
 	python3 tests/test_irc_client.py
+ifeq ($(TLS_ENABLED),1)
+	SNAJPAGENT_TEST_WITH_VM=$(WITH_VM) python3 tests/test_tls.py ./$(BIN)
+endif
 	python3 tests/test_irc_queries.py ./$(BIN)
 	python3 tests/test_irc_hosted_channels.py ./$(BIN)
 	python3 tests/test_irc_channels.py ./$(BIN)
@@ -1230,7 +1233,7 @@ FORCE:
 -include tests/.transport-obj/src/main.d tests/.transport-obj/tests/test_provider_transport.d
 
 # Focused loopback tests build real executable variants from the same source.
-UPDATE_TEST_SRC = $(PLATFORM_SRC) src/config.c src/secret_source.c src/json.c src/rules.c src/http.c src/update.c tests/test_update.c
+UPDATE_TEST_SRC = $(PLATFORM_SRC) src/trust.c src/config.c src/secret_source.c src/json.c src/rules.c src/http.c src/update.c tests/test_update.c
 UPDATE_TEST_FLAGS = -DSNAJPAGENT_TEST_UPDATE=1 -DSNAJPAGENT_UPDATE_BASE='"https://publisher.test"' -DSNAJPAGENT_UPDATE_TARGET='"linux-x86_64"'
 tests/update-old tests/update-new tests/update-local tests/update-stable tests/update-aside tests/update-letter tests/update-letter-dev: $(UPDATE_TEST_SRC) $(HEADERS)
 	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CURL_CFLAGS) $(CFLAGS) -O0 $(LDFLAGS) -Isrc \

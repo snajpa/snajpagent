@@ -2999,6 +2999,11 @@ main(int argc, char **argv)
         abort();
     }
 #endif
+    assert(snag_irc_endpoint_equal("ircs://LOCALHOST", "ircs://localhost:6697"));
+    assert(snag_irc_endpoint_equal("ircs://[::1]", "ircs://[::1]:6697"));
+    assert(!snag_irc_endpoint_equal("localhost:6697", "ircs://localhost"));
+    assert(!snag_irc_endpoint_equal("ircs://", "ircs://"));
+    assert(!snag_irc_endpoint_equal("ircs://host/path", "ircs://host/path"));
     engine_thread = pthread_self();
     assert(snag_network_init() == 0);
     set_user("root");

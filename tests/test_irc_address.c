@@ -36,6 +36,10 @@ main(void)
         !strcmp(address.target, "#work"));
     address = parse("peer", SNAG_IRC_MESSAGE_ADDRESS);
     assert(!*address.session && !*address.endpoint && !strcmp(address.target, "peer"));
+    address = parse("ircs://localhost/#lab", SNAG_IRC_MESSAGE_ADDRESS);
+    assert(!strcmp(address.endpoint, "ircs://localhost") && !strcmp(address.target, "#lab"));
+    address = parse("lead/ircs://[::1]:6697/", SNAG_IRC_BUFFER_ADDRESS);
+    assert(address.kind == SNAG_IRC_CONNECTION && !strcmp(address.endpoint, "ircs://[::1]:6697"));
     address = parse("local/peer", SNAG_IRC_MESSAGE_ADDRESS);
     assert(!*address.session && !strcmp(address.endpoint, "local"));
     (void)parse("lead/local/peer", SNAG_IRC_MESSAGE_ADDRESS);

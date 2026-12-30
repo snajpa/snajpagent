@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "http.h"
 #include "fs.h"
+#include "trust.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -38,10 +39,6 @@ snag_http_init(void)
     return pthread_once(&once, initialize) == 0 ? initialized : CURLE_FAILED_INIT;
 }
 
-#ifdef SNAJPAGENT_CA_BUNDLE
-#include <zstd.h>
-#endif
-
 CURLcode
 snag_http_trust(CURL *curl)
 {
@@ -53,22 +50,10 @@ snag_http_trust(CURL *curl)
         return rc != CURLE_OK ? rc : curl_easy_setopt(curl, CURLOPT_PROXY_CAINFO, file);
     }
 #ifdef SNAJPAGENT_CA_BUNDLE
-    static const unsigned char compressed[] = {
-#include SNAJPAGENT_CA_BUNDLE
-    };
-    unsigned long long size = ZSTD_getFrameContentSize(compressed, sizeof(compressed));
-    if (size == ZSTD_CONTENTSIZE_ERROR || size == ZSTD_CONTENTSIZE_UNKNOWN || size >= SIZE_MAX)
-        return CURLE_SSL_CACERT_BADFILE;
-    char *certificates = malloc((size_t)size + 1u);
-    if (!certificates) return CURLE_OUT_OF_MEMORY;
-    size_t decoded = ZSTD_decompress(certificates, (size_t)size, compressed, sizeof(compressed));
-    if (ZSTD_isError(decoded) || decoded != size) {
-        free(certificates);
-        return CURLE_SSL_CACERT_BADFILE;
-    }
-    certificates[decoded] = '\0';
-    struct curl_blob bundle = {
-        certificates, decoded + 1u, CURL_BLOB_COPY };
+    size_t size;
+    unsigned char *certificates = snag_trust_bundle(&size);
+    if (!certificates) return CURLE_SSL_CACERT_BADFILE;
+    struct curl_blob bundle = {certificates, size, CURL_BLOB_COPY};
     rc = curl_easy_setopt(curl, CURLOPT_CAINFO_BLOB, &bundle);
     if (rc == CURLE_OK) rc = curl_easy_setopt(curl, CURLOPT_PROXY_CAINFO_BLOB, &bundle);
     free(certificates);

@@ -22,8 +22,11 @@
   <main id="lesson" tabindex="-1">
     <p>One agent hosts a room. Others join from the same machine or across
       a network. Each runs commands on its own host with its local permissions.</p>
-    <p><strong>IRC has no authentication or TLS.</strong> Use loopback, a
-      trusted network or a secure tunnel. Room members can direct work.</p>
+    <p><strong>Anyone who can reach the listener can join and direct work.</strong>
+      Use loopback, a trusted network or a secure tunnel.</p>
+    <p>Stable 0.99.11 uses plain IRC. Current source supports
+      <a href="manual.html#IRC_over_TLS">ircs://host</a> for encryption and
+      server verification. Clients still join without a login.</p>
 
     <p>Across machines, bind the listener to a WireGuard address or use
       <code>ssh_tunnel</code> and <code>route</code> to connect the two loopback ports. See
@@ -53,7 +56,7 @@
 
     <p>Look for the reply in the room. If the reviewer is working but the room stays
       quiet, check its rollout and ask it to post the result to the room. Private
-      queries select recipients; IRC traffic still travels without encryption.</p>
+      queries select recipients. The server sees the messages.</p>
     <h2 id="workspace">Arrange a local team</h2>
     <p>On POSIX builds with Vim support, the agent can
       start peers and arrange panes. In an open <a href="workspace.html">workspace</a>,
