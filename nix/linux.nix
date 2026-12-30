@@ -253,10 +253,22 @@ in {
                   updateBase ? "", updateTarget ? "" }:
     let
       vterm = terminalLibrary source;
-      speech = import ./resident-speech.nix {
-        inherit pkgs source;
-        target = "x86_64-unknown-linux-musl";
-        fullLto = !debug;
+      toolbox = import ./toolbox.nix {
+        inherit pkgs source debug;
+        platform = "Linux";
+        inherit (musl) stdenv;
+        # The cross ar lacks the GCC plugin and needs a regular symbol index.
+        cflags = "-Os -fPIC" + pkgs.lib.optionalString (!debug) " -flto -ffat-lto-objects";
+        rustTarget = with musl.stdenv.hostPlatform;
+          if isx86_64 then "x86_64-unknown-linux-musl"
+          # Rust i686 requires SSE2. Keep the Pentium II/III floor.
+          else if isx86_32 && libc == "musl" then "i586-unknown-linux-musl"
+          else if isAarch64 then "aarch64-unknown-linux-musl"
+          else if isAarch32 then "arm-unknown-linux-musleabihf"
+          else if isRiscV then "riscv64gc-unknown-linux-musl"
+          else if isPower && is64bit then "powerpc64le-unknown-linux-musl"
+          else null;
+        speech = residentVoice;
       };
     in musl.stdenv.mkDerivation {
     pname = packageName;
@@ -283,6 +295,7 @@ in {
       makeFlagsArray+=(
         'DEBUG=${if debug then "1" else "0"}'
         ${pkgs.lib.optionalString (updateBase != "") "'UPDATE_BASE_URL=${updateBase}' 'UPDATE_TARGET=${updateTarget}'"}
+        'TOOLBOX_LIBS=${toolbox.libs}'
         'TARGET_OS=Linux'
         'WITH_SPICE=1'
         "SPICE_CFLAGS=$($PKG_CONFIG --cflags mbedcrypto)"
@@ -302,7 +315,7 @@ in {
         'WITH_AUDIO_DEVICE=1'
         ${pkgs.lib.optionalString residentVoice ''
         'WITH_RESIDENT_VOICE=1'
-        'RESIDENT_SPEECH_LIB=${speech}/lib/libsnajpagent_speech.a'
+        'RESIDENT_SPEECH_LIB=${toolbox.rustLib}'
         'WHISPER_CFLAGS=-I${whisper}/include'
         'WHISPER_LIBS=${whisper}/lib/libwhisper.a ${whisper}/lib/libggml.a ${whisper}/lib/libggml-cpu.a ${whisper}/lib/libggml-base.a -lstdc++'
         ''}
@@ -361,9 +374,9 @@ in {
       ln -s "$debug" "$out/bin/.debug"
       ${pkgs.lib.optionalString residentVoice ''
       mkdir -p "$out/share/snajpagent"
-      cp -R ${speech}/share/snajpagent-speech "$out/share/snajpagent/"
       cp -R ${whisper}/share/licenses "$out/share/snajpagent/"
       ''}
+      ${toolbox.install}
       runHook postInstall
     '';
   };

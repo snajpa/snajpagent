@@ -4594,6 +4594,11 @@ snag_context_build(struct snag_session *session, const char *model, const char *
         snag_errorf(error, error_size, "cannot initialize response projection");
         goto out;
     }
+    if (config && config->shell && !session->active_read_only && !session->command_shell[0] &&
+        !strcmp(config->shell, SNAG_TOOL_SHELL) &&
+        append_message(&builder, "system",
+            "BusyBox sh prefers bundled commands (busybox --list) before PATH. "
+            "Use explicit paths for host utilities.") < 0) goto out;
     if (config && !session->active_read_only &&
         append_messagef(&builder, "system", 8192u,
             "Command environment (host configuration, not extra tool arguments): "

@@ -947,6 +947,15 @@ child_spawn(struct snag_child *child, const char *shell, const char *command,
 #endif
     snag_buf_init(&line, 256u * 1024u + 32768u);
     snag_buf_init(&env, SNAG_MEMORY_LIMIT);
+    const char *tools[] = {snag_toolbox, "busybox", "sh", "-c", command, NULL};
+    if (!argv && !strcmp(shell, SNAG_TOOL_SHELL)) {
+        if (!snag_toolbox) {
+            errno = ENOENT;
+            goto out;
+        }
+        shell = snag_toolbox;
+        argv = tools;
+    }
     exe = snag_utf8_to_wide(shell);
     cwd = snag_utf8_to_wide(directory);
     if (!exe || !cwd) goto out;
@@ -1473,6 +1482,12 @@ exec_child(const char *shell, const char *command, const char *const *argv, cons
         dup2(stderr_wr, STDERR_FILENO) < 0)
         _exit(125);
     for (int fd = 3; fd < 256; ++fd) (void)close(fd);
+    if (!argv && !strcmp(shell, SNAG_TOOL_SHELL)) {
+        if (!snag_toolbox) _exit(127);
+        char *tools[] = {(char *)snag_toolbox, "busybox", "sh", "-c", (char *)command, NULL};
+        execve(snag_toolbox, tools, env);
+        _exit(errno == ENOENT ? 127 : 126);
+    }
     char *args[] = {(char *)shell, "-c", (char *)command, NULL};
     execve(shell, argv ? (char *const *)argv : args, env);
     _exit(errno == ENOENT ? 127 : 126);

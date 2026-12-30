@@ -264,7 +264,7 @@ src/miniaudio.o: src/miniaudio.c $(BUILD_INPUTS)
 $(BIN): $(COMMON_OBJ) src/main.o
 	@set -e; stage=$$(mktemp -d build/.link.XXXXXX); \
 	trap 'rm -rf "$$stage"' 0 1 2 3 15; \
-	$(CC) $(LDFLAGS) -o "$$stage/$(BIN)" $(COMMON_OBJ) src/main.o $(LDLIBS) $(CURL_LIBS); \
+	$(CC) $(LDFLAGS) -o "$$stage/$(BIN)" $(COMMON_OBJ) src/main.o $(TOOLBOX_LIBS) $(LDLIBS) $(CURL_LIBS); \
 	if test '$(DEBUG)' = 0; then \
 		if test '$(TARGET_OS)' = Darwin; then \
 			$(DSYMUTIL) "$$stage/$(BIN)" -o "$$stage/$(DEBUG_SYMBOLS)"; \
@@ -331,6 +331,7 @@ $(BUILD_INPUTS): FORCE
 		printf '%s\n' 'CXX=$(CXX)' 'CXXFLAGS=$(CXXFLAGS)' 'PDF_CFLAGS=$(PDF_CFLAGS)'; \
 		printf '%s\n' 'DEPFLAGS=$(DEPFLAGS)'; \
 		printf '%s\n' 'LDFLAGS=$(LDFLAGS)'; \
+		printf '%s\n' 'TOOLBOX_LIBS=$(TOOLBOX_LIBS)'; \
 		printf '%s\n' 'LDLIBS=$(LDLIBS)'; \
 		printf '%s\n' 'CURL_LIBS=$(CURL_LIBS)'; \
 		cksum Makefile config.mk META; \
@@ -344,8 +345,10 @@ $(VERSION_INPUT): FORCE
 	printf '%s\n' '$(BUILD_VERSION)' >"$$tmp"; \
 	$(publish_build_stamp)
 
+$(BIN) $(FIXTURE_BIN) tests/snajpagent-transport build/voice-eval-driver tests/test_voice_eval_driver: $(filter %.a,$(TOOLBOX_LIBS))
+
 $(FIXTURE_BIN): $(FIXTURE_OBJ) $(PDF_OBJ) $(AUDIO_DEVICE_OBJ)
-	$(CC) $(LDFLAGS) -o $@ $(filter %.o,$^) $(LDLIBS) $(CURL_LIBS)
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o,$^) $(TOOLBOX_LIBS) $(LDLIBS) $(CURL_LIBS)
 
 tests/.fixture-obj/%.o: %.c
 	@mkdir -p $(@D)
@@ -560,7 +563,7 @@ tests/test_irc tests/test_credential tests/test_instructions tests/test_skills t
 		-o $@ $(filter %.c %.o,$^) $(LDLIBS)
 
 tests/test_provider_transport tests/snajpagent-transport:
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter %.o,$^) $(LDLIBS) $(CURL_LIBS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter %.o,$^) $(if $(filter tests/snajpagent-transport,$@),$(TOOLBOX_LIBS)) $(LDLIBS) $(CURL_LIBS)
 
 tests/test_ui_input: $(filter-out src/ui.o,$(COMMON_OBJ)) tests/test_ui_input.c src/ui.c $(HEADERS)
 
@@ -608,6 +611,9 @@ check: export TMPDIR := $(shell CDPATH= cd "$${TMPDIR:-/tmp}" && pwd -P)
 endif
 
 check: $(BIN) $(TEST_BIN) build/voice-eval-driver
+ifneq ($(strip $(TOOLBOX_LIBS)),)
+	python3 tests/test_toolbox.py ./$(BIN)
+endif
 	./tests/test_audio_flac
 	python3 tests/test_native_voice_sources.py
 	python3 tests/test_native_voice_notices.py
@@ -650,7 +656,7 @@ endif
 	./tests/test_app_skills
 	SNAJPAGENT_TEST_BIN=./tests/snajpagent-transport python3 tests/skills.py
 	SNAJPAGENT_TEST_BIN=./tests/snajpagent-transport python3 tests/test_work_context.py
-	SNAJPAGENT_TEST_BIN=./tests/snajpagent-transport python3 tests/test_running.py
+	SNAJPAGENT_TEST_TOOLBOX=$(if $(strip $(TOOLBOX_LIBS)),1,0) SNAJPAGENT_TEST_BIN=./tests/snajpagent-transport python3 tests/test_running.py
 	SNAJPAGENT_TEST_WITH_WIREGUARD=$(WITH_WIREGUARD) SNAJPAGENT_TEST_WITH_SSH=$(SSH_ENABLED) SNAJPAGENT_TEST_WITH_VNC=$(VNC_ENABLED) SNAJPAGENT_TEST_BIN=./tests/snajpagent-transport python3 tests/test_remote_tools.py
 	python3 tests/test_cwd_recovery.py ./$(BIN)
 	./tests/test_credential
@@ -871,12 +877,12 @@ build/voice-eval-app-voice.o: src/app_voice.c $(HEADERS) $(BUILD_INPUTS)
 build/voice-eval-driver: $(VOICE_EVAL_OBJ) tools/voice_eval_driver.c $(HEADERS) $(BUILD_INPUTS) $(VERSION_INPUT)
 	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CURL_CFLAGS) $(CFLAGS) $(LDFLAGS) \
 		-DSNAJPAGENT_TEST_TRANSPORT_ENDPOINTS -Isrc -o $@ $(VOICE_EVAL_OBJ) \
-		tools/voice_eval_driver.c $(LDLIBS) $(CURL_LIBS)
+		tools/voice_eval_driver.c $(TOOLBOX_LIBS) $(LDLIBS) $(CURL_LIBS)
 
 tests/test_voice_eval_driver: $(VOICE_EVAL_OBJ) tests/test_voice_eval_driver.c tools/voice_eval_driver.c $(HEADERS)
 	$(CC) $(CPPFLAGS) $(JANSSON_CFLAGS) $(CURL_CFLAGS) $(CFLAGS) $(LDFLAGS) \
 		-DSNAJPAGENT_TEST_TRANSPORT_ENDPOINTS -Isrc -o $@ $(VOICE_EVAL_OBJ) \
-		tests/test_voice_eval_driver.c $(LDLIBS) $(CURL_LIBS)
+		tests/test_voice_eval_driver.c $(TOOLBOX_LIBS) $(LDLIBS) $(CURL_LIBS)
 
 voiceeval: build/voice-eval-driver
 	python3 tools/voice_eval.py run --driver ./build/voice-eval-driver $(VOICE_EVAL_ARGS)

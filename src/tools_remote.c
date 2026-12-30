@@ -13,13 +13,14 @@
 
 static char executable[SNAG_PATH_MAX_BYTES + 1u];
 
-void
+const char *
 snag_remote_program(const char *name)
 {
     char *program = snag_program_path(name);
     if (program && snag_path_root_len(program))
         (void)snag_strcpy(executable, sizeof(executable), program);
     free(program);
+    return *executable ? executable : NULL;
 }
 
 /* One foreground SSH owner per endpoint. Its private directory holds both the

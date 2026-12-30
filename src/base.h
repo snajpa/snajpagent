@@ -110,6 +110,9 @@ int snag_key_ref_compare(const void *left, const void *right);
 int snag_fd_cloexec(int fd);
 int snag_isatty(int fd);
 char *snag_default_shell(void);
+/* Logical tool shell, independent of installation path across job resumes. */
+#define SNAG_TOOL_SHELL "busybox sh"
+extern const char *snag_toolbox;
 char *snag_program_path(const char *program);
 int snag_file_executable(const char *path);
 /* Bounded terminal/Screen socket-name components, not general environment data. */

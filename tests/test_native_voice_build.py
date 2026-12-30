@@ -14,7 +14,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 DEFINITION = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 else (
     ROOT / "nix/resident-speech.nix")
-INPUTS = ("COPYING", "native/speech", "native/speech-tokenizer", "native/tensor-file",
+INPUTS = ("COPYING", "native/toolbox", "native/speech", "native/speech-tokenizer", "native/tensor-file",
           "tools/native_voice_sources.py", "tools/native_voice_notices.py")
 
 
@@ -70,6 +70,10 @@ in {
                 self.assertIs(report[claim], True, report)
             selected = Path(report["selected"])
             self.assertFalse((selected / "README.md").exists())
+            toolbox = selected / "native/toolbox"
+            for name in ("Cargo.toml", "Cargo.lock", "lib.rs", "ripgrep.patch", "sources.json"):
+                self.assertTrue((toolbox / name).is_file(), name)
+            self.assertFalse((toolbox / "busybox.py").exists())
             for name in INPUTS:
                 self.assertTrue((selected / name).exists(), name)
 

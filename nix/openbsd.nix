@@ -544,7 +544,15 @@ in {
   inherit sdk target compiler tools cflags ldflags jansson tls curl av pdf png freetype expat fontconfig jpeg openjpeg miniaudio regex unistring xml archive iconv zlib cxx;
   application = { source, packageName, version, revision, debug ? false,
                   updateBase ? "", updateTarget ? "" }:
-    let vterm = cmakeLibrary (import ./libvterm-source.nix { inherit pkgs; })
+    let
+      toolbox = import ./toolbox.nix {
+        inherit pkgs source debug;
+        platform = "OpenBSD";
+        rustTarget = if legacy then null else "x86_64-unknown-openbsd";
+        cc = "${compiler} --target=${target} --sysroot=${sdk}";
+        cflags = cflags + lib.optionalString early " -DSNAG_OLD_BSD";
+      };
+      vterm = cmakeLibrary (import ./libvterm-source.nix { inherit pkgs; })
       [ "-DSNAG_UNICODE_HEADER=${source}/src/unicode.h" ] [];
     in pkgs.stdenvNoCC.mkDerivation {
       pname = "${packageName}-openbsd-amd64";
@@ -581,6 +589,7 @@ in {
           'WITH_VM=1' 'WITH_AV=1' 'WITH_PDF=1'
           'WITH_AUDIO_DEVICE=1'
           ${pkgs.lib.optionalString (updateBase != "") "'UPDATE_BASE_URL=${updateBase}' 'UPDATE_TARGET=${updateTarget}'"}
+          'TOOLBOX_LIBS=${toolbox.libs}'
           'TARGET_OS=OpenBSD'
           'WITH_OFFICE=0' 'WITH_OFFICE_COMMANDS=1'
           'HAVE_POPPLER_NEW_API=0'
@@ -620,6 +629,7 @@ in {
         cp ${packageName} "$out/bin/"
         cp ${if debug then "${packageName}" else "debug-${packageName}"} "$debug/"
         ln -s "$debug" "$out/bin/.debug"
+        ${toolbox.install}
         runHook postInstall
       '';
     };

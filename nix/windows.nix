@@ -274,7 +274,18 @@ in {
   inherit windows threads jansson tls curl av png freetype jpeg openjpeg pdf archive xml networkLibraries regex pty;
   application = { source, packageName, version, revision, debug ? false,
                   updateBase ? "", updateTarget ? "" }:
-    let vterm = cmakeLibrary (import ./libvterm-source.nix { inherit pkgs; })
+    let
+      toolbox = import ./toolbox.nix {
+        inherit pkgs source debug;
+        platform = "Windows";
+        inherit arch;
+        inherit (windows) stdenv;
+        cflags = "-D_WIN32_WINNT=${winver} -DWINVER=${winver} -Os -fexceptions";
+        rustTarget = if arch == "arm64" then "aarch64-pc-windows-gnullvm" else null;
+        extraLibs = "-lsecur32" + pkgs.lib.optionalString (arch == "arm64")
+          " -lbcrypt -luserenv -lsynchronization";
+      };
+      vterm = cmakeLibrary (import ./libvterm-source.nix { inherit pkgs; })
       [ "-DSNAG_UNICODE_HEADER=${source}/src/unicode.h" ] [];
     in windows.stdenv.mkDerivation {
     pname = "${packageName}-windows-${arch}";
@@ -304,6 +315,7 @@ in {
         'WITH_VM=1' 'WITH_AV=1' 'WITH_PDF=1'
         'WITH_AUDIO_DEVICE=1'
         ${pkgs.lib.optionalString (updateBase != "") "'UPDATE_BASE_URL=${updateBase}' 'UPDATE_TARGET=${updateTarget}'"}
+        'TOOLBOX_LIBS=${toolbox.libs}'
         'TARGET_OS=Windows' 'BIN=${packageName}.exe'
         'DEBUG_SYMBOLS=debug-${packageName}.exe'
         # The commanded state needs no LibreOfficeKit headers, no import library
@@ -344,6 +356,7 @@ in {
       cp ${packageName}.exe "$out/bin/"
       cp ${if debug then "${packageName}.exe" else "debug-${packageName}.exe"} "$debug/"
       ln -s "$debug" "$out/bin/.debug"
+      ${toolbox.install}
       runHook postInstall
     '';
   };

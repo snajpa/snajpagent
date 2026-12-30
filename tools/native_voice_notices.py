@@ -12,7 +12,8 @@ import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
 SUPPLEMENTS = ROOT / "native/speech/licenses"
-FIRST_PARTY = {"snajpagent-speech", "snajpagent-speech-tokenizer", "snajpagent-tensor-file"}
+FIRST_PARTY = {"snajpagent-toolbox", "snajpagent-speech",
+               "snajpagent-speech-tokenizer", "snajpagent-tensor-file"}
 
 
 def collect(metadata, destination):

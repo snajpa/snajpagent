@@ -873,6 +873,14 @@ The first-party tool surface is deliberately small:
   and `irc_disconnect` for room networking; `irc_sleep` controls model admission
   and `irc_compact` asynchronously summarizes IRC context.
 
+Portable builds run the default command shell by executing the agent image
+with `busybox sh -c` and the unmodified command as one argument. Only the
+child enters the applet dispatcher. A pinned command records `busybox sh`
+as its shell so it can resolve the running owner's executable after a move.
+Explicit shell paths, argv-based launches and the operator's login shell
+keep their existing execution paths. See [bundled tools](toolbox.md) for
+the build, dispatch and compatibility boundaries.
+
 Provider credentials and configured secret environment variables are removed
 from child tool environments or redacted before output is persisted or shown.
 `exec_command.timeout_ms` is nullable: the built-in default is no foreground

@@ -8,6 +8,12 @@ snajpagent \- terminal coding agent with built-in IRC
 .RI [ \-\- ]
 .RI [ initial-prompt " ...]"
 .br
+.B snajpagent busybox
+.RI [ applet " [args ...]]"
+.br
+.B snajpagent rg
+.RI [ args " ...]"
+.br
 .B snajpagent \-\-resume
 .RI [ options ]
 .RI [ session-id " | -N NAME | --last]"
@@ -282,9 +288,10 @@ cd C:\ework\emyproject
 & "C:\eUsers\eAlice\eTools\esnajpagent.exe"
 .fi
 .PP
-Commands in this manual otherwise use POSIX shell syntax. The Windows tool
-shell defaults to cmd.exe, even when the agent is launched from PowerShell;
-configure tools.shell explicitly to choose another shell. State defaults to
+Commands in this manual otherwise use POSIX shell syntax. Windows builds with
+the bundled tools use BusyBox sh for agent commands, even when launched from
+PowerShell. Set shell in [tool] to the full path of cmd.exe to use its syntax.
+State defaults to
 HOME/.snajpagent when HOME is set, otherwise USERPROFILE/.snajpagent.
 Use \-\-dotdir DIR to choose another private location.
 .SS "Install on FreeBSD"
@@ -7404,17 +7411,12 @@ file atomically; this setting does not open a network listener.
 .SS tool
 .TP
 .B shell
-Absolute executable used by
-.BR exec_command .
-Default on POSIX:
-.BR /bin/sh ;
-Android uses
-.BR /system/bin/sh .
-Experimental native Windows builds use the system cmd.exe path.  Commands
-must use the configured shell's syntax; changing shells does not translate them.
-The target must resolve to an executable regular file, but its configured
-path is preserved so symlink-selected shell behavior (such as BusyBox sh)
-is retained.
+Shell for exec_command and new pinned commands. Omit this key to use the
+bundled BusyBox sh where available. To choose a host shell, specify the absolute
+path of an executable regular file. The configured path is preserved so a
+symlink name can select shell behavior. Commands must use that shell's syntax.
+Builds without the toolbox default to /bin/sh on Unix, /system/bin/sh on
+Android and the system cmd.exe on Windows.
 .TP
 .B default_yield_ms
 Default per-invocation yield interval, 0 through 600000. Default: 10000.
@@ -7980,6 +7982,41 @@ Resume sessions that invoked MCP with an MCP-capable binary. Existing sessions
 that have never used MCP keep their storage contracts. No MCP server is configured
 by default. Changing the installed executable leaves running owners in place.
 .SH "Scripting"
+.SS Bundled commands
+Current source builds made with the portable recipes include BusyBox.
+Stable 0.99.11 uses the host shell. To inspect a toolbox build or run a command
+directly without opening a session, put busybox first on the command line:
+.PP
+.nf
+snajpagent busybox \-\-list
+snajpagent busybox grep \-\-help
+snajpagent busybox sh \-c 'printf "one\\ntwo\\n" | grep two'
+.fi
+.PP
+The default tool shell checks its builtins and bundled utilities before PATH.
+For example, grep selects BusyBox grep even if GNU grep appears first on PATH.
+Use an explicit path such as /usr/bin/grep for a host utility. Commands outside
+the bundle, such as git, still use PATH. The agent leaves PATH unchanged:
+programs that do their own command lookup and scripts with a host interpreter
+use their usual search rules. Choosing a host shell also selects its lookup rules.
+.PP
+The list varies with the OS. Where it includes rg, the following commands
+run ripgrep with its standard regex engine. Use \-\-help for options.
+.PP
+.nf
+snajpagent rg \-n TODO src
+snajpagent busybox rg \-\-files
+.fi
+.PP
+The production targets with rg are Linux, macOS, Windows ARM64, NetBSD 10.1
+and OpenBSD 7.9. Windows x86\-64 and the other BSD targets retain their older
+OS requirements. The Android arm64 development build includes rg too.
+.PP
+rg normally returns 0 for a match, 1 for no match and 2 for an error. On toolbox
+builds without rg, the shell looks for it on PATH and the direct subcommand
+returns 127. Use grep to search individual files or
+grep \-r to search a directory. To start a prompt with the name of a bundled
+subcommand, put \-\- before the prompt.
 .SS Automation and integration
 Use
 .B \-e
@@ -9628,6 +9665,12 @@ Verbosity 5 exposes prompts, source, tool output, and model content.  Review
 terminal capture before sharing it.
 .SH "Troubleshooting"
 .SS Common problems
+.TP
+.B A tool rejects a familiar option.
+Run busybox \-\-list in the agent's default tool shell to see the bundled names.
+Check the applet's \-\-help, specify the host executable's full path or set
+shell in [tool] to your host shell for new sessions. A session's saved
+set_command_shell selection takes precedence over that setting on resume.
 .TP
 .B The downloaded program will not start.
 Match both CPU architecture and OS/ABI to its download row. On Unix, check

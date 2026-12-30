@@ -412,7 +412,14 @@ in {
   inherit sdk target compiler tools cflags ldflags jansson tls curl av miniaudio regex unistring xml archive iconv zlib cxx pdf png freetype expat fontconfig jpeg openjpeg;
   application = { source, packageName, version, revision, debug ? false,
                   updateBase ? "", updateTarget ? "" }:
-    let vterm = cmakeLibrary (import ./libvterm-source.nix { inherit pkgs; })
+    let
+      toolbox = import ./toolbox.nix {
+        inherit pkgs source debug;
+        platform = "FreeBSD";
+        cc = "${compiler} --target=${target} --sysroot=${sdk}";
+        cflags = cflags + lib.optionalString early " -DSNAG_OLD_BSD";
+      };
+      vterm = cmakeLibrary (import ./libvterm-source.nix { inherit pkgs; })
       [ "-DSNAG_UNICODE_HEADER=${source}/src/unicode.h" ] [];
     in pkgs.stdenvNoCC.mkDerivation {
       pname = "${packageName}-freebsd-amd64";
@@ -451,6 +458,7 @@ in {
           'WITH_VM=1' 'WITH_AV=1' 'WITH_PDF=1'
           'WITH_AUDIO_DEVICE=1'
           ${pkgs.lib.optionalString (updateBase != "") "'UPDATE_BASE_URL=${updateBase}' 'UPDATE_TARGET=${updateTarget}'"}
+          'TOOLBOX_LIBS=${toolbox.libs}'
           'TARGET_OS=FreeBSD'
           'WITH_OFFICE=0' 'WITH_OFFICE_COMMANDS=1'
           'HAVE_POPPLER_NEW_API=0'
@@ -491,6 +499,7 @@ in {
         cp ${packageName} "$out/bin/"
         cp ${if debug then "${packageName}" else "debug-${packageName}"} "$debug/"
         ln -s "$debug" "$out/bin/.debug"
+        ${toolbox.install}
         runHook postInstall
       '';
     };

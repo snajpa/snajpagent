@@ -55,6 +55,22 @@ A real turn sends information to your provider and may incur charges.
 Use `/ro` for an inspection first. Regular turns can run commands and change
 files with your permissions.
 
+## Try the bundled commands
+
+Use a portable build from current source for this exercise. Stable 0.99.11
+uses the host shell. From a POSIX terminal, run:
+
+```sh
+snajpagent busybox --list
+snajpagent busybox sh -c 'printf "one\ntwo\n" | grep two'
+```
+
+The second command prints `two` using the same shell and utilities as a new
+agent session with default settings. If the list includes `rg`, try
+`snajpagent rg --files` in a project directory. It lists files using ripgrep's
+ignore rules. See [shell selection](examples/README.md#choose-a-command-shell)
+to run commands with your host's utilities.
+
 ## Choose a task
 
 Try a row when you need it. The last column gives a heading to search for in

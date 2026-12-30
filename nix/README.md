@@ -42,6 +42,11 @@ desktop clients use the same Mbed TLS crypto and PNG libraries. The shell
 provides libssh with SFTP and sets `WIREGUARD_ARCHIVE` to the pinned source.
 `./configure --minimal` disables both, even in this shell.
 
+`TOOLBOX_LIBS` selects the bundled BusyBox shell and utilities. The applets
+include ripgrep, linked with the resident voice code in one Rust archive.
+Run `snajpagent busybox --list` to inspect the image. See
+[toolbox builds](../design/toolbox.md) for cross-target differences.
+
 Audio development uses the repository's patched miniaudio, libdatachannel,
 SpeexDSP and Whisper inputs, plus Opus and the ICE/DTLS/SRTP libraries.
 Miniaudio stays pinned to 0.11.23, the version targeted by these patches,
@@ -57,10 +62,9 @@ not bundle a linked LibreOfficeKit runtime. Configure reports the available
 Office backend.
 
 To rebuild edited Rust speech sources, use `make native-speech`, then pass
-`RESIDENT_SPEECH_LIB="$PWD/build/native-speech/release/libsnajpagent_speech.a"`
-to make. The default shell uses its immutable Nix-built archive. Changes to
-the pinned speech source regenerate that dependency when the shell is entered
-again.
+`TOOLBOX_LIBS= RESIDENT_SPEECH_LIB="$PWD/build/native-speech/release/libsnajpagent_speech.a"`
+to make for a voice-only Rust archive and the host shell. To rebuild with both
+voice and ripgrep, re-enter the Nix shell after editing their sources.
 
 ## Checks and updates
 

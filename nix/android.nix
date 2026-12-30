@@ -242,6 +242,13 @@ in {
   application = { source, packageName, version, revision, debug ? false,
                   updateBase ? "", updateTarget ? "" }:
     let
+      toolbox = import ./toolbox.nix {
+        inherit pkgs source debug;
+        platform = "Android";
+        cc = compiler;
+        inherit cflags;
+        rustTarget = "aarch64-linux-android";
+      };
       vterm = cmakeLibrary (import ./libvterm-source.nix { inherit pkgs; })
         [ "-DSNAG_UNICODE_HEADER=${source}/src/unicode.h" ] [];
       deps = [ vterm libyaml jansson curl regex av pdf png freetype expat fontconfig jpeg openjpeg ]
@@ -268,6 +275,7 @@ in {
         makeFlagsArray+=(
           'DEBUG=${if debug then "1" else "0"}'
           ${lib.optionalString (updateBase != "") "'UPDATE_BASE_URL=${updateBase}' 'UPDATE_TARGET=${updateTarget}'"}
+          'TOOLBOX_LIBS=${toolbox.libs}'
           'TARGET_OS=Linux' 'CC=${compiler}' 'CXX=${compilerCxx}'
           'WITH_SPICE=1'
           "SPICE_CFLAGS=$(pkg-config --cflags mbedcrypto)"
@@ -314,6 +322,7 @@ in {
         cp ${packageName} "$out/bin/"
         cp ${if debug then packageName else "debug-${packageName}"} "$debug/"
         ln -s "$debug" "$out/bin/.debug"
+        ${toolbox.install}
         runHook postInstall
       '';
     };

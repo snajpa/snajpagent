@@ -573,6 +573,10 @@ snag_cli_usage(int fd)
         "       " SNAJPAGENT_NAME " skills [--dotdir DIR] COMMAND [ARGS] (see skills --help)\n"
         "       " SNAJPAGENT_NAME " convert [--dotdir DIR] [--jobs N]\n"
         "       " SNAJPAGENT_NAME " optimize [--dotdir DIR]\n"
+#if SNAJPAGENT_TOOLBOX
+        "       " SNAJPAGENT_NAME " busybox [APPLET [ARGS...]] (see busybox --list)\n"
+        "       " SNAJPAGENT_NAME " rg [ARGS...] (where listed)\n"
+#endif
         "       " SNAJPAGENT_NAME " remote [--config PATH] [--dotdir PATH] [--] [COMMAND ARG...]\n"
 #if SNAJPAGENT_SSH
         "       " SNAJPAGENT_NAME " remote [--config PATH] [--dotdir PATH] "

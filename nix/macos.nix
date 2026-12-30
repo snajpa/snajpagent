@@ -358,10 +358,13 @@ in {
       fold = !debug && !legacyLoader;
       vterm = cmakeLibrary (import ./libvterm-source.nix { inherit pkgs; })
         [ "-DSNAG_UNICODE_HEADER=${source}/src/unicode.h" ] [];
-      speech = import ./resident-speech.nix {
-        fullLto = !debug;
-        inherit pkgs source;
-        target = if arch == "arm64" then "aarch64-apple-darwin" else "x86_64-apple-darwin";
+      toolbox = import ./toolbox.nix {
+        inherit pkgs source debug;
+        platform = "Darwin";
+        cc = "${compiler} --target=${target} -isysroot ${sdk}";
+        inherit cflags;
+        rustTarget = if residentVoice then "${processor}-apple-darwin" else null;
+        speech = residentVoice;
       };
     in pkgs.stdenvNoCC.mkDerivation {
       pname = "${packageName}-macos-${arch}";
@@ -382,6 +385,7 @@ in {
         makeFlagsArray+=(
         'DEBUG=${if debug then "1" else "0"}'
         ${pkgs.lib.optionalString (updateBase != "") "'UPDATE_BASE_URL=${updateBase}' 'UPDATE_TARGET=${updateTarget}'"}
+        'TOOLBOX_LIBS=${toolbox.libs}'
           'TARGET_OS=Darwin'
           'WITH_SPICE=1'
           "SPICE_CFLAGS=$(pkg-config --cflags mbedcrypto)"
@@ -401,7 +405,7 @@ in {
           'WITH_AUDIO_DEVICE=1'
           ${lib.optionalString residentVoice ''
           'WITH_RESIDENT_VOICE=1'
-          'RESIDENT_SPEECH_LIB=${speech}/lib/libsnajpagent_speech.a'
+          'RESIDENT_SPEECH_LIB=${toolbox.rustLib}'
           'WHISPER_CFLAGS=-I${whisper}/include'
           'WHISPER_LIBS=${whisper}/lib/libwhisper.a ${whisper}/lib/libggml.a ${whisper}/lib/libggml-cpu.a ${whisper}/lib/libggml-blas.a ${whisper}/lib/libggml-base.a -lc++ -framework Accelerate'
           ''}
@@ -456,9 +460,9 @@ in {
         ln -s "$debug/${packageName}.dSYM" "$out/bin/${packageName}.dSYM"
         ${lib.optionalString residentVoice ''
         mkdir -p "$out/share/snajpagent"
-        cp -R ${speech}/share/snajpagent-speech "$out/share/snajpagent/"
         cp -R ${whisper}/share/licenses "$out/share/snajpagent/"
         ''}
+        ${toolbox.install}
         runHook postInstall
       '';
     };

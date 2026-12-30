@@ -41,6 +41,10 @@ let
       "-DCMAKE_INSTALL_LIBDIR=lib"
     ];
   });
+  busybox = import ./busybox.nix {
+    inherit pkgs source;
+    platform = if darwin then "Darwin" else "Linux";
+  };
   speech = import ./development-speech.nix { inherit pkgs source; };
   libraries = [
     pkgs.jansson pkgs.libyaml pkgs.zlib pkgs.zstd pkgs.curl
@@ -71,7 +75,8 @@ let
     export WHISPER_LIBS="${whisper}/lib/libwhisper.a ${whisper}/lib/libggml.a \
       ${whisper}/lib/libggml-cpu.a ${whisper}/lib/libggml-base.a ${cxxRuntime}"
     export WITH_RESIDENT_VOICE=1
-    export RESIDENT_SPEECH_LIB="${speech}/lib/libsnajpagent_speech.a"
+    export RESIDENT_SPEECH_LIB="${speech}/lib/libsnajpagent_toolbox.a"
+    export TOOLBOX_LIBS="${busybox}/lib/libbusybox.a $RESIDENT_SPEECH_LIB ${lib.optionalString (!darwin) "-lresolv"}"
     ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
       audioLibraries=${lib.makeLibraryPath [ pkgs.alsa-lib pkgs.libpulseaudio ]}
       export LD_LIBRARY_PATH="$audioLibraries''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

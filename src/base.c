@@ -11,6 +11,9 @@
 #include <string.h>
 #include <unistd.h>
 
+/* Set once by the application before reading configuration or starting threads. */
+const char *snag_toolbox;
+
 int
 snag_parse_count(const char *text, uint64_t *count)
 {

@@ -15,6 +15,9 @@ STRIP ?= strip
 OBJCOPY ?= objcopy
 DSYMUTIL ?= dsymutil
 LDFLAGS =
+# Pinned builds pass applet archives here. No downloads in a bare make.
+TOOLBOX_LIBS ?=
+override CPPFLAGS += -DSNAJPAGENT_TOOLBOX=$(if $(strip $(TOOLBOX_LIBS)),1,0)
 JANSSON_CFLAGS = $(shell pkg-config --cflags jansson 2>/dev/null)
 JANSSON_LIBS = $(shell pkg-config --libs jansson 2>/dev/null || printf '%s' '-l:libjansson.so.4')
 YAML_CFLAGS ?= $(shell pkg-config --cflags yaml-0.1)

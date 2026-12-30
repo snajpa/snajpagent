@@ -38,6 +38,7 @@ can differ.
 | A download waits after reconnect | [Remote terminal](remote-terminal.md#transfer-handoff) | [Durable outbox](remote-terminal.md#durable-outbox) and [delivery](tool-capabilities.md#workstation-file-delivery) |
 | A voice request arrives late or twice | [Voice request correlation](voice-interface.md#concurrent-request-correlation) | [Voice records](session-storage.md#voice-observations) and [evaluation](../tools/voice-evaluation.md) |
 | Guidance persists after leaving a project | [Skills and roles](skills.md#atomic-state-and-lifetime) | [Temporary work](context-lifecycle.md#temporary-project-work) |
+| A shell command runs a different utility | [Bundled commands](toolbox.md) | [Shell selection](../examples/README.md#choose-a-command-shell) |
 | A remote tool is missing | [MCP discovery](mcp.md#catalog-and-turn-boundaries) | [Policy](io-rules.md#3-semantics-and-limits) and [configuration examples](../examples/README.md#mcp-servers) |
 | A model changes on resume | [Selector grammar](model-cache.md#typed-selector-grammar) | [Binding changes](context-lifecycle.md#binding-changes-and-opaque-state) and [provider capture](session-storage.md#provider-capture-during-full-replay) |
 

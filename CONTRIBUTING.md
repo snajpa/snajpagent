@@ -52,6 +52,7 @@ provider. Keep live accounts, devices and external rooms out of these tests.
 | Session reports and paging | `python3 tests/test_command_pager.py` after building `tests/snajpagent-fixture`. |
 | Workspace focus, editing and quit | With Vim enabled, `python3 tests/test_vm_frontend.py ./snajpagent`. Also try the equivalent standalone action. |
 | Terminal redraw, completion or keyboard input | `make tmuxcheck` with tmux installed. |
+| Bundled commands | In the Nix development shell, run `python3 tests/test_toolbox.py ./snajpagent`. See [target checks](design/toolbox.md#checks). |
 | Tool side effects and policy | `make toolscheck` checks the real binary. `make rulescheck` exercises rule decisions. |
 | Journal and history | `tests/test_store` and `python3 tests/test_store_history.py ./snajpagent` after building the fixture. |
 | Dependencies or target changes | `make depscheck`, `make portabilitycheck`, `make configurecheck`, `make nixcheck`. |

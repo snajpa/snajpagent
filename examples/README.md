@@ -134,3 +134,18 @@ The shell can perform many operations under one tool name. Use OS access
 controls for isolation. To test policy matching with local fixtures, see
 [the rule semantics](../design/io-rules.md) and `make rulescheck` in the
 [build guide](../CONTRIBUTING.md#choose-a-test).
+
+## Choose a command shell
+
+Current portable builds prefer bundled commands in the default agent shell.
+Use `/usr/bin/grep` for a single host command on a machine with that path.
+To use the host shell's command lookup throughout a new session, set its
+absolute path in `config.ini`:
+
+```ini
+[tool]
+shell=/bin/sh
+```
+
+Remove the setting to return to the build default. A session that already
+selected its own shell with `set_command_shell` retains that choice on resume.

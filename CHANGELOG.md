@@ -13,6 +13,11 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
   keyboard hidden. Swipe the shortcut row for **Home**, **End**, **Del**,
   **PgUp**, **PgDn** and **Shift-Tab**. Android voice starts from the
   microphone in the top bar.
+
+- Use BusyBox sh and bundled tools by default in agent commands. Check
+  `snajpagent busybox --list` for the available commands, including ripgrep
+  (`rg`) on supported targets. An explicit path still runs a host utility.
+
 - Query named IPMI controllers on Linux and macOS with `snajpagent ipmi`
   or the `ipmi` tool. Enable power and boot changes per controller. A separate
   switch enables Serial-over-LAN in the terminal and `:sol NAME` in Vim.

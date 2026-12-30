@@ -181,7 +181,8 @@ snag_config_init(struct snag_config *config)
     config->prompt_tool_spinner_off_delay_ms = 500u;
     memcpy(config->irc.listen, "localhost:6667", 15u);
     config->irc.history_lines = 200u;
-    config->shell = snag_default_shell();
+    config->shell = snag_toolbox ? snag_strdup_checked(SNAG_TOOL_SHELL, SNAG_CONFIG_PATH_MAX) :
+        snag_default_shell();
     config->default_yield_ms = 10000u;
     config->max_wait_ms = 60000u;
     config->max_parallel_commands = 4u;
@@ -1951,6 +1952,7 @@ invalid:
 static int
 validate_shell(struct snag_config *config, char *error, size_t error_size)
 {
+    if (snag_toolbox && !strcmp(config->shell, SNAG_TOOL_SHELL)) return 0;
     return snag_config_shell_validate(config->shell, error, error_size);
 }
 

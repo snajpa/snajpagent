@@ -14,6 +14,33 @@ on a checkout, see [Contributing](CONTRIBUTING.md#choose-a-test).
   [documentation](#documentation-and-current-source-coverage),
   [source archives](#source-archive-evidence), [evidence layout](#evidence-bundle-layout).
 
+## Bundled command tools
+
+On December 30, 2026 the [toolbox comparison](design/toolbox.md#executable-size)
+covered all 18 production targets. Each image built with its debug companion,
+BusyBox configuration and license notices. Linux stayed static. The BSD
+binaries retained the same shared-library dependencies as the baseline.
+
+- Linux x86-64 and macOS Apple Silicon ran the command tests, including
+  archives, filename quoting, an isolated PATH, nested lookups, ripgrep
+  ignores, JSON and error codes. A local provider exercised `exec_command`,
+  a pinned job and switching to `/bin/sh` with competing host commands.
+  Apple Silicon also ran the universal image's command tests.
+- QEMU user mode ran searches and pipelines on the other five Linux builds,
+  including ARM1176 and Pentium II. A file search reproduced an illegal
+  instruction with Rust's i686 libraries. The i586 libraries passed the same
+  search on Pentium II and III.
+- Wine ran the x86-64 Windows image, including agent commands through a
+  local provider, a nested shell, a competing host command, gzip tar
+  creation and extraction, `find | xargs grep` and
+  the expected 127 status for unavailable `rg`.
+- The Android NDK linked the 368-entry toolbox including ripgrep into an
+  API 28 arm64 test executable. The full Android app and device were outside
+  this check.
+
+Native execution of the Intel macOS, BSD and Windows targets remains separate
+from cross-build and emulation coverage.
+
 ## Opt-in native voice evaluations
 
 Run the [native voice evaluation suite](tools/voice-evaluation.md) before a

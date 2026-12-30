@@ -183,6 +183,11 @@ Numeric capacity provenance stays independent.
 
 ## Tools and rules
 
+The portable and native Nix builds use [BusyBox sh](design/toolbox.md) for
+agent commands by default. `snajpagent busybox --list` reports the commands
+that take precedence over PATH, including `rg` where supported. Explicit
+paths still select host tools. See [target coverage](QUALIFICATION.md#bundled-command-tools).
+
 Current source includes the shared native tool contract: required operands and
 optional controls, explicit legacy spellings with ambiguity rejection, truthful
 byte-limit naming, and compact verbosity-1 rejection rows in live/history views.

@@ -16,7 +16,8 @@ make -j"${NIX_BUILD_CORES:-2}" BUILD_VERSION=nix-development \
 ./tests/test_tools
 ./tests/test_skills
 ./tests/test_miniaudio_resampling
-python3 tests/test_running.py
+python3 tests/test_toolbox.py ./snajpagent
+SNAJPAGENT_TEST_TOOLBOX=1 python3 tests/test_running.py
 python3 tests/skills.py RuntimeSkills
 python3 tests/skills.py Skills
 make BUILD_VERSION=nix-development nixcheck stylecheck

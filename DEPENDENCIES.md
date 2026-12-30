@@ -16,6 +16,24 @@ parts of a build ship together.
 | Mobile | [iOS](#ios-development-builds), [Android](#android-arm64-development-builds) |
 | Distribution | [Parallel builds](#parallel-production-matrix), [required matrix](RELEASE.md#required-matrix), [qualification](QUALIFICATION.md#release-qualification) |
 
+## Bundled command tools
+
+Portable builds and the Nix development shell link BusyBox 1.38.0 on Unix
+and busybox-w32 FRP-6354-g5f09fb446 on Windows. The source URLs and SHA-256
+pins for both ports and ripgrep 16.0.0 are in `native/toolbox/sources.json`.
+The `busybox` directory under `share/snajpagent` contains the BusyBox license,
+author credits, selected configuration and applet count. Include the source
+archives, configuration and build adaptations when preparing corresponding
+source. Each release includes the notices for its target.
+
+`nix/toolbox.nix` selects the applet archives. On targets with ripgrep, Cargo
+uses `native/toolbox/Cargo.lock` offline. Its static library also contains
+resident speech where enabled. The native shell uses its pinned nixpkgs Rust;
+cross builds use `nix/rust-binary-sources.json`. See [bundled command
+tools](design/toolbox.md) for supported targets, runtime requirements and tests.
+Plain make outside the development environment keeps the host shell unless
+provided with `TOOLBOX_LIBS`. It downloads no command tools.
+
 ## Optional machine tools
 
 Prefer unmodified upstream sources. When a maintained change requires a

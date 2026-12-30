@@ -243,6 +243,10 @@ require separate opt-ins. See *IPMI controllers* in snajpagent(1).
 - Inspect `/mcp list` and `/mcp tools SERVER` for external tools. See
   [configuration examples](examples/README.md) for skills, MCP and tool rules.
 - Use `/config` to edit settings or `/configure` to reload external changes.
+- In current portable source builds, agent commands use BusyBox sh. Run
+  `snajpagent busybox --list` to see which commands take precedence over PATH,
+  including `rg` where available. Use a full path for a host utility. Stable
+  0.99.11 uses the host shell.
 
 ## Use it in scripts
 

@@ -56,6 +56,8 @@ def check_derivations() -> None:
             require("dontConfigure" in body,
                     f"{path.name}:{line} leaves stdenv free to run ./configure,"
                     " which exits 2 on autoconf flags")
+            require("'TOOLBOX_LIBS=${toolbox.libs}'" in body and "${toolbox.install}" in body,
+                    f"{path.name}:{line} lacks bundled command tools or their notices")
     require(sites > 0, "no application derivations found under nix/")
     print(f"nixcheck: ok ({sites} application derivations keep dontConfigure)")
 
@@ -76,6 +78,9 @@ def check_production_features() -> None:
                 f"{path.name} does not select the pinned Poppler substream API")
         require("RTC_LIBS=" in body and "MINIAUDIO_CFLAGS=" in body,
                 f"{path.name} lacks production voice/device dependencies")
+        if name == "linux":
+            require('"i586-unknown-linux-musl"' in text and '"i686-unknown-linux-musl"' not in text,
+                    "Rust i686 emits SSE2 on the Pentium II/III search path; use i586 std")
     print("nixcheck: ok (production platform recipes enable Vim, AV, PDF, device audio and Office commands)")
 
 

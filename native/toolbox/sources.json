@@ -1,0 +1,14 @@
+{
+  "busybox": {
+    "url": "https://busybox.net/downloads/busybox-1.38.0.tar.bz2",
+    "sha256": "34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2"
+  },
+  "busybox-w32": {
+    "url": "https://frippery.org/files/busybox/busybox-w32-FRP-6354-g5f09fb446.tgz",
+    "sha256": "950d2c73e979e54c65c7723668406d1d6e740fc474f41516a82ddae805fbf24b"
+  },
+  "ripgrep": {
+    "url": "https://codeload.github.com/BurntSushi/ripgrep/tar.gz/refs/tags/16.0.0",
+    "sha256": "17e7a1a0db80ed9618a0963c7ae4aecb8fce25c70cf7ebed514daf2b38a0d153"
+  }
+}

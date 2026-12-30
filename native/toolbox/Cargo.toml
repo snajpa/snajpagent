@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[package]
+name = "snajpagent-toolbox"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "GPL-2.0-only"
+
+[lib]
+path = "lib.rs"
+crate-type = ["staticlib"]
+
+[features]
+speech = ["dep:snajpagent-speech"]
+accelerate = ["speech", "snajpagent-speech/accelerate"]
+
+[dependencies]
+ripgrep = { path = "../../build/ripgrep" }
+snajpagent-speech = { path = "../speech", optional = true }
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+opt-level = "s"
+debug = true
+strip = "none"
+
+# Keep resident voice and its inner loops at their original optimization level.
+[profile.release.package]
+snajpagent-speech = { opt-level = 3 }
+snajpagent-speech-tokenizer = { opt-level = 3 }
+snajpagent-tensor-file = { opt-level = 3 }
+ptts = { opt-level = 3 }
+xn = { opt-level = 3 }
+xn-gemm = { opt-level = 3 }
+xn-gemm-f32 = { opt-level = 3 }
+xn-gemm-f16 = { opt-level = 3 }
+xn-gemm-common = { opt-level = 3 }
+pulp = { opt-level = 3 }

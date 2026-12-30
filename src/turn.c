@@ -838,7 +838,8 @@ snag_pinned_commands_valid(const json_t *jobs)
             if (*p < 32u || *p == 127u) return false;
         if (strlen(id) != SNAG_ID_HEX_LEN || !snag_hex_is_lower(id, SNAG_ID_HEX_LEN) ||
             snag_json_string(job, "workdir")[0] != '/' ||
-            snag_json_string(job, "shell")[0] != '/') return false;
+            (snag_json_string(job, "shell")[0] != '/' &&
+                strcmp(snag_json_string(job, "shell"), SNAG_TOOL_SHELL))) return false;
         for (size_t j = 0u; j < i; ++j)
             if (!strcmp(id, snag_json_string(json_array_get(jobs, j), "id"))) return false;
     }

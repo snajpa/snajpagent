@@ -22,9 +22,48 @@
 #include "process_host.h"
 #endif
 
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+#if SNAJPAGENT_TOOLBOX
+int snag_busybox(int, char **);
+int snag_is_applet(const char *);
+
+/* BusyBox may change argv, process-wide state and signal dispositions.
+ * Enter it only at process startup, before initializing the agent. */
+static void
+toolbox(int argc, char **argv)
+{
+#if defined(__linux__) || defined(_WIN32)
+    /* The standalone shell re-execs the image with a bare applet name. */
+    const char *name = argv[0];
+#ifdef _WIN32
+    if (!strncmp(name, "1:/", 3) || !strncmp(name, "2:/", 3)) name += 3;
+#endif
+    if (snag_is_applet(name)) exit(snag_busybox(argc, argv));
+#endif
+    if (argc < 2 || (strcmp(argv[1], "busybox") && strcmp(argv[1], "rg"))) return;
+    if (!strcmp(argv[1], "rg") && !snag_is_applet("rg")) {
+        (void)fprintf(stderr, "rg: not bundled for this target\n");
+        exit(127);
+    }
+#if !defined(__linux__) && !defined(_WIN32)
+    /* No /proc/self/exe. Keep the resolved image name across cd and exec. */
+    extern const char *bb_busybox_exec_path;
+    bb_busybox_exec_path = snag_toolbox;
+    if (!bb_busybox_exec_path) {
+        (void)fprintf(stderr, "busybox: cannot locate executable\n");
+        exit(126);
+    }
+#endif
+    exit(snag_busybox(argc - 1, argv + 1));
+}
+#endif
 
 static int
 run(int argc, char **argv)
@@ -33,6 +72,19 @@ run(int argc, char **argv)
     char error[256] = "usage error";
     int rc;
 
+#if SNAJPAGENT_TOOLBOX
+#if defined(__linux__)
+    /* Keep using this image after cd, a PATH change or an atomic update. */
+    snag_toolbox = "/proc/self/exe";
+#elif defined(__APPLE__)
+    char path[SNAG_PATH_MAX_BYTES + 1u];
+    uint32_t size = sizeof(path);
+    snag_toolbox = snag_remote_program(_NSGetExecutablePath(path, &size) ? argv[0] : path);
+#else
+    snag_toolbox = snag_remote_program(argv[0]);
+#endif
+    if (argc > 0) toolbox(argc, argv);
+#endif
     snag_ignore_sigpipe();
 #if SNAJPAGENT_SSH
     if (argc > 1 && !strcmp(argv[1], "--internal-ssh"))
@@ -50,7 +102,9 @@ run(int argc, char **argv)
         return 1;
 #endif
     }
-    snag_remote_program(argv[0]);
+#if !SNAJPAGENT_TOOLBOX || defined(__linux__)
+    (void)snag_remote_program(argv[0]);
+#endif
     if (argc > 1 && !strcmp(argv[1], "--internal-providers"))
         return snag_app_providers(argc - 2, argv + 2);
     if (argc == 3 && !strcmp(argv[1], "--internal-ui-frontend"))

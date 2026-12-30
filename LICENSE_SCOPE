@@ -16,6 +16,11 @@ application and distribute the corresponding library source and patch.
 `nix/mbedtls-legacy-darwin.patch` retains the same Mbed TLS license options
 for its pre-10.12 monotonic clock implementation.
 
+`native/toolbox/ripgrep.patch` includes source context from ripgrep 16.0.0
+(Copyright (c) 2015 Andrew Gallant, Unlicense OR MIT). Its upstream license
+texts are included in the resolved crate notices. The BusyBox and busybox-w32
+sources retain their upstream GPLv2 terms and individual source notices.
+
 `nix/cares-legacy-windows.patch` retains c-ares's upstream MIT terms.
 `nix/cares-legacy-darwin.patch` and `nix/nghttp2-legacy-darwin.patch` retain
 their upstream MIT terms for the old-Darwin monotonic clock implementations.

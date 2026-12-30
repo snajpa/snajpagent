@@ -25,6 +25,42 @@
     "rust-std-x86_64-apple-darwin": {
       "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-x86_64-apple-darwin.tar.xz",
       "sha256": "c3e882195d02fc6af0444a67e2929431f041d867ca1018a853acb61052108c4c"
+    },
+    "rust-std-i586-unknown-linux-musl": {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-i586-unknown-linux-musl.tar.xz",
+      "sha256": "137e2bd7cc4665fe09d4cc67b96fdf6d51cab6b1695c326eefe95c11239f1ed3"
+    },
+    "rust-std-x86_64-unknown-netbsd": {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-x86_64-unknown-netbsd.tar.xz",
+      "sha256": "1f8c8078a053c6e7d76607a1ca9d5010a6873dbb7ab2de96f0f40ce531de8f05"
+    },
+    "rust-std-aarch64-pc-windows-gnullvm": {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-aarch64-pc-windows-gnullvm.tar.xz",
+      "sha256": "5cf0d379646dcbf7bcb21339d93dd97eaad81e7a442120b4b5ce627b52488a83"
+    },
+    "rust-std-aarch64-linux-android": {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-aarch64-linux-android.tar.xz",
+      "sha256": "d9daf1a486f35c2fa586ec6404c523bdbb45fc5de4bb491a7e5f8c0f6b798e64"
+    },
+    "rust-std-aarch64-unknown-linux-musl": {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-aarch64-unknown-linux-musl.tar.xz",
+      "sha256": "af15016b12ee0e63c54c6142c4dd141a6cdbd98cba2ccecbc1e1ab22eadc7353"
+    },
+    "rust-std-powerpc64le-unknown-linux-musl": {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-powerpc64le-unknown-linux-musl.tar.xz",
+      "sha256": "46296a7868c6d19d5d7c70d0d827a78022a71af55c7f4665c0f9a230f70f45cd"
+    },
+    "rust-std-riscv64gc-unknown-linux-musl": {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-riscv64gc-unknown-linux-musl.tar.xz",
+      "sha256": "0748605822f887827b6f8ff1dd52af841d9ace2f196b5216fb234f10cdb28189"
+    },
+    "rust-std-arm-unknown-linux-musleabihf": {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-arm-unknown-linux-musleabihf.tar.xz",
+      "sha256": "ad067f49ea93c591804066de31870bf07afe60e6404512b237c54f0729249b82"
+    },
+    "rust-src": {
+      "url": "https://static.rust-lang.org/dist/2026-11-27/rust-src-1.100.1.tar.xz",
+      "sha256": "7fa2b6310c255785f6567c5745b38a7c75070703f777d0c8c53a867019b31128"
     }
   }
 }

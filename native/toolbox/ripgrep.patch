@@ -1,0 +1,111 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -21,17 +21,11 @@
+   "/scripts/",
+ ]
+-build = "build.rs"
++build = false
+ autotests = false
+ edition.workspace = true
+ rust-version.workspace = true
+
+-[[bin]]
+-bench = false
++[lib]
+ path = "crates/core/main.rs"
+-name = "rg"
+-
+-[[test]]
+-name = "integration"
+-path = "tests/tests.rs"
+
+ [workspace]
+@@ -62,12 +56,4 @@
+ termcolor = "1.4.0"
+ textwrap = { version = "0.16.0", default-features = false }
+-
+-[target.'cfg(all(target_env = "musl", target_pointer_width = "64"))'.dependencies.tikv-jemallocator]
+-version = "0.7.0"
+-
+-[dev-dependencies]
+-serde = "1.0.77"
+-serde_derive = "1.0.77"
+-walkdir = "2"
+
+ [features]
+--- a/crates/core/main.rs
++++ b/crates/core/main.rs
+@@ -3,5 +3,7 @@
+ */
+
+-use std::{io::Write, process::ExitCode};
++use std::{ffi::OsString, io::Write};
++
++type ExitCode = i32;
+
+ use ignore::WalkState;
+@@ -17,30 +19,6 @@
+ mod search;
+
+-// Since Rust no longer uses jemalloc by default, ripgrep will, by default,
+-// use the system allocator. On Linux, this would normally be glibc's
+-// allocator, which is pretty good. In particular, ripgrep does not have a
+-// particularly allocation heavy workload, so there really isn't much
+-// difference (for ripgrep's purposes) between glibc's allocator and jemalloc.
+-//
+-// However, when ripgrep is built with musl, this means ripgrep will use musl's
+-// allocator, which appears to be substantially worse. (musl's goal is not to
+-// have the fastest version of everything. Its goal is to be small and amenable
+-// to static compilation.) Even though ripgrep isn't particularly allocation
+-// heavy, musl's allocator appears to slow down ripgrep quite a bit. Therefore,
+-// when building with musl, we use jemalloc.
+-//
+-// We don't unconditionally use jemalloc because it can be nice to use the
+-// system's default allocator by default. Moreover, jemalloc seems to increase
+-// compilation times by a bit.
+-//
+-// Moreover, we only do this on 64-bit systems since jemalloc doesn't support
+-// i686.
+-#[cfg(all(target_env = "musl", target_pointer_width = "64"))]
+-#[global_allocator]
+-static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+-
+-/// Then, as it was, then again it will be.
+-fn main() -> ExitCode {
+-    match run(flags::parse()) {
++pub fn search_args(args: Vec<OsString>) -> ExitCode {
++    match run(flags::parse(args)) {
+         Ok(code) => code,
+         Err(err) => {
+--- a/crates/core/flags/parse.rs
++++ b/crates/core/flags/parse.rs
+@@ -47,6 +47,6 @@
+
+ /// Parse CLI arguments and convert then to their high level representation.
+-pub(crate) fn parse() -> ParseResult<HiArgs> {
+-    parse_low().and_then(|low| match HiArgs::from_low_args(low) {
++pub(crate) fn parse(args: Vec<OsString>) -> ParseResult<HiArgs> {
++    parse_low(args).and_then(|low| match HiArgs::from_low_args(low) {
+         Ok(hi) => ParseResult::Ok(hi),
+         Err(err) => ParseResult::Err(err),
+@@ -62,5 +62,5 @@
+ /// This will also set one-time global state flags, such as the log level and
+ /// whether messages should be printed.
+-fn parse_low() -> ParseResult<LowArgs> {
++fn parse_low(args: Vec<OsString>) -> ParseResult<LowArgs> {
+     if let Err(err) = crate::logger::Logger::init() {
+         let err = anyhow::anyhow!("failed to initialize logger: {err}");
+@@ -70,5 +70,5 @@
+     let parser = Parser::new();
+     let mut low = LowArgs::default();
+-    if let Err(err) = parser.parse(std::env::args_os().skip(1), &mut low) {
++    if let Err(err) = parser.parse(args.iter().cloned(), &mut low) {
+         return ParseResult::Err(err);
+     }
+@@ -101,5 +101,5 @@
+     // the end of the config arguments.
+     let mut final_args = config_args;
+-    final_args.extend(std::env::args_os().skip(1));
++    final_args.extend(args);
+
+     // Now do the CLI parsing dance again.

@@ -57,6 +57,31 @@ class RunningCommands(unittest.TestCase):
         return [item["output"] for item in request["input"]
             if item.get("type") == "function_call_output"]
 
+    @unittest.skipUnless(os.environ.get("SNAJPAGENT_TEST_TOOLBOX") == "1", "requires toolbox")
+    def test_toolbox_default_and_explicit_host_shell(self):
+        provider = self.configured_provider()
+        marker = self.home / "job"
+        for name in ("grep", "rg"):
+            path = self.home / name
+            path.write_text("#!/bin/sh\necho HOST\n")
+            path.chmod(0o700)
+        command = "PATH=$PWD; printf 'BUNDLED\\n' | grep BUNDLED | rg BUNDLED"
+        calls = [
+            ("exec_command", {"command": command}),
+            {"action": "start", "name": "probe", "command": command + " > job; sleep 20"},
+            {"action": "stop", "id": "probe"},
+            ("set_command_shell", {"path": "/bin/sh"}),
+            ("exec_command", {"command": command}),
+        ]
+        requests = self.plan(provider, calls,
+            lambda index: self.wait_file(marker, "BUNDLED") if index == 2 else None)
+        result = self.execute("Exercise the selected shell.")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("shell=busybox sh", json.dumps(requests[0]["input"]))
+        self.assertIn("BUNDLED", self.outputs(requests[1])[-1])
+        self.assertEqual(marker.read_text(), "BUNDLED\n")
+        self.assertIn("HOST", self.outputs(requests[5])[-1])
+
     def test_real_controlling_tty_and_queued_input(self):
         provider = self.configured_provider()
         marker = self.workspace / "received"
