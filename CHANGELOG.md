@@ -11,6 +11,8 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 - Keep split sessions running when the keyboard opens or a pane shrinks
   to show only the last row of a wrapped line.
+- Find open Android sessions by any part of their name. Press Enter to open
+  a single match. An empty search result now says **No matching sessions**.
 
 - Learn the controls in a [practice session](DOCUMENTATION.md#practice-without-a-provider).
   The guides now cover ten tasks. Use `-h`, `/help` or `:help` at the matching

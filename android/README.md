@@ -74,7 +74,8 @@ voice stays with its original session. Dismiss the keyboard for more rows.
 ### Work with tabs and files
 
 - Scroll the tab strip and tap a tab to switch windows. Tap the list at
-  top left to switch between open sessions. Larger lists include search.
+  top left to switch between open sessions. In larger lists, type any part
+  of a name in **Find session**. Tap a match or press Enter when only one remains.
   **All sessions** opens the workspace picker for saved sessions. **New tab**
   in the menu opens another picker. **+** starts a new session (`:new`).
 - Use `:sp` or `:vsp` for splits. The app displays one window at a time until

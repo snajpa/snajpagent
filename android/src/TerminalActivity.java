@@ -40,6 +40,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 
 public final class TerminalActivity extends Activity implements ServiceConnection {
     private static final int NOTICE = 1, AUDIO = 2, CONFIG = 3, IMPORT = 4, EXPORT = 5;
@@ -547,27 +548,49 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
         list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
         ArrayAdapter<Entry> rows = new ArrayAdapter<>(this,
             android.R.layout.simple_list_item_single_choice, new ArrayList<>(entries.values()));
-        int at = rows.getPosition(entries.get(s.sessions[s.active]));
+        Entry current = entries.get(s.sessions[s.active]);
+        int at = rows.getPosition(current);
         list.setAdapter(rows);
         if (at >= 0) { list.setItemChecked(at, true); list.setSelection(Math.max(0, at - 2)); }
+        AlertDialog picker = new AlertDialog.Builder(this).setTitle("Sessions").setView(box)
+            .setNeutralButton("All sessions", (d, w) -> allSessions())
+            .setPositiveButton("New session", (d, w) -> createSession()).create();
         if (entries.size() > 6) {
             SearchView search = new SearchView(this);
             search.setIconifiedByDefault(false);
             search.setQueryHint("Find session");
             search.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
-                public boolean onQueryTextSubmit(String q) { return false; }
+                public boolean onQueryTextSubmit(String q) {
+                    if (rows.getCount() != 1) return false;
+                    picker.dismiss();
+                    focus(rows.getItem(0).id);
+                    return true;
+                }
                 public boolean onQueryTextChange(String q) {
+                    String query = q.trim().toLowerCase(Locale.ROOT);
                     list.clearChoices();
-                    rows.getFilter().filter(q);
+                    rows.setNotifyOnChange(false);
+                    rows.clear();
+                    for (Entry entry : entries.values()) {
+                        if (entry.text.toLowerCase(Locale.ROOT).contains(query)) rows.add(entry);
+                    }
+                    rows.notifyDataSetChanged();
+                    int selected = rows.getPosition(current);
+                    if (selected >= 0) list.setItemChecked(selected, true);
+                    list.setSelection(query.isEmpty() ? Math.max(0, selected - 2) : 0);
                     return true;
                 }
             });
             box.addView(search);
+            TextView empty = new TextView(this);
+            empty.setText("No matching sessions");
+            empty.setGravity(Gravity.CENTER);
+            empty.setMinHeight(dp(56));
+            empty.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            box.addView(empty);
+            list.setEmptyView(empty);
         }
         box.addView(list, new LinearLayout.LayoutParams(-1, -2, 1));
-        AlertDialog picker = new AlertDialog.Builder(this).setTitle("Sessions").setView(box)
-            .setNeutralButton("All sessions", (d, w) -> allSessions())
-            .setPositiveButton("New session", (d, w) -> createSession()).create();
         list.setOnItemClickListener((parent, v, position, row) -> {
             Entry selected = rows.getItem(position);
             picker.dismiss();
