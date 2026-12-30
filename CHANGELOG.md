@@ -9,6 +9,9 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Keep split sessions running when the keyboard opens or a pane shrinks
+  to show only the last row of a wrapped line.
+
 - Learn the controls in a [practice session](DOCUMENTATION.md#practice-without-a-provider).
   The guides now cover ten tasks. Use `-h`, `/help` or `:help` at the matching
   prompt and look up slash commands by name in the web manual.

@@ -680,16 +680,20 @@
  
    int old_row = old_rows - 1;
    int new_row = new_rows - 1;
-@@ -534,7 +814,7 @@
+@@ -533,8 +813,10 @@
+
    while(old_row >= 0) {
      int old_row_end = old_row;
-     /* TODO: Stop if dwl or dhl */
+-    /* TODO: Stop if dwl or dhl */
 -    while(REFLOW && old_lineinfo && old_row >= 0 && old_lineinfo[old_row].continuation)
-+    while(REFLOW && old_lineinfo && old_row > 0 && old_lineinfo[old_row].continuation)
++    /* At fixed width, scroll individual rows so the visible tail of a
++     * wrapped line stays on screen and its prefix can go into history. */
++    while(REFLOW && old_cols != new_cols && old_lineinfo && old_row > 0 &&
++          old_lineinfo[old_row].continuation)
        old_row--;
      int old_row_start = old_row;
  
-@@ -577,7 +857,7 @@
+@@ -577,7 +859,7 @@
        fprintf(stderr, "  scroll %d rows +%d downwards\n", rowcount, downwards);
  #endif
  
@@ -698,7 +702,22 @@
        memmove(&new_lineinfo[downwards],          &new_lineinfo[0], rowcount            * sizeof(new_lineinfo[0]));
  
        new_row += downwards;
-@@ -613,7 +893,8 @@
+@@ -596,12 +878,8 @@
+ #endif
+
+     if(new_row_start < 0) {
+-      if(old_row_start <= old_cursor.row && old_cursor.row < old_row_end) {
+-        new_cursor.row = 0;
+-        new_cursor.col = old_cursor.col;
+-        if(new_cursor.col >= new_cols)
+-          new_cursor.col = new_cols-1;
+-      }
++      /* The entire group, including its last row, is above the viewport. */
++      old_row = old_row_end;
+       break;
+     }
+
+@@ -613,7 +891,8 @@
  
        while(count) {
          /* TODO: This could surely be done a lot faster by memcpy()'ing the entire range */
@@ -708,7 +727,16 @@
  
          if(old_cursor.row == old_row && old_cursor.col == old_col)
            new_cursor.row = new_row, new_cursor.col = new_col;
-@@ -644,7 +925,8 @@
+@@ -633,7 +912,7 @@
+         count--;
+       }
+
+-      if(old_cursor.row == old_row && old_cursor.col >= old_col) {
++      if(old_row <= old_row_end && old_cursor.row == old_row && old_cursor.col >= old_col) {
+         new_cursor.row = new_row, new_cursor.col = (old_cursor.col - old_col + new_col);
+         if(new_cursor.col >= new_cols)
+           new_cursor.col = new_cols-1;
+@@ -644,7 +923,8 @@
          new_col++;
        }
  
@@ -718,7 +746,7 @@
      }
  
      old_row = old_row_start - 1;
-@@ -667,11 +949,29 @@
+@@ -667,11 +947,29 @@
  
    if(old_row >= 0 && bufidx == BUFIDX_PRIMARY) {
      /* Push spare lines to scrollback buffer */
@@ -751,7 +779,7 @@
    }
    if(new_row >= 0 && bufidx == BUFIDX_PRIMARY &&
        screen->callbacks && screen->callbacks->sb_popline) {
-@@ -692,6 +992,7 @@
+@@ -692,6 +990,7 @@
          }
  
          dst->pen.bold      = src->attrs.bold;
@@ -759,7 +787,7 @@
          dst->pen.underline = src->attrs.underline;
          dst->pen.italic    = src->attrs.italic;
          dst->pen.blink     = src->attrs.blink;
-@@ -719,7 +1020,7 @@
+@@ -719,7 +1018,7 @@
    if(new_row >= 0) {
      /* Scroll new rows back up to the top and fill in blanks at the bottom */
      int moverows = new_rows - new_row - 1;
@@ -768,7 +796,7 @@
      memmove(&new_lineinfo[0], &new_lineinfo[new_row + 1], moverows * sizeof(new_lineinfo[0]));
  
      new_cursor.row -= (new_row + 1);
-@@ -731,7 +1032,7 @@
+@@ -731,7 +1030,7 @@
      }
    }
  
@@ -777,7 +805,7 @@
    screen->buffers[bufidx] = new_buffer;
  
    vterm_allocator_free(screen->vt, old_lineinfo);
-@@ -749,42 +1050,53 @@
+@@ -749,42 +1048,53 @@
  
    int altscreen_active = (screen->buffers[BUFIDX_ALTSCREEN] && screen->buffer == screen->buffers[BUFIDX_ALTSCREEN]);
  
@@ -862,7 +890,7 @@
    }
  
    /* TODO: Maaaaybe we can optimise this if there's no reflow happening */
-@@ -794,6 +1106,13 @@
+@@ -794,6 +1104,13 @@
      return (*screen->callbacks->resize)(new_rows, new_cols, screen->cbdata);
  
    return 1;
@@ -876,7 +904,7 @@
  }
  
  static int setlineinfo(int row, const VTermLineInfo *newinfo, const VTermLineInfo *oldinfo, void *user)
-@@ -827,9 +1146,20 @@
+@@ -827,9 +1144,20 @@
    return 1;
  }
  
@@ -899,7 +927,7 @@
    if(screen->callbacks && screen->callbacks->sb_clear)
      if((*screen->callbacks->sb_clear)(screen->cbdata))
        return 1;
-@@ -857,6 +1187,8 @@
+@@ -857,6 +1185,8 @@
      return NULL;
  
    VTermScreen *screen = vterm_allocator_malloc(vt, sizeof(VTermScreen));
@@ -908,7 +936,7 @@
    int rows, cols;
  
    vterm_get_size(vt, &rows, &cols);
-@@ -882,6 +1214,10 @@
+@@ -882,6 +1212,10 @@
    screen->buffer = screen->buffers[BUFIDX_PRIMARY];
  
    screen->sb_buffer = vterm_allocator_malloc(screen->vt, sizeof(VTermScreenCell) * cols);
@@ -919,7 +947,7 @@
  
    vterm_state_set_callbacks(screen->state, &state_cbs, screen);
  
-@@ -890,9 +1226,10 @@
+@@ -890,9 +1224,10 @@
  
  INTERNAL void vterm_screen_free(VTermScreen *screen)
  {
@@ -933,7 +961,7 @@
  
    vterm_allocator_free(screen->vt, screen->sb_buffer);
  
-@@ -942,8 +1279,13 @@
+@@ -942,8 +1277,13 @@
            PUT(UNICODE_SPACE);
            padding--;
          }
@@ -949,7 +977,7 @@
          }
        }
      }
-@@ -967,13 +1309,29 @@
+@@ -967,13 +1307,29 @@
    return _get_chars(screen, 1, str, len, rect);
  }
  
@@ -986,7 +1014,7 @@
    for(int i = 0; i < VTERM_MAX_CHARS_PER_CELL; i++) {
      cell->chars[i] = intcell->chars[i];
      if(!intcell->chars[i])
-@@ -981,6 +1339,7 @@
+@@ -981,6 +1337,7 @@
    }
  
    cell->attrs.bold      = intcell->pen.bold;
@@ -994,7 +1022,7 @@
    cell->attrs.underline = intcell->pen.underline;
    cell->attrs.italic    = intcell->pen.italic;
    cell->attrs.blink     = intcell->pen.blink;
-@@ -997,12 +1356,72 @@
+@@ -997,12 +1354,72 @@
    cell->fg = intcell->pen.fg;
    cell->bg = intcell->pen.bg;
  

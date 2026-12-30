@@ -434,6 +434,54 @@ test_terminal_history_preserves_cells_and_ownership(void)
 }
 
 static void
+test_terminal_shrink_through_wrapped_cursor(void)
+{
+    for (int alternate = 0; alternate < 2; ++alternate) {
+        VTerm *vt = vterm_new(2, 4);
+        assert(vt);
+        VTermScreen *screen = vterm_obtain_screen(vt);
+        assert(screen);
+        vterm_screen_enable_altscreen(screen, 1);
+        vterm_screen_enable_history(screen);
+        vterm_screen_enable_reflow(screen, 1);
+        vterm_screen_reset(screen, 1);
+        if (alternate) assert(vterm_input_write(vt, "\033[?1049h", 8u) == 8u);
+        assert(vterm_input_write(vt, "abcdef", 6u) == 6u);
+
+        /* Raising the keyboard leaves only the last row of the wrapped line. */
+        vterm_set_size(vt, 1, 4);
+        VTermPos cursor;
+        vterm_state_get_cursorpos(vterm_obtain_state(vt), &cursor);
+        assert(cursor.row == 0 && cursor.col == 2);
+        assert(vterm_screen_history_rows(screen) == (alternate ? 0u : 1u));
+        assert(vterm_input_write(vt, "g", 1u) == 1u);
+        char text[16];
+        size_t used = vterm_screen_get_text(screen, text, sizeof(text),
+            (VTermRect){0, 1, 0, 4});
+        assert(used == 3u && !memcmp(text, "efg", 3u));
+
+        vterm_set_size(vt, 2, 4);
+        assert(!vterm_screen_history_rows(screen));
+        if (alternate) {
+            /* On a simultaneous width change, even the last row can be clipped. */
+            vterm_input_write(vt, "\033[Habcdef", 9u);
+            vterm_set_size(vt, 1, 2);
+            vterm_state_get_cursorpos(vterm_obtain_state(vt), &cursor);
+            assert(cursor.row == 0 && cursor.col == 1);
+        } else {
+            vterm_state_get_cursorpos(vterm_obtain_state(vt), &cursor);
+            assert(cursor.row == 1 && cursor.col == 3);
+            vterm_set_size(vt, 2, 8);
+            used = vterm_screen_get_text(screen, text, sizeof(text),
+                (VTermRect){0, 1, 0, 8});
+            assert(used == 7u && !memcmp(text, "abcdefg", 7u));
+        }
+        assert(!vterm_get_error(vt));
+        vterm_free(vt);
+    }
+}
+
+static void
 test_terminal_history_reflows_across_the_live_boundary(void)
 {
     VTerm *vt = vterm_new(2, 4);
@@ -803,6 +851,7 @@ main(int argc, char **argv)
     test_terminal_draw_encodes_borrowed_glyphs_into_the_grid();
     test_terminal_overlapping_moves_preserve_glyph_ownership();
     test_terminal_history_preserves_cells_and_ownership();
+    test_terminal_shrink_through_wrapped_cursor();
     test_terminal_history_reflows_across_the_live_boundary();
     /* A variation selector can widen a glyph after the previous read ended at
      * the right margin. Recombination must wrap the whole glyph, not clip it. */
