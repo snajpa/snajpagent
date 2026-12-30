@@ -92,6 +92,22 @@ confirm_delete(struct app_state *app, char prefix[9], char *error, size_t error_
         if (rc > 0 && action == SNAG_TERM_SUBMIT && !line) rc = 0;
         if (rc > 0 && action == SNAG_TERM_SUBMIT && line && line[0] == '/' && line[1] != '/') {
             bool handled = false, prompt_ready = false;
+            bool read_only;
+            (void)snag_prompt_parse(line, &read_only);
+            if (read_only && !snag_prompt_command(line)) {
+                /* Confirmation has a simple prompt, not an active Tab composer. */
+                rc = snag_ui_view_result(&app->ui, app->ui.view_request, "rejected", 0u,
+                    "draft_retained");
+                if (!rc) rc = snag_ui_text(&app->ui, SNAG_UI_ERROR,
+                    "/ro needs a separate turn. Use /queue /ro QUERY or cancel deletion.");
+                if (!rc) rc = snag_ui_simple_prompt(&app->ui);
+                if (!rc && !app->ui.input_interface) rc = snag_ui_restore_input(&app->ui, line);
+                free(line);
+                line = NULL;
+                if (rc < 0) return -1;
+                rc = 0;
+                continue;
+            }
             (void)snag_ui_history_add(&app->ui, line);
             rc = snag_app_input_command(app, line, true, &handled, &prompt_ready);
             free(line);

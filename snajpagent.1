@@ -5890,7 +5890,8 @@ session through private trash staging.  Reopening an interrupted deletion
 finishes cleanup, including after the event log has been removed; unexpected
 trash content is preserved and reported.  Shared prompt history is not erased.
 Commands at the confirmation prompt remain commands rather than confirmation
-text.  Ctrl-C cancels deletion; pending controls can then run.  Opening the queue
+text.  Enter leaves /ro QUERY in the draft.  Use /queue /ro QUERY to queue it.
+Ctrl-C cancels deletion; pending controls can then run.  Opening the queue
 editor cancels deletion and retains the queued item.  /exit preserves the session
 and leaves it available to resume.
 .TP

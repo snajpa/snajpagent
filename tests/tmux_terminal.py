@@ -6880,7 +6880,14 @@ def run_nested_command_cases(binary, root, modes=("nested", "nested-resume", "po
                     assert not (state / "sessions" / sid).exists()
                 else:
                     terminal.submit("/ro inspect later")
-                    wait_event_count(state, "future_turn_queued", 1)
+                    terminal.wait("/ro needs a separate turn")
+                    terminal.wait("› /ro inspect later")
+                    assert not event_list(read_events(state)[1], "future_turn_queued")
+                    terminal.send_key("C-a")
+                    terminal.submit("/queue ")
+                    log = wait_event_count(state, "future_turn_queued", 1)
+                    queued, = event_list(log, "future_turn_queued")
+                    assert queued["data"]["read_only"] and queued["data"]["text"] == "inspect later"
                     terminal.submit("/config")
                     terminal.wait("pending controls apply after delete confirmation")
                     terminal.submit("/exit")
