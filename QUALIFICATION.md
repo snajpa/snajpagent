@@ -5,8 +5,9 @@
 Match evidence to the exact version, target and build options. To run tests
 on a checkout, see [Contributing](CONTRIBUTING.md#choose-a-test).
 
-- **Release:** [0.99.11](#09911-release-checks), [0.99.10](#09910-release-checks),
-  [0.99.9](#0999-native-regression-scope), [kernel baselines](#download-page-kernel-baselines).
+- **Release:** [0.99.12](#09912-release-checks), [0.99.11](#09911-release-checks),
+  [0.99.10](#09910-release-checks), [0.99.9](#0999-native-regression-scope),
+  [kernel baselines](#download-page-kernel-baselines).
 - **Interactive use:** [workspaces](#development-vim-workspace), [terminal panes](#standalone-terminal-panes),
   [transfers](#native-terminal-transfers), [jobs](#pinned-commands-and-monitor-controls),
   [bundled commands](#bundled-command-tools),
@@ -14,6 +15,46 @@ on a checkout, see [Contributing](CONTRIBUTING.md#choose-a-test).
 - **Record results:** [release checks](#release-qualification),
   [documentation](#documentation-and-current-source-coverage),
   [source archives](#source-archive-evidence), [evidence layout](#evidence-bundle-layout).
+
+## 0.99.12 release checks
+
+The December 30 preflight at `6cf096b0` built all 18 executables with their
+debug symbols. Checks covered the selected audio backends, BusyBox settings
+and licenses on all targets, ripgrep on 12, and IPMI on the nine Linux and
+macOS builds. Windows and BSD had build and artifact checks only. See the
+[bundled command tests](#bundled-command-tools) for the earlier platform
+comparison. These checks do not establish minimum OS versions.
+
+- **Linux x86-64.** All seven command tests passed. The two WireGuard roles
+  exchanged packets in disposable network namespaces and removed their
+  interfaces and routes. All nine SPICE tests passed with QEMU, including
+  two consoles, timed display updates, input, ISO boot and ejection, and
+  read-only and writable WebDAV channel setup. The file tests used a local
+  WebDAV fixture. Guest file transfers and other SPICE platforms remain untested.
+- **Other Linux builds.** QEMU user mode ran the version and help commands,
+  a BusyBox shell pipeline with awk, a separate grep invocation and a ripgrep
+  file search on ARMv6, AArch64, i686, POWER8 and RISC-V. The emulator could
+  not re-execute a foreign binary through `/proc/self/exe`. Native x86-64
+  ran the combined pipeline with grep. All six Linux builds linked statically.
+- **Mac builds.** Apple Silicon ran the arm64 and universal executables with
+  an isolated `PATH`. Both passed the command tests and arm64 signature
+  checks. The executable and debug UUIDs matched for all three builds.
+  Loopback tests on the universal build covered SSH commands, terminal
+  resizing, SFTP transfers and direct and SSH-backed VNC. Intel execution
+  and live WireGuard interfaces on macOS were outside these checks.
+- **IPMI and TLS.** A loopback controller answered the documented power query
+  with the example profile in `config.d`, LAN+ cipher 17 and a test account.
+  Linux x86-64 and universal macOS ran IPMI command, policy, console, HTTPS
+  and IRC TLS tests. On Linux, an OpenIPMI simulator answered LAN and LAN+
+  queries. On macOS, a pyghmi simulator handled power and boot changes and
+  Serial-over-LAN. No physical management controller was involved.
+- **Workspaces.** A local provider paused a reply while a Vim pane attached.
+  The pane received the rest of the reply and synchronized a new draft.
+  Classic reattachment, history observers, terminal transfers and the
+  provider-free practice session also ran on macOS.
+
+These tests used local fixtures. Live-provider voice evaluations and physical
+audio tests were not run for this release.
 
 ## Bundled command tools
 

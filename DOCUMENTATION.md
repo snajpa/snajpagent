@@ -57,8 +57,7 @@ files with your permissions.
 
 ## Try the bundled commands
 
-Use a portable build from current source for this exercise. Stable 0.99.11
-uses the host shell. From a POSIX terminal, run:
+With a release binary, run these commands from a POSIX terminal:
 
 ```sh
 snajpagent busybox --list
@@ -91,6 +90,7 @@ literal command `/queue`, search for `//queue`.
 | [Change settings](examples/README.md) | Compare `/model list` with `/status`. Try a setting before saving it. | Configuration |
 | [Extend a project](examples/README.md#skills) | Inspect `/skills list` for workflows and `/mcp list` for external tools. | Project roles and skills |
 | [Use another host](examples/README.md#remote-machines) | Check the build, verify the host and inspect its endpoint settings. | Configured machines |
+| [Check a server](examples/README.md#ipmi-controllers) | On Linux or macOS, use a private controller profile to read power status. | IPMI controllers |
 | [Automate a task](README.md#use-it-in-scripts) | Use `-e` and check its exit status. Watch running sessions with `snajpagent top`. | Scripting |
 
 On a small screen, follow [Android](android/README.md#start-the-app) or

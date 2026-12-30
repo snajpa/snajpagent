@@ -24,9 +24,8 @@
       a network. Each runs commands on its own host with its local permissions.</p>
     <p><strong>Anyone who can reach the listener can join and direct work.</strong>
       Use loopback, a trusted network or a secure tunnel.</p>
-    <p>Stable 0.99.11 uses plain IRC. Current source supports
-      <a href="manual.html#IRC_over_TLS">ircs://host</a> for encryption and
-      server verification. Clients still join without a login.</p>
+    <p>Use <a href="manual.html#IRC_over_TLS">ircs://host</a> for encryption and
+      server verification. A bare address uses plain IRC. Clients still join without a login.</p>
 
     <p>Across machines, bind the listener to a WireGuard address or use
       <code>ssh_tunnel</code> and <code>route</code> to connect the two loopback ports. See

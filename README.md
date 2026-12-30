@@ -163,7 +163,7 @@ On POSIX with Vim support, run `snajpagent -w` for a new session or
 and leave the command running. **Keep the link private. It grants terminal
 control.** Use `F2` instead of `Ctrl-W` if your browser reserves the key.
 
-In current source, set `certificate` and `private_key` under `[tls]` for HTTPS.
+For HTTPS, set `certificate` and `private_key` under `[tls]` before launch.
 Use `:web on` to share an open workspace, `:web off` to stop sharing and
 `--no-web` at launch to return to the terminal. See [browser controls](https://agent.snajpa.net/manual.html#Browser_terminal).
 
@@ -183,9 +183,8 @@ and provider charges before starting.
 ## Work together
 
 **Anyone who can reach the IRC listener can join and direct work.** Use
-loopback or a trusted network. Current source supports `ircs://host` for
-encryption and server verification. Bare addresses and stable 0.99.11 use
-plain IRC. Each agent runs tools locally.
+loopback or a trusted network. Use `ircs://host` for encryption and server
+verification. Bare addresses use plain IRC. Each agent runs tools locally.
 
 Host `#work` on `localhost:6667` in one terminal:
 
@@ -218,10 +217,10 @@ controller first. Each agent can incur provider charges.
 
 ## Administer a configured machine
 
-Linux, macOS and BSD include native SSH and VNC. Stable 0.99.11 uses
-`remotes.json`. Later source builds also read INI [endpoints](examples/README.md#remote-machines)
-and save session names and connections. Pin the verified host key in
-`known_hosts` in the active state directory.
+Linux, macOS and BSD include native SSH and VNC. Define [endpoints](examples/README.md#remote-machines)
+in `config.ini` or `config.d/*.ini`. Existing `remotes.json` entries still load.
+Pin the verified host key in `known_hosts` in the active state directory.
+On resume, the session restores saved names and connections by default.
 
 Run `snajpagent remote --ssh desk` on the workstation to open a terminal on
 an endpoint named `desk`. Use `/receive` to upload or `/send PATH` to download.
@@ -231,8 +230,8 @@ for Mosh, tmux and pending files.
 VNC and SPICE can send screen images to the provider. WireGuard on Linux and
 macOS needs permission to create an interface and add routes.
 
-Current Linux and macOS builds can also talk to a server's management
-controller. Set up a [private IPMI profile](examples/ipmi.ini), then try
+On Linux and macOS, the built-in IPMI tools connect directly to a server’s
+management controller. Set up a [private IPMI profile](examples/ipmi.ini), then try
 `snajpagent ipmi rack1 power status`. Power changes and Serial-over-LAN
 require separate opt-ins. See *IPMI controllers* in snajpagent(1).
 
@@ -243,10 +242,9 @@ require separate opt-ins. See *IPMI controllers* in snajpagent(1).
 - Inspect `/mcp list` and `/mcp tools SERVER` for external tools. See
   [configuration examples](examples/README.md) for skills, MCP and tool rules.
 - Use `/config` to edit settings or `/configure` to reload external changes.
-- In current portable source builds, agent commands use BusyBox sh. Run
-  `snajpagent busybox --list` to see which commands take precedence over PATH,
-  including `rg` where available. Use a full path for a host utility. Stable
-  0.99.11 uses the host shell.
+- Release builds use BusyBox sh for agent commands. Run `snajpagent busybox --list`
+  to see which utilities take precedence over `PATH`, including `rg` where
+  available. Use an absolute path for one host utility or [choose a host shell](examples/README.md#choose-a-command-shell).
 
 ## Use it in scripts
 

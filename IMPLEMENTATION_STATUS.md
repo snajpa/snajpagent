@@ -222,15 +222,14 @@ behaviors are included in 0.99.8c; older release assets remain unchanged.
 
 ## Machines, IRC and transfers
 
-Current source supports HTTPS on the browser loopback listener and verified
+Release builds support HTTPS on the browser loopback listener and verified
 `ircs://` connections to the built-in server or another IRC server. Both use
-Mbed TLS. Stable 0.99.11 uses HTTP and plain IRC for these features. IRC
-listeners accept clients without a login.
+Mbed TLS. IRC listeners accept clients without a login.
 
 The program reads INI drop-ins and named endpoints. Session endpoint aliases,
 SSH connections, listeners and WireGuard roles survive owner restart through
 journal replay. The owner checks current `[remote]` permissions before
-connecting. Stable 0.99.11 reads the legacy `remotes.json` inventory.
+connecting. The legacy `remotes.json` inventory still loads.
 
 The Linux, macOS and BSD releases link SSH, SFTP and VNC. Each session can
 open a shared SSH connection for named services before contacting its
@@ -238,7 +237,7 @@ provider or MCP servers. The Linux and macOS builds also link a WireGuard
 implementation for IPv4 client and server profiles. The system must permit
 interface and route changes. See *Configured machines* in snajpagent(1).
 
-Current Linux and macOS builds include named IPMI 2.0 and 1.5 management
+Linux and macOS releases include named IPMI 2.0 and 1.5 management
 and Linux local device access. CLI and managed tool commands use the same
 operation list and controller policy. Serial-over-LAN takes the operator's
 terminal. See *IPMI controllers* in snajpagent(1).

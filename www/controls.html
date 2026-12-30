@@ -41,7 +41,9 @@
         lets the model continue while a tool runs. It leaves the process running.</dd>
     </dl>
     <h2 id="queue">Practice with a paused queue</h2>
-    <p>Wait until the session is idle and the queue is empty. Enter one line at a time:</p>
+    <p>A read-only query (<code>/ro</code>) needs its own turn. During work,
+      <kbd>Enter</kbd> leaves it in the draft. Use <code>/queue</code> to run it later.</p>
+    <p>To practice, wait until the session is idle and the queue is empty. Enter one line at a time:</p>
     <pre><code>/queue /ro What tests cover empty input?
 /queue</code></pre>
     <p>Look for a paused entry at position 1. Use <code>/queue 1 edit</code> to bring

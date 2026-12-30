@@ -56,7 +56,7 @@ pkg-config. Configure also checks the headers and SFTP linkage.
 Use `--with-ssh` to require it or `--without-ssh` to omit it.
 Use `SSH_CFLAGS` and `SSH_LIBS` for a nonstandard installation.
 
-Current Linux and macOS builds link selected IPMItool sources from
+Linux and macOS release builds link selected IPMItool sources from
 `d62a996c8bad` (BSD-style terms, see `LICENSE_SCOPE`). `nix/ipmi.nix` pins
 the upstream archive and digest. For a local build set `IPMITOOL_ARCHIVE`
 to the verified tarball's absolute path and `WITH_TLS=1`. The make rules

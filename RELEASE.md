@@ -179,6 +179,12 @@ target to work around a build failure. Removing an implemented release target
 requires an explicit scope decision, recorded in the release notes.
 Once a target has shipped it stays in the matrix; removal needs root0, no silent deferrals.
 
+### Bundled commands
+
+Check `snajpagent busybox --list` and run `tests/test_toolbox.py` on each
+runnable platform. Match the availability of `rg` to the downloads table.
+Include each build's BusyBox configuration and license in its notices.
+
 ### Remote machines
 
 Build SSH with SFTP and VNC on Linux, macOS and BSD. Build WireGuard client
@@ -186,6 +192,10 @@ and server support on Linux and macOS. Check the linked clients against
 loopback fixtures without host client tools. For a live tunnel test, use
 `tests/wireguard_interop.py` in disposable Linux network namespaces. Record
 which roles and systems ran, including any untested interface backends.
+
+Check built-in IPMI on Linux and macOS with `tests/test_ipmi.py` and the
+[loopback controller](DEPENDENCIES.md#optional-machine-tools). Record simulator coverage
+separately from hardware tests.
 
 ### SPICE coverage
 

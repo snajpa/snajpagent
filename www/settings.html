@@ -54,9 +54,18 @@ resume_history_turns = 5</code></pre>
     <p>Save and close the editor. If you edited the file outside the program, use <code>/configure</code>
       in each session. A failed reload keeps the previous settings. Correct the reported line and retry.
       The next resume can show up to five turns. Set the value to 1 to restore the default.</p>
-    <p>After 0.99.11 you can split complete sections across <code>config.d/*.ini</code>. The main
+    <p>You can split complete sections across <code>config.d/*.ini</code>. The main
       file loads first, then visible fragments in filename order. A section belongs to one file.
       Edit a fragment directly. Keep directories private (700) and files owner-only (600).</p>
+    <h2 id="shell">Choose the agent’s shell</h2>
+    <p>Agent commands use BusyBox sh by default. Run <code>snajpagent busybox --list</code>
+      in your terminal to see which utilities the shell tries before searching <code>PATH</code>.
+      The list varies by platform. Look for <code>rg</code> to check for built-in ripgrep.</p>
+    <p>Use an absolute path to run one host utility. If a project needs a different shell,
+      set its path in <code>config.ini</code>. For example, to run new sessions with Bash:</p>
+    <pre><code>[tool]
+shell = /bin/bash</code></pre>
+    <p>Remove the setting to return to <a href="manual.html#Bundled_commands">bundled commands</a>.</p>
     <h2 id="project">Give a project instructions</h2>
     <p>Use a project’s <code>AGENTS.md</code> for build commands and local conventions.
       To include another documentation root, launch with <code>snajpagent -d /path/to/notes</code>.

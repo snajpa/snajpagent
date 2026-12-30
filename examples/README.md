@@ -22,7 +22,7 @@ command in this exercise. `-m none` disables model requests. A separate state
 directory still uses your OS account and permissions.
 
 For normal use, back up `~/.snajpagent/config.ini` privately. Merge settings
-into existing sections. In source builds after 0.99.11 you can also put complete
+into existing sections. You can also put complete
 sections in `config.d/*.ini` beside the main file. Keep directories mode 700,
 files 600. The main file loads first, followed by visible fragments in filename
 order. Define each section in one file only. `/config` edits the main file.
@@ -65,13 +65,10 @@ files into the unsent draft. `/attachments` shows them before submission.
 
 ## Remote machines
 
-For a management controller on Linux or macOS, edit [ipmi.ini](ipmi.ini)
-and save it in `config.d` with mode 0600. Set the password variable or use
-an absolute path to a private password file. Run `snajpagent ipmi rack1 mc info`
-with the current build. Each controller has its own access settings.
+Existing `remotes.json` entries still load. To use INI instead, move each
+host and its services together. Duplicate names stop startup.
 
-Stable 0.99.11 uses `remotes.json`. For newer builds review
-[endpoints.ini](endpoints.ini). Replace the host and user. Remove services
+Review [endpoints.ini](endpoints.ini). Replace the host and user. Remove services
 you do not need. Keep startup connections optional until you know they work.
 Pin the independently verified SSH host key in `known_hosts` in the active
 state directory. Check the permissions of any identity file.
@@ -91,6 +88,15 @@ and show desk.` Confirm the intended account before asking the agent to connect.
 A session alias keeps its source's settings. Ask to reset an unused alias to
 remove it. See **Remote permissions** in the [manual](../snajpagent.1) before
 making a connection required. An unavailable required service stops startup.
+
+### IPMI controllers
+
+On Linux and macOS, set the controller address and account in [ipmi.ini](ipmi.ini).
+Save it as `config.d/30-ipmi.ini` with mode 600. Set the named environment
+variable before launch or give the absolute path to a private password file.
+Run `snajpagent ipmi rack1 power status` to check the connection. Leave
+`control` and `sol` off for monitoring. See **IPMI controllers** in the
+[manual](../snajpagent.1) before enabling either.
 
 ## Skills
 
@@ -137,7 +143,7 @@ controls for isolation. To test policy matching with local fixtures, see
 
 ## Choose a command shell
 
-Current portable builds prefer bundled commands in the default agent shell.
+The default BusyBox shell in release builds prefers bundled commands.
 Use `/usr/bin/grep` for a single host command on a machine with that path.
 To use the host shell's command lookup throughout a new session, set its
 absolute path in `config.ini`:

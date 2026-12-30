@@ -2,20 +2,14 @@
 
 # Changelog
 
-Compare [current source](#unreleased) with [0.99.11](#09911--december-29-2026),
-[0.99.10](#09910--december-26-2026) or [0.99.9](#0999--november-8-2026).
+Compare [current source](#unreleased) with [0.99.12](#09912--december-30-2026),
+[0.99.11](#09911--december-29-2026) or [0.99.10](#09910--december-26-2026).
 For a specific build, check its [release notes](RELEASE-NOTES.md) and
 [test coverage](QUALIFICATION.md).
 
 ## Unreleased
 
-- Attach a Vim pane during a reply without losing the live output or
-  the ability to edit a draft.
-
-- Keep **Esc** and **Ctrl** in reach on Android and iOS, even with the
-  keyboard hidden. Swipe the shortcut row for **Home**, **End**, **Del**,
-  **PgUp**, **PgDn** and **Shift-Tab**. Android voice starts from the
-  microphone in the top bar.
+## 0.99.12 — December 30, 2026
 
 - Use BusyBox sh and bundled tools by default in agent commands. Check
   `snajpagent busybox --list` for the available commands, including ripgrep
@@ -24,6 +18,12 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 - Query named IPMI controllers on Linux and macOS with `snajpagent ipmi`
   or the `ipmi` tool. Enable power and boot changes per controller. A separate
   switch enables Serial-over-LAN in the terminal and `:sol NAME` in Vim.
+
+- Split configuration into private `config.d/*.ini` files. Define machines
+  and services in INI. Existing `remotes.json` entries still load.
+- Manage session names with `endpoints`. Resume restores saved connections
+  after required startup connections and before model work. Use `[remote]`
+  to disable individual tools, including VNC and SPICE, or skip restoration.
 
 - Use `ircs://host[:port]` for IRC with server verification. Set `[tls]`
   `certificate` and `private_key` for HTTPS in `-w`, `vm -w` and `:web on`
@@ -34,24 +34,26 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
   post-reply compaction. During work, press Tab at the end of a rollout draft
   to queue it. Enter leaves a new `/ro` query unsent until you can start a
   separate turn or explicitly queue it.
-
+- Attach a Vim pane during a reply without losing the live output or
+  the ability to edit a draft.
 - Keep split sessions running when the keyboard opens or a pane shrinks
   to show only the last row of a wrapped line.
-- Find open Android sessions by any part of their name. Press Enter to open
-  a single match. An empty search result now says **No matching sessions**.
-- On Android tablets, a new pane opens at full width if its split would
-  leave too little room to read. Tap **Show splits** to see all panes again.
 - Learn the controls in a [practice session](DOCUMENTATION.md#practice-without-a-provider).
   The guides now cover ten tasks. Use `-h`, `/help` or `:help` at the matching
   prompt and look up slash commands by name in the web manual.
 
+**Mobile source builds**
+
+- Keep **Esc** and **Ctrl** in reach on Android and iOS, even with the
+  keyboard hidden. Swipe the shortcut row for **Home**, **End**, **Del**,
+  **PgUp**, **PgDn** and **Shift-Tab**. Android voice starts from the
+  microphone in the top bar.
 - Switch windows from a sidebar on iPad and Android tablets. Expand one
   pane to read it at full width and return to the same split layout.
-- Split configuration into private `config.d/*.ini` files. Define machines
-  and services in INI. Existing `remotes.json` entries still load.
-- Manage session names with `endpoints`. Resume restores saved connections
-  after required startup connections and before model work. Use `[remote]`
-  to disable individual tools, including VNC and SPICE, or skip restoration.
+- Find open Android sessions by any part of their name. Press Enter to open
+  a single match. An empty search result now says **No matching sessions**.
+- On Android tablets, a new pane opens at full width if its split would
+  leave too little room to read. Tap **Show splits** to see all panes again.
 
 ## 0.99.11 — December 29, 2026
 

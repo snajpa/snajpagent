@@ -1,51 +1,45 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
 
-# snajpagent 0.99.11 — December 29, 2026
+# snajpagent 0.99.12 — December 30, 2026
 
-The new SSH, VNC and SPICE clients run inside snajpagent. Linux and macOS
-also include a native WireGuard client and server.
+Every release binary now includes BusyBox. Linux and macOS also include IPMI
+tools for checking servers independently of their operating systems.
 
-## Remote machines
+## Check the command shell when upgrading
 
-On Linux, macOS and BSD, add trusted machines to `remotes.json` in the active dotdir.
-Keep the file private (mode `600`) and restart the session owner. See
-[Configured machines](https://agent.snajpa.net/manual.html#Configured_machines)
-for a complete example.
+Agent commands now run under BusyBox sh by default. The shell prefers its
+bundled utilities over programs of the same name on `PATH`. Run
+`snajpagent busybox --list` to see what’s included on your platform, including
+`rg` where available. To use one host utility, give its full path. To keep
+your host shell for new sessions, set `shell` under `[tool]` to its absolute
+path. See [shell selection](https://agent.snajpa.net/settings.html#shell).
 
-- **SSH.** Pin the verified server key in the dotdir’s `known_hosts`.
-  Share one login across commands, SFTP copies, VNC and named services.
-  For an interactive session, run `snajpagent remote --ssh NAME`.
-- **WireGuard.** Store private profiles under `wireguard/` in the dotdir.
-  Each IPv4 tunnel needs permission to create an interface and add routes.
-  It stays up after the session exits. Use `down` to remove it.
-- **VNC.** View and control a desktop over SSH by default. Use a direct
-  connection only on a protected network.
+## Configure a machine
 
-## VM consoles
+- Keep your existing `remotes.json` or move named endpoints and their services
+  to `config.ini` or private `config.d/*.ini` files. Define each name once.
+  Required connections open before work begins. A session can save its own
+  names and restore connections on resume. See [remote machines](https://agent.snajpa.net/machines.html).
+- Add a private [IPMI profile](https://agent.snajpa.net/machines.html#ipmi)
+  and check `snajpagent ipmi rack1 power status`. Power and boot changes are
+  off by default. Enabling them also permits the agent to make those changes.
+  Serial-over-LAN has a separate switch for the operator’s console.
+- Set a [certificate and key](https://agent.snajpa.net/manual.html#HTTPS_and_IRC_certificates)
+  for browser HTTPS. Use `ircs://` for encrypted IRC with server verification.
+  Anyone who can reach the IRC listener can join. Keep it on a trusted network.
 
-Connect to several [SPICE consoles](https://agent.snajpa.net/manual.html#SPICE_VM_console)
-through private Unix sockets. Watch for screen changes, send keyboard and
-pointer input or boot from a read-only ISO using USB redirection.
-POSIX builds with directory-relative file access can also share a folder.
-Shares start read-only. The VM needs a WebDAV channel and guest service.
+## Control a session
 
-Screen images go to the model provider. Tool arguments, including keystrokes,
-enter session history. Keep secrets off screen and out of tool calls.
+During a turn, **Enter** steers the agent. Press **Tab** at the end of a draft
+or use `/queue` to save a follow-up. A new `/ro` query stays in the draft
+until it can start a separate turn or you queue it explicitly. Try the
+[practice session](https://agent.snajpa.net/sessions.html) and follow the
+[guides](https://agent.snajpa.net/guides.html) through workspaces, transfers
+and recovery.
 
-## Workspaces and voice
-
-- Resume a POSIX Vim workspace at live output. Running agents reattach and
-  stopped agents resume once per session. Open `:help` in a split and press
-  `q` to return to the draft.
-- See queued voice requests before the transcript arrives. Native voice can
-  answer follow-up questions while a command is still running.
-- Upgrading from 0.99.9? Use `:qa` to save and detach or `:wqa!` to save
-  and stop all workspace agents. Since 0.99.10, `:qa!` skips the final save
-  and detaches.
-
-Experimental [Android](https://github.com/snajpa/snajpagent/tree/0.99.11/android)
-and [iOS](https://github.com/snajpa/snajpagent/tree/0.99.11/ios) builds are
-available from source.
+The experimental [Android](https://github.com/snajpa/snajpagent/tree/0.99.12/android)
+and [iOS](https://github.com/snajpa/snajpagent/tree/0.99.12/ios) source builds
+keep Esc and Ctrl in reach and add a session sidebar on wide screens.
 
 ## Install or update
 
@@ -63,7 +57,7 @@ the new executable, stop it deliberately and then resume the saved session;
 any active goals can continue on resume. Back up session data before offline
 conversion or optimization.
 
-See the [changelog](https://github.com/snajpa/snajpagent/blob/0.99.11/CHANGELOG.md)
+See the [changelog](https://github.com/snajpa/snajpagent/blob/0.99.12/CHANGELOG.md)
 for the full change list, the [manual](https://agent.snajpa.net/manual.html)
-for command details and the [qualification ledger](https://github.com/snajpa/snajpagent/releases/download/0.99.11/QUALIFICATION.md)
+for command details and the [qualification ledger](https://github.com/snajpa/snajpagent/releases/download/0.99.12/QUALIFICATION.md)
 for runtime coverage and limitations.

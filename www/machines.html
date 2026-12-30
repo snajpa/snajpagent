@@ -22,9 +22,8 @@
   <main id="lesson" tabindex="-1">
     <p>Use a named endpoint to select a machine. SSH and VNC are available in the Linux,
       macOS and BSD release builds. The account on that machine determines what a command can do.</p>
-    <p><strong>Check your build with <code>snajpagent -V</code>.</strong> Stable 0.99.11 reads
-      <code>remotes.json</code>. Use its <a href="https://github.com/snajpa/snajpagent/blob/0.99.11/snajpagent.1">matching reference</a>.
-      The INI and session settings below require a later build.</p>
+    <p>Existing <code>remotes.json</code> entries still load. To check a server independently
+      of its operating system, go to <a href="#ipmi">IPMI</a>.</p>
     <h2 id="setup">Add an optional SSH host</h2>
     <ol>
       <li>Choose an account with the access you need. Pin the independently verified server key
@@ -56,12 +55,28 @@ user = operator</code></pre>
       <dt>Only until exit</dt><dd>Use <code>resume = false</code> under <code>[remote]</code>.
         This skips old choices and leaves the journal intact.</dd>
     </dl>
+    <h2 id="ipmi">Check a server over IPMI</h2>
+    <p>On Linux and macOS, the built-in IPMI tools talk directly to the server’s management
+      controller. Use a dedicated account on a trusted management network.</p>
+    <ol>
+      <li>Adapt the <a href="https://github.com/snajpa/snajpagent/blob/master/examples/ipmi.ini">controller example</a>
+        and save it as <code>~/.snajpagent/config.d/30-ipmi.ini</code> with mode 600.
+        Set <code>host</code> to the controller address. Reference a password variable or
+        a private password file. Keep the password out of prompts and command arguments.</li>
+      <li>Run <code>snajpagent ipmi rack1 power status</code> in a terminal. The name
+        <code>rack1</code> comes from <code>[ipmi rack1]</code>. This check opens no agent session.</li>
+    </ol>
+    <p>Queries use encrypted LAN+ by default. Leave <code>control</code> and <code>sol</code>
+      off for monitoring. <code>control = true</code> lets both you and the agent change power
+      and boot settings without another prompt. <code>sol = true</code> enables a separate
+      operator console. See <a href="manual.html#IPMI_controllers">IPMI controllers</a>.</p>
     <h2 id="limits">Limit built-in clients</h2>
     <p>Merge these switches into the one <code>[remote]</code> section and reload. The settings
       control native clients. Use operating system permissions to restrict shell commands and files.</p>
     <pre><code>[remote]
 vnc = false
 spice = false
+ipmi = false
 wireguard = false</code></pre>
     <p>VNC and SPICE can send screen images to the provider. WireGuard needs interface and route
       permissions on Linux or macOS. Bring an active profile down before disabling it. Remove conflicting

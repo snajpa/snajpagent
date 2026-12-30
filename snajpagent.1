@@ -197,9 +197,9 @@ instructions and CHANGELOG.md for the change list.
 An update takes effect at the next launch.  To move a running session to the
 new code, exit normally and run the printed resume command.
 .PP
-The 0.99.11 downloads use remotes.json. Configuration drop-ins, INI
-endpoints, live endpoint names, remote switches and the wide-screen
-mobile sidebar are later source changes. Check the matching changelog.
+When upgrading from 0.99.11, check the command shell in Bundled commands.
+Keep existing remotes.json entries or migrate them as described in
+Configured machines. Define each machine only once.
 .SS Choose a download
 The downloads page at
 .I https://agent.snajpa.net/downloads.html
@@ -2623,7 +2623,7 @@ Use a port number, :PORT, localhost:PORT or 127.0.0.1:PORT after -w.
 For example, -w 127.0.0.1:8080 listens on port 8080. Use -- before a
 numeric initial prompt.
 .SS "HTTPS and IRC certificates"
-In current source, set both paths in config.ini or a config.d file to use
+Set both paths in config.ini or a config.d file to use
 HTTPS for every browser terminal and to enable encrypted IRC listeners:
 .PP
 .nf
@@ -2641,8 +2641,7 @@ The browser still connects to 127.0.0.1. Use a certificate trusted by your
 browser with that IP address in its subject alternative names. HTTPS keeps
 the same private link and origin checks. Without this pair a new listener
 uses HTTP. Resuming a saved HTTPS listener requires a valid pair; use
---no-web to return to the terminal. Stable 0.99.11 supports plain HTTP and
-IRC only for these listeners.
+--no-web to return to the terminal.
 .SS "Resume in the browser or terminal"
 A session or Vim workspace remembers the port it actually used, even when
 -w picked it. After detaching, run the printed --resume command or use
@@ -4366,8 +4365,8 @@ Choose a named endpoint for an SSH login, file copy or VNC desktop.
 Use a WireGuard profile for a system tunnel with network privileges.
 For a local guest with a private Unix socket, go to SPICE VM console.
 .PP
-The INI inventory, permission switches and session aliases described here
-require a build after 0.99.11. See Configured machines for migration.
+On Linux and macOS, use IPMI controllers to query a server independently
+of its host operating system.
 Check the destination before making a connection mandatory at startup.
 .SS "Configured machines"
 Linux, macOS and BSD releases include native SSH and VNC clients. Linux
@@ -4409,7 +4408,7 @@ Omit settings and services you do not need.
   remote = 8081
 .fi
 .PP
-The owner also reads the previous 0.99.11 inventory, remotes.json, from the
+The owner also reads the legacy inventory, remotes.json, from the
 active dotdir. Keep it private (mode 600, up to 64 KiB). Move each endpoint
 and its services together. Duplicate names across inventories stop startup.
 Use unique names starting with a letter or digit, followed by letters, digits,
@@ -4542,7 +4541,8 @@ files and an interrupted copy can leave partial data.
 .SS "IPMI controllers"
 On Linux and macOS, use
 .B snajpagent ipmi
-for a baseboard management controller (BMC). Put the controller in a
+to reach a baseboard management controller (BMC) directly. The command
+and agent tool share the built-in client. Put the controller in a
 private INI file such as ~/.snajpagent/config.d/30-ipmi.ini (mode 0600).
 Use a dedicated account on a trusted management network.
 .PP
@@ -4559,8 +4559,6 @@ Keep passwords out of command arguments and prompts. Start with a query:
 .PP
 .nf
     snajpagent ipmi rack1 power status
-    snajpagent ipmi rack1 sensor list
-    snajpagent ipmi rack1 sel elist last 10
 .fi
 .PP
 The CLI reads the inventory without starting an agent. Use
@@ -4604,8 +4602,6 @@ terminal, outside the agent conversation. Press Enter then ~? for help
 or Enter then ~. to leave. Use sol deactivate to end a stale console.
 The model tool can request sol info but cannot attach or disconnect a console.
 .PP
-Other queries include mc info, chassis status, chassis bootparam get 5,
-sdr list, fru print, lan print, pef status and dcmi power reading.
 Availability depends on the controller. The built-in interface accepts
 named management operations only. Raw requests, file commands, firmware
 updates and account changes are outside its command set.
@@ -7983,40 +7979,27 @@ that have never used MCP keep their storage contracts. No MCP server is configur
 by default. Changing the installed executable leaves running owners in place.
 .SH "Scripting"
 .SS Bundled commands
-Current source builds made with the portable recipes include BusyBox.
-Stable 0.99.11 uses the host shell. To inspect a toolbox build or run a command
-directly without opening a session, put busybox first on the command line:
+Release builds use BusyBox sh for agent commands by default. To list
+bundled utilities or run one directly without starting a session, use:
 .PP
 .nf
-snajpagent busybox \-\-list
-snajpagent busybox grep \-\-help
-snajpagent busybox sh \-c 'printf "one\\ntwo\\n" | grep two'
+    snajpagent busybox \-\-list
+    snajpagent busybox grep \-\-help
 .fi
 .PP
-The default tool shell checks its builtins and bundled utilities before PATH.
-For example, grep selects BusyBox grep even if GNU grep appears first on PATH.
-Use an explicit path such as /usr/bin/grep for a host utility. Commands outside
-the bundle, such as git, still use PATH. The agent leaves PATH unchanged:
-programs that do their own command lookup and scripts with a host interpreter
-use their usual search rules. Choosing a host shell also selects its lookup rules.
+The shell checks builtins and bundled utilities before PATH. Give a full
+path such as /usr/bin/grep to select a host utility. Other commands, such
+as git, still use PATH. The agent leaves PATH unchanged for child programs.
+To use a host shell and its lookup rules for new sessions, set shell under
+[tool] to the absolute path of that shell. See Configuration.
 .PP
-The list varies with the OS. Where it includes rg, the following commands
-run ripgrep with its standard regex engine. Use \-\-help for options.
-.PP
-.nf
-snajpagent rg \-n TODO src
-snajpagent busybox rg \-\-files
-.fi
-.PP
-The production targets with rg are Linux, macOS, Windows ARM64, NetBSD 10.1
-and OpenBSD 7.9. Windows x86\-64 and the other BSD targets retain their older
-OS requirements. The Android arm64 development build includes rg too.
-.PP
-rg normally returns 0 for a match, 1 for no match and 2 for an error. On toolbox
-builds without rg, the shell looks for it on PATH and the direct subcommand
-returns 127. Use grep to search individual files or
-grep \-r to search a directory. To start a prompt with the name of a bundled
-subcommand, put \-\- before the prompt.
+When the list includes rg, use
+.B snajpagent rg
+for built-in ripgrep. Linux, macOS, Windows ARM64, NetBSD 10.1 and OpenBSD 7.9
+include it. On other release targets the tool shell looks up rg on PATH and
+the direct subcommand returns 127. Use
+.B snajpagent \-\-
+before a prompt starting with a subcommand name.
 .SS Automation and integration
 Use
 .B \-e

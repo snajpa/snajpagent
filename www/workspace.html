@@ -83,6 +83,8 @@
       <dt><code>snajpagent -w --attach -N build</code></dt><dd>Reconnect to a detached session named <code>build</code>.</dd>
       <dt><code>snajpagent vm -w --resume review</code></dt><dd>Open the saved workspace in a browser.</dd>
     </dl>
+    <p>For HTTPS, configure a <a href="manual.html#HTTPS_and_IRC_certificates">certificate and key</a>
+      before launch. The browser must trust the certificate for <code>127.0.0.1</code>.</p>
     <p>To share a running terminal workspace, use <code>:web on</code> or
       <code>:web on 8080</code> for a specific loopback port. Both displays
       control the same panes. Use <code>:web link</code> to see the link again

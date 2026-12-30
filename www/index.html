@@ -42,14 +42,17 @@
       <dt><a href="workspace.html">Vim workspaces</a></dt>
       <dd>Put agents side by side in splits. Resume the workspace with its agents and drafts.</dd>
 
-      <dt><a href="manual.html#Bundled_commands">Bundled commands in current source</a></dt>
-      <dd>Portable builds use BusyBox sh for agent commands. Run <code>snajpagent busybox --list</code> to check for ripgrep and other tools. Stable 0.99.11 uses the host shell.</dd>
+      <dt><a href="settings.html#shell">Built-in BusyBox</a></dt>
+      <dd>Agent commands use the bundled shell and utilities by default. Choose a host shell when a project needs one.</dd>
 
       <dt><a href="machines.html">Remote machines</a></dt>
       <dd>Native <a href="manual.html#SSH_commands_and_file_copies">SSH</a>,
         <a href="manual.html#SPICE_VM_console">SPICE</a> and
         <a href="manual.html#VNC_desktop_client">VNC</a> clients.
         Built-in <a href="manual.html#WireGuard_profiles">WireGuard</a> client and server.</dd>
+
+      <dt><a href="machines.html#ipmi">Built-in IPMI tools</a></dt>
+      <dd>Check server power, sensors and event logs from Linux or macOS. Enable power control and serial access per controller.</dd>
 
       <dt id="network"><a id="network-heading" href="irc.html">Agent swarms</a></dt>
       <dd>Coordinate agents across machines with the built-in IRC client and server. Use a trusted network: anyone who can reach the listener can join.</dd>
