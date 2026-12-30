@@ -1,9 +1,9 @@
 {
   "name": "snajpagent",
   "target": "linux-armv6",
-  "version": "0.99.11",
-  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.11/snajpagent-0.99.11-linux-armv6",
-  "sha256": "1a67614654dbdbce15a602e57724d4db74fe449e3760fc752974477f4ffcd96c",
-  "size": 28395432,
+  "version": "0.99.12",
+  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.12/snajpagent-0.99.12-linux-armv6",
+  "sha256": "4c75c942e8fb8b231a9dc706ab34e70da6a214fa3474779a1eebd250d5a8bd7c",
+  "size": 32898876,
   "changelog": "https://agent.snajpa.net/downloads.html#changelog"
 }

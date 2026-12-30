@@ -865,6 +865,9 @@ for link in downloads:
     seen.add(target)
     meta = channel[target]
     assert link["attrs"]["href"] == meta["url"]
+    notices = meta["url"].removesuffix(".exe") + "-notices.tar.gz"
+    assert any(n["tag"] == "a" and row in n["parents"] and n["attrs"].get("href") == notices
+               for n in nodes), target
     assert not any(word in meta["url"].split("/")[-1] for word in ("symbols", "source", "debug"))
     family = next(n for n in reversed(link["parents"]) if "os-family" in n["attrs"].get("class", "").split())
     assert target.startswith(family["attrs"]["id"] + "-")
@@ -892,8 +895,12 @@ for family in families:
     assert family["attrs"]["id"] in " ".join(n["text"].lower() for n in columns)
 feature_rows = [n for n in nodes if n["tag"] == "tr" and matrix in n["parents"]
                 and any(p["tag"] == "tbody" for p in n["parents"])]
-assert len(feature_rows) == 11
-for feature, platforms in {"SSH and SFTP": "1101", "WireGuard client and server": "1100",
+assert len(feature_rows) == 14
+rg, = [r for r in feature_rows if "ripgrep" in r["text"]]
+values = [n["text"].strip() for n in nodes if n["tag"] == "td" and n["parents"][-1] is rg]
+assert values == ["Included", "Included", "ARM64 only", "NetBSD 10.1 and OpenBSD 7.9 only"]
+for feature, platforms in {"BusyBox": "1111", "IPMI tools": "1100", "IRC over TLS": "1111",
+                           "SSH and SFTP": "1101", "WireGuard client and server": "1100",
                            "SPICE consoles": "1111", "VNC desktops": "1101"}.items():
     row, = [r for r in feature_rows if feature in r["text"]]
     values = [n["text"].strip() for n in nodes if n["tag"] == "td" and n["parents"][-1] is row]
