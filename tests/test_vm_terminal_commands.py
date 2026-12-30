@@ -697,7 +697,9 @@ input()
         request, = requests
         self.assertIn('asset:' + part['asset']['id'], json.dumps(request))
         self.assertIn('inspect resumed file', json.dumps(request))
-        resumed.finish('q')
+        # :vsp left two panes open across the reconnect. :q closes only one.
+        self.assertEqual(len(next(iter(self.snapshots().values()))['state']['windows']), 2)
+        resumed.finish('qa')
         self.owner.status('detached')
 
     @unittest.skipUnless(shutil.which('tmux') and hasattr(os, 'pidfd_open') and
