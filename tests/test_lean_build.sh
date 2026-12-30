@@ -67,6 +67,7 @@ compile_state 'commanded Office, others off' \
 	unset WITH_AUDIO_DEVICE WITH_OFFICE WITH_OFFICE_COMMANDS
 	# Model the development shell's optional dependencies.
 	export WITH_RESIDENT_VOICE=1 WITH_SSH=1 WIREGUARD_ARCHIVE=/absent/source.tar.gz
+	export WITH_TLS=1 IPMITOOL_ARCHIVE=/absent/ipmi.tar.gz TLS_LIBS=/absent/mbed.a
 	sh ./configure --minimal
 	grep -Eq '^WITH_VNC [?:]?= 0$' config.mk
 	"$make_cmd" -j2 BUILD_VERSION=0.0.0-minimal-fixture all

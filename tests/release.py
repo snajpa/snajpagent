@@ -347,7 +347,7 @@ with tempfile.TemporaryDirectory(prefix="release-tag-", dir=root / "build") as t
     command = ["make", "--no-print-directory", "-s", "-f", "version-test.mk", "version-test"]
     version_env = {key: value for key, value in os.environ.items()
                    if key not in ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "BUILD_VERSION",
-                                  "UPDATE_BASE_URL", "UPDATE_TARGET")}
+                                  "UPDATE_BASE_URL", "UPDATE_TARGET", "IPMITOOL_ARCHIVE")}
     assert subprocess.check_output(command, cwd=tmp, env=version_env, text=True).strip() == "0.99.3"
     # Recursive make exports -w even when the probe asks for silent recipes.
     # Directory banners are build chatter, not part of the version value.

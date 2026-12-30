@@ -29,6 +29,8 @@ manprefix_given=no
 office_root_given=no
 want_ssh=auto
 want_wg=auto
+want_ipmi=auto
+want_tls=auto
 want_vnc=auto
 want_av=auto
 want_pdf=auto
@@ -54,6 +56,8 @@ usage: ./configure [options]
   --with-ssh              require libssh 0.12.2 or later with SFTP
   --without-ssh           omit the SSH client
   --without-wireguard     ignore an inherited WIREGUARD_ARCHIVE
+  --without-ipmi          ignore an inherited IPMITOOL_ARCHIVE
+  --without-tls           omit TLS for IRC and web mode, and omit IPMI
   --with-vnc              require the linked VNC client (Mbed TLS, libpng, zlib)
   --without-vnc           omit the VNC client
   --with-vm               include Vim workspace components (default)
@@ -113,12 +117,15 @@ for arg in "$@"; do
 		--debug) DEBUG=1 ;;
 		--minimal)
 			WITH_VM=0; WITH_SPICE=0; want_av=off; want_pdf=off; want_audio=off
+			want_ipmi=off; want_tls=off
 			want_ssh=off; want_wg=off; want_vnc=off; want_office=off; want_commands=off ;;
 		--with-spice) WITH_SPICE=1 ;;
 		--without-spice) WITH_SPICE=0 ;;
 		--with-ssh|--require-ssh) want_ssh=require ;;
 		--without-ssh) want_ssh=off ;;
 		--without-wireguard) want_wg=off ;;
+		--without-ipmi) want_ipmi=off ;;
+		--without-tls) want_tls=off; want_ipmi=off ;;
 		--with-vnc|--require-vnc) want_vnc=require ;;
 		--without-vnc) want_vnc=off ;;
 		--with-vm) WITH_VM=1 ;;
@@ -472,6 +479,16 @@ if [ "$want_wg" = off ]; then
 	set_key WIREGUARD_ARCHIVE '' '='
 else
 	set_key WIREGUARD_ARCHIVE '' '?='
+fi
+if [ "$want_ipmi" = off ]; then
+	set_key IPMITOOL_ARCHIVE '' '='
+else
+	set_key IPMITOOL_ARCHIVE '' '?='
+fi
+if [ "$want_tls" = off ]; then
+	set_key WITH_TLS 0 '='
+else
+	set_key WITH_TLS auto '?='
 fi
 set_key WITH_VNC "$WITH_VNC"
 set_key WITH_AV "$WITH_AV"

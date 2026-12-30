@@ -27,7 +27,9 @@ The browser server and IRC use the existing Mbed TLS 3.6 libraries. Local
 builds detect `mbedtls` with pkg-config. Set `WITH_TLS=1` to require this
 support, `WITH_TLS=0` to omit it, and `TLS_CFLAGS` and `TLS_LIBS` for custom
 paths. Use a thread-safe build with the client, server, X.509, PSA and
-filesystem modules enabled. Provider HTTPS continues to use libcurl.
+filesystem modules enabled. `./configure --without-ipmi` ignores a source
+archive from the environment. `--without-tls` and `--minimal` disable both
+features. Provider HTTPS continues to use libcurl.
 
 Linux, macOS and BSD releases link the client and SFTP parts of libssh
 0.12.2 (LGPL-2.1-or-later) with Mbed TLS. See `nix/ssh.nix` for the source,

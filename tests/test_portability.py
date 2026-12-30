@@ -195,7 +195,8 @@ class PortabilityTests(unittest.TestCase):
                 '\'-O1 -DVALUE="hello world" -pthread\', '
                 '"recursive build lost flags"\n', encoding='utf-8')
             environment = {key: value for key, value in os.environ.items()
-                           if key not in ('MAKEFLAGS', 'MFLAGS', 'MAKEOVERRIDES')}
+                           if key not in ('MAKEFLAGS', 'MFLAGS', 'MAKEOVERRIDES',
+                                          'IPMITOOL_ARCHIVE')}
             command = ['make', '--no-print-directory', '-f', 'flags.mk', 'flags-parent',
                        'CC=compiler fixture', 'CFLAGS=-O1 -DVALUE="hello world"',
                        'WITH_AV=0', 'WITH_PDF=0', 'WITH_AUDIO_DEVICE=0',

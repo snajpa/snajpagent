@@ -95,11 +95,11 @@ for abi in 0 2; do
 		fail "terminal ABI $abi failed outside the dependency probe"
 done
 check 'all-off run' 0 changed \
-	--without-vm --without-spice --without-ssh --without-wireguard --without-vnc --without-av --without-pdf --without-audio-device \
+	--without-vm --without-spice --without-ssh --without-wireguard --without-tls --without-vnc --without-av --without-pdf --without-audio-device \
 	--without-office --without-office-commands
 
 cp "$tmp/config.mk" "$tmp/once.mk"
-(cd "$tmp" && sh ./configure --without-vm --without-spice --without-ssh --without-wireguard --without-vnc --without-av --without-pdf --without-audio-device \
+(cd "$tmp" && sh ./configure --without-vm --without-spice --without-ssh --without-wireguard --without-tls --without-vnc --without-av --without-pdf --without-audio-device \
 	--without-office --without-office-commands >"$tmp/out2" 2>&1) || fail 'all-off rerun failed'
 cmp -s "$tmp/once.mk" "$tmp/config.mk" || fail 'all-off run is not idempotent'
 grep -q '^WITH_VM ?= 0$' "$tmp/config.mk" || fail '--without-vm was not recorded'
@@ -123,6 +123,11 @@ done
 grep -Fxq 'WITH_SSH = 0' "$tmp/config.mk" || fail '--minimal did not disable SSH'
 grep -Fxq 'WIREGUARD_ARCHIVE =' "$tmp/config.mk" || fail '--minimal kept the WireGuard source'
 grep -Fxq 'WITH_RESIDENT_VOICE = 0' "$tmp/config.mk" || fail '--minimal did not disable resident voice'
+grep -Fxq 'IPMITOOL_ARCHIVE =' "$tmp/config.mk" || fail '--minimal kept the IPMI source'
+grep -Fxq 'WITH_TLS = 0' "$tmp/config.mk" || fail '--minimal did not disable TLS'
+check 'IPMI can be disabled independently' 0 changed --without-ipmi
+grep -Fxq 'IPMITOOL_ARCHIVE =' "$tmp/config.mk" || fail '--without-ipmi kept the IPMI source'
+grep -Fxq 'WITH_TLS ?= auto' "$tmp/config.mk" || fail '--without-ipmi disabled IRC TLS'
 check 'SPICE can be restored after minimal' 0 changed --minimal --with-spice
 grep -Fxq 'WITH_SPICE ?= 1' "$tmp/config.mk" || fail '--with-spice did not override --minimal'
 grep -Fxq 'WITH_VM ?= 0' "$tmp/config.mk" || fail '--with-spice restored the workspace'

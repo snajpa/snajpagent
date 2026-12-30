@@ -106,7 +106,8 @@ git("config", "user.email", "version@example.test")
 git("add", ".")
 git("commit", "-qm", "baseline")
 version_env = {key: value for key, value in os.environ.items()
-               if key not in ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "BUILD_VERSION")}
+               if key not in ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "BUILD_VERSION",
+                              "IPMITOOL_ARCHIVE")}
 def version():
     return subprocess.run(["make", "--no-print-directory", "-s", "-f", "version-test.mk",
                            "version-test"], cwd=work, env=version_env,

@@ -41,6 +41,7 @@ VTERM_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags snajpagent-vterm)
 VTERM_LIBS ?= $(shell $(PKG_CONFIG) --libs snajpagent-vterm)
 PKG_CONFIG ?= pkg-config
 WIREGUARD_ARCHIVE ?=
+IPMITOOL_ARCHIVE ?=
 WITH_WIREGUARD = $(if $(strip $(WIREGUARD_ARCHIVE)),1,0)
 override CPPFLAGS += -DSNAJPAGENT_WIREGUARD=$(WITH_WIREGUARD)
 WITH_SSH ?= auto

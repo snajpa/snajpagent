@@ -4415,7 +4415,7 @@ tools; ordinary command and file access still apply. Protect the dotdir,
 PATH and tools from other users. Keep secrets out of arguments and prompts:
 they enter session history and provider requests.
 .PP
-For ssh_exec, scp and wireguard, yield_ms works as for exec_command. Collect
+For ssh_exec, scp, wireguard and ipmi, yield_ms works as for exec_command. Collect
 each running handle with write_stdin, including after a timeout. Set terminate
 on that call to request cancellation. Inspect the machine before retrying an
 interrupted change. A successful local launch alone cannot establish the
@@ -8361,8 +8361,8 @@ exec_command, write_stdin, read_tool_output, set_command_shell, running_commands
 See Pinned PTY jobs for restart behavior.
 .TP
 .B Configured machines
-endpoints, ssh_exec, scp, wireguard, ssh_tunnel, route, vnc. Each appears for
-configured endpoints with the corresponding permission.
+endpoints, ssh_exec, scp, wireguard, ssh_tunnel, route, vnc, spice, ipmi.
+Each appears for configured machines with the corresponding permission.
 .TP
 .B Filesystem exploration
 list_files, read_file, grep.
@@ -10106,7 +10106,7 @@ options below remain explicit overrides.
 .B ./configure --minimal
 Build the classic terminal and core session and provider features with
 .BR make .
-This profile omits Vim, SSH, WireGuard, SPICE, VNC, linked audio/video and PDF,
+This profile omits Vim, IRC TLS, IPMI, SSH, WireGuard, SPICE, VNC, linked audio/video and PDF,
 local audio devices, resident voice, and both Office backends. It needs the C toolchain,
 GNU make, pkg-config, and development files for libcurl, Jansson, libyaml,
 zlib, and Zstandard. Options after
@@ -10114,6 +10114,11 @@ zlib, and Zstandard. Options after
 can re-enable individual features. Use
 .B ./configure --without-av
 to omit linked FFmpeg and probe the other features as usual.
+.TP
+.B ./configure --without-ipmi
+Ignore IPMITOOL_ARCHIVE from the environment. Use
+.B ./configure --without-tls
+for a build without IPMI, IRC TLS and browser HTTPS. Provider HTTPS uses libcurl.
 .TP
 .B make WITH_VM=0
 Omit the Vim workspace and browser terminal. Standalone IRC conversations,
