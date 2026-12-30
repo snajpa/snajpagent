@@ -17,6 +17,8 @@ import tempfile
 from unittest.mock import patch
 
 root = Path(__file__).resolve().parents[1]
+# Metadata-only fixtures copy no native sources or optional build rules.
+metadata_env = {k: v for k, v in os.environ.items() if k != "IPMITOOL_ARCHIVE"}
 spec = importlib.util.spec_from_file_location("release", root / "tools/release.py")
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
@@ -230,7 +232,7 @@ with tempfile.TemporaryDirectory(prefix="release-", dir=root / "build") as tmp:
                             ("tests/report.c", test_c)):
             (size_tree / name).write_text("\n" * count)
         result = subprocess.run(["make", "--no-print-directory", "sizecheck",
-                                 "BUILD_VERSION=fixture"], cwd=size_tree,
+                                 "BUILD_VERSION=fixture"], cwd=size_tree, env=metadata_env,
                                 capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr
         lines = result.stdout.splitlines()
@@ -345,9 +347,9 @@ with tempfile.TemporaryDirectory(prefix="release-tag-", dir=root / "build") as t
     git("commit", "-qm", "release source")
     git("tag", "-a", "0.99.3", "-m", "approved fixture release")
     command = ["make", "--no-print-directory", "-s", "-f", "version-test.mk", "version-test"]
-    version_env = {key: value for key, value in os.environ.items()
+    version_env = {key: value for key, value in metadata_env.items()
                    if key not in ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "BUILD_VERSION",
-                                  "UPDATE_BASE_URL", "UPDATE_TARGET", "IPMITOOL_ARCHIVE")}
+                                  "UPDATE_BASE_URL", "UPDATE_TARGET")}
     assert subprocess.check_output(command, cwd=tmp, env=version_env, text=True).strip() == "0.99.3"
     # Recursive make exports -w even when the probe asks for silent recipes.
     # Directory banners are build chatter, not part of the version value.
@@ -790,7 +792,7 @@ with tempfile.TemporaryDirectory(prefix="release-fetch-", dir=root / "build") as
         path.write_text("#!/bin/sh\n" + body + "\n")
         path.chmod(0o755)
     log = tmp / "fetch.log"
-    env = dict(os.environ, PATH=str(commands) + os.pathsep + os.environ["PATH"],
+    env = dict(metadata_env, PATH=str(commands) + os.pathsep + os.environ["PATH"],
                FETCH_LOG=str(log))
     for mode, expected, success in (("fallback", 2, True), ("cached", 1, True),
                                     ("failed", 2, False)):
