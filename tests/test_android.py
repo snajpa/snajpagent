@@ -109,15 +109,24 @@ class Emulator:
         assert any(':xhel' in k for k in ui), 'did not enter Vim command mode'
         _, top, left, bottom = ui['Ctrl']
         right = ui['Workspace terminal'][2]
-        if 'Delete' not in ui:
-            y = (top + bottom) // 2
-            self.shell(f'input swipe {right - 20} {y} {left + 20} {y} 100; sleep 1')
+        # Stay inside the row: starting at the screen edge invokes Android Back.
+        y = (top + bottom) // 2
+        inset = (right - left) // 5
+        swipe = f'input swipe {right - inset} {y} {left + inset} {y} 500; sleep .6'
+        while 'Delete' not in ui:
+            self.shell(swipe)
+            moved = self.ui()
+            assert moved.get('Home') != ui.get('Home') or moved.get('Edit') != ui.get('Edit')
+            ui = moved
         self.tap('Home')
         self.tap('Delete')
         self.tap('End')
         self.shell('input text p; sleep .4')
         ui = self.ui()
         assert any(':help' in k for k in ui), 'command editing failed'
+        if 'Shift Tab' not in ui:
+            self.shell(swipe)
+            ui = self.ui()
         assert 'Page up' in ui and 'Page down' in ui and 'Shift Tab' in ui
         self.shot('vim-' + layout)
         self.tap('Ctrl')
