@@ -47,7 +47,8 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
     private var sideWidth: NSLayoutConstraint!
     private var collapsed = false
     private var revealTab = false
-    private var keyBar: UIView!
+    private let keyBar = UIStackView()
+    private var scrollKeys: UIScrollView!
     private var files: Files!
     private var workspace: Workspace?
     private var settingsImport = false
@@ -135,7 +136,9 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
         terminal.feedback = { [weak self] in self?.status.text = $0 }
         let size = UserDefaults.standard.integer(forKey: "font")
         if size > 0 { terminal.pointSize = CGFloat(size) }
-        keyBar = strip(shortcuts)
+        keyBar.spacing = 4
+        scrollKeys = strip(shortcuts)
+        scrollKeys.accessibilityIdentifier = "shortcut-scroll"
         let body = UIStackView(arrangedSubviews: [head, terminal, status, keyBar])
         body.axis = .vertical
         body.spacing = 4
@@ -294,9 +297,13 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
             else { terminal.becomeFirstResponder() }
         }
         keyboard.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        shortcuts.addArrangedSubview(keyboard)
-        shortcuts.addArrangedSubview(button("Esc") { [weak self] in self?.terminal.insertText("\u{1b}") })
-        shortcuts.addArrangedSubview(ctrl)
+        keyBar.addArrangedSubview(keyboard)
+        keyBar.addArrangedSubview(button("Esc") { [weak self] in
+            self?.terminal.insertText("\u{1b}")
+            self?.scrollKeys.setContentOffset(.zero, animated: false)
+        })
+        keyBar.addArrangedSubview(ctrl)
+        keyBar.addArrangedSubview(scrollKeys)
         setup(edit, "Edit") { [weak self] in
             self?.terminal.control = false
             self?.workspace?.send(["edit"])
@@ -309,14 +316,20 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
         enter.configuration?.baseForegroundColor = .black
         enter.configuration?.baseBackgroundColor = .mint
         shortcuts.addArrangedSubview(enter)
-        for (text, key) in [(":", ":"), ("Tab", "\t"), ("←", "\u{1b}[D"), ("↑", "\u{1b}[A"),
-                            ("↓", "\u{1b}[B"), ("→", "\u{1b}[C")] {
+        let keys = [
+            (":", ":", "Command"), ("Tab", "\t", "Tab"), ("←", "\u{1b}[D", "Left"),
+            ("↑", "\u{1b}[A", "Up"), ("↓", "\u{1b}[B", "Down"), ("→", "\u{1b}[C", "Right"),
+            ("Home", "\u{1b}[H", "Home"), ("End", "\u{1b}[F", "End"), ("Del", "\u{1b}[3~", "Delete"),
+            ("PgUp", "\u{1b}[5~", "Page up"), ("PgDn", "\u{1b}[6~", "Page down"),
+            ("⇧Tab", "\u{1b}[Z", "Shift Tab")
+        ]
+        for (text, key, name) in keys {
             let b = button(text) { [weak self] in
                 self?.terminal.control = false
                 self?.workspace?.send(["key", key])
                 if text == ":" { self?.terminal.becomeFirstResponder() }
             }
-            b.accessibilityLabel = ["←": "Left", "↑": "Up", "↓": "Down", "→": "Right"][text] ?? text
+            b.accessibilityLabel = name
             shortcuts.addArrangedSubview(b)
         }
     }
@@ -367,7 +380,7 @@ final class Controller: UIViewController, UIDocumentPickerDelegate {
         terminal.screen = screen
         if old?.active?.id != screen.active?.id || old?.active?.session != screen.active?.session {
             terminal.control = false
-            (keyBar as? UIScrollView)?.setContentOffset(.zero, animated: false)
+            scrollKeys.setContentOffset(.zero, animated: false)
         }
         if old == nil {
             terminal.isUserInteractionEnabled = true

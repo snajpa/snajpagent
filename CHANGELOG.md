@@ -9,6 +9,10 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Keep **Esc** and **Ctrl** in reach on Android and iOS, even with the
+  keyboard hidden. Swipe the shortcut row for **Home**, **End**, **Del**,
+  **PgUp**, **PgDn** and **Shift-Tab**. Android voice starts from the
+  microphone in the top bar.
 - Query named IPMI controllers on Linux and macOS with `snajpagent ipmi`
   or the `ipmi` tool. Enable power and boot changes per controller. A separate
   switch enables Serial-over-LAN in the terminal and `:sol NAME` in Vim.

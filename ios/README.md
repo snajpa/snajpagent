@@ -22,7 +22,10 @@ running on a computer, use the [terminal guide](../DOCUMENTATION.md) instead.
    determine who receives prompts, tool results and context.
 2. Tap **+**, enter an optional session name and tap **Create**. Once
    connected, tap **Edit**, type your prompt and press **Enter**. Press **Esc**
-   to return to NORMAL mode. Swipe the shortcut bar to reach more keys.
+   to return to NORMAL mode. For example, tap **Esc**, then **:**, type
+   `help` and tap **Enter**. Swipe the row beside **Ctrl** for **Tab**, arrows,
+   **Home**, **End**, **Del**, **PgUp**, **PgDn** and **⇧Tab**. **Esc** and
+   **Ctrl** stay in reach. Tap **Esc** to cancel and reset the row.
    Tap **Ctrl**, then **c** to interrupt. Use the keyboard button to hide or
    show the software keyboard.
 3. Tap a tab to focus it or use the list at top left to switch tabs.

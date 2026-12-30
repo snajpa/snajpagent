@@ -84,8 +84,11 @@ voice stays with its original session. Dismiss the keyboard for more rows.
   keyboard to see the split layout. **Close tab** hides a session. The agent
   keeps running until you stop it. Use **All sessions** to reopen it.
 - Tap **Edit** to start typing a prompt, even from NORMAL mode. Tap **Enter**
-  to send or **Esc** to return to NORMAL. Tapping the keyboard icon shows
-  the keyboard without changing modes.
+  to send or **Esc** to return to NORMAL. The keyboard button shows or hides
+  the keyboard without changing modes. **Esc** and **Ctrl** stay in reach.
+- To run a Vim command, tap **Esc**, then **:**, type `help` and tap **Enter**.
+  Swipe the row beside **Ctrl** for **Tab**, arrows, **Home**, **End**, **Del**,
+  **PgUp**, **PgDn** and **⇧Tab**. Tap **Esc** to cancel and reset the row.
 - Tap to focus, swipe to scroll, and hold and drag to copy visible text
   unless `[terminal] clipboard = off`. Use **⋮ → Paste** for text. **Ctrl**
   applies to the next key in this window. The shortcut row scrolls on narrow
@@ -104,7 +107,7 @@ Press **Home**. The foreground service owns the workspace while the window
 is hidden. Tap the notification to return. Android can suspend networking or
 kill the process. The service does not start at boot or after a force stop.
 
-In an attached session, tap **Voice** or the microphone icon while typing.
+In an attached session, tap the microphone icon in the top bar.
 Grant microphone permission when prompted. Voice sends microphone audio and
 coding context to the configured provider. The bar shows the session name
 and the microphone state. Switch tabs to inspect other sessions. Tap the
@@ -139,7 +142,7 @@ use the app.
 ## Troubleshooting
 
 - **Microphone denied:** allow microphone access for snajpagent in Android
-  settings, return to the session and tap **Voice**.
+  settings, return to the session and tap the microphone icon.
 - **No model or missing key:** check **Settings → Providers** and the model ID. A reference such as `${OPENAI_API_KEY}` needs that variable in
   the app process. Import the corrected settings and start a new session.
 - **A command is missing:** the shell is `/system/bin/sh`. Tools run with

@@ -45,6 +45,29 @@ final class TerminalTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(key.frame.width, 44)
             XCTAssertGreaterThanOrEqual(key.frame.height, 44)
         }
+        app.buttons["Keyboard"].tap()
+        app.buttons["Esc"].tap()
+        app.buttons["Command"].tap()
+        screen.typeText("xhel")
+        wait(screen, "value CONTAINS ':xhel'")
+        let keys = app.scrollViews["shortcut-scroll"]
+        if !app.buttons["Delete"].isHittable { keys.swipeLeft() }
+        app.buttons["Home"].tap()
+        app.buttons["Delete"].tap()
+        app.buttons["End"].tap()
+        screen.typeText("p")
+        wait(screen, "value CONTAINS ':help'")
+        for name in ["Esc", "Ctrl", "Page up", "Page down", "Shift Tab"] {
+            XCTAssertTrue(app.buttons[name].exists, name)
+        }
+        capture("vim")
+        app.buttons["Ctrl"].tap()
+        screen.typeText("u")
+        screen.typeText("test")
+        wait(screen, "value CONTAINS ':test'")
+        app.buttons["Esc"].tap()
+        wait(screen, "NOT (value CONTAINS ':test')")
+        app.buttons["Edit"].tap()
         screen.typeText("hello from iOS")
         app.buttons["Enter"].tap()
         wait(screen, "value CONTAINS 'mobile-reply'")

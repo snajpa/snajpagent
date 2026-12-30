@@ -54,9 +54,9 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
     private boolean collapsed, expanded, reveal;
     private int available;
     private HorizontalScrollView strip;
-    private TextView edit, editKey, ctrl, message, sessions, plus, mic, shortcut, mute, off, keyboard;
+    private TextView edit, ctrl, message, sessions, plus, mic, shortcut, mute, off;
     private ScrollView intro;
-    private LinearLayout dock;
+    private LinearLayout dock, shortcuts;
     private HorizontalScrollView bar;
     private String pendingVoice;
     private boolean typing;
@@ -231,30 +231,42 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
             if (previous != null && previous.owner >= 0) action(previous.owner, "/voice off");
         });
         off.setTextColor(0xffff9a97);
-        edit = button(dock, "Edit", this::editPrompt);
-        edit.setTextColor(ACCENT);
-        keyboard = button(dock, "", () -> terminal.performClick());
+        root.addView(dock, -1, -2);
+        shortcuts = row();
+        TextView keyboard = button(shortcuts, "", () -> {
+            if (typing) getSystemService(android.view.inputmethod.InputMethodManager.class)
+                .hideSoftInputFromWindow(terminal.getWindowToken(), 0);
+            else terminal.performClick();
+        });
         keyboard.setContentDescription("Keyboard");
         keyboard.setCompoundDrawablesWithIntrinsicBounds(R.drawable.keyboard, 0, 0, 0);
-        root.addView(dock, -1, -2);
-        LinearLayout keys = row();
-        button(keys, "Esc", () -> terminal.type("\033"));
-        ctrl = button(keys, "Ctrl", () -> {
+        button(shortcuts, "Esc", () -> {
+            terminal.type("\033");
+            bar.scrollTo(0, 0);
+        });
+        ctrl = button(shortcuts, "Ctrl", () -> {
             boolean on = terminal.toggleControl();
             ctrl.setSelected(on);
             ctrl.setTextColor(on ? ACCENT : MUTED);
         });
-        editKey = button(keys, "Edit", this::editPrompt);
-        editKey.setTextColor(ACCENT);
+        LinearLayout keys = row();
+        edit = button(keys, "Edit", this::editPrompt);
+        edit.setTextColor(ACCENT);
         TextView enter = button(keys, "Enter", () -> terminal.type("\r"));
         enter.setBackgroundResource(R.drawable.enter);
         enter.setTextColor(0xff102421);
-        String[] labels = {":", "Tab", "←", "↑", "↓", "→"};
-        String[] sequences = {":", "\t", "\033[D", "\033[A", "\033[B", "\033[C"};
-        String[] names = {"Command", "Tab", "Left", "Up", "Down", "Right"};
-        for (int i = 0; i < sequences.length; i++) {
-            String key = sequences[i];
-            button(keys, labels[i], () -> terminal.type(key)).setContentDescription(names[i]);
+        button(keys, ":", () -> {
+            terminal.type(":");
+            terminal.performClick();
+        }).setContentDescription("Command");
+        String[][] special = {
+            {"Tab", "\t", "Tab"}, {"←", "\033[D", "Left"}, {"↑", "\033[A", "Up"},
+            {"↓", "\033[B", "Down"}, {"→", "\033[C", "Right"}, {"Home", "\033[H", "Home"},
+            {"End", "\033[F", "End"}, {"Del", "\033[3~", "Delete"}, {"PgUp", "\033[5~", "Page up"},
+            {"PgDn", "\033[6~", "Page down"}, {"⇧Tab", "\033[Z", "Shift Tab"}
+        };
+        for (String[] key : special) {
+            button(keys, key[0], () -> terminal.type(key[1])).setContentDescription(key[2]);
         }
         for (int i = 0; i < keys.getChildCount(); ++i) {
             TextView key = (TextView)keys.getChildAt(i);
@@ -265,7 +277,8 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
         bar.setBackgroundColor(PANEL);
         bar.setFillViewport(true);
         bar.addView(keys);
-        root.addView(bar, -1, -2);
+        shortcuts.addView(bar, new LinearLayout.LayoutParams(0, dp(48), 1));
+        root.addView(shortcuts, -1, -2);
         if (state != null) pendingVoice = state.getString("voice");
         buildSidebar();
         columns.addView(sidebar, dp(240), -1);
@@ -416,27 +429,21 @@ public final class TerminalActivity extends Activity implements ServiceConnectio
         sessions.setEnabled(live);
         plus.setEnabled(live);
         plus.setAlpha(live ? 1f : .35f);
-        shortcut.setVisibility(live && typing && !active && s.attached[s.active]
-            ? View.VISIBLE : View.GONE);
-        editKey.setEnabled(live && s.attached[s.active]);
-        editKey.setAlpha(editKey.isEnabled() ? 1f : .35f);
-        bar.setVisibility(live && typing ? View.VISIBLE : View.GONE);
-        dock.setVisibility(active || (live && !typing) ? View.VISIBLE : View.GONE);
+        shortcut.setVisibility(live && !active && s.attached[s.active] ? View.VISIBLE : View.GONE);
+        edit.setEnabled(live && s.attached[s.active]);
+        edit.setAlpha(edit.isEnabled() ? 1f : .35f);
+        shortcuts.setVisibility(live ? View.VISIBLE : View.GONE);
+        dock.setVisibility(active ? View.VISIBLE : View.GONE);
         mute.setVisibility(active && s.voice[s.owner] > 1 ? View.VISIBLE : View.GONE);
-        off.setVisibility(active ? View.VISIBLE : View.GONE);
-        edit.setVisibility(live && !active && s.attached[s.active] ? View.VISIBLE : View.GONE);
-        keyboard.setVisibility(active ? View.GONE : View.VISIBLE);
-        if (!live) return;
-        boolean ready = active || s.attached[s.active];
-        mic.setVisibility(ready ? View.VISIBLE : View.INVISIBLE);
-        String label = active ? s.mic() + "  ·  " + s.name(s.owner) : "Voice";
+        if (!active) return;
+        String label = s.mic() + "  ·  " + s.name(s.owner);
         mic.setText(label);
-        mic.setContentDescription(active ? label : "Voice on");
-        int color = active && s.voice[s.owner] != 2 ? 0xffffce80 : ACCENT;
+        mic.setContentDescription(label);
+        int color = s.voice[s.owner] != 2 ? 0xffffce80 : ACCENT;
         mic.setTextColor(color);
         mic.getCompoundDrawables()[0].mutate().setTint(color);
-        dock.setBackgroundColor(active ? 0xff173338 : PANEL);
-        if (active) mute.setText(s.voice[s.owner] == 3 ? "Unmute" : "Mute");
+        dock.setBackgroundColor(0xff173338);
+        mute.setText(s.voice[s.owner] == 3 ? "Unmute" : "Mute");
     }
 
     private void draw() {

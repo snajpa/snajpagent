@@ -96,8 +96,37 @@ class Emulator:
         return 'isForeground=true' in self.shell('dumpsys activity services ' + PACKAGE)
 
     def hide_keyboard(self):
-        if 'inputShown=true' in self.shell('dumpsys input_method') or 'Esc' in self.ui():
+        if 'inputshown=true' in self.shell('dumpsys input_method').lower():
             self.shell('input keyevent BACK; sleep .5')
+
+    def vim_keys(self, layout):
+        self.hide_keyboard()
+        assert 'Esc' in self.ui(), 'Esc hidden with software keyboard'
+        self.tap('Esc')
+        self.tap('Command')
+        self.shell('input text xhel; sleep .4')
+        ui = self.ui()
+        assert any(':xhel' in k for k in ui), 'did not enter Vim command mode'
+        _, top, left, bottom = ui['Ctrl']
+        right = ui['Workspace terminal'][2]
+        if 'Delete' not in ui:
+            y = (top + bottom) // 2
+            self.shell(f'input swipe {right - 20} {y} {left + 20} {y} 100; sleep 1')
+        self.tap('Home')
+        self.tap('Delete')
+        self.tap('End')
+        self.shell('input text p; sleep .4')
+        ui = self.ui()
+        assert any(':help' in k for k in ui), 'command editing failed'
+        assert 'Page up' in ui and 'Page down' in ui and 'Shift Tab' in ui
+        self.shot('vim-' + layout)
+        self.tap('Ctrl')
+        self.shell('input text u; sleep .4; input text test; sleep .4')
+        assert any(':test' in k for k in self.ui()), 'Ctrl-U did not clear the command'
+        self.tap('Esc')
+        assert not any(':test' in k for k in self.ui()), 'Esc did not cancel the command'
+        self.hide_keyboard()
+        print('PASS: Vim command editing, pinned Esc and Ctrl-U on ' + layout, flush=True)
 
     def document(self, name):
         # Recent files can omit a newly pushed file until MediaStore indexes it.
@@ -298,6 +327,7 @@ class Emulator:
         self.tap('Import file…')
         self.document('note.txt')
         self.new(1, 'review')
+        self.vim_keys('phone')
         self.tap('Edit')
         self.tap('Esc')
         self.tap('Edit')
@@ -412,6 +442,7 @@ class Emulator:
         assert 'Show splits' in ui and any('Stream complete.' in k for k in ui)
         assert not any('Ready for another prompt.' in k for k in ui)
         self.shot('expanded')
+        self.vim_keys('tablet')
         self.tap('Hide sidebar')
         ui = self.ui()
         assert 'Show sidebar' in ui and ui['Workspace terminal'][0] < left
