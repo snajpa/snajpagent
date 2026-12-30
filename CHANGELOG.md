@@ -9,6 +9,9 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Attach a Vim pane during a reply without losing the live output or
+  the ability to edit a draft.
+
 - Keep **Esc** and **Ctrl** in reach on Android and iOS, even with the
   keyboard hidden. Swipe the shortcut row for **Home**, **End**, **Del**,
   **PgUp**, **PgDn** and **Shift-Tab**. Android voice starts from the

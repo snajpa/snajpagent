@@ -566,9 +566,7 @@ class SessionViewTests(unittest.TestCase):
         self.assertEqual(len(inputs), 1)
         self.assertEqual(self.identity(), self.owner_identity)
 
-    def semantic_stream_handoff(self, disconnect, classic_early=False):
-        prefix, tail = 'semantic-prefix ', 'classic-tail\n'
-
+    def pause_stream(self, prefix, tail):
         def respond(handler, request, sequence):
             rid, item_id = 'resp_handoff', 'handoff_item'
             item = {'type': 'message', 'id': item_id, 'role': 'assistant',
@@ -600,6 +598,10 @@ class SessionViewTests(unittest.TestCase):
                                         'total_tokens': 20}}})
 
         self.provider.runtime_handler = respond
+
+    def semantic_stream_handoff(self, disconnect, classic_early=False):
+        prefix, tail = 'semantic-prefix ', 'classic-tail\n'
+        self.pause_stream(prefix, tail)
         self.detach()
         peer = self.view(bind=True)
         request = peer.submit('continue output after semantic controller leaves')

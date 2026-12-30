@@ -238,6 +238,9 @@ Standalone attachments and pane frontends restore recent rollout commands and
 cancelled edits from the same bounded presentation page after the last model
 submission. Private-route output stays in its conversation. Complete earlier
 command output remains available through the retained reports.
+When a pane attaches during a reply, history supplies the committed text. If
+the first live fragment continues that reply, the pane reopens the renderer
+as a classic attachment does. It appends only the new text.
 
 Input checkpoint: bracketed paste uses the terminal editor's literal insertion
 operation in both interfaces. It normalizes CR to LF, rejects invalid UTF-8 and

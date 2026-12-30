@@ -1877,6 +1877,27 @@ class ControlTests(unittest.TestCase):
         self.escape(child)
         child.finish('workspace detach')
 
+    def test_attach_mid_reply_keeps_live_output_and_draft(self):
+        self.owner.pause_stream('before-attach ', 'after-attach\n')
+        self.addCleanup(self.owner.release.set)
+        peer = self.owner.view(bind=True)
+        self.assertEqual(peer.result(peer.submit('pause reply'))['status'], 'committed')
+        self.wait_event('response_output')
+        peer.send(type='detach', generation=peer.generation)
+        peer.until('detached')
+        peer.close()
+        child = self.start('-N', 'mid-reply', columns=180)
+        child.command('attach ' + self.owner.sid)
+        child.attached()
+        child.repaint_until(b'before-attach')
+        self.owner.release.set()
+        child.repaint_until(b'after-attach')
+        child.write(b'iunsent-draft')
+        self.wait_synced('unsent-draft')
+        self.assertNotIn(b'Frontend frame failed', child.output)
+        self.escape(child)
+        child.finish('workspace detach')
+
     def test_history_observer_uses_committed_tail_without_control(self):
         child = self.start('-N', 'observed', columns=200)
         child.command('history ' + self.owner.sid)

@@ -44,6 +44,7 @@ struct frontend_source {
     json_t *prompt;
     int output;
     uint64_t origin;
+    bool stream_seen;
 };
 
 static int
@@ -133,10 +134,19 @@ frontend_output(struct snag_ui *ui, struct frontend_source *source, const json_t
                 &source->position, false, SNAG_JOURNAL_PAGE_BYTES, &records, &next, &observed,
                 &incomplete, NULL, NULL) < 0) return -1;
         int rc = 0;
-        for (size_t i = 0u; !rc && i < json_array_size(records); ++i)
-            rc = snag_ui_send(ui, (struct snag_ui_command){.kind = SNAG_UI_PRESENTATION_REPLAY,
-                .data.presentation = {.record = json_object_get(json_array_get(records, i), "data"),
-                    .journal = source->session.log_fd}});
+        for (size_t i = 0u; !rc && i < json_array_size(records); ++i) {
+            const json_t *record = json_object_get(json_array_get(records, i), "data");
+            /* Attachment history can end between begin and the next fragment.
+             * Continue that item without replaying text already in history. */
+            if (!source->stream_seen) {
+                const char *op = snag_json_string(record, "op");
+                source->stream_seen = snag_string_in(op, "begin public end abort");
+                if (!strcmp(op, "public")) rc = snag_ui_public_continue(ui, STDOUT_FILENO);
+            }
+            if (!rc) rc = snag_ui_send(ui, (struct snag_ui_command){
+                .kind = SNAG_UI_PRESENTATION_REPLAY,
+                .data.presentation = {.record = record, .journal = source->session.log_fd}});
+        }
         json_decref(records);
         if (rc < 0) return -1;
         if (incomplete || next.end <= source->position.end) return snag_errno(ESTALE);

@@ -3210,7 +3210,7 @@ apply_display(struct snag_ui_display *display, struct ui_message *message)
     size_t offset = 0u;
     bool raw = message->command.kind == SNAG_UI_RAW;
     if (message->public_continuation) {
-        /* History already retained this item's begin. Restore only the classic
+        /* History already retained this item's begin. Restore only the local
          * renderer so the canonical presentation has no duplicate operation. */
         if (display->term.input_only) return 0;
         int rc = display->render.rollout_open ? 0 :
