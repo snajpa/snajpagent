@@ -87,33 +87,33 @@ qemu-i386-static -cpu pentium2 ./result-linux-i686/bin/snajpagent rg -m1 SPDX sr
 
 ## Executable size
 
-The December 30, 2026 comparison used `eaef881b` and the toolbox changes on
-that base. Both sets used the same `nix/portable.nix` targets, production
-flags, version string and empty update base. Each size counts the stripped
-executable only; debug files and notices remain separate. Applet counts come
-from the generated dispatch tables and include `rg` where present. The
-universal image has two slices with the same commands.
+The December 30, 2026 comparison used `3eb30286` and `fd93d5fc` (with the
+toolbox). Both sets used the same `nix/portable.nix` targets, production
+flags, `0.99.11-fd93d5fc` version string and empty update base. Each size
+counts the stripped executable only; debug files and notices remain separate.
+Applet counts come from the generated dispatch tables and include `rg` where
+present. The universal image has two slices with the same commands.
 
 | Target | Applets | rg | Before (bytes) | With tools (bytes) | Added (MiB) | Growth |
 | --- | ---: | :---: | ---: | ---: | ---: | ---: |
-| freebsd-amd64 | 162 | no | 29,075,352 | 29,550,128 | 0.45 | 1.6% |
-| freebsd-amd64-legacy | 160 | no | 28,829,240 | 29,309,840 | 0.46 | 1.7% |
-| linux-aarch64 | 390 | yes | 30,391,528 | 33,933,584 | 3.38 | 11.7% |
-| linux-armv6 | 390 | yes | 28,403,624 | 32,419,588 | 3.83 | 14.1% |
-| linux-i686 | 390 | yes | 31,942,080 | 35,421,324 | 3.32 | 10.9% |
-| linux-ppc64le | 390 | yes | 36,879,680 | 41,011,512 | 3.94 | 11.2% |
-| linux-riscv64 | 390 | yes | 29,027,064 | 32,585,552 | 3.39 | 12.3% |
-| linux-x86_64 | 390 | yes | 40,016,336 | 43,260,880 | 3.09 | 8.1% |
-| macos-arm64 | 163 | yes | 27,052,784 | 29,930,928 | 2.74 | 10.6% |
-| macos-universal | 163 | yes | 58,444,528 | 64,124,336 | 5.42 | 9.7% |
-| macos-x86_64 | 163 | yes | 31,381,912 | 34,182,388 | 2.67 | 8.9% |
-| netbsd-amd64 | 163 | yes | 31,731,032 | 35,309,304 | 3.41 | 11.3% |
-| netbsd-amd64-legacy | 160 | no | 28,863,824 | 29,328,120 | 0.44 | 1.6% |
-| openbsd-amd64 | 163 | yes | 30,637,176 | 33,882,296 | 3.09 | 10.6% |
-| openbsd-amd64-early | 160 | no | 28,687,640 | 29,154,528 | 0.45 | 1.6% |
-| openbsd-amd64-legacy | 162 | no | 31,126,088 | 31,625,368 | 0.48 | 1.6% |
-| windows-arm64 | 177 | yes | 23,900,672 | 27,118,080 | 3.07 | 13.5% |
-| windows-x86_64 | 176 | no | 28,797,952 | 29,492,736 | 0.66 | 2.4% |
+| freebsd-amd64 | 162 | no | 29,085,528 | 29,560,208 | 0.45 | 1.6% |
+| freebsd-amd64-legacy | 160 | no | 28,839,544 | 29,320,080 | 0.46 | 1.7% |
+| linux-aarch64 | 390 | yes | 30,832,056 | 34,374,112 | 3.38 | 11.5% |
+| linux-armv6 | 390 | yes | 28,874,720 | 32,890,684 | 3.83 | 13.9% |
+| linux-i686 | 390 | yes | 32,344,320 | 35,815,404 | 3.31 | 10.7% |
+| linux-ppc64le | 390 | yes | 37,385,744 | 41,517,576 | 3.94 | 11.1% |
+| linux-riscv64 | 390 | yes | 29,582,272 | 33,108,000 | 3.36 | 11.9% |
+| linux-x86_64 | 390 | yes | 40,465,744 | 43,698,064 | 3.08 | 8.0% |
+| macos-arm64 | 163 | yes | 27,500,432 | 30,361,936 | 2.73 | 10.4% |
+| macos-universal | 163 | yes | 59,334,544 | 64,997,712 | 5.40 | 9.5% |
+| macos-x86_64 | 163 | yes | 31,813,848 | 34,618,188 | 2.67 | 8.8% |
+| netbsd-amd64 | 163 | yes | 31,742,120 | 35,320,312 | 3.41 | 11.3% |
+| netbsd-amd64-legacy | 160 | no | 28,874,048 | 29,338,264 | 0.44 | 1.6% |
+| openbsd-amd64 | 163 | yes | 30,649,192 | 33,894,360 | 3.09 | 10.6% |
+| openbsd-amd64-early | 160 | no | 28,698,200 | 29,165,088 | 0.45 | 1.6% |
+| openbsd-amd64-legacy | 162 | no | 31,138,184 | 31,637,304 | 0.48 | 1.6% |
+| windows-arm64 | 177 | yes | 23,909,376 | 27,126,272 | 3.07 | 13.5% |
+| windows-x86_64 | 176 | no | 28,807,168 | 29,501,440 | 0.66 | 2.4% |
 
 The Rust archive uses one code generation unit and full LTO in production.
 The search code uses `opt-level = "s"`; speech and its compute kernels keep
@@ -121,18 +121,25 @@ level 3. Linux BusyBox uses `-Os` and participates in the final LTO link.
 The applet help text uses BusyBox's built-in compression. The executable
 needs no unpacker, cache directory or installation step.
 
-On Linux x86-64, a development comparison of three production profiles gave:
+## Search and startup time
+
+The initial Linux x86-64 trials on `eaef881b` compared three production profiles:
 
 | Profile | Executable bytes | Regex search (ms) | Literal search (ms) |
 | --- | ---: | ---: | ---: |
 | Rust level 3 trial | 44,366,800 | 50.74 | 41.16 |
 | Rust level z trial | 42,781,648 | 63.40 | 45.97 |
-| Selected build | 43,260,880 | 50.63 | 41.52 |
+| Selected profile | 43,260,880 | 50.63 | 41.52 |
 
-These are whole-build comparisons; the trials preceded the final applet and
-LTO adjustments. Measurements interleaved commands pinned to one CPU with
-output discarded. The medians exclude two warmups: 27 runs of `rg -j1 -c`
-over `src tests` with `[a-z]snag|snag_[a-z]{3,5}\(` or `SPDX`, and 71 runs
-of `-V`. Median `-V` time was 5.19 ms before and 4.92 ms with the tools.
-These measurements support keeping the faster search profile and show no
-clear startup penalty on that host. See the [qualification scope](../QUALIFICATION.md#bundled-command-tools).
+The trials preceded the final applet and LTO adjustments. Measurements
+interleaved commands pinned to one CPU with output discarded. The medians
+exclude two warmups: 27 runs of `rg -j1 -c` over `src tests` with
+`[a-z]snag|snag_[a-z]{3,5}\(` or `SPDX`. The smaller `z` profile added
+about 13 ms to the regex search to save another 0.46 MiB.
+
+On the rebased tree, the same search tests took 51.45 ms and 39.14 ms.
+A pipeline (`busybox sh -c 'printf abc | grep b'`) took 10.44 ms over
+37 runs. The first 71-run `-V` comparison measured 4.70 ms on `3eb30286`
+and 5.21 ms on `fd93d5fc`. Five more batches of 101 runs per executable
+showed a 0.20–0.43 ms increase in median startup time. These warm-cache
+measurements describe one Linux host. See the [qualification scope](../QUALIFICATION.md#bundled-command-tools).

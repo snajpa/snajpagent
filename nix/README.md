@@ -44,7 +44,9 @@ provides libssh with SFTP and sets `WIREGUARD_ARCHIVE` to the pinned source.
 
 `TOOLBOX_LIBS` selects the bundled BusyBox shell and utilities. The applets
 include ripgrep, linked with the resident voice code in one Rust archive.
-Run `snajpagent busybox --list` to inspect the image. See
+`./configure --minimal` keeps these commands in the Nix shell. Use
+`make TOOLBOX_LIBS=` for a host-shell build instead. Run
+`snajpagent busybox --list` to inspect the image. See
 [toolbox builds](../design/toolbox.md) for cross-target differences.
 
 Audio development uses the repository's patched miniaudio, libdatachannel,

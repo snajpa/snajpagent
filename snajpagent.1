@@ -10153,7 +10153,14 @@ Build the classic terminal and core session and provider features with
 This profile omits Vim, IRC TLS, IPMI, SSH, WireGuard, SPICE, VNC, linked audio/video and PDF,
 local audio devices, resident voice, and both Office backends. It needs the C toolchain,
 GNU make, pkg-config, and development files for libcurl, Jansson, libyaml,
-zlib, and Zstandard. Options after
+zlib, and Zstandard. The Nix development shell also supplies bundled commands.
+To use the host shell instead, run:
+.PP
+.nf
+make TOOLBOX_LIBS=
+.fi
+.PP
+Options after
 .B --minimal
 can re-enable individual features. Use
 .B ./configure --without-av

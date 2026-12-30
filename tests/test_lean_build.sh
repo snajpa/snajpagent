@@ -30,7 +30,7 @@ compile_state() {
 	desc=$1
 	shift
 	for u in $units; do
-		cmd=$("$make_cmd" -n "$@" "src/$u.o" 2>/dev/null | grep -m1 -- " -c src/$u.c")
+		cmd=$("$make_cmd" -n WITH_RESIDENT_VOICE=0 "$@" "src/$u.o" 2>/dev/null | grep -m1 -- " -c src/$u.c")
 		if [ -z "$cmd" ]; then
 			printf 'test_lean_build: FAIL %s: no compile rule for src/%s.o\n' "$desc" "$u"
 			fails=$((fails + 1))
@@ -73,6 +73,10 @@ compile_state 'commanded Office, others off' \
 	"$make_cmd" -j2 BUILD_VERSION=0.0.0-minimal-fixture all
 	[ -s build/web.html.inc ] && [ -s build/web.js.inc ] || exit 1
 	[ "$(./snajpagent -V)" = 'snajpagent 0.0.0-minimal-fixture' ]
+	if [ -n "${TOOLBOX_LIBS:-}" ]; then
+		# BusyBox math must work without the device audio link flags.
+		[ "$(./snajpagent busybox awk 'BEGIN {print sqrt(81)}')" = 9 ]
+	fi
 	if ./snajpagent -h | grep -q -- '--ssh NAME'; then exit 1; fi
 	if ./snajpagent vm > vm.log 2>&1; then exit 1; fi
 	grep -Fq 'Vim mode is unavailable in this build (WITH_VM=0)' vm.log

@@ -9,6 +9,7 @@ on a checkout, see [Contributing](CONTRIBUTING.md#choose-a-test).
   [0.99.9](#0999-native-regression-scope), [kernel baselines](#download-page-kernel-baselines).
 - **Interactive use:** [workspaces](#development-vim-workspace), [terminal panes](#standalone-terminal-panes),
   [transfers](#native-terminal-transfers), [jobs](#pinned-commands-and-monitor-controls),
+  [bundled commands](#bundled-command-tools),
   [IRC](#irc-server-capacity-and-rejection), [voice](#opt-in-native-voice-evaluations).
 - **Record results:** [release checks](#release-qualification),
   [documentation](#documentation-and-current-source-coverage),
@@ -26,14 +27,17 @@ binaries retained the same shared-library dependencies as the baseline.
   ignores, JSON and error codes. A local provider exercised `exec_command`,
   a pinned job and switching to `/bin/sh` with competing host commands.
   Apple Silicon also ran the universal image's command tests.
+- The Linux Nix development shell built the minimal client with and without
+  bundled commands. BusyBox awk evaluated `sqrt(81)` with audio disabled,
+  a profile that previously failed to link without the math library.
 - QEMU user mode ran searches and pipelines on the other five Linux builds,
   including ARM1176 and Pentium II. A file search reproduced an illegal
   instruction with Rust's i686 libraries. The i586 libraries passed the same
   search on Pentium II and III.
 - Wine ran the x86-64 Windows image, including agent commands through a
   local provider, a nested shell, a competing host command, gzip tar
-  creation and extraction, `find | xargs grep` and
-  the expected 127 status for unavailable `rg`.
+  creation and extraction, `find | xargs grep` and the expected 127 status
+  for unavailable `rg`.
 - The Android NDK linked the 368-entry toolbox including ripgrep into an
   API 28 arm64 test executable. The full Android app and device were outside
   this check.

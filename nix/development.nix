@@ -76,7 +76,7 @@ let
       ${whisper}/lib/libggml-cpu.a ${whisper}/lib/libggml-base.a ${cxxRuntime}"
     export WITH_RESIDENT_VOICE=1
     export RESIDENT_SPEECH_LIB="${speech}/lib/libsnajpagent_toolbox.a"
-    export TOOLBOX_LIBS="${busybox}/lib/libbusybox.a $RESIDENT_SPEECH_LIB ${lib.optionalString (!darwin) "-lresolv"}"
+    export TOOLBOX_LIBS="${busybox}/lib/libbusybox.a $RESIDENT_SPEECH_LIB ${lib.optionalString (!darwin) "-lresolv -lm"}"
     ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
       audioLibraries=${lib.makeLibraryPath [ pkgs.alsa-lib pkgs.libpulseaudio ]}
       export LD_LIBRARY_PATH="$audioLibraries''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

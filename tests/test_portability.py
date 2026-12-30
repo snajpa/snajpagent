@@ -199,7 +199,7 @@ class PortabilityTests(unittest.TestCase):
                                           'IPMITOOL_ARCHIVE')}
             command = ['make', '--no-print-directory', '-f', 'flags.mk', 'flags-parent',
                        'CC=compiler fixture', 'CFLAGS=-O1 -DVALUE="hello world"',
-                       'WITH_AV=0', 'WITH_PDF=0', 'WITH_AUDIO_DEVICE=0',
+                       'WITH_AV=0', 'WITH_PDF=0', 'WITH_AUDIO_DEVICE=0', 'WITH_RESIDENT_VOICE=0',
                        'HAVE_POPPLER_NEW_API=0', 'PKG_CONFIG=false', 'JANSSON_CFLAGS=',
                        'JANSSON_LIBS=', 'YAML_CFLAGS=', 'YAML_LIBS=', 'ZLIB_LIBS=',
                        'ZSTD_CFLAGS=', 'ZSTD_LIBS=', 'VTERM_CFLAGS=', 'VTERM_LIBS=']
