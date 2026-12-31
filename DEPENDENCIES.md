@@ -49,7 +49,7 @@ filesystem modules enabled. `./configure --without-ipmi` ignores a source
 archive from the environment. `--without-tls` and `--minimal` disable both
 features. Provider HTTPS continues to use libcurl.
 
-Linux, macOS, BSD and Windows builds link the client and SFTP parts of libssh
+All production targets link the client and SFTP parts of libssh
 0.12.2 (LGPL-2.1-or-later) with Mbed TLS. See `nix/ssh.nix` for the source,
 flags and legacy SDK changes. For a local build, `make` detects libssh via
 pkg-config. Configure also checks the headers and SFTP linkage.
@@ -1272,11 +1272,8 @@ IRC and provider integration are implemented. Runtime qualification is scoped
 to the actual tested modern guests; the Windows cross build is measured with
 Office disabled (`WITH_OFFICE=0`), and other architectures remain in progress.
 
-Both Windows targets build IPMItool's LAN and LAN+ transports with WinSock.
-Python adapts the extracted sources at build time. The SSH, VNC and SPICE
-clients share the existing Mbed TLS libraries. See the [Windows client
-checks](QUALIFICATION.md#windows-machine-clients-in-development) for the
-development build's runtime coverage.
+The IPMItool build uses WinSock for LAN and LAN+. The SSH, VNC and SPICE
+clients share the existing Mbed TLS libraries. See the [client tests](QUALIFICATION.md#windows-machine-clients).
 
 `make prod-windows-arm64` uses the same recipes with pinned nixpkgs
 `ucrtAarch64`, LLVM 21.1.7 and statically linked winpthreads. Its native PE32+

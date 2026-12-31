@@ -20,29 +20,27 @@
     <h1>Remote machines</h1>
   </header>
   <main id="lesson" tabindex="-1">
-    <p>Use a named endpoint to select a machine. SSH and VNC are available in the Linux,
-      macOS and BSD release builds. The account on that machine determines what a command can do.</p>
-    <p>Existing <code>remotes.json</code> entries still load. To check a server independently
-      of its operating system, go to <a href="#ipmi">IPMI</a>.</p>
-    <p>Windows development builds also include SSH commands, SFTP copies, VNC and IPMI.
-      Check for <code>ipmi</code> in <code>snajpagent -h</code>. Use private files with
-      drive paths such as <code>C:/Users/me/.ssh/desk_ed25519</code>. Each request connects
-      separately. Leave out startup connections and routes. For a local VM, see
-      <a href="manual.html#SPICE_VM_console">SPICE on loopback</a>.</p>
+    <p>Use a named endpoint for SSH commands, SFTP copies or a VNC desktop.
+      The remote account determines what a command can do.</p>
+    <p>To check a server while its operating system is down, go to <a href="#ipmi">IPMI</a>.
+      For a local VM, see <a href="manual.html#SPICE_VM_console">SPICE</a>.</p>
     <h2 id="setup">Add an optional SSH host</h2>
     <ol>
       <li>Choose an account with the access you need. Pin the independently verified server key
         in <code>known_hosts</code> in the active snajpagent directory. Unknown and changed keys are rejected.</li>
-      <li>Configure a private <a href="manual.html#SSH_commands_and_file_copies">identity file</a>.
-        On POSIX you can also load the login key into your SSH agent before launch.
+      <li>Replace the host, user and <a href="manual.html#SSH_commands_and_file_copies">private key path</a>
+        below. Use an absolute path.
+        On POSIX you can omit <code>identity</code> and load the key into your SSH agent.
         The native client ignores <code>ssh_config</code>.</li>
-      <li>Create <code>~/.snajpagent/config.d</code> with mode 700. Save this as <code>20-desk.ini</code>
-        there, mode 600. Replace the example DNS name and user. If migrating from JSON,
+      <li>Save the example below as <code>~/.snajpagent/config.d/20-desk.ini</code>.
+        Limit access to your account (on POSIX, directory mode 700 and file mode 600).
+        If migrating from <code>remotes.json</code>,
         move the endpoint and its services together. Duplicate names stop startup.</li>
     </ol>
     <pre><code>[endpoint desk]
 host = desk.example.test
-user = operator</code></pre>
+user = operator
+identity = /home/me/.ssh/desk_ed25519</code></pre>
     <p>Use <code>/configure</code>. Ask <code>/ro List the configured endpoints and show desk.</code>
       Check the name and roles before opening a connection. To try the login in an ordinary turn,
       ask the agent to run <code>pwd</code> on <code>desk</code> over SSH. Check the returned directory.</p>
@@ -51,6 +49,7 @@ user = operator</code></pre>
       You should see the new name with the original account and services. The INI file stays unchanged.
       Close the connection before changing a name. Ask to reset <code>work</code> to remove the alias.</p>
     <h2 id="startup">Choose what opens on resume</h2>
+    <p>Startup connections and routes require a POSIX host.</p>
     <dl>
       <dt>Every launch</dt><dd>After verifying access, set <code>connect = true</code> in the endpoint.
         Startup waits for required connections before work begins. If a host is unavailable,
@@ -62,11 +61,11 @@ user = operator</code></pre>
         This skips old choices and leaves the journal intact.</dd>
     </dl>
     <h2 id="ipmi">Check a server over IPMI</h2>
-    <p>On builds with IPMI, the client talks directly to the server’s management
-      controller. Use a dedicated account on a trusted management network.</p>
+    <p>The client talks directly to the server’s management controller.
+      Use a dedicated account on a trusted management network.</p>
     <ol>
       <li>Adapt the <a href="https://github.com/snajpa/snajpagent/blob/master/examples/ipmi.ini">controller example</a>
-        and save it as <code>~/.snajpagent/config.d/30-ipmi.ini</code> with mode 600.
+        and save it as a private <code>~/.snajpagent/config.d/30-ipmi.ini</code> file.
         Set <code>host</code> to the controller address. Reference a password variable or
         a private password file. Keep the password out of prompts and command arguments.</li>
       <li>Run <code>snajpagent ipmi rack1 power status</code> in a terminal. The name

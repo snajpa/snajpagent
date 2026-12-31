@@ -5,20 +5,47 @@
 Match evidence to the exact version, target and build options. To run tests
 on a checkout, see [Contributing](CONTRIBUTING.md#choose-a-test).
 
-- **Release:** [0.99.12](#09912-release-checks), [0.99.11](#09911-release-checks),
-  [0.99.10](#09910-release-checks), [0.99.9](#0999-native-regression-scope),
+- **Release:** [0.99.13](#09913-release-checks), [0.99.12](#09912-release-checks),
+  [0.99.11](#09911-release-checks), [0.99.10](#09910-release-checks),
+  [0.99.9](#0999-native-regression-scope),
   [kernel baselines](#download-page-kernel-baselines).
 - **Interactive use:** [workspaces](#development-vim-workspace), [terminal panes](#standalone-terminal-panes),
   [transfers](#native-terminal-transfers), [jobs](#pinned-commands-and-monitor-controls),
-  [bundled commands](#bundled-command-tools), [Windows clients](#windows-machine-clients-in-development),
+  [bundled commands](#bundled-command-tools), [Windows clients](#windows-machine-clients),
   [IRC](#irc-server-capacity-and-rejection), [voice](#opt-in-native-voice-evaluations).
 - **Record results:** [release checks](#release-qualification),
   [documentation](#documentation-and-current-source-coverage),
   [source archives](#source-archive-evidence), [evidence layout](#evidence-bundle-layout).
 
-## Windows machine clients in development
+## 0.99.13 release checks
 
-Both x86-64 and ARM64 cross-builds linked. The x86-64 executable ran under
+The December 31 preflight at `47d25b44` built all 18 executables and their
+debug symbols. Checks covered the selected audio backends, BusyBox settings
+and licenses, SSH, VNC and SPICE on all targets, IPMI on 11 and ripgrep on
+12. BSD checks covered builds and artifacts only. The macOS fixture suite
+passed.
+
+- **Linux x86-64.** All nine SPICE tests passed with QEMU. They covered two
+  consoles, screen updates, input, ISO boot and ejection, and WebDAV channel
+  setup. File operations used a separate fixture. Both WireGuard roles
+  exchanged packets and removed their interfaces and routes in isolated
+  network namespaces.
+- **Other Linux builds.** QEMU user mode ran the version and help commands,
+  a BusyBox shell pipeline, grep and ripgrep on AArch64, ARMv6, i686,
+  POWER8 and RISC-V. All six Linux builds linked statically.
+- **macOS.** The arm64 and universal builds ran on Apple Silicon. All three
+  builds had matching debug UUIDs. The universal build passed loopback tests
+  for SSH host keys, commands, SFTP and direct and SSH-backed VNC. Intel
+  execution and live macOS WireGuard interfaces remain untested here.
+- **Controllers and TLS.** Linux x86-64 and universal macOS passed IPMI,
+  HTTPS and IRC TLS tests. OpenIPMI and pyghmi simulated controllers.
+- **Windows.** Both PE files imported only system libraries. The x86-64
+  build passed six [machine tests](#windows-machine-clients) and four IRC
+  TLS tests under Wine.
+
+## Windows machine clients
+
+At `47d25b44`, x86-64 and ARM64 cross-builds linked. The x86-64 executable ran under
 Wine against a local provider fixture. Tests covered BusyBox pipelines,
 session aliases, policy switches, pinned SSH commands, a changed host key,
 binary SFTP copies, VNC screenshots and clicks directly and over SSH,

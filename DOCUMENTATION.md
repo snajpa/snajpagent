@@ -90,7 +90,7 @@ literal command `/queue`, search for `//queue`.
 | [Change settings](examples/README.md) | Compare `/model list` with `/status`. Try a setting before saving it. | Configuration |
 | [Extend a project](examples/README.md#skills) | Inspect `/skills list` for workflows and `/mcp list` for external tools. | Project roles and skills |
 | [Use another host](examples/README.md#remote-machines) | Check the build, verify the host and inspect its endpoint settings. | Configured machines |
-| [Check a server](examples/README.md#ipmi-controllers) | On Linux or macOS, use a private controller profile to read power status. | IPMI controllers |
+| [Check a server](examples/README.md#ipmi-controllers) | Read power status using a private controller profile. | IPMI controllers |
 | [Automate a task](README.md#use-it-in-scripts) | Use `-e` and check its exit status. Watch running sessions with `snajpagent top`. | Scripting |
 
 On a small screen, follow [Android](android/README.md#start-the-app) or

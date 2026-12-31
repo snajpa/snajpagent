@@ -231,14 +231,14 @@ SSH connections, listeners and WireGuard roles survive owner restart through
 journal replay. The owner checks current `[remote]` permissions before
 connecting. The legacy `remotes.json` inventory still loads.
 
-The Linux, macOS and BSD releases link SSH, SFTP and VNC. Each session can
-open a shared SSH connection for named services before contacting its
-provider or MCP servers. The Linux and macOS builds also link a WireGuard
+All release builds link SSH, SFTP and VNC. On POSIX, a session can open a
+shared SSH connection for named services before contacting its provider
+or MCP servers. The Linux and macOS builds also link a WireGuard
 implementation for IPv4 client and server profiles. The system must permit
 interface and route changes. See *Configured machines* in snajpagent(1).
 
-Linux and macOS releases include named IPMI 2.0 and 1.5 management
-and Linux local device access. CLI and managed tool commands use the same
+IPMI 2.0 and 1.5 use named controllers on Linux, macOS and Windows. Linux
+also supports local devices. CLI and managed tool commands use the same
 operation list and controller policy. Serial-over-LAN takes the operator's
 terminal. See *IPMI controllers* in snajpagent(1).
 

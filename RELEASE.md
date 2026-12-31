@@ -187,15 +187,15 @@ Include each build's BusyBox configuration and license in its notices.
 
 ### Remote machines
 
-Build SSH with SFTP and VNC on Linux, macOS and BSD. Build WireGuard client
+Build SSH with SFTP and VNC on every target. Build WireGuard client
 and server support on Linux and macOS. Check the linked clients against
 loopback fixtures without host client tools. For a live tunnel test, use
 `tests/wireguard_interop.py` in disposable Linux network namespaces. Record
 which roles and systems ran, including any untested interface backends.
 
-Check built-in IPMI on Linux and macOS with `tests/test_ipmi.py` and the
-[loopback controller](DEPENDENCIES.md#optional-machine-tools). Record simulator coverage
-separately from hardware tests.
+Check built-in IPMI with `tests/test_ipmi.py` on Linux and macOS and
+`tests/windows_machines.py` under Wine. Use a [loopback controller](DEPENDENCIES.md#optional-machine-tools).
+Record simulator coverage separately from hardware tests.
 
 ### SPICE coverage
 

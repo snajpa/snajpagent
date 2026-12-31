@@ -1,5 +1,5 @@
 .\" SPDX-License-Identifier: GPL-2.0-only
-.TH SNAJPAGENT 1 "December 30, 2026" "snajpagent" "User Commands"
+.TH SNAJPAGENT 1 "December 31, 2026" "snajpagent" "User Commands"
 .SH NAME
 snajpagent \- terminal coding agent with built-in IRC
 .SH SYNOPSIS
@@ -4365,31 +4365,21 @@ Choose a named endpoint for an SSH login, file copy or VNC desktop.
 Use a WireGuard profile for a system tunnel with network privileges.
 For a local guest, go to SPICE VM console.
 .PP
-On Linux, macOS and Windows builds with IPMI, query a server independently
-of its host operating system.
+Use IPMI to query a server independently of its operating system.
 Check the destination before making a connection mandatory at startup.
 .SS "Configured machines"
-Linux, macOS and BSD releases include native SSH and VNC clients. Linux
-and macOS also include a WireGuard client and server.
-.PP
-Windows development builds include SSH commands, SFTP copies, VNC and
-network IPMI. Check for ipmi in the short help. The Windows executables
-in 0.99.12 include BusyBox and SPICE but lack these additional clients.
-Each Windows SSH request opens a new connection. Session aliases work
-without a shared connection. The remote terminal, ssh_tunnel, route and
-required startup connections need a POSIX host.
-.PP
-On Windows, keep configuration and credential files private to your
-account. Use absolute paths with a drive letter and forward slashes, for
-example C:/Users/me/.ssh/desk_ed25519 for identity. Use the remote host's
-absolute path for the other end of a copy. A Windows download needs a new
-or private destination file.
-.PP
 Add trusted machines to config.ini or a drop-in such as
 .BR config.d/20-desk.ini .
-Use mode 600. Each endpoint selects an account, destination and optional
-services. The following example uses a workstation's WireGuard address.
-Omit settings and services you do not need.
+Keep configuration and credential files private to your account (mode
+600 on POSIX). Each endpoint selects an account, destination and optional
+services. The following example uses a workstation's WireGuard address
+on Linux or macOS. Omit settings and services you do not need.
+.PP
+The remote terminal, ssh_tunnel, route and required startup connections
+need a POSIX host. On Windows, each SSH request opens a new connection.
+Use drive paths such as C:/Users/me/.ssh/desk_ed25519 for local files and
+the remote host's absolute path for the other end of a copy. A Windows
+download needs a new or private destination file.
 .PP
 .nf
   [endpoint desk]
@@ -4421,8 +4411,9 @@ Omit settings and services you do not need.
 .fi
 .PP
 The owner also reads the legacy inventory, remotes.json, from the
-active dotdir. Keep it private (mode 600, up to 64 KiB). Move each endpoint
-and its services together. Duplicate names across inventories stop startup.
+active dotdir. Keep it private (mode 600 on POSIX). The file size limit is
+64 KiB. Move each endpoint and its services together. Duplicate names across
+inventories stop startup.
 Use unique names starting with a letter or digit, followed by letters, digits,
 periods, underscores or hyphens. The model sees applicable names in each tool's endpoint list,
 including available roles, services and desktop transport where relevant.
@@ -4552,11 +4543,11 @@ files and an interrupted copy can leave partial data.
    "local":"/home/me/report.txt","remote":"/tmp/report.txt"}
 .fi
 .SS "IPMI controllers"
-On Linux, macOS and Windows builds with IPMI, use
+Use
 .B snajpagent ipmi
 to reach a baseboard management controller (BMC) directly. The command
 and agent tool share the built-in client. Put the controller in a
-private INI file such as ~/.snajpagent/config.d/30-ipmi.ini (mode 0600).
+private INI file such as ~/.snajpagent/config.d/30-ipmi.ini (mode 0600 on POSIX).
 Use a dedicated account on a trusted management network.
 .PP
 .nf
@@ -4786,11 +4777,12 @@ link: it skips SSH and its server key check. Require authentication on the
 VNC service. The SSH key alone cannot log in to Screen Sharing.
 .PP
 Write the approved desktop password to a regular file named after the
-endpoint with suffix .vnc (desk.vnc here). Use a file owned by the launching
-user with mode 600, without symlinks. For Apple Screen Sharing using RSA1
-set vnc_user and keep the account and password each below 64 UTF-8 bytes.
+endpoint with suffix .vnc (desk.vnc here). Use a private file owned by the
+launching user (mode 600 on POSIX), without symlinks. For Apple Screen
+Sharing using RSA1 set vnc_user and keep the account and password each
+below 64 UTF-8 bytes.
 For classic VNC password authentication omit vnc_user and use up to eight
-ASCII characters. The client is built into executables with VNC enabled.
+ASCII characters.
 .PP
 .B vnc
 requires endpoint and action. Each call opens one connection and closes it

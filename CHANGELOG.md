@@ -2,19 +2,19 @@
 
 # Changelog
 
-Compare [current source](#unreleased) with [0.99.12](#09912--december-30-2026),
-[0.99.11](#09911--december-29-2026) or [0.99.10](#09910--december-26-2026).
+Compare [current source](#unreleased) with [0.99.13](#09913--december-31-2026),
+[0.99.12](#09912--december-30-2026) or [0.99.11](#09911--december-29-2026).
 For a specific build, check its [release notes](RELEASE-NOTES.md) and
 [test coverage](QUALIFICATION.md).
 
 ## Unreleased
 
-- Windows x64 and ARM64 add built-in IPMI over LAN and LAN+, SSH commands,
-  SFTP copies and VNC desktops. Configure names in `config.d` and pin SSH
-  server keys in `known_hosts`. Each request opens a separate connection.
-- Connect a local SPICE console at `127.0.0.1:PORT` or a Unix socket.
-  Windows supports screen capture, input, ISO redirection and folder sharing.
-  Use a private socket on shared hosts: the TCP console has no authentication.
+## 0.99.13 — December 31, 2026
+
+- Connect to a local SPICE console at `127.0.0.1:PORT`. Use a private Unix
+  socket on shared hosts: anyone who can reach the port can control the VM.
+- Extend SSH commands, SFTP copies, VNC and network IPMI to Windows.
+  Fix ISO redirection and enable read-only and writable SPICE folder shares.
 
 ## 0.99.12 — December 30, 2026
 

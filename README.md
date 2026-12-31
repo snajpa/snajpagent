@@ -217,14 +217,11 @@ controller first. Each agent can incur provider charges.
 
 ## Administer a configured machine
 
-Linux, macOS and BSD include native SSH and VNC. Windows development builds
-add SSH commands, file copies, VNC and IPMI to the bundled BusyBox and SPICE
-clients. Check `snajpagent -h` for `ipmi` before using the Windows examples.
-
-Define [endpoints](examples/README.md#remote-machines)
-in `config.ini` or `config.d/*.ini`. Existing `remotes.json` entries still load.
-Pin the verified host key in `known_hosts` in the active state directory.
-On resume, the session restores saved names and connections by default.
+Define a [named endpoint](examples/README.md#remote-machines) in `config.ini`
+or `config.d/*.ini` for SSH commands, SFTP copies or a VNC desktop.
+Pin the verified SSH host key in `known_hosts` in the active state directory.
+Existing `remotes.json` entries still load. By default, sessions restore
+saved names and connections on resume.
 
 On POSIX, run `snajpagent remote --ssh desk` to open a terminal on
 an endpoint named `desk`. Use `/receive` to upload or `/send PATH` to download.

@@ -73,9 +73,8 @@ you do not need. Keep startup connections optional until you know they work.
 Pin the independently verified SSH host key in `known_hosts` in the active
 state directory. Check the permissions of any identity file.
 
-On Windows, use a development build with SSH and IPMI. Give `identity` an
-absolute path such as `C:/Users/me/.ssh/desk_ed25519`. Limit access to your
-account. Each command, copy or VNC request connects separately. Leave out
+On Windows, give `identity` an absolute path such as
+`C:/Users/me/.ssh/desk_ed25519`. Limit access to your account. Leave out
 startup connections, routes and WireGuard profiles.
 
 The sample disables VNC, SPICE and WireGuard and leaves startup connections
