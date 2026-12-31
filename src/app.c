@@ -553,6 +553,8 @@ commit_event_with_request(struct app_state *app, const char *type, json_t *data,
     if (!committed && accounting) context_observe(app, type, accounting);
     json_decref(accounting);
     if (committed < 0) return -1;
+    if (snag_string_in(type, "turn_started steering_added") && app->skill_reviews)
+        json_object_clear(app->skill_reviews);
     if (!strcmp(type, "input_cancelled")) app->direct_input_ready = false;
     if (!strcmp(type, "context_rebased")) app->prompt_context.valid = false;
     if (view_request[0]) {
@@ -5704,6 +5706,8 @@ run_call_batch(struct app_state *app, const char *turn_id, const struct snag_cre
                         break;
                     }
             }
+            if (!result && snag_app_skill_review(app, call, &result, error, error_size) < 0)
+                return -1;
             if (result) goto complete;
             if (commit_event(app, "tool_started",
                     json_pack("{s:s,s:s,s:s,s:s}", "action_sha256", calls[i].action_sha256,
@@ -8592,6 +8596,7 @@ out:
     free(cwd);
     snag_instructions_free(&app.turn_instructions);
     snag_model_cache_free(&app.model_cache);
+    json_decref(app.skill_reviews);
     json_decref(app.draft_content);
 #if SNAJPAGENT_SPICE
     snag_spice_close(&app.spice);

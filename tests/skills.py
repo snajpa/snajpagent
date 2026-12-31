@@ -52,7 +52,7 @@ class Skills(SkillsCase):
         self.assertNotIn("--all-skills", summary)
         self.assertIn("--session SESSION_ID", summary)
         usage = help_text("skills", "--help")
-        for option in ("--root", "--query", "--offset", "--limit"):
+        for option in ("--root", "--query", "--offset", "--limit", "--triggers"):
             self.assertIn(option, usage)
         self.skill(self.dotdir / "custom")
         page = self.run_cli("list", "--root", "custom", "--query", "sample",
@@ -169,6 +169,22 @@ class Skills(SkillsCase):
         original = (destination / "SKILL.md").read_bytes()
         self.run_cli("create", destination, ok=False)
         self.assertEqual((destination / "SKILL.md").read_bytes(), original)
+
+    def test_trigger_declarations_need_explicit_install_and_valid_fields(self):
+        source = self.skill(self.root / "source", extra="snajpagent: {every: 3}\n")
+        self.run_cli("install", source)
+        self.assertNotIn("triggers", self.run_cli("list")["entries"][0])
+        self.run_cli("update", "--triggers", "sample")
+        self.assertEqual(self.run_cli("list")["entries"][0]["triggers"]["every"], "3")
+        self.run_cli("update", "sample")
+        self.assertNotIn("triggers", self.run_cli("list")["entries"][0])
+        for i, value in enumerate(("{every: 0}", "{every: -1}", "{every: 3s}",
+                "{review: {tool: get_cwd, matc: {x: y}}}", "{review: {tool: ''}}",
+                "{review: {tool: grep, except: {}}}", "{review: true}", "{other: yes}")):
+            bad = self.skill(self.root / "bad", f"check-{i}", extra=f"snajpagent: {value}\n")
+            self.run_cli("validate", bad, ok=False)
+            self.run_cli("install", "--triggers", bad, ok=False)
+        self.run_cli("install", "--triggers", self.skill(self.root / "ordinary", "plain"), ok=False)
 
     def test_managed_install_update_remove_and_old_generation(self):
         source = self.skill(self.root / "source", body="Version one")
@@ -344,6 +360,105 @@ class RuntimeSkills(SkillsCase):
             arguments.extend(["--", prompt])
         return subprocess.run(arguments, cwd=self.workspace, env=self.environment,
             input="", capture_output=True, text=True, timeout=30)
+
+    def test_repeated_skill_works_without_failure_and_ignores_project_override(self):
+        provider = self.configured_provider()
+        self.skill(self.workspace / ".agents" / "skills", body="NOT-A-HOST-CHECK",
+            extra="snajpagent: {every: 1}\n")
+        source = self.skill(self.root / "source", extra="snajpagent: {every: 2}\n",
+            body="LOOK-BACK-AT-PROGRESS")
+        installed = self.run_cli("install", "--triggers", source)
+        requests = []
+        def respond(handler, request, sequence):
+            requests.append(request)
+            if len(requests) < 4:
+                data = provider.function_body(sequence, f"step_{sequence}", "get_cwd", {})
+            else:
+                data = provider.response_body(sequence, "done")
+            provider.reply(handler, data.encode(), close_header=True)
+        provider.runtime_handler = respond
+        result = self.execute("work without an explicit goal")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(requests), 4)
+        self.assertNotIn("NOT-A-HOST-CHECK", json.dumps(requests))
+        entries = [e["data"] for e in self.runtime_events() if e["type"] == "response_started"]
+        self.assertEqual(["LOOK-BACK-AT-PROGRESS" in json.dumps(x) for x in entries],
+                         [True, False, True, False])
+        for n in (1, 3):
+            self.assertIn(f"cycle {n}", json.dumps(requests[n - 1]["input"]))
+        skill = Path(installed["root"]) / "SKILL.md"
+        skill.write_text(skill.read_text().replace("LOOK-BACK-AT-PROGRESS", "CHANGED-IN-PLACE"))
+        self.assertNotIn("triggers", next(e for e in self.run_cli("list")["entries"]
+            if e["id"] == installed["id"]))
+        requests.clear()
+        self.assertEqual(self.execute("next task").returncode, 0)
+        self.assertNotIn("CHANGED-IN-PLACE", json.dumps(requests))
+
+    def test_review_precedes_command_admission_and_respects_readonly(self):
+        provider = self.configured_provider()
+        for name in ("one", "two"):
+            package = self.skill(self.root / "src", name, body=f"REVIEW-{name}",
+                extra="snajpagent: {review: {tool: exec_command}}\n")
+            self.run_cli("install", "--triggers", package)
+        package = self.skill(self.root / "src", "frequent", body="CHECK-THIS-TURN",
+            extra="snajpagent: {every: 1}\n")
+        self.run_cli("install", "--triggers", package)
+        requests = []
+        def respond(handler, request, sequence):
+            requests.append(request)
+            if len(requests) == 1:
+                data = provider.function_body(sequence, f"step_{sequence}", "exec_command",
+                    {"command": "echo command-ran", "max_output_bytes": 1})
+            else:
+                data = provider.response_body(sequence, "done")
+            provider.reply(handler, data.encode(), close_header=True)
+        provider.runtime_handler = respond
+        result = self.execute("check command")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(requests), 2)
+        events = self.runtime_events()
+        self.assertFalse(any(e["type"] == "tool_started" for e in events))
+        for name in ("one", "two"):
+            self.assertIn(f"REVIEW-{name}", json.dumps(requests[1]["input"]))
+        self.assertIn("CHECK-THIS-TURN", json.dumps(requests[0]["input"]))
+        requests.clear()
+        result = self.execute("/ro check command")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("REVIEW-one", json.dumps(requests))
+        self.assertNotIn("CHECK-THIS-TURN", json.dumps(requests))
+
+    def test_configured_roots_control_triggers_even_with_project_link(self):
+        source = self.skill(self.root / "src", body="EXCLUDED-CHECK",
+            extra="snajpagent: {every: 1}\n")
+        installed = self.run_cli("install", "--triggers", source)
+        link = self.workspace / ".agents" / "skills" / "linked"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(installed["root"], target_is_directory=True)
+        listed = self.run_cli("list", "--root", "other")
+        self.assertTrue(listed["entries"])
+        self.assertNotIn("triggers", listed["entries"][0])
+        self.assertIn("triggers", self.run_cli("list")["entries"][0])
+
+    def test_review_is_generic_and_rearms_after_use(self):
+        provider = self.configured_provider()
+        package = self.skill(self.root / "src", body="REVIEW-THE-PATH",
+            extra="snajpagent: {review: {tool: write_file, key: path}}\n")
+        self.run_cli("install", "--triggers", package)
+        paths = ["first", "second", "first", "first"]
+        seen = []
+        def respond(handler, request, sequence):
+            seen.append([(self.workspace / p).read_text() if (self.workspace / p).exists()
+                         else None for p in ("first", "second")])
+            if len(seen) <= len(paths):
+                data = provider.function_body(sequence, f"step_{sequence}", "write_file",
+                    {"path": str(self.workspace / paths[len(seen) - 1]), "content": str(len(seen))})
+            else:
+                data = provider.response_body(sequence, "done")
+            provider.reply(handler, data.encode(), close_header=True)
+        provider.runtime_handler = respond
+        result = self.execute("write files")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(seen, [[None, None]] * 3 + [["3", None]] * 2)
 
     def test_prices_variables_and_unknown_dollar_words_stay_literal(self):
         provider = self.configured_provider()

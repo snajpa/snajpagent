@@ -7874,6 +7874,56 @@ Use skills --help for syntax and --json for machine-readable reports. --dotdir
 selects storage, --config selects normal configuration, --cwd supplies project
 lookup context and --root DIR overrides application roots for that invocation.
 See examples/skills/skill-authoring for an authoring workflow.
+.SS "Trigger skill guidance"
+Add a snajpagent mapping to the YAML header of SKILL.md. Choose either entry
+or both. This example checks progress every 12 requests and asks for a review
+before a model blocks a goal, except for timer waits.
+.PP
+.nf
+snajpagent:
+  every: 12
+  review:
+    tool: update_goal
+    match: {action: block}
+    except: {wait_for: timer}
+    key: id
+.fi
+.PP
+Write the check in the skill body. Keep it short: the model receives the body
+at each checkpoint. Review the package before opting in. From the shell:
+.PP
+.nf
+snajpagent skills validate /absolute/source/my-skill
+snajpagent skills install --triggers /absolute/source/my-skill
+snajpagent skills list
+snajpagent skills update --triggers my-skill
+.fi
+.PP
+Look for [triggers] beside the installed ID. Each install or update requires
+--triggers to opt in that version. To turn triggers off, update from a reviewed
+source without the flag or remove the installation. Keep the selected managed
+root in the configured search path. A changed instruction digest deactivates the
+triggers; inspect the source and update to select a new version. Project copies
+and manual activation do not enable triggers. Existing task snapshots keep
+their own instructions. Triggers apply across writable turns in this dotdir.
+.PP
+.B every
+accepts a positive number of response cycles. Guidance appears in the first
+request of each turn and at that interval thereafter (1, 13, 25 in the example).
+It uses the regular request and adds no background work. Idle time sends nothing.
+.PP
+.B review
+requires an exact tool name. All fields in match must equal the corresponding
+string arguments. The optional except mapping excludes a proposal when all
+its fields match. Omit both maps to cover every proposal for that tool.
+.PP
+The first matching proposal returns the skill text with status not_run. The
+model can do something else or propose the call again in a later response.
+Normal checks still apply. The optional key names one argument that separates
+pending reviews, such as a path or goal ID. Missing and null keys share a slot.
+One retry consumes the review. New steering, a new turn and an owner restart
+clear pending reviews. A review guides the model; it grants no access, runs no
+scripts and cannot certify that the model followed the instructions.
 .SS "Authority and migration"
 Skill instructions follow current user instructions and runtime rules. Package
 presence, allowed-tools and dependency metadata grant no permissions, install no

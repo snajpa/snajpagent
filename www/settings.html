@@ -76,6 +76,11 @@ shell = /bin/bash</code></pre>
       packages. Inspect one with <code>/skills show ID</code>. Choose a trusted package, then use
       <code>/skills use ID -- REQUEST</code>. Check <code>/skills</code> for loaded guidance and
       <code>/skills clear ID</code> to unload it.</p>
+    <p>For a recurring check, put the instructions in a short skill and set
+      <code>snajpagent: {every: 12}</code> in its YAML header. Review the package, then run
+      <code>snajpagent skills install --triggers DIR</code>. The first request of a writable
+      turn and every twelfth request after it include the guidance. See
+      <a href="manual.html#Trigger_skill_guidance">tool-call reviews and updates</a>.</p>
     <h2 id="mcp">Connect an external tool</h2>
     <p>A skill supplies instructions. A Model Context Protocol (MCP) server supplies callable tools.
       Review the server, data access and tool policy before adding the

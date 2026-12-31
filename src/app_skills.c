@@ -50,6 +50,74 @@ snag_app_skills_refresh(struct app_state *app, char *error, size_t size)
 }
 
 static bool
+matches(const json_t *arguments, json_t *fields)
+{
+    const char *key;
+    json_t *value;
+    json_object_foreach(fields, key, value) {
+        if (!json_equal(json_object_get(arguments, key), value)) return false;
+    }
+    return true;
+}
+
+/* Group all matching skills into a single review. Only a later model response
+ * may consume it, once, for the same set of installed generations and keys.
+ * This is a prompt, never permission to bypass normal admission or validation. */
+int
+snag_app_skill_review(struct app_state *app, const struct snag_response_item *call,
+    json_t **result, char *error, size_t size)
+{
+    if (app->session.active_read_only) return 0;
+    const json_t *entries = json_object_get(app->session.skills_catalog, "triggered");
+    json_t *identity = NULL, *arguments = NULL;
+    struct snag_buf text = {.max = SNAG_MAX_EVENT_LINE};
+    int rc = -1;
+    for (size_t i = 0; i < json_array_size(entries); ++i) {
+        const json_t *entry = json_array_get(entries, i);
+        const json_t *spec = json_object_get(entry, "triggers");
+        const json_t *review = json_object_get(spec, "review");
+        if (!review || strcmp(call->name, snag_json_string(review, "tool"))) continue;
+        if (!arguments && !(arguments = snag_response_arguments(call))) goto out;
+        json_t *except = json_object_get(review, "except");
+        if (!matches(arguments, json_object_get(review, "match")) ||
+            (except && matches(arguments, except))) continue;
+        if (!identity) {
+            identity = json_array();
+            if (!identity || snag_buf_printf(&text,
+                "Tool not run. Review this proposal before deciding what to do next. "
+                "If still appropriate, a later response can propose it again.") < 0) goto out;
+        }
+        const char *key = snag_json_string(review, "key");
+        json_t *value = key ? json_object_get(arguments, key) : NULL;
+        if (json_array_append_new(identity, json_pack("[s,s,O]", snag_json_string(entry, "id"),
+                snag_json_string(json_object_get(entry, "provenance"), "generation"),
+                value ? value : json_null())) < 0 ||
+            snag_skill_reminder(&text, entry, error, size) < 0) goto out;
+    }
+    if (identity) {
+        char digest[SNAG_SHA256_HEX_LEN + 1u];
+        if (snag_json_digest(identity, digest) < 0) goto out;
+        if (!app->skill_reviews && !(app->skill_reviews = json_object())) goto out;
+        const json_t *prior = json_object_get(app->skill_reviews, digest);
+        if (prior && json_integer_value(prior) < app->session.active_cycle) {
+            json_object_del(app->skill_reviews, digest);
+        } else {
+            if (json_object_set_new(app->skill_reviews, digest,
+                    json_integer(app->session.active_cycle)) < 0 ||
+                snag_buf_terminate(&text) < 0) goto out;
+            *result = snag_tool_result("not_run", "rule_rejected", (char *)text.data, -1, 0u);
+            if (!*result) goto out;
+        }
+    }
+    rc = 0;
+out:
+    json_decref(identity);
+    json_decref(arguments);
+    snag_buf_free(&text);
+    return rc;
+}
+
+static bool
 same_slot(const struct snag_session *session, const json_t *entry, const json_t *replacement)
 {
     return snag_skill_in_scope(session, entry) &&

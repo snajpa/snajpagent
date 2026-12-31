@@ -284,7 +284,8 @@ receipt_for(const json_t *settings, const char *target, const char **name)
 
 json_t *
 snag_skills_manage(const char *dotdir, const char *action, const char *target,
-    const char *git_source, const char *ref, const char *subdir, char *error, size_t size)
+    const char *git_source, const char *ref, const char *subdir, bool triggers,
+    char *error, size_t size)
 {
     bool install = !strcmp(action, "install");
     bool remove = !strcmp(action, "remove");
@@ -427,6 +428,15 @@ snag_skills_manage(const char *dotdir, const char *action, const char *target,
     }
     snag_buf_free(&id);
     if (!result) goto done;
+    if (triggers) {
+        if (!json_object_get(json_object_get(skill, "metadata"), "snajpagent") ||
+            !json_is_true(json_object_get(skill, "implicit"))) {
+            (void)snag_errorf(error, size,
+                "--triggers requires snajpagent triggers and implicit invocation");
+            goto done;
+        }
+        if (json_object_set_new(result, "triggers", json_true()) < 0) goto done;
+    }
 publish:
     local = snag_open_inspect_path(NULL, dotdir);
     if (local < 0 || snag_directory_lock_acquire(local, &lock) < 0) goto done;

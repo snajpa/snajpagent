@@ -111,6 +111,7 @@ snag_skills_main(int argc, char **argv)
     const char *ref = NULL;
     const char *subdir = NULL;
     bool compact = false;
+    bool triggers = false;
     bool help = false;
     bool seen_command = false;
     size_t offset = 0;
@@ -119,6 +120,7 @@ snag_skills_main(int argc, char **argv)
     for (int i = 0; i < argc; ++i) {
         const char *arg = argv[i];
         if (!strcmp(arg, "--help")) help = true;
+        else if (!strcmp(arg, "--triggers")) triggers = true;
         else if (!strcmp(arg, "--json")) compact = true;
         else if ((!strcmp(arg, "--dotdir") || !strcmp(arg, "--config") ||
             !strcmp(arg, "--cwd") ||
@@ -146,7 +148,7 @@ snag_skills_main(int argc, char **argv)
         } else if (!operand && arg[0] != '-') operand = arg;
         else goto usage;
     }
-    if (help) goto usage;
+    if (help || (triggers && !snag_string_in(command, "install update"))) goto usage;
     char *cwd = cwd_arg ? strdup(cwd_arg) : snag_realpath(".");
     const char *home = getenv("HOME");
     char *dotdir = dotdir_arg ? strdup(dotdir_arg) :
@@ -176,7 +178,7 @@ snag_skills_main(int argc, char **argv)
         if (!roots || json_object_set_new(settings, "roots", roots) < 0) goto done;
     }
     if (!strcmp(command, "install") || !strcmp(command, "update") || !strcmp(command, "remove")) {
-        result = snag_skills_manage(dotdir, command, operand, git, ref, subdir,
+        result = snag_skills_manage(dotdir, command, operand, git, ref, subdir, triggers,
             error, sizeof(error));
     } else if (!strcmp(command, "validate")) {
         if (!operand) goto done;
@@ -246,6 +248,7 @@ usage:
         "       snajpagent skills [OPTIONS] install DIR|update ID|remove ID\n"
         "       snajpagent skills [OPTIONS] install --git SOURCE [--ref REF] [--subdir PATH]\n"
         "options: --dotdir DIR --config FILE --cwd DIR --root DIR --json\n"
+        "install and update: --triggers  enable this generation's skill triggers\n"
         "list and refresh: --query TEXT --offset N --limit N\n");
     return help ? 0 : 2;
 }

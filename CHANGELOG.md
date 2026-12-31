@@ -9,6 +9,9 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Set checkpoints in a skill. Use `skills install --triggers DIR` to send its
+  guidance at a response interval or before a matching tool call.
+
 ## 0.99.13 — December 31, 2026
 
 - Connect to a local SPICE console at `127.0.0.1:PORT`. Use a private Unix

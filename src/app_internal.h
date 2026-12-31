@@ -177,6 +177,7 @@ struct app_state {
     uint64_t input_generation;
     bool interrupt_requested;
     bool goal_armed;
+    json_t *skill_reviews; /* Pending one-use review cycles, local to this turn. */
     /* Process-local delivery latch. Compaction/resume/capacity recovery only
      * adds orientation to the next real provider request; it never starts one. */
     enum snag_history_orientation history_orientation;
@@ -363,6 +364,8 @@ int snag_app_running_tool(struct app_state *, const struct snag_response_item *,
     const struct snag_credential *, json_t **, char *, size_t);
 int snag_app_skills_command(struct app_state *, const char *, bool *);
 int snag_app_skills_refresh(struct app_state *, char *, size_t);
+int snag_app_skill_review(struct app_state *, const struct snag_response_item *, json_t **,
+    char *, size_t);
 json_t *snag_app_skills_catalog(struct app_state *, const char *, const json_t *, char *, size_t);
 int snag_app_work_context_tool(struct app_state *, const struct snag_response_item *, json_t **,
     char *, size_t);

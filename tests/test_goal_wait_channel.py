@@ -78,7 +78,11 @@ class WaitChannelTests(unittest.TestCase):
             body = self.provider.response_body(sequence, 'unexpected continuation')
         elif index < len(self.steps):
             name, arguments = self.steps[index]
-            body = self.provider.function_body(sequence, f'wait_call_{sequence}', name, arguments)
+            if isinstance(arguments, list):
+                body = self.provider.functions_body(sequence, [
+                    (f'wait_call_{sequence}_{i}', name, arg) for i, arg in enumerate(arguments)])
+            else:
+                body = self.provider.function_body(sequence, f'wait_call_{sequence}', name, arguments)
         elif index == len(self.steps) or index > len(self.steps) + 1:
             body = self.provider.response_body(sequence, 'WAIT_DONE')
         else:
@@ -136,6 +140,58 @@ class WaitChannelTests(unittest.TestCase):
         self.send(child, '/goal finish the fixture', 'WAIT_DONE')
         child.until(('idle: goal blocked, waiting for ' + wait_for).encode(), 10)
         return child
+
+    def review_skill(self):
+        package = self.root / 'recheck'
+        package.mkdir()
+        (package / 'SKILL.md').write_text(
+            '---\nname: recheck\ndescription: Check a proposal\nsnajpagent:\n'
+            '  review:\n    tool: update_goal\n    match: {action: block}\n'
+            '    except: {wait_for: timer}\n    key: id\n---\n'
+            'CHECK-EXISTING-ROUTES before stopping.\n')
+        self.install(package)
+
+    def install(self, package):
+        result = subprocess.run([BINARY, 'skills', '--dotdir', self.state,
+            'install', '--triggers', package], cwd=self.root, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_review_defers_only_matching_proposals_even_in_one_batch(self):
+        self.review_skill()
+        proposal = {'action': 'block', 'text': 'ask someone', 'wait_for': 'operator'}
+        self.steps = [('update_goal', [proposal, proposal]), ('get_cwd', {}),
+                      ('update_goal', dict(proposal, text='checked; only user can sign in'))]
+        child = self.start()
+        self.send(child, '/goal check available routes', 'WAIT_DONE')
+        child.until(b'idle: goal blocked, waiting for operator', 10)
+        _, events = self.events()
+        blocked, = (e for e in events if e['type'] == 'goal_blocked')
+        self.assertEqual(blocked['data']['reason'], 'checked; only user can sign in')
+        self.assertNotIn('CHECK-EXISTING-ROUTES', json.dumps(self.requests[0]))
+        outputs = [item['output'] for item in self.requests[1]['input']
+                   if item.get('type') == 'function_call_output']
+        self.assertEqual(len(outputs), 2)
+        for output in outputs:
+            self.assertIn('CHECK-EXISTING-ROUTES', json.dumps(output))
+        self.assertEqual(sum(e['type'] == 'tool_started' for e in events), 2)
+
+    def test_review_can_continue_without_blocking(self):
+        self.review_skill()
+        self.steps = [('update_goal', {'action': 'block', 'text': 'no room',
+                                       'wait_for': 'external: spare capacity'}),
+                      ('get_cwd', {}), ('update_goal', {'action': 'complete'})]
+        child = self.start()
+        self.send(child, '/goal use existing resources', 'WAIT_DONE')
+        child.until_after(b'WAIT_DONE', b'READY>', 10)
+        _, events = self.events()
+        self.assertFalse(any(e['type'] == 'goal_blocked' for e in events))
+        self.assertTrue(any(e['type'] == 'goal_completed' for e in events))
+        self.assertIn('CHECK-EXISTING-ROUTES', json.dumps(self.requests[1]))
+
+    def test_review_exception_is_skill_defined(self):
+        self.review_skill()
+        self.block('timer')
+        self.assertNotIn('CHECK-EXISTING-ROUTES', json.dumps(self.requests))
 
     def test_irc_wait_is_named_in_notice_status_and_resumed_context(self):
         wait_for = 'irc: team.example:6697/secretary'

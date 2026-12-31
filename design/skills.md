@@ -118,6 +118,33 @@ Vendor hooks, model names, contexts and subagent declarations are metadata: read
 or activating a skill does not execute them or silently select another model.
 Scripts use ordinary managed command tools.
 
+## Triggered guidance
+
+A package can declare `snajpagent.every` and `snajpagent.review` in its YAML
+frontmatter. The shell's `skills install --triggers` or `skills update --triggers`
+selects that exact managed generation. Bare installs and updates leave its
+triggers off. Discovery checks the receipt's canonical location, instruction
+digest and implicit invocation policy. Project lookup priority affects manual
+selection only. Triggered instructions use the current catalog, independently of
+any manually pinned snapshots. Keep the application root in `[skills].roots`.
+
+`every: N` adds the body to the current controller snapshot on request cycles
+1, 1+N, … of each writable turn. Cycle and turn distinguish repeated checkpoints
+through snapshot deduplication. Rebuilding the same request preserves the
+schedule. No timer, additional model or command runs to detect a condition.
+
+`review` selects an exact tool name and optional `match` and `except` maps of
+string arguments. A match returns all applicable skills as a single `not_run`
+result before tool admission. The model may change course. A later response in
+the turn can try once under normal validation, keyed by the matching managed
+generations and each skill's optional `key` argument value. Other key values
+remain separate. Duplicate proposals in the same response cannot consume a new
+review. Steering, a new turn or a fresh owner clears pending reviews. This is a
+prompting mechanism; enforce permissions with the existing access controls.
+
+See the [authoring example](../examples/skills/skill-authoring/SKILL.md) and
+`tests/skills.py` and `tests/test_goal_wait_channel.py` for executable cases.
+
 ## Using existing workflows
 
 Start by reading the actual project or harness entrypoint and follow its pointers.

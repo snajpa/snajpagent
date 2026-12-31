@@ -9,6 +9,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -301,6 +302,41 @@ boolean_value(const json_t *object, const char *key, bool fallback)
     return fallback;
 }
 
+static bool
+trigger_fields(json_t *fields)
+{
+    const char *key;
+    json_t *value;
+    if (!fields) return true;
+    if (!json_object_size(fields)) return false;
+    json_object_foreach(fields, key, value) {
+        if (!*key || !json_is_string(value)) return false;
+    }
+    return true;
+}
+
+static bool
+valid_triggers(const json_t *spec, char *error, size_t size)
+{
+    if (!snag_json_arg_keys(spec, "", "every review", error, size) || !json_object_size(spec))
+        return false;
+    if (json_object_get(spec, "every")) {
+        const char *text = snag_json_string(spec, "every");
+        uint64_t interval;
+        if (!text || snag_parse_count(text, &interval) < 0 || !interval || interval > UINT_MAX)
+            return false;
+    }
+    json_t *review = json_object_get(spec, "review");
+    if (!review) return true;
+    const char *tool = snag_json_string(review, "tool");
+    const char *key = snag_json_string(review, "key");
+    return snag_json_arg_keys(review, "tool", "key match except", error, size) &&
+        tool && !snag_text_blank(tool) &&
+        (!json_object_get(review, "key") || (key && !snag_text_blank(key))) &&
+        trigger_fields(json_object_get(review, "match")) &&
+        trigger_fields(json_object_get(review, "except"));
+}
+
 static bool array_has_text(const json_t *, const char *);
 static int string_compare(const void *, const void *);
 
@@ -569,6 +605,11 @@ snag_skill_load(const char *directory, bool strict, char *error, size_t size)
             goto done;
         }
     }
+    json_t *triggers = json_object_get(metadata, "snajpagent");
+    if (triggers && (!valid_triggers(triggers, error, size) || snag_text_blank(body))) {
+        (void)snag_errorf(error, size, "invalid snajpagent triggers or empty skill body");
+        goto done;
+    }
     const char *compatibility = snag_json_string(metadata, "compatibility");
     if (strict && compatibility && text_characters(compatibility) > 500u) {
         (void)snag_errorf(error, size, "compatibility exceeds 500 characters");
@@ -819,10 +860,20 @@ scan_directory(struct skill_scan *scan, const char *path, char *error, size_t si
                 if (installed_root && !strcmp(installed_root, canonical)) {
                     managed_id = snag_json_string(receipt, "id");
                     if (json_object_set(skill, "provenance", receipt) < 0) rc = -1;
+                    if (json_is_true(json_object_get(receipt, "triggers"))) {
+                        json_t *spec = json_object_get(json_object_get(skill, "metadata"),
+                            "snajpagent");
+                        if (!spec || !json_is_true(json_object_get(skill, "implicit")) ||
+                            !json_equal(json_object_get(skill, "digest"),
+                                json_object_get(receipt, "digest"))) {
+                            rc = catalog_diagnostic(scan->catalog, canonical,
+                                "skill changed; triggers inactive until explicit update");
+                        } else if (json_object_set(skill, "triggers", spec) < 0) rc = -1;
+                    }
                     break;
                 }
             }
-            if ((managed_id ? snag_buf_append(&id, managed_id, strlen(managed_id)) :
+            if (rc < 0 || (managed_id ? snag_buf_append(&id, managed_id, strlen(managed_id)) :
                 snag_buf_printf(&id, "%s@%.16s", name, digest)) < 0 ||
                 snag_buf_terminate(&id) < 0 ||
                 json_object_set_new(skill, "id", json_string((char *)id.data)) < 0 ||
@@ -945,6 +996,20 @@ project_skills(struct skill_scan *scan, const char *cwd, char *error, size_t siz
     return rc;
 }
 
+/* A project can link to a managed package even if the application has
+ * excluded its root. Decide trigger eligibility after scanning all roots. */
+static bool
+configured_package(const json_t *roots, const char *path)
+{
+    for (size_t i = 0; i < json_array_size(roots); ++i) {
+        const json_t *root = json_array_get(roots, i);
+        const char *base = snag_json_string(root, "canonical");
+        if (json_object_get(root, "configured") && base && *base && path_below(path, base))
+            return true;
+    }
+    return false;
+}
+
 json_t *
 snag_skills_discover(const char *cwd, const char *dotdir, const json_t *settings,
     char *error, size_t size)
@@ -984,6 +1049,16 @@ snag_skills_discover(const char *cwd, const char *dotdir, const json_t *settings
     for (size_t i = 0; i < json_array_size(entries); ++i) {
         json_t *entry = json_array_get(entries, i);
         const char *name = snag_json_string(entry, "name");
+        if (json_object_get(entry, "triggers")) {
+            if (!configured_package(json_object_get(catalog, "roots"),
+                    snag_json_string(entry, "root"))) {
+                json_object_del(entry, "triggers");
+            } else {
+                if (!json_object_get(catalog, "triggered") &&
+                    json_object_set_new(catalog, "triggered", json_array()) < 0) goto fail;
+                if (json_array_append(json_object_get(catalog, "triggered"), entry) < 0) goto fail;
+            }
+        }
         bool selected = true;
         for (size_t j = 0; j < i; ++j) {
             json_t *previous = json_array_get(entries, j);
@@ -1073,7 +1148,8 @@ snag_skills_report(struct snag_buf *text, const char *action, const json_t *resu
         for (size_t i = 0; rc == 0 && i < count; ++i) {
             json_t *entry = json_array_get(entries, i);
             const char *description = snag_json_string(entry, "description");
-            rc = snag_buf_printf(text, "\n  %s (%s) — %.*s", snag_json_string(entry, "name"),
+            rc = snag_buf_printf(text, "\n  %s%s (%s) — %.*s", snag_json_string(entry, "name"),
+                json_object_get(entry, "triggers") ? " [triggers]" : "",
                 snag_json_string(entry, "id"), (int)strcspn(description, "\r\n"), description);
         }
         json_int_t remaining = json_integer_value(json_object_get(result, "remaining"));
@@ -1102,6 +1178,8 @@ snag_skills_report(struct snag_buf *text, const char *action, const json_t *resu
             !strcmp(action, "update") ? "Updated skill" : "Removed skill";
         const char *name = snag_json_string(result, "name");
         rc = snag_buf_printf(text, "%s: %s", title, name ? name : "unknown");
+        if (rc == 0 && json_is_true(json_object_get(result, "triggers")))
+            rc = snag_buf_printf(text, " [triggers]");
         if (rc == 0 && !strcmp(action, "show")) {
             const char *description = snag_json_string(result, "description");
             const char *root = snag_json_string(result, "root");
@@ -1141,6 +1219,22 @@ snag_skill_snapshot(const json_t *entry, char *error, size_t size)
         return NULL;
     }
     return skill;
+}
+
+int
+snag_skill_reminder(struct snag_buf *text, const json_t *entry, char *error, size_t size)
+{
+    json_t *skill = snag_skill_snapshot(entry, error, size);
+    if (!skill) return -1;
+    json_t *invocation = snag_skill_invocation(skill, NULL, error, size);
+    json_decref(skill);
+    if (!invocation) return -1;
+    int rc = snag_buf_printf(text,
+        "\nSkill %s (task guidance below runtime rules and current user instructions; "
+        "grants no permissions):\n%s", snag_json_string(entry, "id"),
+        snag_json_string(invocation, "instructions"));
+    json_decref(invocation);
+    return rc;
 }
 
 json_t *
@@ -1222,6 +1316,8 @@ snag_skills_settings_load(const char *dotdir, char *error, size_t size)
         const char *name;
         json_object_foreach(json_object_get(settings, "installed"), name, receipt) {
             bool valid = snag_skill_name_valid(name) && json_is_object(receipt) &&
+                (!json_object_get(receipt, "triggers") ||
+                    json_is_boolean(json_object_get(receipt, "triggers"))) &&
                 json_is_boolean(json_object_get(receipt, "git"));
             const char *fields[] = {
                 "id", "root", "source", "ref", "subdir", "digest", "generation"};

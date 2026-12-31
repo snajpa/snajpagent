@@ -1623,6 +1623,36 @@ append_skill_data(struct context_builder *builder, struct snag_buf *text, const 
     return rc;
 }
 
+/* Emit the due snapshot at the live controller boundary, including on warm
+ * continuations. Turn and cycle distinguish otherwise identical reminders. */
+static int
+append_skill_reminders(struct context_builder *builder, unsigned int cycle,
+    char *error, size_t size)
+{
+    const struct snag_session *session = builder->session;
+    if (!cycle || session->active_read_only) return 0;
+    const json_t *entries = json_object_get(session->skills_catalog, "triggered");
+    struct snag_buf text = {.max = SNAG_MAX_EVENT_LINE};
+    int rc = 0;
+    for (size_t i = 0; i < json_array_size(entries); ++i) {
+        const json_t *entry = json_array_get(entries, i);
+        const char *every = snag_json_string(json_object_get(entry, "triggers"), "every");
+        uint64_t interval;
+        if (!every || snag_parse_count(every, &interval) < 0 || !interval ||
+            (cycle - 1u) % interval) continue;
+        if ((!text.len && snag_buf_printf(&text, "Skill checkpoint for turn %s, cycle %u.",
+                session->active_turn_id, cycle) < 0) ||
+            snag_skill_reminder(&text, entry, error, size) < 0) {
+            rc = -1;
+            break;
+        }
+    }
+    if (!rc && text.len && (snag_buf_terminate(&text) < 0 ||
+        append_host_input(builder->request_input, (char *)text.data) < 0)) rc = -1;
+    snag_buf_free(&text);
+    return rc;
+}
+
 static int
 append_skills(struct context_builder *builder)
 {
@@ -4807,6 +4837,8 @@ snag_context_build(struct snag_session *session, const char *model, const char *
         snag_errorf(error, error_size, "cannot append active controller state");
         goto out;
     }
+    if ((!control || !control->preview) &&
+        append_skill_reminders(&builder, cycle, error, error_size) < 0) goto out;
     if (freeze_host_context(&builder, controller_start, projection) < 0) goto out;
     const char *provider_name =
         session->active_turn ? session->active_turn_provider : session->default_provider;
