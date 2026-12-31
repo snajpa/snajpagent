@@ -23,13 +23,14 @@ Wine against a local provider fixture. Tests covered BusyBox pipelines,
 session aliases, policy switches, pinned SSH commands, a changed host key,
 binary SFTP copies, VNC screenshots and clicks directly and over SSH,
 private files, IPMI power status and control refusal. With control enabled,
-the simulator handled power changes and a one-time network boot. QEMU supplied
+the simulator handled power changes and a one-time network boot. A console
+test exchanged Serial-over-LAN input and output and exited with `~.`. QEMU supplied
 a loopback SPICE display, keyboard, USB CD and WebDAV channels. Separate
 WebDAV tests exercised reads, writes, interruption and withdrawal. OpenIPMI
 answered LAN and LAN+ suite 3 queries; pyghmi answered suite 17.
 
 Run `python3 tests/windows_machines.py /path/to/snajpagent.exe` with an
-isolated Wine prefix. The complete run needs a non-root test user, OpenSSH,
+isolated Wine prefix. The complete run needs Python 3.11 or newer, a non-root user, OpenSSH,
 pyghmi and `SNAJPAGENT_TEST_QEMU` set to a SPICE-enabled QEMU executable.
 For temporary directories on Wine's C: drive, set `WIN_TEST_DRIVE=C:` and
 both `WIN_TEST_ROOT` and `TMPDIR` to the absolute path of `$WINEPREFIX/drive_c`.

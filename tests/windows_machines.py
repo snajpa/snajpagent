@@ -8,12 +8,17 @@ loopback OpenSSH fixture (run as an unprivileged user with a passwd entry).
 import json
 import os
 from pathlib import Path
+import pty
 import pwd
+import re
+import select
 import socket
 import subprocess
 import sys
 import tempfile
+import termios
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -229,6 +234,46 @@ class Machines(unittest.TestCase):
         self.assertEqual(bmc.lab.boot, 'network')
         self.run_exe('ipmi', *self.args, 'lab', 'power', 'off')
         self.assertEqual(bmc.lab.power, 'off')
+        private(self.ini, (bmc.profile + 'privilege=admin\nsol=true\n').encode())
+        self.serial(bmc.lab)
+
+    def serial(self, lab):
+        # This peer negotiates a one-byte SOL payload. Exercise the console
+        # rather than piping input, which the operator-only command rejects.
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        termios.tcsetwinsize(slave, (24, 120))
+        proc = subprocess.Popen([*EXE, 'ipmi', *self.args, 'lab', 'sol', 'activate'],
+                                cwd=self.root, env=dict(self.env, TERM='xterm-256color'),
+                                stdin=slave, stdout=slave, stderr=slave)
+        self.addCleanup(ssh_fixture.stop, proc)
+        received = bytearray()
+
+        def until(text):
+            # Wine may reposition the cursor after every character.
+            end = time.monotonic() + 12
+            while time.monotonic() < end:
+                if select.select([master], [], [], .2)[0]:
+                    chunk = os.read(master, 16384)
+                    if b'\x1b[6n' in chunk:
+                        os.write(master, b'\x1b[1;1R')
+                    received.extend(chunk)
+                    plain = re.sub(rb'\x1b\[[0-9;?]*[a-zA-Z]', b'', received)
+                    if text in plain.replace(b' ', b''):
+                        return
+                elif proc.poll() is not None:
+                    break
+            self.fail(f'No {text!r} from SOL, exit={proc.poll()}')
+
+        until(b'forhelp]')
+        time.sleep(.25)  # The controller banner precedes the switch to raw input.
+        os.write(master, b'ping\r')
+        self.assertTrue(lab.ready.wait(6), (proc.poll(), lab.received))
+        lab.sol.send_data(b'console reply\r\n')
+        until(b'consolereply')
+        os.write(master, b'~.')
+        self.assertEqual(proc.wait(8), 0)
 
 
 if __name__ == '__main__':

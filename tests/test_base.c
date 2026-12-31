@@ -2248,7 +2248,9 @@ test_console_keys(struct snag_term_host *host)
         while (used < cases[i].size) {
             char bytes[4];
             assert(snag_term_input_wait(host, SNAG_WAKE_INVALID, 0) & SNAG_TERM_WAIT_INPUT);
-            ssize_t n = snag_term_input_read(host, bytes, sizeof(bytes));
+            size_t capacity = cases[i].key == VK_UP ? 1u : sizeof(bytes);
+            ssize_t n = snag_term_input_read(host, bytes, capacity);
+            assert(n <= (ssize_t)capacity);
             assert(n > 0 && (size_t)n <= cases[i].size - used);
             assert(!memcmp(bytes, cases[i].bytes + used, (size_t)n));
             used += (size_t)n;

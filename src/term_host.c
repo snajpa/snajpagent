@@ -1163,8 +1163,10 @@ snag_term_input_native_read(struct snag_term_host *host, void *buffer, size_t si
         errno = error == ERROR_NO_DATA ? EAGAIN : error == ERROR_INVALID_HANDLE ? EBADF : EIO;
         return -1;
     }
-    if (size < 4u) return snag_errno(EINVAL);
+    /* Raw keys retain unsent UTF-8 bytes between reads. An IPMI console
+     * can negotiate room for just one byte after the SOL header. */
     if (!(mode & ENABLE_LINE_INPUT)) return read_keys(host, input, buffer, size);
+    if (size < 4u) return snag_errno(EINVAL);
     size_t capacity = (size - prefix) / 3u;
     if (capacity > 256u) capacity = 256u;
     if (prefix) wide[0] = host->input_high;

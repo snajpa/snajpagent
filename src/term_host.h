@@ -103,7 +103,8 @@ int snag_term_input_raw(struct snag_term_host *host, bool flush);
 int snag_term_input_hidden(struct snag_term_host *host);
 int snag_term_input_restore(struct snag_term_host *host, bool flush);
 int snag_term_input_flush(struct snag_term_host *host);
-/* Buffer capacity is at least four bytes; incomplete UTF-16 returns EAGAIN. */
+/* Cooked console reads need at least four bytes. Raw keys can be read one
+ * byte at a time; incomplete UTF-16 returns EAGAIN. */
 ssize_t snag_term_input_read(struct snag_term_host *host, void *buffer, size_t size);
 /* Native input is reserved for the runtime input worker while redirected
  * input lets the presentation owner keep the existing editor/poll path. */
