@@ -1038,7 +1038,7 @@ parse_remote(struct parse_state *state, const char *key, const char *value)
         json_t *item;
         if (!strcmp(key, "password")) {
             /* Never store the secret in inventory, arguments or session state. */
-            if ((*value != '/' && strncmp(value, "${", 2u)) ||
+            if ((!snag_path_root_len(value) && strncmp(value, "${", 2u)) ||
                 snag_config_add_secret(state->config, value, state->path, NULL, 0u) < 0)
                 return snag_errno(EINVAL);
             struct snag_secret_source *source =

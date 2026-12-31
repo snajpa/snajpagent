@@ -1179,7 +1179,8 @@ snag_open_secret_file(const char *path)
     int fd, saved;
 
     if (!resolved) return -1;
-    fd = snag_open_read(resolved, false);
+    /* TLS and IPMI check the ACL on this same handle. */
+    fd = open_read(-1, resolved, false, false, true);
     saved = errno;
     free(resolved);
     errno = saved;

@@ -49,14 +49,14 @@ filesystem modules enabled. `./configure --without-ipmi` ignores a source
 archive from the environment. `--without-tls` and `--minimal` disable both
 features. Provider HTTPS continues to use libcurl.
 
-Linux, macOS and BSD releases link the client and SFTP parts of libssh
+Linux, macOS, BSD and Windows builds link the client and SFTP parts of libssh
 0.12.2 (LGPL-2.1-or-later) with Mbed TLS. See `nix/ssh.nix` for the source,
 flags and legacy SDK changes. For a local build, `make` detects libssh via
 pkg-config. Configure also checks the headers and SFTP linkage.
 Use `--with-ssh` to require it or `--without-ssh` to omit it.
 Use `SSH_CFLAGS` and `SSH_LIBS` for a nonstandard installation.
 
-Linux and macOS release builds link selected IPMItool sources from
+Linux, macOS and Windows builds link selected IPMItool sources from
 `d62a996c8bad` (BSD-style terms, see `LICENSE_SCOPE`). `nix/ipmi.nix` pins
 the upstream archive and digest. For a local build set `IPMITOOL_ARCHIVE`
 to the verified tarball's absolute path and `WITH_TLS=1`. The make rules
@@ -76,7 +76,7 @@ adapts the packet interface and peer table in `build/wireguard`.
 The worker uses the system TUN or utun device and routing API. No
 WireGuard command, kernel WireGuard driver or lwIP installation is needed.
 
-The linked POSIX VNC client uses Mbed TLS (Apple RSA1 and classic VNC password
+The linked VNC client uses Mbed TLS (Apple RSA1 and classic VNC password
 interop) and libpng/zlib (frame decoding and PNG output). It connects directly
 or through the linked SSH client. Configure probes the three development libraries;
 `--with-vnc` requires them and `--without-vnc` omits the client. Vendored X.Org
@@ -1271,6 +1271,12 @@ Filesystem/ACL, native Unicode console, process jobs/overlapped pipes, ConPTY,
 IRC and provider integration are implemented. Runtime qualification is scoped
 to the actual tested modern guests; the Windows cross build is measured with
 Office disabled (`WITH_OFFICE=0`), and other architectures remain in progress.
+
+Both Windows targets build IPMItool's LAN and LAN+ transports with WinSock.
+Python adapts the extracted sources at build time. The SSH, VNC and SPICE
+clients share the existing Mbed TLS libraries. See the [Windows client
+checks](QUALIFICATION.md#windows-machine-clients-in-development) for the
+development build's runtime coverage.
 
 `make prod-windows-arm64` uses the same recipes with pinned nixpkgs
 `ucrtAarch64`, LLVM 21.1.7 and statically linked winpthreads. Its native PE32+
