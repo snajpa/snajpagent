@@ -1,9 +1,9 @@
 {
   "name": "snajpagent",
   "target": "openbsd-amd64",
-  "version": "0.99.12",
-  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.12/snajpagent-0.99.12-openbsd-amd64",
-  "sha256": "a2791610ff46d40abbf2c1e0bdda6b8fdd404772fa3cd8478c9e4f1bb6e37569",
-  "size": 33900872,
+  "version": "0.99.13",
+  "url": "https://github.com/snajpa/snajpagent/releases/download/0.99.13/snajpagent-0.99.13-openbsd-amd64",
+  "sha256": "0c721a49b3b3f32f16ae8bf3853b95c871b56dbabdca1bca889fe965fb058eff",
+  "size": 33902272,
   "changelog": "https://agent.snajpa.net/downloads.html#changelog"
 }

@@ -901,9 +901,9 @@ assert len(feature_rows) == 14
 rg, = [r for r in feature_rows if "ripgrep" in r["text"]]
 values = [n["text"].strip() for n in nodes if n["tag"] == "td" and n["parents"][-1] is rg]
 assert values == ["Included", "Included", "ARM64 only", "NetBSD 10.1 and OpenBSD 7.9 only"]
-for feature, platforms in {"BusyBox": "1111", "IPMI tools": "1100", "IRC over TLS": "1111",
-                           "SSH and SFTP": "1101", "WireGuard client and server": "1100",
-                           "SPICE consoles": "1111", "VNC desktops": "1101"}.items():
+for feature, platforms in {"BusyBox": "1111", "IPMI tools": "1110", "IRC over TLS": "1111",
+                           "SSH and SFTP": "1111", "WireGuard client and server": "1100",
+                           "SPICE consoles": "1111", "VNC desktops": "1111"}.items():
     row, = [r for r in feature_rows if feature in r["text"]]
     values = [n["text"].strip() for n in nodes if n["tag"] == "td" and n["parents"][-1] is row]
     assert values == ["Included" if bit == "1" else "Unavailable" for bit in platforms], feature
