@@ -2789,7 +2789,7 @@ Reconnect to the running agent through the wrapper:
     snajpagent remote --ssh desk --attach SESSION_ID
 .fi
 .PP
-Omit SESSION_ID to choose from running sessions. The built-in client
+Omit SESSION_ID to choose from running sessions. The POSIX client
 requests a terminal and starts snajpagent on the remote account's PATH.
 Arguments after the name go to the remote program. The account needs a
 POSIX-compatible shell. Put workstation options before --ssh.
@@ -4363,15 +4363,27 @@ Print build identity and exit.  It must stand alone.
 .SH "Remote machines"
 Choose a named endpoint for an SSH login, file copy or VNC desktop.
 Use a WireGuard profile for a system tunnel with network privileges.
-For a local guest with a private Unix socket, go to SPICE VM console.
+For a local guest, go to SPICE VM console.
 .PP
-On Linux and macOS, use IPMI controllers to query a server independently
+On Linux, macOS and Windows builds with IPMI, query a server independently
 of its host operating system.
 Check the destination before making a connection mandatory at startup.
 .SS "Configured machines"
 Linux, macOS and BSD releases include native SSH and VNC clients. Linux
-and macOS also include a WireGuard client and server. For a virtual machine
-with a private display socket, see SPICE VM console.
+and macOS also include a WireGuard client and server.
+.PP
+Windows development builds include SSH commands, SFTP copies, VNC and
+network IPMI. Check for ipmi in the short help. The Windows executables
+in 0.99.12 include BusyBox and SPICE but lack these additional clients.
+Each Windows SSH request opens a new connection. Session aliases work
+without a shared connection. The remote terminal, ssh_tunnel, route and
+required startup connections need a POSIX host.
+.PP
+On Windows, keep configuration and credential files private to your
+account. Use absolute paths with a drive letter and forward slashes, for
+example C:/Users/me/.ssh/desk_ed25519 for identity. Use the remote host's
+absolute path for the other end of a copy. A Windows download needs a new
+or private destination file.
 .PP
 Add trusted machines to config.ini or a drop-in such as
 .BR config.d/20-desk.ini .
@@ -4505,9 +4517,10 @@ names. Use a matching or newer executable to resume a journal with these records
 Set host to a host name or address (bare IPv6), user to the remote account
 and optionally port (default 22). Use the same name rules for user as for
 endpoint. The built-in SSH client uses public keys and ignores ssh_config.
-Set identity to the absolute path of a private key you own (mode 600).
-For an encrypted key, load it in your SSH agent before starting snajpagent
-and omit identity. Without identity, the client tries the agent and default
+Set identity to the absolute path of a private key you own (mode 600 on
+POSIX). On Windows, use a dedicated identity file. On POSIX, you can load
+an encrypted key in your SSH agent before starting snajpagent and omit
+identity. Without identity, the client tries available agents and default
 keys. Authentication never prompts for a password or passphrase.
 .PP
 Put independently verified OpenSSH host key lines in
@@ -4539,7 +4552,7 @@ files and an interrupted copy can leave partial data.
    "local":"/home/me/report.txt","remote":"/tmp/report.txt"}
 .fi
 .SS "IPMI controllers"
-On Linux and macOS, use
+On Linux, macOS and Windows builds with IPMI, use
 .B snajpagent ipmi
 to reach a baseboard management controller (BMC) directly. The command
 and agent tool share the built-in client. Put the controller in a
@@ -4777,7 +4790,7 @@ endpoint with suffix .vnc (desk.vnc here). Use a file owned by the launching
 user with mode 600, without symlinks. For Apple Screen Sharing using RSA1
 set vnc_user and keep the account and password each below 64 UTF-8 bytes.
 For classic VNC password authentication omit vnc_user and use up to eight
-ASCII characters. The client is built into POSIX executables with VNC enabled.
+ASCII characters. The client is built into executables with VNC enabled.
 .PP
 .B vnc
 requires endpoint and action. Each call opens one connection and closes it
@@ -4803,7 +4816,7 @@ the desktop service; check the application state before repeating an action,
 especially after the 45-second timeout. Avoid typing credentials with tools.
 .SS SPICE VM console
 The default build lets the model connect to several VM consoles from one
-session. The model supplies the Unix socket path for each connection.
+session. Supply a private Unix socket path or a local IPv4 loopback port.
 The client runs in the agent process. Standalone builds need no external
 viewer or desktop libraries. Use a 32-bit software display with video
 streaming off. The client requests uncompressed bitmaps and disconnects
@@ -4823,6 +4836,16 @@ VM. Use a 32-bit software display.
 .PP
 .EX
 \-spice unix=on,addr=/run/user/1000/lab/a.sock,disable-ticketing=on,streaming-video=off
+.EE
+.PP
+On a trusted single-user host without Unix sockets, bind QEMU to loopback
+only. The port has no ticket, encryption or per-user access check. Anyone
+with access to the local port can control the VM. Use a private socket on
+shared systems. Example QEMU option and matching tool arguments:
+.PP
+.EX
+\-spice addr=127.0.0.1,port=5930,disable-ticketing=on,streaming-video=off
+{"action":"connect","client":"lab","socket":"127.0.0.1:5930"}
 .EE
 .PP
 For example, give the model the paths for two VMs and ask it to press Down
@@ -4845,9 +4868,11 @@ never redirects input to another VM.
 .TP
 .B connect
 Choose a unique, case-sensitive name of 1 through 63 ASCII letters, digits,
-periods, underscores or hyphens. Supply the absolute
+periods, underscores or hyphens. Set
 .B socket
-path on the machine running the session owner. This returns a full PNG of
+to an absolute socket path on the session owner's machine or to
+127.0.0.1:PORT (decimal 1 through 65535, no leading zeros).
+This returns a full PNG of
 display 0. The first frame can take up to 5 seconds, subject to the tool wait
 limit. Each socket can be open once per owner.
 .TP
@@ -4921,7 +4946,7 @@ typed.
 Read-only turns refuse all SPICE calls. Independent goal turns omit the tool.
 One owner thread per process services all its clients. For connection failures,
 check that the VM exports the requested socket and that the session owner has
-permission to open it. This client uses Unix sockets without ticket prompts.
+permission to open it. For TCP check the loopback address and port.
 .SS SPICE installation media and shared folders
 Use one named client per VM. Check
 .B list
@@ -4932,7 +4957,10 @@ and
 take a canonical absolute
 .B path
 on the session owner's machine. Choose the real path without symlinks,
-dot components or a trailing slash. Keep the owner running while the VM
+dot components or a trailing slash. On Windows, use a path such as
+C:/VM/install.iso. Use long names in shared folders; Windows rejects guest
+names with a colon, tilde, trailing dot or trailing space.
+Keep the owner running while the VM
 uses its media. Unmount media in the guest before removing it.
 .PP
 .B Boot from an ISO.
@@ -10163,7 +10191,7 @@ and
 .BR --without-vm .
 .TP
 .B make WITH_VNC=0
-Omit the POSIX VNC desktop client. Configure detects Mbed TLS, libpng with
+Omit the VNC desktop client. Configure detects Mbed TLS, libpng with
 simplified write support, and zlib.
 .B ./configure \-\-with\-vnc
 requires them;

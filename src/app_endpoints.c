@@ -5,7 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifndef _WIN32
 static json_t *
 copy_state(struct snag_config *config)
 {
@@ -212,4 +211,3 @@ snag_app_endpoints(struct app_state *app, const struct snag_response_item *call,
     free(text);
     return *result ? 0 : -1;
 }
-#endif

@@ -74,7 +74,8 @@ snag_remote_arguments(const struct snag_response_item *call, char *error, size_t
             !snag_json_arg_text(args, "remote", 1u, SNAG_PATH_MAX_BYTES, false, &remote, error,
                 size)) return false;
         if (snag_string_in(snag_json_string(args, "direction"), "upload download") &&
-            *local == '/' && *remote == '/' && !strpbrk(remote, "*?[]{}\\\r\n")) return true;
+            snag_path_root_len(local) && *remote == '/' &&
+            !strpbrk(remote, "*?[]{}\\\r\n")) return true;
         snag_errorf(error, size, "Use upload or download with absolute paths and no remote globs");
         return false;
     }
@@ -197,7 +198,15 @@ ipmi_start(struct snag_child *child, const struct snag_config *config, const jso
         if (secret) {
             size_t length = strlen(secret) + 1u;
             ssize_t sent;
-            do sent = snag_child_write(child, secret, length); while (sent < 0 && errno == EINTR);
+            uint64_t start = snag_monotonic_ms();
+            do {
+                sent = snag_child_write(child, secret, length);
+                if (sent >= 0) break;
+                if (errno == EINTR) continue;
+                if (errno != EAGAIN && errno != EWOULDBLOCK) break;
+                struct snag_child_event event = {child, 2u, SNAG_CHILD_WRITE, 0};
+                if (snag_child_wait(&event, 1u, SNAG_WAKE_INVALID, 20) < 0) break;
+            } while (snag_monotonic_ms() - start < 1000u);
             if (sent != (ssize_t)length) rc = snag_errorf(error, size, "IPMI helper closed");
         }
     }
@@ -392,18 +401,6 @@ http_socket(struct snag_config *config, const char *entry, bool validate)
     return t ? snag_json_string(t->active, name) : NULL;
 }
 
-bool
-snag_remote_required(const struct snag_config *config, const char *alias, const char *name)
-{
-    size_t n = strlen(alias);
-    for (size_t i = 0; i < json_array_size(config->connect); ++i) {
-        const char *s = json_string_value(json_array_get(config->connect, i));
-        if (!strncmp(alias, s, n) && (!s[n] || s[n] == '/') &&
-            (!name || (s[n] && !strcmp(s + n + 1u, name)))) return true;
-    }
-    return false;
-}
-
 int
 snag_remote_route(struct snag_config *config, const struct snag_response_item *call,
     snag_tool_pump_fn pump, void *owner, json_t **result)
@@ -548,6 +545,42 @@ snag_remote_open(struct snag_config *config, const char *alias)
     return *slot && !snag_child_exited(&(*slot)->child);
 }
 
+#else
+/* A Windows request has its own managed worker. There is no shared Unix
+ * control socket, listener or host interface for an alias to own. */
+bool
+snag_remote_open(struct snag_config *config, const char *alias)
+{
+    (void)config;
+    (void)alias;
+    return false;
+}
+
+int
+snag_remote_route(struct snag_config *config, const struct snag_response_item *call,
+    snag_tool_pump_fn pump, void *owner, json_t **result)
+{
+    (void)config;
+    (void)call;
+    (void)pump;
+    (void)owner;
+    *result = snag_tool_result_terminal(false, "Shared connections unavailable on Windows");
+    return *result ? 0 : -1;
+}
+#endif
+
+bool
+snag_remote_required(const struct snag_config *config, const char *alias, const char *name)
+{
+    size_t n = strlen(alias);
+    for (size_t i = 0; i < json_array_size(config->connect); ++i) {
+        const char *s = json_string_value(json_array_get(config->connect, i));
+        if (!strncmp(alias, s, n) && (!s[n] || s[n] == '/') &&
+            (!name || (s[n] && !strcmp(s + n + 1u, name)))) return true;
+    }
+    return false;
+}
+
 /* A name may be pinned by either a required SSH listener or a WireGuard role. */
 bool
 snag_remote_fixed(const struct snag_config *config, const char *alias)
@@ -570,7 +603,6 @@ snag_remote_restore(struct snag_config *config, json_t *saved)
         return 0;
     json_t *state = json_pack("{s:{},s:[]}", "aliases", "connect");
     json_t *aliases = json_object_get(saved, "aliases");
-    json_t *entries = json_object_get(saved, "connect");
     if (!state) return -1;
     config->remote_state = state;
     json_decref(config->remotes);
@@ -586,6 +618,8 @@ snag_remote_restore(struct snag_config *config, json_t *saved)
         if (!profile) json_object_del(config->remotes, key);
         else if (json_object_set_new(config->remotes, key, json_copy(profile)) < 0) return -1;
     }
+#ifndef _WIN32
+    json_t *entries = json_object_get(saved, "connect");
     for (size_t i = 0; i < json_array_size(entries); ++i) {
         json_t *item = json_array_get(entries, i);
         const char *entry = json_string_value(item);
@@ -600,9 +634,11 @@ snag_remote_restore(struct snag_config *config, json_t *saved)
         if (connect_one(config, entry, true, NULL, NULL, detail, sizeof(detail)) < 0) continue;
         if (json_array_append(json_object_get(state, "connect"), item) < 0) return -1;
     }
+#endif
     return 0;
 }
 
+#ifndef _WIN32
 /* A successful reload retires optional listeners whose permission or target
  * changed. Required connections must still be identical before publication. */
 void

@@ -649,9 +649,10 @@ print("PASS: BSD Brotli log2 fallback retains its libm dependency")
 for platform in ("linux", "macos", "windows", "freebsd", "netbsd", "openbsd", "android"):
     recipe = (root / f"nix/{platform}.nix").read_text()
     assert "'WITH_SPICE=1'" in recipe and 'SPICE_LIBS=$(' in recipe, platform
-    if platform != "windows":
-        assert "'WITH_VNC=1'" in recipe and 'VNC_LIBS=$(' in recipe, platform
-    if platform not in ("windows", "android"):
+    assert "'WITH_VNC=1'" in recipe and 'VNC_LIBS=$(' in recipe, platform
+    if platform in ("linux", "macos", "windows"):
+        assert 'IPMITOOL_ARCHIVE=${import ./ipmi.nix' in recipe, platform
+    if platform != "android":
         assert "'WITH_SSH=1'" in recipe and 'lib/libssh.a' in recipe, platform
     if platform in ("linux", "macos"):
         assert 'WIREGUARD_ARCHIVE=${import ./wireguard.nix' in recipe, platform
@@ -664,7 +665,8 @@ assert not re.search(r"\bPRIu64\b", (root / "src/vm.c").read_text())
 # winuser.h reserves IMAGE_BITMAP; old BSDs need the close-on-exec fallback.
 assert not re.search(r"\bIMAGE_BITMAP\b", (root / "src/spice_display.c").read_text())
 vnc_source = (root / "src/vnc.c").read_text()
-assert '#include "fs.h"' in vnc_source and 'snag_fd_cloexec(fd)' in vnc_source
+assert '#include "fs.h"' in vnc_source and 'snag_open_read_security_at(' in vnc_source
+assert 'snag_fd_privacy(' in vnc_source and 'snag_socket_poll(' in vnc_source
 print("PASS: standalone desktop clients link the target crypto library")
 
 linux = (root / "nix/linux.nix").read_text()

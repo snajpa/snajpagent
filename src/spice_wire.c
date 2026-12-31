@@ -54,12 +54,25 @@ open_channel(struct snag_spice *s, struct channel *c, enum channel_kind kind, un
 #else
     struct sockaddr_un addr = {0};
 #endif
-    addr.sun_family = AF_UNIX;
-    if (!snag_strcpy(addr.sun_path, sizeof(addr.sun_path), s->path)) return false;
+    struct sockaddr_in local = {0};
+    const struct sockaddr *target;
+    size_t size;
+    if (s->tcp_port) {
+        local.sin_family = AF_INET;
+        local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        local.sin_port = htons(s->tcp_port);
+        target = (const struct sockaddr *)&local;
+        size = sizeof(local);
+    } else {
+        addr.sun_family = AF_UNIX;
+        if (!snag_strcpy(addr.sun_path, sizeof(addr.sun_path), s->path)) return false;
+        target = (const struct sockaddr *)&addr;
+        size = sizeof(addr);
+    }
     c->kind = kind;
-    c->fd = snag_socket_open(AF_UNIX, SOCK_STREAM, 0);
+    c->fd = snag_socket_open(target->sa_family, SOCK_STREAM, 0);
     if (c->fd == SNAG_SOCKET_INVALID) return false;
-    if (snag_socket_connect(c->fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+    if (snag_socket_connect(c->fd, target, size) < 0) {
         if (errno != EINPROGRESS) return false;
         c->connecting = true;
     }
@@ -383,6 +396,7 @@ snag_spice_open(struct snag_spice *s)
     if (!s->link) return "Out of memory opening SPICE.";
     if (open_channel(s, &s->link->main, MAIN, 0)) return NULL;
     snag_spice_release(s);
+    if (s->tcp_port) return "Unable to connect to the local SPICE port.";
     return "Unable to open the SPICE Unix socket. Check the path and permissions.";
 }
 

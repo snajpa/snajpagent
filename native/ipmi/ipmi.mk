@@ -15,9 +15,16 @@ IPMI_NATIVE = $(addprefix src/,ipmi.o ipmi_crypto.o)
 COMMON_SRC += src/ipmi.c src/ipmi_crypto.c
 IPMI_ADAPTERS = $(IPMI_NATIVE) $(addprefix tests/.fixture-obj/,$(IPMI_NATIVE)) \
     $(addprefix tests/.transport-obj/,$(IPMI_NATIVE))
-$(IPMI_DIR)/.prepared: $(IPMITOOL_ARCHIVE) native/ipmi/ipmi.mk
+ifeq ($(TARGET_OS),Windows)
+IPMI_WINDOWS = native/ipmi/windows.py native/ipmi/windows_sol.h
+$(IPMI_OBJS): override CPPFLAGS += -Isrc
+endif
+$(IPMI_DIR)/.prepared: $(IPMI_WINDOWS) $(IPMITOOL_ARCHIVE) native/ipmi/ipmi.mk
 	mkdir -p $(IPMI_DIR)
 	tar -xf "$(IPMITOOL_ARCHIVE)" -C $(IPMI_DIR) --strip-components=1
+ifneq ($(IPMI_WINDOWS),)
+	python3 native/ipmi/windows.py $(IPMI_DIR)
+endif
 	touch $@
 
 $(IPMI_DIR)/lib/ipmi_sel.o: override CPPFLAGS += -Dindex=strchr

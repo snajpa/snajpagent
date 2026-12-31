@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-{ pkgs, tls, cmakeLibrary, bsd ? false, oldNet ? false, oldOpen ? false, oldFree ? false }:
+{ pkgs, tls, cmakeLibrary, win32 ? false, bsd ? false, oldNet ? false, oldOpen ? false, oldFree ? false }:
 let
   source = {
     pname = "libssh";
@@ -15,7 +15,21 @@ in (cmakeLibrary source [
   "-DWITH_NACL=OFF" "-DWITH_PCAP=OFF" "-DWITH_ZLIB=OFF"
   "-DWITH_SYMBOL_VERSIONING=OFF" "-DWITH_DEBUG_CALLTRACE=OFF"
 ] [ tls ]).overrideAttrs (old: {
-  postPatch = (old.postPatch or "") + pkgs.lib.optionalString bsd ''
+  postPatch = (old.postPatch or "") + pkgs.lib.optionalString win32 ''
+    # The worker passes UTF-8 filenames. Never look up a different pin file
+    # via the system ANSI code page. Endpoints do not accept zone IDs.
+    substituteInPlace src/misc.c \
+      --replace-fail 'rc = if_nametoindex(network_interface + 1);' 'rc = 0;' \
+      --replace-fail 'if (_access(file, 4) < 0)' \
+        'wchar_t path[32768];
+         if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, file, -1, path, 32768) ||
+             _waccess(path, 4) < 0)' \
+      --replace-fail 'fd = open(filename, O_RDONLY);' \
+        'wchar_t path[32768];
+         if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, filename, -1, path, 32768))
+             return NULL;
+         fd = _wopen(path, O_RDONLY);'
+  '' + pkgs.lib.optionalString bsd ''
     # BSD net/if.h expects sys/socket.h to precede it.
     sed -i '/include <net\/if.h>/i #include <sys/types.h>\n#include <sys/socket.h>' \
       src/config.c src/misc.c

@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "tools_remote.h"
 #include "base.h"
+#include "fs.h"
+#include "net.h"
 #include "remote.h"
 #include "term_host.h"
 
@@ -8,19 +10,20 @@
 #include <fcntl.h>
 #include <libssh/libssh.h>
 #include <libssh/sftp.h>
-#include <netinet/in.h>
-#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
-#include <termios.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
+#include <unistd.h>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <termios.h>
 #include <sys/time.h>
 #include <sys/uio.h>
 #include <sys/un.h>
-#include <unistd.h>
+#endif
 
 /* A session runs in a private invocation of this binary so blocking key and
  * handshake operations remain cancellable like any other managed command.
@@ -54,6 +57,18 @@ struct client {
     bool terminal;
 };
 
+#ifdef _WIN32
+/* Only a single channel runs in this child. Its private stdin carries VNC
+ * bytes. stdout and stderr are drained by the parent's managed pipe readers. */
+static bool
+active(int fd, short events)
+{
+    if (fd < 0) return false;
+    if (events == SNAG_NET_WRITE) return true;
+    DWORD available;
+    return !PeekNamedPipe((HANDLE)_get_osfhandle(fd), NULL, 0, NULL, &available, NULL) || available;
+}
+#else
 static volatile sig_atomic_t resized;
 
 static void
@@ -189,6 +204,31 @@ out:
     return status;
 }
 
+#endif
+
+static int
+load_key(const char *path, ssh_key *key)
+{
+    int fd = snag_open_read_security_at(-1, path, false);
+    if (fd < 0) return -1;
+    snag_file_info st;
+    struct snag_file_privacy access;
+    int rc = -1;
+    if (!snag_fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 &&
+        (uintmax_t)st.st_size <= SNAG_CONFIG_FILE_MAX && !snag_fd_privacy(fd, &access) &&
+        access.effective_owner && access.private_access) {
+        /* Read the checked descriptor, including on Unicode Windows paths. */
+        struct snag_buf text = {.max = SNAG_CONFIG_FILE_MAX + 1u};
+        if (!snag_buf_read(&text, fd) && text.len == (size_t)st.st_size &&
+            !memchr(text.data, 0, text.len) && !snag_buf_terminate(&text))
+            rc = ssh_pki_import_privkey_base64((char *)text.data, "", NULL, NULL, key);
+        snag_secret_clear(text.data, text.len);
+        snag_buf_free(&text);
+    }
+    close(fd);
+    return rc;
+}
+
 static int
 login_server(ssh_session s, char **args)
 {
@@ -203,7 +243,7 @@ login_server(ssh_session s, char **args)
         ssh_options_set(s, SSH_OPTIONS_PORT_STR, args[3]) != SSH_OK ||
         ssh_options_set(s, SSH_OPTIONS_TIMEOUT, &timeout) != SSH_OK ||
         ssh_options_set(s, SSH_OPTIONS_KNOWNHOSTS, hosts) != SSH_OK ||
-        ssh_options_set(s, SSH_OPTIONS_GLOBAL_KNOWNHOSTS, "/dev/null") != SSH_OK ||
+        ssh_options_set(s, SSH_OPTIONS_GLOBAL_KNOWNHOSTS, hosts) != SSH_OK ||
         ssh_connect(s) != SSH_OK) return -1;
     /* A changed or unknown key fails before attempting client authentication. */
     if (ssh_session_is_known_server(s) != SSH_KNOWN_HOSTS_OK) {
@@ -212,11 +252,8 @@ login_server(ssh_session s, char **args)
     }
     int rc;
     if (*args[4]) {
-        struct stat st;
         ssh_key key = NULL;
-        if (lstat(args[4], &st) < 0 || !S_ISREG(st.st_mode) || (st.st_mode & 077) ||
-            st.st_uid != geteuid() || ssh_pki_import_privkey_file(args[4], "", NULL,
-                NULL, &key) != SSH_OK) return -1;
+        if (load_key(args[4], &key) != SSH_OK) return -1;
         rc = ssh_userauth_publickey(s, NULL, key);
         ssh_key_free(key);
     } else {
@@ -230,15 +267,15 @@ copy_file(ssh_session session, int control, bool upload, const char *path, const
 {
     int rc = 1;
     int fd = -1;
-    struct stat st;
+    snag_file_info st;
     sftp_file file = NULL;
     sftp_session fs = sftp_new(session);
     if (!fs || sftp_init(fs) != SSH_OK) goto out;
     /* Open the source before truncating a destination. Neither direction
      * interprets globs, flags, a command line or a remote shell string. */
     if (upload) {
-        fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
-        if (fd < 0 || fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) goto out;
+        fd = snag_open_read(path, false);
+        if (fd < 0 || snag_fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) goto out;
         file = sftp_open(fs, remote, O_WRONLY | O_CREAT | O_TRUNC, 0600);
         if (!file) goto out;
     } else {
@@ -249,10 +286,15 @@ copy_file(ssh_session session, int control, bool upload, const char *path, const
         bool regular = attr->type == SSH_FILEXFER_TYPE_REGULAR;
         sftp_attributes_free(attr);
         if (!regular) goto out;
+#ifdef _WIN32
+        fd = snag_create_private_at(-1, path, false);
+        if (fd < 0 || snag_truncate(fd, 0) < 0) goto out;
+#else
         fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NONBLOCK | O_NOFOLLOW, 0600);
-        if (fd < 0 || fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) goto out;
+#endif
+        if (fd < 0 || snag_fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) goto out;
     }
-    while (!active(control, POLLIN)) {
+    while (!active(control, SNAG_NET_READ)) {
         unsigned char data[32768];
         ssize_t n = upload ? read(fd, data, sizeof(data)) : sftp_read(file, data, sizeof(data));
         if (n < 0) break;
@@ -276,6 +318,7 @@ out:
     return rc;
 }
 
+#ifndef _WIN32
 static void
 free_listener(struct listener *l)
 {
@@ -334,6 +377,8 @@ out:
     return rc;
 }
 
+#endif
+
 static int
 stream_open(struct client *c, int control, int io[3], const char *command, const char *path,
     int port, ssh_channel existing)
@@ -342,6 +387,7 @@ stream_open(struct client *c, int control, int io[3], const char *command, const
     if (!ch) return -1;
     if (command) {
         if (ssh_channel_open_session(ch) != SSH_OK) goto failed;
+#ifndef _WIN32
         if (c->terminal) {
             /* This is the private child PTY. The outer wrapper owns and
              * restores the workstation's terminal, including on failure. */
@@ -352,6 +398,7 @@ stream_open(struct client *c, int control, int io[3], const char *command, const
                 tcgetattr(STDIN_FILENO, &mode) < 0 || pty_size(ch, true) != SSH_OK ||
                 snag_remote_raw(&mode) < 0) goto failed;
         }
+#endif
         if (ssh_channel_request_exec(ch, command) != SSH_OK ||
             (!c->terminal && ssh_channel_send_eof(ch) != SSH_OK)) goto failed;
     } else if (!existing) {
@@ -378,8 +425,10 @@ static int
 dispatch(struct client *c, int control, int io[3], char **args)
 {
     const char *action = args[0];
+#ifndef _WIN32
     if (!strcmp(action, "add") || !strcmp(action, "remove"))
         return listen_route(c, !strcmp(action, "add"), args[1], args[2]);
+#endif
     if (!strcmp(action, "upload") || !strcmp(action, "download"))
         return copy_file(c->session, control, !strcmp(action, "upload"), args[1], args[2]);
     bool command = c->terminal || !strcmp(action, "exec");
@@ -388,6 +437,7 @@ dispatch(struct client *c, int control, int io[3], char **args)
     return stream_open(c, control, io, command ? args[1] : NULL, NULL, port, NULL) ? 255 : -1;
 }
 
+#ifndef _WIN32
 static void
 complete(int fd, int io[3], int rc)
 {
@@ -431,7 +481,7 @@ forward(struct client *c)
     bool reverse = false;
     for (struct listener *l = c->routes; l; l = l->next) {
         if (l->fd < 0) reverse = true;
-        if (!active(l->fd, POLLIN)) continue;
+        if (!active(l->fd, SNAG_NET_READ)) continue;
         int fd = accept(l->fd, NULL, NULL);
         if (fd < 0) continue;
         int io[] = {fd, fd, -1};
@@ -452,12 +502,14 @@ forward(struct client *c)
     ssh_channel_free(ch);
 }
 
+#endif
+
 /* Run a bounded step per channel. If one reader stalls, keep processing
  * unrelated commands, HTTP requests and desktop traffic on the same login. */
 static int
 step(struct stream *s, bool *progress)
 {
-    if (active(s->control, POLLIN)) return 255;
+    if (active(s->control, SNAG_NET_READ)) return 255;
     ssh_channel ch = s->channel;
     bool buffered = false;
     for (int i = 0; i < (s->command ? 2 : 1); ++i) {
@@ -472,7 +524,7 @@ step(struct stream *s, bool *progress)
         }
         if (!b->len) continue;
         buffered = true;
-        if (!active(s->io[i + 1], POLLOUT)) continue;
+        if (!active(s->io[i + 1], SNAG_NET_WRITE)) continue;
         ssize_t n = write(s->io[i + 1], b->data + b->off, b->len);
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) continue;
         if (n <= 0) return 255;
@@ -489,7 +541,7 @@ step(struct stream *s, bool *progress)
     }
     if (s->ended) return -1;
     struct block *b = &s->in;
-    if (!b->len && active(s->io[0], POLLIN)) {
+    if (!b->len && active(s->io[0], SNAG_NET_READ)) {
         ssize_t n = read(s->io[0], b->data, sizeof(b->data));
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) return -1;
         if (n < 0) return 255;
@@ -518,7 +570,11 @@ finish(struct stream **slot, int rc)
     struct stream *s = *slot;
     *slot = s->next;
     ssh_channel_free(s->channel);
+#ifdef _WIN32
+    (void)rc;
+#else
     if (s->control >= 0 || s->io[0] != STDIN_FILENO) complete(s->control, s->io, rc);
+#endif
     free(s);
 }
 
@@ -533,12 +589,14 @@ serve(struct client *c)
     if (ssh_event_add_session(event, session) != SSH_OK) goto out;
     while (ssh_is_connected(session)) {
         bool progress = false;
-        if (active(c->server, POLLIN)) receive_request(c);
+#ifndef _WIN32
+        if (active(c->server, SNAG_NET_READ)) receive_request(c);
         if (c->terminal && resized) {
             resized = 0;
             if (pty_size(c->streams->channel, false) != SSH_OK) break;
         }
         forward(c);
+#endif
         ssh_set_blocking(session, 0);
         int rc = ssh_event_dopoll(event, 0);
         if (rc == SSH_ERROR) break;
@@ -561,10 +619,11 @@ serve(struct client *c)
             keepalive = now + 20000u;
         }
         if (progress) continue;
-        struct pollfd wait[] = {{ssh_get_fd(session), POLLIN, 0}, {c->server, POLLIN, 0}};
-        if (ssh_get_status(session) & SSH_WRITE_PENDING) wait[0].events |= POLLOUT;
+        snag_socket_event wait[] = {{ssh_get_fd(session), SNAG_NET_READ, 0},
+            {(snag_socket)c->server, SNAG_NET_READ, 0}};
+        if (ssh_get_status(session) & SSH_WRITE_PENDING) wait[0].events |= SNAG_NET_WRITE;
         int delay = c->streams ? 5 : c->routes ? 30 : 1000;
-        if (poll(wait, 2, delay) < 0 && errno != EINTR) break;
+        if (snag_socket_poll(wait, c->server < 0 ? 1u : 2u, delay) < 0 && errno != EINTR) break;
     }
 out:
     ssh_event_free(event);
@@ -575,7 +634,13 @@ int
 snag_ssh_main(int argc, char **argv)
 {
     if (argc != 9) return 255;
+#ifdef _WIN32
+    if (*argv[5] || !snag_string_in(argv[6], "exec desktop upload download")) return 255;
+    if (_setmode(0, _O_BINARY) < 0 || _setmode(1, _O_BINARY) < 0 ||
+        _setmode(2, _O_BINARY) < 0) return 255;
+#else
     if (*argv[5]) return use_session(argv[5], argv + 6);
+#endif
     struct client c = {.server = -1, .terminal = !strcmp(argv[6], "terminal")};
     int rc = 255;
     if (ssh_init() != SSH_OK) return rc;
@@ -584,16 +649,20 @@ snag_ssh_main(int argc, char **argv)
         fputs("SSH connection failed; check the host, pin and identity\n", stderr);
         goto out;
     }
+    int io[] = {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO};
+#ifndef _WIN32
     if (!strcmp(argv[6], "open")) {
         c.server = local_socket(argv[7], 0, true);
         if (c.server < 0) goto out;
-    } else {
-        int io[] = {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO};
+    } else
+#endif
+    {
         rc = dispatch(&c, -1, io, argv + 6);
         if (rc >= 0) goto out;
     }
     rc = serve(&c);
 out:
+#ifndef _WIN32
     if (c.server >= 0) {
         close(c.server);
         unlink(argv[7]);
@@ -603,6 +672,7 @@ out:
         c.routes = l->next;
         free_listener(l);
     }
+#endif
     while (c.streams) finish(&c.streams, 255);
     if (c.session) {
         ssh_disconnect(c.session);

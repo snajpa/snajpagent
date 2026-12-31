@@ -217,12 +217,16 @@ controller first. Each agent can incur provider charges.
 
 ## Administer a configured machine
 
-Linux, macOS and BSD include native SSH and VNC. Define [endpoints](examples/README.md#remote-machines)
+Linux, macOS and BSD include native SSH and VNC. Windows development builds
+add SSH commands, file copies, VNC and IPMI to the bundled BusyBox and SPICE
+clients. Check `snajpagent -h` for `ipmi` before using the Windows examples.
+
+Define [endpoints](examples/README.md#remote-machines)
 in `config.ini` or `config.d/*.ini`. Existing `remotes.json` entries still load.
 Pin the verified host key in `known_hosts` in the active state directory.
 On resume, the session restores saved names and connections by default.
 
-Run `snajpagent remote --ssh desk` on the workstation to open a terminal on
+On POSIX, run `snajpagent remote --ssh desk` to open a terminal on
 an endpoint named `desk`. Use `/receive` to upload or `/send PATH` to download.
 See [terminal transfers](https://agent.snajpa.net/manual.html#Terminal_file_transfers)
 for Mosh, tmux and pending files.
@@ -230,7 +234,7 @@ for Mosh, tmux and pending files.
 VNC and SPICE can send screen images to the provider. WireGuard on Linux and
 macOS needs permission to create an interface and add routes.
 
-On Linux and macOS, the built-in IPMI tools connect directly to a server’s
+The built-in IPMI tools connect directly to a server’s
 management controller. Set up a [private IPMI profile](examples/ipmi.ini), then try
 `snajpagent ipmi rack1 power status`. Power changes and Serial-over-LAN
 require separate opt-ins. See *IPMI controllers* in snajpagent(1).

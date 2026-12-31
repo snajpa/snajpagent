@@ -7817,6 +7817,33 @@ sol_run(struct vm *vm)
     const char *name = vm->sol;
     vm->sol = NULL;
     if (save(vm, NULL) < 0 || vm->web) return -1;
+#ifdef _WIN32
+    /* Both paths are resolved Windows filenames. The controller name has
+     * already passed the inventory name check. No command interpreter. */
+    struct snag_buf line = {.max = 2u * SNAG_PATH_MAX_BYTES + 256u};
+    if (snag_buf_printf(&line, "\"%s\" ipmi --dotdir \"%s\" %s sol activate",
+            vm->program, vm->store.root_path, name) < 0 || snag_buf_terminate(&line) < 0) {
+        snag_buf_free(&line);
+        return -1;
+    }
+    wchar_t *cmd = snag_utf8_to_wide((const char *)line.data);
+    snag_buf_free(&line);
+    if (!cmd) return -1;
+    STARTUPINFOW startup = {.cb = sizeof(startup)};
+    PROCESS_INFORMATION process;
+    leave_screen(vm, true);
+    int rc = 1;
+    if (CreateProcessW(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process)) {
+        CloseHandle(process.hThread);
+        while (WaitForSingleObject(process.hProcess, 100) == WAIT_TIMEOUT) {
+            if (stopped) (void)TerminateProcess(process.hProcess, 1);
+        }
+        DWORD status;
+        rc = !GetExitCodeProcess(process.hProcess, &status) || status;
+        CloseHandle(process.hProcess);
+    }
+    free(cmd);
+#else
     char **env = snag_environment_entries();
     if (!env) return -1;
     char *args[] = {vm->program, "ipmi", "--dotdir", vm->store.root_path, (char *)name,
@@ -7839,6 +7866,7 @@ sol_run(struct vm *vm)
             break;
         }
     }
+#endif
     if (stopped) return 0;
     if (enter_screen(vm, true) < 0) return -1;
     memset(&vm->input, 0, sizeof(vm->input));

@@ -3818,6 +3818,12 @@ snag_open_inspect_at(int parent, const char *name)
     return open_inspect_at(parent, name, false);
 }
 
+int
+snag_open_inspect_security_at(int parent, const char *name)
+{
+    return open_inspect_at(parent, name, true);
+}
+
 static int
 open_inspect_path(const char *cwd, const char *path, bool security)
 {

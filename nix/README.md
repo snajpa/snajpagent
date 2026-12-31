@@ -42,6 +42,11 @@ desktop clients use the same Mbed TLS crypto and PNG libraries. The shell
 provides libssh with SFTP and sets `WIREGUARD_ARCHIVE` to the pinned source.
 `./configure --minimal` disables both, even in this shell.
 
+Both Windows targets link the SSH, IPMI, VNC and SPICE clients. The IPMI
+build adapts a private extraction of the pinned library for WinSock and
+console input. Python runs only at build time. The Windows workers use
+native paths and pipes. They need no installed client programs.
+
 `TOOLBOX_LIBS` selects the bundled BusyBox shell and utilities. The applets
 include ripgrep, linked with the resident voice code in one Rust archive.
 `./configure --minimal` keeps these commands in the Nix shell. Use

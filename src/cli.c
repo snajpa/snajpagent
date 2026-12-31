@@ -578,7 +578,7 @@ snag_cli_usage(int fd)
         "       " SNAJPAGENT_NAME " rg [ARGS...] (where listed)\n"
 #endif
         "       " SNAJPAGENT_NAME " remote [--config PATH] [--dotdir PATH] [--] [COMMAND ARG...]\n"
-#if SNAJPAGENT_SSH
+#if SNAJPAGENT_SSH && !defined(_WIN32)
         "       " SNAJPAGENT_NAME " remote [--config PATH] [--dotdir PATH] "
         "--ssh NAME [AGENT_ARG...]\n"
 #endif

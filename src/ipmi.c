@@ -4,9 +4,14 @@
 #include "app.h"
 #include "config.h"
 #include "json.h"
+#include "net.h"
 #include "tools_remote.h"
 
 #include <errno.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -235,6 +240,9 @@ snag_ipmi_main(int argc, char **argv, bool managed)
     const char *source = snag_json_string(profile, "password");
     if (source && managed) {
         /* The owner sends exactly one NUL-terminated credential on a private pipe. */
+#ifdef _WIN32
+        if (_setmode(STDIN_FILENO, _O_BINARY) < 0) goto done;
+#endif
         size_t used = 0u;
         do {
             ssize_t n = read(STDIN_FILENO, pipe_secret + used, sizeof(pipe_secret) - used);
@@ -246,7 +254,12 @@ snag_ipmi_main(int argc, char **argv, bool managed)
         failure("password unavailable; check the environment or private file");
         goto done;
     }
+    if (snag_network_init() < 0) {
+        failure("network initialization failed");
+        goto done;
+    }
     rc = run(profile, argv[1], argc - 2, argv + 2, managed ? pipe_secret : secret);
+    snag_network_free();
 done:
     snag_secret_bytes_free(secret);
     snag_secret_clear(pipe_secret, sizeof(pipe_secret));

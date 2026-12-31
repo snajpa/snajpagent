@@ -124,6 +124,9 @@ snag_remote_allowed(const struct snag_config *config, const char *name)
     if (!strcmp(name, "ipmi")) return p->ipmi;
     if (!strcmp(name, "vnc")) return p->vnc;
     if (!strcmp(name, "wireguard")) return p->wireguard;
+#ifdef _WIN32
+    if (snag_string_in(name, "route ssh_tunnel")) return false;
+#endif
     if (!p->ssh) return false;
     if (!strcmp(name, "ssh")) return true;
     if (!strcmp(name, "ssh_exec")) return p->ssh_exec;
@@ -2105,7 +2108,7 @@ remote_valid(const json_t *profile)
         } else {
             const char *text = snag_json_bounded_string(value, SNAG_PATH_MAX_BYTES);
             if (!text || strpbrk(text, "\r\n")) return false;
-            if (!strcmp(key, "identity") && *text != '/') return false;
+            if (!strcmp(key, "identity") && !snag_path_root_len(text)) return false;
         }
     }
     if ((client && (!snag_remote_name(client) || strlen(client) > 15u ||

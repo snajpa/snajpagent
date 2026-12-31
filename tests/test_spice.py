@@ -171,6 +171,9 @@ class Console(unittest.TestCase):
             (dict(action='insert', client='*', path=str(self.root)), 'client'),
             (dict(action='screen', client='absent'), 'connect'),
         ]
+        for target in ('0.0.0.0:5900', 'localhost:5900', '127.0.0.1:0', '127.0.0.1:65536',
+                       '127.0.0.1:+1', '127.0.0.1:01', '127.0.0.1:5900/path', '127.0.0.1:'):
+            cases.append((dict(action='connect', client='demo', socket=target), '127.0.0.1'))
         requests = self.run_calls([call for call, _ in cases])
         results = outputs(requests[-1])
         self.assertEqual(len(results), len(cases))
@@ -178,7 +181,7 @@ class Console(unittest.TestCase):
             self.assertIn(word, result)
         self.assertFalse(list(images(requests)))
 
-    def boot(self, name, *, media=False, optical=False):
+    def boot(self, name, *, media=False, optical=False, port=None):
         root = self.root / name
         root.mkdir(mode=0o700)
         path = root / 'display.sock'
@@ -211,13 +214,14 @@ class Console(unittest.TestCase):
         else:
             devices += ['-no-reboot', '-boot', 'a',
                         '-drive', f'if=floppy,format=raw,readonly=on,file={boot}']
+        address = f'addr=127.0.0.1,port={port}' if port else f'unix=on,addr={path}'
         qemu = subprocess.Popen([QEMU, '-nodefaults', '-machine', 'pc,accel=tcg', '-m', '32M',
                                  '-vga', 'std', '-display', 'none', '-nic', 'none',
                                  '-device', 'piix3-usb-uhci', '-device', 'usb-tablet',
                                  *devices, '-qmp', 'unix:mon,server,nowait',
                                  '-trace', 'enable=input_event_*,file=events',
                                  '-debugcon', 'file:ready',
-                                 '-spice', f'unix=on,addr={path},'
+                                 '-spice', f'{address},'
                                  'disable-ticketing=on,streaming-video=off'], cwd=root,
                                 stdin=subprocess.DEVNULL, stderr=subprocess.PIPE)
 

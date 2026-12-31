@@ -34,9 +34,11 @@ inventory alongside legacy `remotes.json` entries. Duplicate names fail.
 SSH-backed desktops, while `vnc` covers both VNC transports. `spice` applies
 to the independent console client. Shell and file access remain separate.
 
-On POSIX, `endpoints` lists configured sources and session names. A name
+`endpoints` lists configured sources and session names. A name
 references a configured source directly. The source selects credentials;
-each name has its own SSH master. Read-only turns allow list and show.
+on POSIX each name can have its own SSH master. Windows runs each command,
+SFTP copy or VNC request in a separate connection. Required shared connections
+stop startup on Windows. Read-only turns allow list and show.
 Session edits publish a new overlay without rewriting operator settings.
 The owner resolves startup names before applying that overlay, then opens
 required connections before optional session connections. A removed source
@@ -71,8 +73,9 @@ result previews at level 2 and retained detail at level 3.
 ## SPICE console
 
 The default build exposes `spice` outside independent goal scope. Read-only dispatch
-refuses every action. The model supplies a name and a private Unix socket to
-`connect`, which returns a full frame. `list` returns the owner's open clients.
+refuses every action. The model supplies a name and a private Unix socket or
+literal `127.0.0.1:PORT` to `connect`, which returns a full frame. TCP is for
+trusted single-user hosts; it has no ticket or filesystem access control. `list` returns the owner's open clients.
 The session owner polls the native SPICE channels without blocking. It
 validates actions, decodes the software primary and retains images. No
 interpreter or host viewer handles the display. Each client has its own input channel,

@@ -268,6 +268,7 @@ let
       pkgs.lib.optional legacy ./curl-legacy-windows.patch;
   });
   regex = import ./windows-regex.nix { inherit pkgs windows threads unistring winver; };
+  ssh = import ./ssh.nix { inherit pkgs cmakeLibrary tls; win32 = true; };
   pty = if legacy && windows.stdenv.cc.isClang then
     import ./windows-pty.nix { inherit pkgs windows threads winver; } else null;
 in {
@@ -292,7 +293,7 @@ in {
     inherit version;
     src = source;
     outputs = [ "out" "debug" ];
-    nativeBuildInputs = [ windows.buildPackages.pkg-config ];
+    nativeBuildInputs = [ windows.buildPackages.pkg-config pkgs.python3 ];
     buildInputs = [ vterm threads libyaml jansson curl regex av png pdf freetype jpeg openjpeg archive xml ] ++ voiceRtc.dependencies ++ networkLibraries
       ++ pkgs.lib.optionals (pty != null) [ pty.collector pty.cxx pty.unwind ];
     enableParallelBuilding = true;
@@ -306,6 +307,13 @@ in {
         sed -E 's/([0-9]+)/\1,/g' > build/ca_bundle.inc
       makeFlagsArray+=(
         'DEBUG=${if debug then "1" else "0"}'
+        "IPMITOOL_ARCHIVE=${import ./ipmi.nix { inherit pkgs; }}"
+        'WITH_SSH=1'
+        "SSH_CFLAGS=-DLIBSSH_STATIC -I${ssh}/include"
+        "SSH_LIBS=${ssh}/lib/libssh.a $($PKG_CONFIG --static --libs mbedcrypto) -liphlpapi -lws2_32"
+        'WITH_VNC=1'
+        "VNC_CFLAGS=$($PKG_CONFIG --cflags libpng zlib mbedcrypto)"
+        "VNC_LIBS=$($PKG_CONFIG --static --libs libpng zlib mbedcrypto)"
         'WITH_SPICE=1'
         "SPICE_CFLAGS=$($PKG_CONFIG --cflags mbedcrypto)"
         "SPICE_LIBS=$($PKG_CONFIG --static --libs mbedcrypto)"

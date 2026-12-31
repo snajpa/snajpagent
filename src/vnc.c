@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "tools_remote.h"
 
-#if SNAJPAGENT_VNC && !defined(_WIN32)
+#if SNAJPAGENT_VNC
 #include "fs.h"
+#include "net.h"
 #include "http.h"
 #include "media.h"
 #include "process_host.h"
@@ -10,9 +11,7 @@
 #include "vnc_rfb.h"
 
 #include <errno.h>
-#include <fcntl.h>
 #include <mbedtls/platform_util.h>
-#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,7 +45,7 @@ vnc_arguments(const json_t *args, char *error, size_t size)
 
 struct vnc_connection {
     struct snag_child ssh;
-    bool via_ssh;
+    bool via_ssh, stderr_closed;
     CURL *dial;
     CURLM *multi;
     curl_socket_t socket;
@@ -73,39 +72,43 @@ vnc_checkpoint(void *opaque)
 }
 
 static int
-vnc_wait(struct vnc_connection *c, int fd, short events)
+vnc_wait(struct vnc_connection *c, bool reading)
 {
-    struct pollfd pollers[] = {{fd, events, 0}, {c->wake, POLLIN, 0},
-        {c->via_ssh ? c->ssh.fd[1] : -1, POLLIN, 0}};
+    snag_socket_event net[] = {{c->socket, reading ? SNAG_NET_READ : SNAG_NET_WRITE, 0},
+        {c->wake, SNAG_NET_READ, 0}};
+    struct snag_child_event pipes[] = {
+        {&c->ssh, reading ? 0u : 2u, reading ? SNAG_CHILD_READ : SNAG_CHILD_WRITE, 0},
+        {&c->ssh, 1, SNAG_CHILD_READ, 0}};
     for (;;) {
         if (vnc_checkpoint(c) < 0) return -1;
-        if (poll(pollers, sizeof(pollers) / sizeof(*pollers), 20) < 0) {
+        int rc = c->via_ssh ? snag_child_wait(pipes, c->stderr_closed ? 1u : 2u, c->wake, 20) :
+            snag_socket_poll(net, 2u, 20);
+        if (rc < 0) {
             if (errno == EINTR) continue;
             return -1;
         }
-        if (pollers[2].revents) {
+        if (pipes[1].revents && !c->stderr_closed) {
             char discard[1024];
             ssize_t n = snag_child_read(&c->ssh, 1, discard, sizeof(discard));
-            if (!n) {
+            if (!n || (n < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)) {
                 snag_child_close_stream(&c->ssh, 1);
-                pollers[2].fd = -1;
+                c->stderr_closed = true;
             }
         }
-        if (pollers[0].revents) return 0;
+        if (pipes[0].revents || net[0].revents) return 0;
     }
 }
 
 static int
 vnc_transfer(struct vnc_connection *c, unsigned char *dst, const unsigned char *src, size_t len)
 {
-    int fd = c->via_ssh ? c->ssh.fd[dst ? 0 : 2] : c->socket;
     while (len) {
-        if (vnc_wait(c, fd, dst ? POLLIN : POLLOUT) < 0) return -1;
+        if (vnc_wait(c, dst != NULL) < 0) return -1;
         ssize_t n;
-        if (dst) {
-            n = read(fd, dst, len);
+        if (c->via_ssh) {
+            n = dst ? snag_child_read(&c->ssh, 0, dst, len) : snag_child_write(&c->ssh, src, len);
         } else {
-            n = write(fd, src, len);
+            n = dst ? snag_socket_recv(c->socket, dst, len) : snag_socket_send(c->socket, src, len);
         }
         if (n <= 0) {
             if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
@@ -159,8 +162,8 @@ vnc_direct(struct vnc_connection *c, const char *host, int port)
         int running;
         if (vnc_checkpoint(c) < 0 || curl_multi_perform(c->multi, &running) != CURLM_OK) goto out;
         if (!running) break;
-        if (curl_multi_poll(c->multi, wake.fd < 0 ? NULL : &wake, wake.fd < 0 ? 0u : 1u,
-                20, NULL) != CURLM_OK) goto out;
+        unsigned int count = wake.fd == CURL_SOCKET_BAD ? 0u : 1u;
+        if (curl_multi_poll(c->multi, count ? &wake : NULL, count, 20, NULL) != CURLM_OK) goto out;
     }
     int remaining;
     CURLMsg *message = curl_multi_info_read(c->multi, &remaining);
@@ -226,12 +229,14 @@ vnc_password(const char *root, const char *name, const char *user,
         snag_buf_free(&path);
         return snag_errorf(error, size, "Cannot open configured VNC password file");
     }
-    int fd = open((const char *)path.data, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    int fd = snag_open_read_security_at(-1, (const char *)path.data, false);
     snag_buf_free(&path);
-    struct stat st;
+    snag_file_info st;
+    struct snag_file_privacy access;
     size_t read_size = 0;
-    if (fd < 0 || snag_fd_cloexec(fd) < 0 || fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) ||
-        st.st_uid != geteuid() || (st.st_mode & 077)) goto inaccessible;
+    if (fd < 0 || snag_fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) ||
+        snag_fd_privacy(fd, &access) < 0 || !access.effective_owner || !access.private_access)
+        goto inaccessible;
     while (read_size < SNAG_VNC_PASSWORD_CAP) {
         ssize_t n = read(fd, password + read_size, SNAG_VNC_PASSWORD_CAP - read_size);
         if (n < 0 && errno == EINTR) continue;

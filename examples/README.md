@@ -73,6 +73,11 @@ you do not need. Keep startup connections optional until you know they work.
 Pin the independently verified SSH host key in `known_hosts` in the active
 state directory. Check the permissions of any identity file.
 
+On Windows, use a development build with SSH and IPMI. Give `identity` an
+absolute path such as `C:/Users/me/.ssh/desk_ed25519`. Limit access to your
+account. Each command, copy or VNC request connects separately. Leave out
+startup connections, routes and WireGuard profiles.
+
 The sample disables VNC, SPICE and WireGuard and leaves startup connections
 commented out. To check the syntax with the practice directory above:
 
@@ -91,9 +96,10 @@ making a connection required. An unavailable required service stops startup.
 
 ### IPMI controllers
 
-On Linux and macOS, set the controller address and account in [ipmi.ini](ipmi.ini).
-Save it as `config.d/30-ipmi.ini` with mode 600. Set the named environment
-variable before launch or give the absolute path to a private password file.
+Check for `ipmi` in `snajpagent -h`. Set the controller address and account in
+[ipmi.ini](ipmi.ini). Save it as a private `config.d/30-ipmi.ini` (mode 600 on POSIX).
+Set the named environment variable before launch or give the absolute path
+to a private password file.
 Run `snajpagent ipmi rack1 power status` to check the connection. Leave
 `control` and `sol` off for monitoring. See **IPMI controllers** in the
 [manual](../snajpagent.1) before enabling either.

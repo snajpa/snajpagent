@@ -24,12 +24,18 @@
       macOS and BSD release builds. The account on that machine determines what a command can do.</p>
     <p>Existing <code>remotes.json</code> entries still load. To check a server independently
       of its operating system, go to <a href="#ipmi">IPMI</a>.</p>
+    <p>Windows development builds also include SSH commands, SFTP copies, VNC and IPMI.
+      Check for <code>ipmi</code> in <code>snajpagent -h</code>. Use private files with
+      drive paths such as <code>C:/Users/me/.ssh/desk_ed25519</code>. Each request connects
+      separately. Leave out startup connections and routes. For a local VM, see
+      <a href="manual.html#SPICE_VM_console">SPICE on loopback</a>.</p>
     <h2 id="setup">Add an optional SSH host</h2>
     <ol>
       <li>Choose an account with the access you need. Pin the independently verified server key
         in <code>known_hosts</code> in the active snajpagent directory. Unknown and changed keys are rejected.</li>
-      <li>Load the login key into your SSH agent before launch, or configure a private
-        <a href="manual.html#SSH_commands_and_file_copies">identity file</a>. The native client ignores <code>ssh_config</code>.</li>
+      <li>Configure a private <a href="manual.html#SSH_commands_and_file_copies">identity file</a>.
+        On POSIX you can also load the login key into your SSH agent before launch.
+        The native client ignores <code>ssh_config</code>.</li>
       <li>Create <code>~/.snajpagent/config.d</code> with mode 700. Save this as <code>20-desk.ini</code>
         there, mode 600. Replace the example DNS name and user. If migrating from JSON,
         move the endpoint and its services together. Duplicate names stop startup.</li>
@@ -56,7 +62,7 @@ user = operator</code></pre>
         This skips old choices and leaves the journal intact.</dd>
     </dl>
     <h2 id="ipmi">Check a server over IPMI</h2>
-    <p>On Linux and macOS, the built-in IPMI tools talk directly to the server’s management
+    <p>On builds with IPMI, the client talks directly to the server’s management
       controller. Use a dedicated account on a trusted management network.</p>
     <ol>
       <li>Adapt the <a href="https://github.com/snajpa/snajpagent/blob/master/examples/ipmi.ini">controller example</a>

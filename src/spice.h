@@ -22,6 +22,7 @@ struct snag_spice {
     dev_t device;
     ino_t inode;
 #endif
+    uint16_t tcp_port;
     struct app_state *owner;
     char *iso, *folder;
     bool writable, ready, lost, absolute, webdav, port;

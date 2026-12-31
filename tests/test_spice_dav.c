@@ -4,8 +4,7 @@
 #include <assert.h>
 #include <stdio.h>
 
-#ifndef _WIN32
-
+#include "fs.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -156,8 +155,8 @@ expect_file(const char *name, const char *value)
 static void
 expect_missing(const char *name)
 {
-    struct stat st;
-    assert(lstat(name, &st) == -1 && errno == ENOENT);
+    snag_file_info st;
+    assert(snag_lstat(name, &st) == -1 && errno == ENOENT);
 }
 
 static void
@@ -217,7 +216,7 @@ readonly_cases(const char *share)
     assert(!strcmp(p, "\r\n"));
     assert(strstr(xml, "<d:href>/</d:href>"));
     assert(strstr(xml, "<d:href>/plain</d:href>"));
-    assert(strstr(xml, "<d:href>/a%20%26%3C%25</d:href>"));
+    assert(strstr(xml, "<d:href>/a%20%26%25</d:href>"));
     assert(!strstr(xml, "outside") && !strstr(xml, "hardlink") && !strstr(xml, "fifo"));
     assert(strstr(xml, "</d:multistatus>"));
 
@@ -226,11 +225,16 @@ readonly_cases(const char *share)
     assert(replies[0].len - (size_t)(large - (const char *)replies[0].data) == 40000u);
     for (size_t i = 0; i < 40000u; ++i) assert((unsigned char)large[i] == (unsigned char)i);
 
-    request("GET /a%20%26%3c%25 HTTP/1.1\r\n\r\n", 200);
+    request("GET /a%20%26%25 HTTP/1.1\r\n\r\n", 200);
+#ifdef _WIN32
+    request("GET /plain%3Astream HTTP/1.1\r\n\r\n", 400);
+    request("GET /plain. HTTP/1.1\r\n\r\n", 400);
+#else
     request("GET /outside-file HTTP/1.1\r\n\r\n", 403);
     request("GET /outside-dir/secret HTTP/1.1\r\n\r\n", 404);
-    request("GET /hardlink HTTP/1.1\r\n\r\n", 403);
     request("GET /fifo HTTP/1.1\r\n\r\n", 403);
+#endif
+    request("GET /hardlink HTTP/1.1\r\n\r\n", 403);
     request("GET /%2e%2E/outside/secret HTTP/1.1\r\n\r\n", 400);
     request("GET /x%2Fy HTTP/1.1\r\n\r\n", 400);
     request("GET /x%5cy HTTP/1.1\r\n\r\n", 400);
@@ -246,11 +250,15 @@ writable_cases(const char *share)
     assert(client.writable);
     request("OPTIONS * HTTP/1.1\r\nHost: fixture\r\n\r\n", 200);
     assert(strstr((const char *)replies[0].data, "PUT, MKCOL, DELETE, MOVE"));
+#ifdef _WIN32
+    request("PUT /C%3A/file HTTP/1.1\r\nContent-Length: 1\r\n\r\nx", 400);
+#else
     request("PUT /outside-file HTTP/1.1\r\nContent-Length: 1\r\n\r\nx", 403);
     request("PUT /outside-dir/secret HTTP/1.1\r\nContent-Length: 1\r\n\r\nx", 404);
+    request("DELETE /outside-file HTTP/1.1\r\n\r\n", 403);
+#endif
     request("PUT /hardlink HTTP/1.1\r\nContent-Length: 1\r\n\r\nx", 403);
     request("DELETE / HTTP/1.1\r\n\r\n", 403);
-    request("DELETE /outside-file HTTP/1.1\r\n\r\n", 403);
     request("MOVE /plain HTTP/1.1\r\nDestination: /%2E%2E/outside/secret\r\n\r\n", 403);
     request("MOVE /plain HTTP/1.1\r\nHost: fixture\r\n"
         "Destination: http://unexpected/secret\r\n\r\n", 403);
@@ -338,27 +346,36 @@ lifecycle_cases(const char *share)
 }
 
 int
+#ifdef _WIN32
+wmain(void)
+#else
 main(void)
+#endif
 {
     if (!spice_dav_available()) return 0;
-    char temp[] = "/tmp/snag-dav-XXXXXX";
-    assert(mkdtemp(temp));
-    assert(chdir(temp) == 0);
-    char *cwd = realpath(".", NULL);
+    char *start = snag_realpath(".");
+    char temp[SNAG_ID_HEX_LEN + 1];
+    assert(start && !snag_random_id(temp));
+    assert(!snag_mkdir_private(temp) && chdir(temp) == 0);
+    char *cwd = snag_realpath(".");
     assert(cwd);
-    assert(mkdir("share", 0700) == 0 && mkdir("outside", 0700) == 0);
+    assert(!snag_mkdir_private("share") && !snag_mkdir_private("outside"));
     put_fixture("outside/secret", "private", 7);
     put_fixture("share/plain", "before", 6);
-    put_fixture("share/a &<%", "encoded", 7);
+    put_fixture("share/a &%", "encoded", 7);
     unsigned char large[40000];
     for (size_t i = 0; i < sizeof(large); ++i) large[i] = (unsigned char)i;
     put_fixture("share/large", large, sizeof(large));
+#ifdef _WIN32
+    assert(CreateHardLinkA("share/hardlink", "outside/secret", NULL));
+#else
     assert(mkfifo("share/fifo", 0600) == 0);
     assert(link("outside/secret", "share/hardlink") == 0);
     assert(symlink("../outside/secret", "share/outside-file") == 0);
     assert(symlink("../outside", "share/outside-dir") == 0);
     assert(symlink("share", "offer-symlink") == 0);
 
+#endif
     char share[4096], symlink_path[4096];
     assert(snprintf(share, sizeof(share), "%s/share", cwd) < (int)sizeof(share));
     assert(snprintf(symlink_path, sizeof(symlink_path), "%s/offer-symlink", cwd) <
@@ -371,31 +388,20 @@ main(void)
     writable_cases(share);
     lifecycle_cases(share);
 
+#ifndef _WIN32
+    assert(unlink("offer-symlink") == 0);
     assert(unlink("share/outside-dir") == 0);
     assert(unlink("share/outside-file") == 0);
-    assert(unlink("share/hardlink") == 0);
     assert(unlink("share/fifo") == 0);
+#endif
+    assert(unlink("share/hardlink") == 0);
     assert(unlink("share/large") == 0);
-    assert(unlink("share/a &<%") == 0);
+    assert(unlink("share/a &%") == 0);
     assert(unlink("share/plain") == 0);
     assert(unlink("outside/secret") == 0);
-    assert(unlink("offer-symlink") == 0);
     assert(rmdir("share") == 0 && rmdir("outside") == 0);
-    assert(chdir("/") == 0 && rmdir(temp) == 0);
+    assert(chdir(start) == 0 && rmdir(temp) == 0);
+    free(start);
     puts("SPICE DAV mux, filesystem and revocation tests passed");
     return 0;
 }
-
-#else
-
-int
-main(void)
-{
-    struct snag_spice client = { .webdav = true };
-    assert(!spice_dav_available());
-    assert(!snag_spice_folder(&client, "C:/not-offered", true));
-    assert(!client.writable);
-    return 0;
-}
-
-#endif /* !_WIN32 */

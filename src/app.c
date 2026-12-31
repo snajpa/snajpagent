@@ -3174,9 +3174,14 @@ reload_config(struct app_state *app, char *error, size_t error_size)
     if (snag_config_load(&candidate, app->config_allow_create ? NULL : app->config_path,
             app->store.root_path, error, error_size) < 0)
         goto out;
-#ifndef _WIN32
-    if (snag_remote_restore(&candidate, app->config->remote_state) < 0 ||
-        snag_remote_bind(&candidate, true, error, error_size) < 0) goto out;
+    if (snag_remote_restore(&candidate, app->config->remote_state) < 0) goto out;
+#ifdef _WIN32
+    if (json_array_size(candidate.connect)) {
+        snag_errorf(error, error_size, "Startup connections require a POSIX host");
+        goto out;
+    }
+#else
+    if (snag_remote_bind(&candidate, true, error, error_size) < 0) goto out;
     for (void *it = json_object_iter(app->config->remotes); it;
         it = json_object_iter_next(app->config->remotes, it)) {
         const char *name = json_object_iter_key(it);
@@ -8296,9 +8301,7 @@ run_owner(const struct snag_cli *cli, const char *program, struct snag_session_p
     if (snag_auth_config_open(app.store.root_fd, &config, error, sizeof(error)) < 0) {
         goto invalid;
     }
-#ifndef _WIN32
     if (!cli->list && snag_remote_restore(&config, app.session.remote_state) < 0) goto invalid;
-#endif
     if (!cli->list && (config.connect ||
             json_array_size(json_object_get(config.remote_state, "connect")))) {
 #ifndef _WIN32

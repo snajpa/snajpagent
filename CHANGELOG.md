@@ -9,6 +9,13 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Windows x64 and ARM64 add built-in IPMI over LAN and LAN+, SSH commands,
+  SFTP copies and VNC desktops. Configure names in `config.d` and pin SSH
+  server keys in `known_hosts`. Each request opens a separate connection.
+- Connect a local SPICE console at `127.0.0.1:PORT` or a Unix socket.
+  Windows supports screen capture, input, ISO redirection and folder sharing.
+  Use a private socket on shared hosts: the TCP console has no authentication.
+
 ## 0.99.12 — December 30, 2026
 
 - Use BusyBox sh and bundled tools by default in agent commands. Check

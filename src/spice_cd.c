@@ -794,7 +794,7 @@ snag_spice_cd(struct snag_spice *s, const char *path)
         s->slots++;
         return true;
     }
-    if (usb->fd >= 0 || s->slots <= 0 || path[0] != '/') return false;
+    if (usb->fd >= 0 || s->slots <= 0 || !snag_path_root_len(path)) return false;
 
     /* Revalidate on the very descriptor later used for every SCSI read. */
     int fd = snag_open_inspect_path("/", path);

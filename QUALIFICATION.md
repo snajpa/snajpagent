@@ -10,11 +10,31 @@ on a checkout, see [Contributing](CONTRIBUTING.md#choose-a-test).
   [kernel baselines](#download-page-kernel-baselines).
 - **Interactive use:** [workspaces](#development-vim-workspace), [terminal panes](#standalone-terminal-panes),
   [transfers](#native-terminal-transfers), [jobs](#pinned-commands-and-monitor-controls),
-  [bundled commands](#bundled-command-tools),
+  [bundled commands](#bundled-command-tools), [Windows clients](#windows-machine-clients-in-development),
   [IRC](#irc-server-capacity-and-rejection), [voice](#opt-in-native-voice-evaluations).
 - **Record results:** [release checks](#release-qualification),
   [documentation](#documentation-and-current-source-coverage),
   [source archives](#source-archive-evidence), [evidence layout](#evidence-bundle-layout).
+
+## Windows machine clients in development
+
+Both x86-64 and ARM64 cross-builds linked. The x86-64 executable ran under
+Wine against a local provider fixture. Tests covered BusyBox pipelines,
+session aliases, policy switches, pinned SSH commands, a changed host key,
+binary SFTP copies, VNC screenshots and clicks directly and over SSH,
+private files, IPMI power status and control refusal. With control enabled,
+the simulator handled power changes and a one-time network boot. QEMU supplied
+a loopback SPICE display, keyboard, USB CD and WebDAV channels. Separate
+WebDAV tests exercised reads, writes, interruption and withdrawal. OpenIPMI
+answered LAN and LAN+ suite 3 queries; pyghmi answered suite 17.
+
+Run `python3 tests/windows_machines.py /path/to/snajpagent.exe` with an
+isolated Wine prefix. The complete run needs a non-root test user, OpenSSH,
+pyghmi and `SNAJPAGENT_TEST_QEMU` set to a SPICE-enabled QEMU executable.
+For temporary directories on Wine's C: drive, set `WIN_TEST_DRIVE=C:` and
+both `WIN_TEST_ROOT` and `TMPDIR` to the absolute path of `$WINEPREFIX/drive_c`.
+Native Windows, ARM64 execution and physical management controllers remain
+untested.
 
 ## 0.99.12 release checks
 

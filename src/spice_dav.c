@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "spice_wire.h"
+#include "fs.h"
 
 #include <fcntl.h>
 
-#if !defined(_WIN32) && defined(AT_SYMLINK_NOFOLLOW) && defined(AT_REMOVEDIR) && \
+#if defined(_WIN32) || (defined(AT_SYMLINK_NOFOLLOW) && defined(AT_REMOVEDIR) && \
     defined(O_DIRECTORY) && defined(O_NOFOLLOW) && defined(O_CLOEXEC) && \
-    (!defined(__APPLE__) || __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 101000)
+    (!defined(__APPLE__) || __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 101000))
 
-#include <dirent.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <stdio.h>
@@ -26,7 +26,6 @@
 #define SNAG_DAV_PATH 4096u
 #define SNAG_DAV_CLIENTS 32u
 #define SNAG_DAV_STAGE ".08632-"
-#define SNAG_DAV_DIR_FLAGS (O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_DIRECTORY)
 
 /* One HTTP request per logical connection. spice-webdavd multiplexes local
  * TCP connections as (64-bit opaque ID, 16-bit length, bytes), all LE. */
@@ -54,23 +53,23 @@ struct dav_client {
     uint64_t id;
     enum dav_phase phase;
     enum dav_chunk chunk;
-    int fd, parent, status;
+    int fd, parent, staging, status;
     enum dav_method method;
-    DIR *dir;
+    struct snag_directory *dir;
     uint64_t bytes;
     bool expect, chunked, http10, create_only, children;
     size_t header_len;
     char header[SNAG_DAV_HEADER + 1u];
     char path[SNAG_DAV_PATH];
     char stage[sizeof(SNAG_DAV_STAGE) + SNAG_ID_HEX_LEN];
-    struct stat info;
+    snag_file_info info;
     size_t line_len;
     char line[2u * sizeof(uint64_t) + 2u];
 };
 
 struct spice_dav {
     int root;
-    dev_t device;
+    uint64_t device;
     struct dav_client *clients[SNAG_DAV_CLIENTS];
     size_t next, used;
     bool drop_frame;
@@ -87,16 +86,21 @@ static void
 client_files_close(struct dav_client *c)
 {
     if (c->dir) {
-        closedir(c->dir);
+        snag_directory_close(c->dir);
+        c->fd = -1;
         c->dir = NULL;
     }
     if (c->fd >= 0) {
         close(c->fd);
         c->fd = -1;
     }
-    if (c->parent >= 0) {
-        if (*c->stage) unlinkat(c->parent, c->stage, 0);
+    if (c->staging >= 0) {
+        if (*c->stage) snag_unlink_at(c->staging, c->stage, false);
         *c->stage = '\0';
+        close(c->staging);
+        c->staging = -1;
+    }
+    if (c->parent >= 0) {
         close(c->parent);
         c->parent = -1;
     }
@@ -147,6 +151,12 @@ hex_digit(unsigned char c)
 static bool
 public_name(const char *p, size_t n)
 {
+#ifdef _WIN32
+    /* No drive letters, alternate streams, DOS short aliases or trimmed
+     * components. A guest name must always denote a single relative entry. */
+    if (!n || p[n - 1] == '.' || p[n - 1] == ' ' || memchr(p, ':', n) ||
+        memchr(p, '~', n)) return false;
+#endif
     return n && !(n == 1 && p[0] == '.') && !(n == 2 && !memcmp(p, "..", 2)) &&
         !(n >= sizeof(SNAG_DAV_STAGE) - 1u &&
           !memcmp(p, SNAG_DAV_STAGE, sizeof(SNAG_DAV_STAGE) - 1u));
@@ -189,8 +199,13 @@ decode_path(const char *uri, char path[SNAG_DAV_PATH])
 static int
 share_root(const char *path)
 {
-    if (path[0] != '/' || !path[1]) return -1;
-    int fd = open("/", SNAG_DAV_DIR_FLAGS);
+    size_t root = snag_path_root_len(path);
+    char first[SNAG_DAV_PATH];
+    if (!root || root >= sizeof(first) || !path[root]) return -1;
+    memcpy(first, path, root);
+    first[root] = 0;
+    int fd = snag_open_read(first, true);
+    path += root - 1u;
     while (fd >= 0 && *++path) {
         size_t n = strcspn(path, "/");
         char name[SNAG_DAV_PATH];
@@ -198,7 +213,7 @@ share_root(const char *path)
         if (n < sizeof(name) && public_name(path, n) && (path[n] == '\0' || path[n + 1])) {
             memcpy(name, path, n);
             name[n] = '\0';
-            next = openat(fd, name, SNAG_DAV_DIR_FLAGS);
+            next = snag_open_read_at(fd, name, true);
         }
         close(fd);
         fd = next;
@@ -239,8 +254,8 @@ snag_spice_folder(struct snag_spice *s, const char *path, bool writable)
     int fd = share_root(path);
     if (fd < 0) return false;
     struct spice_dav *d = dav_state(s);
-    struct stat st;
-    if (!d || fstat(fd, &st) < 0) {
+    snag_file_info st;
+    if (!d || snag_fstat(fd, &st) < 0) {
         close(fd);
         return false;
     }
@@ -257,7 +272,7 @@ snag_spice_folder(struct snag_spice *s, const char *path, bool writable)
 static int
 path_parent(const struct spice_dav *d, const char *path, const char **name)
 {
-    int fd = openat(d->root, ".", SNAG_DAV_DIR_FLAGS);
+    int fd = snag_open_read_at(d->root, ".", true);
     while (fd >= 0) {
         size_t n = strcspn(path, "/");
         if (!path[n]) {
@@ -267,14 +282,14 @@ path_parent(const struct spice_dav *d, const char *path, const char **name)
         char part[SNAG_DAV_PATH];
         memcpy(part, path, n);
         part[n] = '\0';
-        int next = openat(fd, part, SNAG_DAV_DIR_FLAGS);
+        int next = snag_open_read_at(fd, part, true);
         int saved = errno;
         close(fd);
         fd = next;
         errno = saved;
         if (fd >= 0) {
-            struct stat st;
-            if (fstat(fd, &st) < 0 || st.st_dev != d->device) {
+            snag_file_info st;
+            if (snag_fstat(fd, &st) < 0 || (uint64_t)st.st_dev != d->device) {
                 close(fd);
                 errno = EACCES;
                 return -1;
@@ -288,10 +303,11 @@ path_parent(const struct spice_dav *d, const char *path, const char **name)
 /* Reject special files, symlinks, other filesystems and names that link to a
  * regular inode also accessible under another name (possibly outside share). */
 static int
-entry_stat(const struct spice_dav *d, int parent, const char *name, struct stat *st)
+entry_stat(const struct spice_dav *d, int parent, const char *name, snag_file_info *st)
 {
-    if (fstatat(parent, name, st, AT_SYMLINK_NOFOLLOW) < 0) return -1;
-    if (st->st_dev == d->device && (S_ISDIR(st->st_mode) ||
+    if (!strcmp(name, ".")) return snag_fstat(parent, st);
+    if (snag_lstat_at(parent, name, st) < 0) return -1;
+    if ((uint64_t)st->st_dev == d->device && (S_ISDIR(st->st_mode) ||
         (S_ISREG(st->st_mode) && st->st_nlink == 1 && st->st_size >= 0))) return 0;
     errno = EACCES;
     return -1;
@@ -457,24 +473,22 @@ http_request(char *text, struct dav_request *r)
 }
 
 static bool
-same_entry(const struct stat *a, const struct stat *b)
+same_entry(const snag_file_info *a, const snag_file_info *b)
 {
     return a->st_dev == b->st_dev && a->st_ino == b->st_ino;
 }
 
 static int
-open_entry(const struct spice_dav *d, const char *path, struct stat *st)
+open_entry(const struct spice_dav *d, const char *path, snag_file_info *st)
 {
     const char *name;
     int parent = path_parent(d, path, &name);
     if (parent < 0) return -1;
-    struct stat expected;
+    snag_file_info expected;
     int fd = -1;
     if (!entry_stat(d, parent, name, &expected)) {
-        int flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY;
-        if (S_ISDIR(expected.st_mode)) flags |= O_DIRECTORY;
-        fd = openat(parent, name, flags);
-        if (fd >= 0 && (fstat(fd, st) < 0 || !same_entry(st, &expected) ||
+        fd = snag_open_read_at(parent, name, S_ISDIR(expected.st_mode));
+        if (fd >= 0 && (snag_fstat(fd, st) < 0 || !same_entry(st, &expected) ||
             (S_ISREG(st->st_mode) && (st->st_nlink != 1 || st->st_size < 0)))) {
             close(fd);
             fd = -1;
@@ -507,9 +521,8 @@ download(const struct spice_dav *d, struct dav_client *c, const struct dav_reque
         return 400;
     }
     if (r->depth && !strcmp(r->depth, "1") && S_ISDIR(c->info.st_mode)) {
-        c->dir = fdopendir(c->fd);
+        c->dir = snag_directory_open(c->fd);
         if (!c->dir) return path_status(errno);
-        c->fd = -1;
     }
     return 207;
 }
@@ -521,7 +534,7 @@ upload_start(const struct spice_dav *d, struct dav_client *c)
     c->parent = path_parent(d, c->path, &name);
     if (c->parent < 0) return path_status(errno);
 
-    struct stat existing;
+    snag_file_info existing;
     if (!entry_stat(d, c->parent, name, &existing)) {
         if (c->create_only) return 412;
         if (!S_ISREG(existing.st_mode)) return 409;
@@ -531,7 +544,11 @@ upload_start(const struct spice_dav *d, struct dav_client *c)
 
     char stage[sizeof(c->stage)] = SNAG_DAV_STAGE;
     if (snag_random_id(stage + sizeof(SNAG_DAV_STAGE) - 1u) < 0) return 500;
-    c->fd = openat(c->parent, stage, O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_CREAT | O_EXCL, 0600);
+    /* Keep unpublished bytes in the share root even if the destination
+     * directory moves outside the share during the transfer. */
+    c->staging = snag_dup_read(d->root);
+    if (c->staging < 0) return path_status(errno);
+    c->fd = snag_create_private_at(c->staging, stage, true);
     if (c->fd < 0) return path_status(errno);
     memcpy(c->stage, stage, sizeof(c->stage));
     return 0;
@@ -544,29 +561,29 @@ upload_finish(const struct spice_dav *d, struct dav_client *c)
     const char *name;
     int parent = path_parent(d, c->path, &name);
     if (parent < 0) return path_status(errno);
-    struct stat a, b;
-    int ok = fstat(parent, &a) == 0 && fstat(c->parent, &b) == 0 && same_entry(&a, &b);
+    snag_file_info a, b;
+    int ok = snag_fstat(parent, &a) == 0 && snag_fstat(c->parent, &b) == 0 && same_entry(&a, &b);
     close(parent);
     if (!ok) return 409;
 
-    if (fstat(c->fd, &a) < 0 || entry_stat(d, c->parent, c->stage, &b) < 0 ||
+    if (snag_fstat(c->fd, &a) < 0 || entry_stat(d, c->staging, c->stage, &b) < 0 ||
         !same_entry(&a, &b)) return 409;
     ok = close(c->fd);
     c->fd = -1;
     if (ok < 0) return path_status(errno);
 
-    struct stat existing;
+    snag_file_info existing;
     if (!entry_stat(d, c->parent, name, &existing)) {
         if (c->create_only) return 412;
         if (!S_ISREG(existing.st_mode)) return 409;
-        if (renameat(c->parent, c->stage, c->parent, name) < 0) return path_status(errno);
+        if (snag_rename_at(c->staging, c->stage, c->parent, name) < 0) return path_status(errno);
         *c->stage = '\0';
         return 204;
     }
     if (errno != ENOENT) return path_status(errno);
 
     /* Install without replacing a name created during the last lookup. */
-    if (linkat(c->parent, c->stage, c->parent, name, 0) < 0) {
+    if (snag_link_at(c->staging, c->stage, c->parent, name) < 0) {
         return c->create_only && errno == EEXIST ? 412 : path_status(errno);
     }
     return 201;
@@ -591,14 +608,14 @@ move_to(const struct spice_dav *d, int from, const char *name, const struct dav_
     const char *dest;
     int to = path_parent(d, path, &dest);
     if (to < 0) return path_status(errno);
-    struct stat st;
+    snag_file_info st;
     bool present = entry_stat(d, to, dest, &st) == 0;
     int status;
     if (present && !overwrite) {
         status = 412;
     } else if (!present && errno != ENOENT) {
         status = path_status(errno);
-    } else if (renameat(from, name, to, dest) < 0) {
+    } else if (snag_rename_at(from, name, to, dest) < 0) {
         status = path_status(errno);
     } else {
         status = present ? 204 : 201;
@@ -614,15 +631,15 @@ change_entry(const struct spice_dav *d, struct dav_client *c, const struct dav_r
     int parent = path_parent(d, c->path, &name);
     if (parent < 0) return path_status(errno);
 
-    struct stat st;
+    snag_file_info st;
     int status;
     if (r->method == DAV_MKCOL) {
-        status = mkdirat(parent, name, 0700) == 0 ? 201 : path_status(errno);
+        status = snag_mkdir_private_at(parent, name) == 0 ? 201 : path_status(errno);
     } else if (entry_stat(d, parent, name, &st) < 0) {
         status = path_status(errno);
     } else if (r->method == DAV_DELETE) {
         /* No recursive delete or symlink traversal. */
-        status = unlinkat(parent, name, S_ISDIR(st.st_mode) ? AT_REMOVEDIR : 0) == 0 ?
+        status = snag_unlink_at(parent, name, S_ISDIR(st.st_mode)) == 0 ?
             204 : path_status(errno);
     } else {
         status = move_to(d, parent, name, r);
@@ -835,6 +852,7 @@ receive_frame(struct snag_spice *s, uint64_t id, const unsigned char *data, size
     if (!c) return false;
     *empty = c;
     c->fd = -1;
+    c->staging = -1;
     c->parent = -1;
     c->id = id;
     if (d->drop_frame || d->root < 0) reply_status(c, 403);
@@ -927,7 +945,7 @@ http_date(time_t when, char date[32])
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
     };
     struct tm tm;
-    if (!gmtime_r(&when, &tm) || tm.tm_year < -1900 || tm.tm_year > 8099) {
+    if (!snag_gmtime(&when, &tm) || tm.tm_year < -1900 || tm.tm_year > 8099) {
         strcpy(date, "Thu, 01 Jan 1970 00:00:00 GMT");
         return;
     }
@@ -1007,7 +1025,7 @@ entry_href(const char *path, bool directory, char href[SNAG_DAV_PATH * 3u])
 
 static bool
 list_property(struct snag_spice *s, struct dav_client *c, const char *path,
-    const struct stat *st, bool first)
+    const snag_file_info *st, bool first)
 {
     char href[SNAG_DAV_PATH * 3u], date[32], xml[SNAG_DAV_BLOCK - 32u];
     bool directory = S_ISDIR(st->st_mode);
@@ -1036,19 +1054,19 @@ reply_listing(struct snag_spice *s, struct dav_client *c)
     }
     if (c->dir) {
         errno = 0;
-        struct dirent *entry = readdir(c->dir);
+        const char *entry = snag_directory_next(c->dir);
         if (entry) {
-            size_t len = strlen(entry->d_name);
-            if (!public_name(entry->d_name, len)) return true;
-            for (const unsigned char *p = (const unsigned char *)entry->d_name; *p; ++p) {
+            size_t len = strlen(entry);
+            if (!public_name(entry, len)) return true;
+            for (const unsigned char *p = (const unsigned char *)entry; *p; ++p) {
                 if (*p < 32 || *p == 127 || *p == '\\') return true;
             }
             char path[SNAG_DAV_PATH];
             int n = snprintf(path, sizeof(path), "%s%s%s", c->path, *c->path ? "/" : "",
-                entry->d_name);
+                entry);
             if (n <= 0 || (size_t)n >= sizeof(path)) return true;
-            struct stat st;
-            if (entry_stat(s->dav, dirfd(c->dir), entry->d_name, &st) < 0) return true;
+            snag_file_info st;
+            if (entry_stat(s->dav, c->fd, entry, &st) < 0) return true;
             return list_property(s, c, path, &st, false);
         }
         if (errno) {

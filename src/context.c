@@ -2958,7 +2958,7 @@ spice_tool_schema(uint32_t max_wait_ms)
             "Required except list. Choose a unique name on connect (1-63 letters, digits, ._-). "
             "Only watch accepts * for all clients; frames total, interval per client.",
             "socket", "type", "string", "null", "description",
-            "connect only: absolute path to the VM's SPICE Unix socket on the owner host.",
+            "connect only: absolute SPICE Unix socket path or 127.0.0.1:PORT on the owner host.",
             "path", "type", "string", "null", "description",
             "Absolute owner path without symlinks. insert: regular ISO as a read-only USB CD "
             "via usbredir. share: dedicated folder via WebDAV; guest needs spice-webdavd. "
@@ -2984,7 +2984,6 @@ spice_tool_schema(uint32_t max_wait_ms)
 }
 #endif /* SNAJPAGENT_SPICE */
 
-#ifndef _WIN32
 static int
 remote_schema(json_t *tools, const struct snag_config *config, uint32_t wait, const char *name,
     const char *required, const char *description, json_t *props)
@@ -3147,7 +3146,6 @@ remote_schemas(json_t *tools, const struct snag_config *config, uint32_t wait)
 #endif
         ? -1 : 0;
 }
-#endif /* !_WIN32 */
 
 static json_t *
 tool_schemas(const struct snag_config *config, const struct snag_session *session,
@@ -3400,9 +3398,7 @@ tool_schemas(const struct snag_config *config, const struct snag_session *sessio
     uint32_t tool_output_bytes = session  ? session->tool_output_bytes
                                  : config ? config->tool_output_bytes
                                           : SNAG_DEFAULT_TOOL_OUTPUT_BYTES;
-#ifndef _WIN32
     if (remote_schemas(tools, config, max_wait_ms) < 0) goto fail;
-#endif /* !_WIN32 */
     if (json_array_append_new(
             tools, exec_tool_schema(max_wait_ms, max_timeout_ms, tool_output_bytes)) < 0 ||
         json_array_append_new(tools, stdin_tool_schema(max_wait_ms, tool_output_bytes)) < 0 ||

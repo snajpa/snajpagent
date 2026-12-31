@@ -40,22 +40,31 @@ snag_spice_close(struct snag_spice **clients)
 static const char *
 connect_console(struct app_state *app, const char *name, const char *path)
 {
-    if (!path || !snag_path_root_len(path)) return "connect needs an absolute Unix socket path.";
+    unsigned int port = 0;
+    if (path && !strncmp(path, "127.0.0.1:", 10)) {
+        const char *number = path + 10;
+        if (!*number || *number == '0' || strlen(number) > 5 ||
+            strspn(number, "0123456789") != strlen(number) || (port = atoi(number)) > 65535)
+            return "Use 127.0.0.1:PORT with a decimal port from 1 to 65535.";
+    } else if (!path || !snag_path_root_len(path)) {
+        return "connect needs an absolute Unix socket path or 127.0.0.1:PORT.";
+    }
 #ifndef _WIN32
-    struct stat st;
-    if (stat(path, &st) < 0 || !S_ISSOCK(st.st_mode))
+    struct stat st = {0};
+    if (!port && (stat(path, &st) < 0 || !S_ISSOCK(st.st_mode)))
         return "SPICE socket missing or inaccessible. Check the path and permissions.";
 #endif
     for (struct snag_spice *s = app->spice; s; s = s->next) {
         bool same = !strcmp(path, s->path);
 #ifndef _WIN32
-        same |= s->device == st.st_dev && s->inode == st.st_ino;
+        same |= !port && !s->tcp_port && s->device == st.st_dev && s->inode == st.st_ino;
 #endif
         if (same) return "SPICE socket already in use. List clients to see its name.";
     }
     struct snag_spice *s = calloc(1, sizeof(*s));
     if (!s) return "Out of memory opening SPICE.";
     s->owner = app;
+    s->tcp_port = (uint16_t)port;
     (void)snag_strcpy(s->name, sizeof(s->name), name);
     (void)snag_strcpy(s->path, sizeof(s->path), path);
 #ifndef _WIN32
@@ -490,11 +499,12 @@ media(struct snag_spice *s, const json_t *args, const char *action,
         !snag_json_arg_bool(args, "writable", false, &writable, error, sizeof(error)))
         return reply(result, false, error);
     const char *path = snag_json_bounded_string(json_object_get(args, "path"), SNAG_PATH_MAX_BYTES);
-    char *real = path && *path == '/' && path[1] ? snag_realpath(path) : NULL;
+    size_t root = snag_path_root_len(path);
+    char *real = root && path[root] ? snag_realpath(path) : NULL;
     int fd = real && !strcmp(path, real) ? snag_open_inspect_path("/", path) : -1;
     free(real);
-    struct stat st;
-    bool valid = fd >= 0 && fstat(fd, &st) == 0 &&
+    snag_file_info st;
+    bool valid = fd >= 0 && snag_fstat(fd, &st) == 0 &&
         (share ? S_ISDIR(st.st_mode) : S_ISREG(st.st_mode));
     if (valid && !share) {
         /* SPICE accepts arbitrary files. Check the ISO 9660 or UDF volume

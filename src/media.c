@@ -71,7 +71,7 @@ static int
 private_directory(int session_fd)
 {
     struct snag_file_privacy privacy;
-    int fd = snag_open_read_at(session_fd, "media", true);
+    int fd = snag_open_read_security_at(session_fd, "media", true);
     if (fd < 0) return -1;
     if (snag_fd_privacy(fd, &privacy) < 0 || !privacy.effective_owner || !privacy.private_access) {
         close(fd);
@@ -155,7 +155,7 @@ snag_media_work_check(int fd)
 int
 snag_media_work_remove(int session_fd, char *error, size_t size)
 {
-    int fd = snag_open_read_at(session_fd, SNAG_MEDIA_WORK_NAME, true), rc = -1;
+    int fd = snag_open_read_security_at(session_fd, SNAG_MEDIA_WORK_NAME, true), rc = -1;
     if (fd < 0) {
         if (errno == ENOENT) return 0;
         goto failed;
@@ -191,7 +191,7 @@ snag_media_work_open(int session_fd, char *error, size_t size)
 {
     if (snag_media_work_remove(session_fd, error, size) != 0) return -1;
     if (snag_mkdir_private_at(session_fd, SNAG_MEDIA_WORK_NAME) < 0) goto failed;
-    int fd = snag_open_read_at(session_fd, SNAG_MEDIA_WORK_NAME, true);
+    int fd = snag_open_read_security_at(session_fd, SNAG_MEDIA_WORK_NAME, true);
     if (fd >= 0) return fd;
 failed:
     snag_errorf(error, size, "Cannot create Office temporary directory: %s", strerror(errno));
@@ -364,7 +364,7 @@ media_read(int session_fd, const json_t *asset, snag_bytes_sink sink, void *sink
     (void)snag_json_integer_u64(asset, "bytes", &size);
     dir = private_directory(session_fd);
     if (dir < 0) goto out;
-    fd = snag_open_inspect_at(dir, snag_json_string(asset, "id"));
+    fd = snag_open_inspect_security_at(dir, snag_json_string(asset, "id"));
     if (fd < 0 || snag_fstat(fd, &before) < 0 || snag_fd_privacy(fd, &privacy) < 0) goto out;
     if (!S_ISREG(before.st_mode) || before.st_nlink != 1u || !privacy.effective_owner ||
         !privacy.private_access || before.st_size < 0 || (uint64_t)before.st_size != size) {
