@@ -210,6 +210,24 @@ prepare_native_compaction(struct app_state *app, struct snag_json_document *requ
     return snag_json_document_measure(request, SNAG_CONTEXT_MAX_COMPACT);
 }
 
+/* A selected window smaller than an accepted recovery request cannot
+ * schedule useful summaries. Use the normal model budget for automatic
+ * compaction only, never for exact checks, retries or the stored selection. */
+static bool
+compact_default_budget(struct app_state *app, const char *scope,
+    struct snag_model_capacity *normal)
+{
+    const struct snag_context_choice choice = {SNAG_CONTEXT_MODE_DEFAULT, 0u};
+    char error[256];
+    if (!app->compact_headroom_limit ||
+        app->compact_headroom_limit != app->turn_capacity.hard_input_tokens ||
+        app->session.context_mode != SNAG_CONTEXT_MODE_TOKENS ||
+        strcmp(app->compact_headroom_scope, scope)) return false;
+    return snag_app_context_preview(app, app->turn_provider, app->turn_model, &choice,
+               normal, error, sizeof(error)) == 0 && normal->hard_input_known &&
+           normal->hard_input_tokens > app->compact_headroom_limit;
+}
+
 static int
 run_compaction_attempt(struct app_state *app, const char *reason, bool active_prefix,
     const struct snag_credential *provided_credential, bool *compacted,
@@ -285,7 +303,12 @@ run_compaction_attempt(struct app_state *app, const char *reason, bool active_pr
     if (active_prefix && !use_exact && app->turn_capacity.hard_input_known) {
         struct snag_execution_config execution = snag_app_execution_config(app);
         struct snag_token_calibration sample = execution.token_calibration;
-        long double bytes = (long double)app->turn_capacity.hard_input_tokens *
+        uint64_t limit = app->turn_capacity.hard_input_tokens;
+        struct snag_model_capacity normal;
+        if (!strcmp(reason, "hard_budget") &&
+            compact_default_budget(app, continuation_scope, &normal))
+            limit = normal.hard_input_tokens;
+        long double bytes = (long double)limit *
                             (sample.bytes && sample.tokens ? sample.bytes : 4u) /
                             (sample.bytes && sample.tokens ? sample.tokens : 1u);
         if (bytes < source_budget) source_budget = bytes >= 1u ? (uint64_t)bytes : 1u;
@@ -698,20 +721,21 @@ compact_headroom_matches(const struct app_state *app,
            strcmp(app->compact_headroom_scope, projection->continuation_scope) == 0;
 }
 
-bool
+int
 snag_app_compact_observe_request(struct app_state *app,
-    const struct snag_context_projection *projection, bool recovered, uint64_t input_tokens)
+    const struct snag_context_projection *projection, bool recovered, uint64_t input_tokens,
+    bool *warned)
 {
     if (recovered) {
         memcpy(app->compact_headroom_scope, projection->continuation_scope,
             sizeof(app->compact_headroom_scope));
         app->compact_headroom_bytes = 0u;
     }
-    if (!compact_headroom_matches(app, projection)) return false;
+    if (!compact_headroom_matches(app, projection)) return 0;
     if (app->compact_headroom_bytes) {
         if (input_tokens && input_tokens <= app->compact_headroom_limit)
             app->compact_headroom_limit = 0u;
-        return false;
+        return 0;
     }
     app->compact_headroom_bytes = projection->request_input_bytes;
     /* Even a minimal continuation can exceed a locally selected window.
@@ -719,25 +743,46 @@ snag_app_compact_observe_request(struct app_state *app,
     const struct snag_model_capacity *capacity = &app->turn_capacity;
     bool above = capacity->hard_input_known && input_tokens > capacity->hard_input_tokens;
     app->compact_headroom_limit = above ? capacity->hard_input_tokens : 0u;
-    return above;
+    app->compact_headroom_tokens = input_tokens;
+    if (!above || *warned) return 0;
+    *warned = true;
+    struct snag_model_capacity normal;
+    if (compact_default_budget(app, projection->continuation_scope, &normal))
+        return snag_app_textf(app, SNAG_UI_WARNING,
+            "fitted request used %llu tokens; input budget is %llu; automatic compaction "
+            "will use the default input budget of %llu until the request fits /context",
+            (unsigned long long)input_tokens, (unsigned long long)app->compact_headroom_limit,
+            (unsigned long long)normal.hard_input_tokens);
+    return snag_app_textf(app, SNAG_UI_WARNING,
+        "fitted request used %llu tokens; input budget is %llu; check /context "
+        "or select a larger window",
+        (unsigned long long)input_tokens, (unsigned long long)app->compact_headroom_limit);
 }
 
 static bool
-compact_has_growth(const struct app_state *app, uint64_t threshold,
-    const struct snag_context_projection *projection, bool over_hard)
+compact_has_growth(struct app_state *app, uint64_t threshold,
+    const struct snag_context_projection *projection, bool over_hard, uint64_t measured)
 {
     if (!compact_headroom_matches(app, projection)) return true;
     uint64_t limit = app->turn_capacity.hard_input_tokens;
     uint64_t growth = threshold / 10u;
     if (over_hard) {
-        /* An accepted continuation already above the window has no reserve.
-         * Count new history toward the selected budget from that baseline;
-         * a single ordinary tool result can consume the whole soft margin. */
         if (app->compact_headroom_limit != limit) return true;
+        struct snag_model_capacity normal;
+        if (compact_default_budget(app, projection->continuation_scope, &normal)) {
+            limit = normal.hard_input_tokens;
+            if (measured > limit) return true;
+            threshold = snag_model_compact_threshold(app->turn_provider, &normal);
+            if (!threshold || measured < threshold) return false;
+            /* A retained tool group can keep even the new summary above
+             * threshold. Require measured growth from that accepted request. */
+            uint64_t baseline = app->compact_headroom_tokens;
+            return baseline < threshold ||
+                   (measured > baseline && measured - baseline >= threshold / 10u);
+        }
         growth = threshold && threshold < limit ? threshold : limit;
-    } else if (app->turn_capacity.hard_input_known && limit > threshold) {
-        uint64_t reserve = limit - threshold;
-        if (growth > reserve) growth = reserve;
+    } else if (limit > threshold && growth > limit - threshold) {
+        growth = limit - threshold;
     }
     if (!growth) return true;
     if (!app->compact_headroom_bytes ||
@@ -762,7 +807,7 @@ snag_app_compact_after_turn(struct app_state *app,
         return 0;
     bool over_hard = app->turn_capacity.hard_input_known &&
                      input_tokens > app->turn_capacity.hard_input_tokens;
-    if (!compact_has_growth(app, threshold, projection, over_hard)) return 0;
+    if (!compact_has_growth(app, threshold, projection, over_hard, input_tokens)) return 0;
     return run_compaction(app, "proactive", false, NULL, NULL, error, error_size);
 }
 
@@ -801,7 +846,7 @@ snag_app_compact_before_response(struct app_state *app, const struct snag_creden
 
         if (!over_hard && !over_proactive) return 0;
         if (!(over_hard && !strcmp(count_method, "exact")) &&
-            !compact_has_growth(app, threshold, projection, over_hard)) return 0;
+            !compact_has_growth(app, threshold, projection, over_hard, measured)) return 0;
         rc = run_compaction(app, over_hard ? "hard_budget" : "proactive", true, credential,
             compacted, error, error_size);
         if (rc != 0) return rc;

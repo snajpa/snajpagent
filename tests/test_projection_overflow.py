@@ -648,14 +648,16 @@ def check_compaction_headroom(binary, hard_overflow):
         provider.close()
 
 
-def check_recovery_floor(binary, busy, restart=False):
+def check_recovery_floor(binary, busy, restart=False, sustained=False):
     """The provider accepts the fitted prompt but reports more than the chosen window."""
     provider = FakeResponses()
-    compacts, calls = [], []
+    compacts, calls, sources = [], [], []
+    steps = 22 if sustained else 5
     entered, release = threading.Event(), threading.Event()
 
     def compact(handler, request):
         compacts.append(len(calls))
+        sources.append(json.dumps(request['input']))
         if busy:
             provider.reply(handler, json.dumps({'error': {'code': 'proxy_overloaded',
                 'type': 'rate_limit_error', 'message': 'busy'}}).encode(), 'application/json', 429)
@@ -673,9 +675,15 @@ def check_recovery_floor(binary, busy, restart=False):
             return
         if n == 1:
             body = provider.response_body(sequence, 'original reply')
-        elif n <= 5:
+        elif n <= steps:
+            usage = 35029
+            if sustained:
+                # Restarted sessions accumulated new tool groups while each summary
+                # covered just a small prefix of the outstanding work.
+                usage = 410000 if n >= 20 else 35029 + 6000 * max(0, n - 3)
+            path = large if n == 5 and not sustained else small
             body = provider.functions_body(sequence, [(f'floor-{n}', 'read_file',
-                {'path': str(large if n == 5 else small)})], input_tokens=35029)
+                {'path': str(path)})], input_tokens=usage)
         else:
             body = provider.response_body(sequence, 'continued after growth')
         provider.reply(handler, body.encode())
@@ -687,11 +695,16 @@ def check_recovery_floor(binary, busy, restart=False):
             root = Path(directory).resolve()
             state, config = root / 'state', root / 'config.ini'
             small, large = root / 'small.txt', root / 'large.txt'
-            small.write_text('keep this result' + ('x' * 14000 if restart else ''))
+            model = 'two-model' if busy else 'host-model'
+            extra = 34000 if sustained else 14000 if restart else 0
+            small.write_text('keep this result' + 'x' * extra)
             large.write_text('substantial new tool output\n' * 5500)
             write_irc_config(config, provider.port, 'host-model')
             text = config.read_text().replace('native_compaction = false', 'native_compaction = true')
-            if not busy:
+            if sustained:
+                text = text.replace('auto_compact_input_tokens = 0\n', '')
+                text += f'\n[model-limit fake/{model}]\ncontext_window_tokens = 500000\n'
+            elif not busy:
                 text = text.replace('auto_compact_input_tokens = 0', 'auto_compact_input_tokens = 22032')
             config.write_text(text)
             env = {**os.environ, 'HOME': str(root), 'SNAJPAGENT_IRC_UI_KEY': 'irc-ui-secret'}
@@ -701,7 +714,6 @@ def check_recovery_floor(binary, busy, restart=False):
                 return subprocess.run([*prefix, *args, '-e', '--', prompt], cwd=root,
                                       env=env, capture_output=True, timeout=30)
 
-            model = 'two-model' if busy else 'host-model'
             selector = f'fake/{model}/medium:27200'
             if restart:
                 owner = subprocess.Popen([*prefix, '-m', selector, '-e', '--', 'restart here'],
@@ -722,16 +734,24 @@ def check_recovery_floor(binary, busy, restart=False):
                 result = run('continue the smaller window', '--resume', journal.parent.name,
                              '-m', selector)
             assert result.returncode == 0, result.stderr
-            assert compacts == ([5] if restart else [2, 5]), (busy, compacts, result.stderr)
+            if sustained:
+                assert compacts == ([20] if restart else [2, 20]), (compacts, result.stderr)
+                assert 'floor-18' in sources[-1], 'summary failed to catch up with recent work'
+                assert b'default input budget of 450000' in result.stderr
+            else:
+                assert compacts == ([5] if restart else [2, 5]), (busy, compacts, result.stderr)
             assert result.stderr.count(b'fitted request used 35029 tokens; input budget is 24480') == 1
             assert result.stderr.count(b'native compaction busy (HTTP 429)') == (2 if busy else 0)
-            assert len(calls) == 6 and all(c['model'] == model for c in calls[1:])
+            assert len(calls) == steps + 1 and all(c['model'] == model for c in calls[1:])
             assert 'keep this result' in json.dumps(calls[3]['input'])
             events = read_events(journal)
-            assert sum(e['type'] == 'tool_finished' for e in events) == 4
+            assert sum(e['type'] == 'tool_finished' for e in events) == steps - 1
             assert sum(e['type'] == 'context_rebased' for e in events) == (1 if restart else 2 if busy else 0)
             assert provider.failure is None, provider.failure
-            print('recovery floor', 'restart' if restart else 'busy' if busy else 'summary', 'PASS', flush=True)
+            label = 'restart' if restart else 'busy' if busy else 'summary'
+            if sustained:
+                label += ' sustained'
+            print('recovery floor', label, 'PASS', flush=True)
     finally:
         provider.close()
 
@@ -845,6 +865,8 @@ def check_minimal_recovery_usage(binary, mode):
 
 if __name__ == '__main__':
     binary = Path(sys.argv[1]).resolve()
+    check_recovery_floor(binary, True, sustained=True)
+    check_recovery_floor(binary, False, restart=True, sustained=True)
     check_recovery_floor(binary, False, restart=True)
     for busy in (True, False):
         check_recovery_floor(binary, busy)

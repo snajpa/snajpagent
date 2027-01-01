@@ -6840,10 +6840,16 @@ numbers. Check the selected window with
 .B /context
 and use
 .B /context default
-to restore the configured or advertised window. The accepted request becomes
-the baseline for new input. While its measured usage stays above that same
-budget, the next summary waits for new history estimated at the input budget
-or the enabled proactive threshold, whichever is smaller.
+to restore the configured or advertised window.
+.PP
+If the selected numeric window is too small for that accepted request and the
+model has a larger known default input budget, automatic compaction uses the
+default to schedule summaries and size the history they cover. Requests can
+grow larger and cost more. The session reports this temporary budget and
+keeps the saved selection. The exception ends when the request fits again
+or you change the model or window. Without a larger known default, the next
+summary waits for new history estimated at the input budget or the enabled
+proactive threshold, whichever is smaller.
 An exact count above budget, a new crossing from below the budget, a provider
 capacity rejection or an explicit
 .B /compact

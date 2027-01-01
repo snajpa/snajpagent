@@ -250,8 +250,10 @@ policy, never an authoritative hard guard.
 
 The first accepted request after a summary or durable-history recovery anchors
 subsequent growth. If even that request exceeds the selected input budget,
-repeated measurements above the same budget wait for more conversation before
-triggering another fit. The baseline belongs to the current continuation and
+automatic compaction uses a larger known default budget for scheduling and
+source sizing when a numeric window is too small. It reports the change and
+keeps the saved selection. In the absence of a larger default it waits for
+new history. The baseline belongs to the current continuation and
 resets on a model or context change. Exact overflow and provider rejection
 still require immediate fitting.
 Model-limit rules also carry optional ordered `reasoning_efforts` arrays. These

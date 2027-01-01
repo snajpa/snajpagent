@@ -196,7 +196,7 @@ struct app_state {
     unsigned int compaction_failures;
     bool compaction_bounded;
     char compact_headroom_scope[SNAG_SHA256_HEX_LEN + 1u];
-    uint64_t compact_headroom_limit;
+    uint64_t compact_headroom_limit, compact_headroom_tokens;
     size_t compact_headroom_bytes;
     uint64_t recovery_notice_ms;
     char recovery_error[256];
@@ -439,8 +439,9 @@ json_t *snag_app_response_interrupted_data(const char *turn_id, const char *resp
 json_t *snag_app_turn_failed_data(const char *turn_id, const char *class_name, const char *message);
 int snag_app_compact_requested(struct app_state *app, char *error, size_t error_size);
 int snag_app_compact_image_boundary(struct app_state *app, char *error, size_t error_size);
-bool snag_app_compact_observe_request(struct app_state *app,
-    const struct snag_context_projection *projection, bool recovered, uint64_t input_tokens);
+int snag_app_compact_observe_request(struct app_state *app,
+    const struct snag_context_projection *projection, bool recovered, uint64_t input_tokens,
+    bool *warned);
 int snag_app_compact_after_turn(struct app_state *app,
     const struct snag_context_projection *projection, char *error, size_t error_size);
 int snag_app_compact_before_response(struct app_state *app,

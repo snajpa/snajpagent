@@ -6762,19 +6762,10 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
             !(strcmp(admitted_tier, "priority") == 0 && strcmp(graph.service_tier, "fast") == 0))
             (void)app_textf(app, SNAG_UI_WARNING, "Provider reported tier %s; requested %s",
                 graph.service_tier, admitted_tier);
-        if (!fallback_call && !scoped_goal) {
-            bool above = snag_app_compact_observe_request(app, &projection,
-                pure_history_recovery, graph.usage.input_known ? graph.usage.input_tokens : 0u);
-            if (above && !warned_small_window) {
-                warned_small_window = true;
-                if (app_textf(app, SNAG_UI_WARNING,
-                        "fitted request used %llu tokens; input budget is %llu; "
-                        "check /context or select a larger window",
-                        (unsigned long long)graph.usage.input_tokens,
-                        (unsigned long long)app->compact_headroom_limit) < 0)
-                    goto output_fail;
-            }
-        }
+        if (!fallback_call && !scoped_goal &&
+            snag_app_compact_observe_request(app, &projection, pure_history_recovery,
+                graph.usage.input_known ? graph.usage.input_tokens : 0u, &warned_small_window) < 0)
+            goto output_fail;
         {
             struct snag_usage_totals *totals = &app->program_usage;
             const struct snag_response_usage *u = &graph.usage;

@@ -9,9 +9,10 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
-- Keep recent tool results when the provider accepts a compacted request
-  above a small context window. The session reports the measured input and
-  budget and waits for new history before compacting again.
+- Stop repeated compaction after a restart or model switch when even the
+  reduced request exceeds the selected window. If the provider accepts it,
+  automatic compaction can temporarily use the model’s larger default input
+  budget. The session reports the change and keeps your saved window.
 
 - Set checkpoints in a skill. Use `skills install --triggers DIR` to send its
   guidance at a response interval or before a matching tool call.
