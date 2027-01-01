@@ -12,6 +12,8 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 - Bind the browser terminal to an explicitly selected IPv4 address, and retain
   the address when resuming the session or workspace. Loopback remains the default.
 - Allow an explicit IPv4 bind address for configured SSH TCP forwards.
+- Resume hosted IRC sessions whose local model set a topic without a channel
+  operator prefix in the saved membership history.
 
 - Stop repeated compaction after a restart or model switch when even the
   reduced request exceeds the selected window. If the provider accepts it,

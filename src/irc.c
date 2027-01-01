@@ -4584,7 +4584,9 @@ replay_transition(struct snag_irc_core *irc, const struct snag_irc_event *event)
 {
     struct irc_replay_member *member;
 
-    if (event->historical) return 0;
+    /* A hosted topic can be set by the local model even if it is not shown
+     * as a channel operator. That action does not change IRC membership. */
+    if (event->historical || (event->local && event->kind == SNAG_IRC_TOPIC)) return 0;
     if (event->kind == SNAG_IRC_CONNECTED || event->kind == SNAG_IRC_DISCONNECTED ||
         event->kind == SNAG_IRC_HISTORY_READY) {
         replay_members_clear(irc, event->endpoint, NULL);
