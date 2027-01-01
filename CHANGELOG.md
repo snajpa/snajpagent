@@ -9,6 +9,9 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Bind the browser terminal to an explicitly selected IPv4 address, and retain
+  the address when resuming the session or workspace. Loopback remains the default.
+
 - Stop repeated compaction after a restart or model switch when even the
   reduced request exceeds the selected window. If the provider accepts it,
   automatic compaction can temporarily use the model’s larger default input

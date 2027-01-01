@@ -58,7 +58,7 @@ struct web_return {
 };
 
 struct snag_web {
-    int port;
+    struct snag_web_endpoint endpoint;
     struct snag_tls_config *tls;
     struct web_return ticket;
     const char *const *argv;
@@ -266,42 +266,45 @@ number(const char *text, size_t max, size_t *value)
  * launch token nor the tab's return key belongs in durable state. */
 #define WEB_STATE "web.resume"
 
-static int
+static struct snag_web_endpoint
 load_listener(int dir, struct web_return *ticket, bool *secure)
 {
-    if (dir < 0) return -1;
+    const struct snag_web_endpoint invalid = {.port = -1};
+    if (dir < 0) return invalid;
     int fd = snag_open_read_security_at(dir, WEB_STATE, false);
-    if (fd < 0) return -1;
-    char data[160];
+    if (fd < 0) return invalid;
+    char data[176];
     ssize_t n = snag_store_verify_private_fd(fd, false, WEB_STATE, NULL, 0u) < 0 ?
         -1 : read(fd, data, sizeof(data));
     (void)close(fd);
-    if (n <= 0 || (size_t)n >= sizeof(data) || memchr(data, 0, (size_t)n)) return -1;
+    if (n <= 0 || (size_t)n >= sizeof(data) || memchr(data, 0, (size_t)n)) return invalid;
     data[n] = '\0';
     char *fields = strchr(data, '\n');
-    if (!fields) return -1;
+    if (!fields) return invalid;
     *fields++ = '\0';
     if (!strncmp(fields, "tls:", 4u)) {
         if (secure) *secure = true;
         fields += 4u;
     }
-    size_t port;
-    if (!number(data, USHRT_MAX, &port) || !port) return -1;
+    struct snag_web_endpoint endpoint = snag_cli_web_endpoint(data);
+    if (endpoint.port <= 0) return invalid;
     if (ticket && snag_hex_is_lower(fields, 2u * SNAG_ID_HEX_LEN + SNAG_SHA256_HEX_LEN)) {
         memcpy(ticket->tag, fields, SNAG_ID_HEX_LEN);
         memcpy(ticket->proof, fields + SNAG_ID_HEX_LEN, SNAG_ID_HEX_LEN);
         memcpy(ticket->digest, fields + 2u * SNAG_ID_HEX_LEN, SNAG_SHA256_HEX_LEN);
     }
-    return (int)port;
+    return endpoint;
 }
 
 int
 snag_web_save(const struct snag_web *s, int dir)
 {
     if (!s) return snag_unlink_at(dir, WEB_STATE, false) < 0 && errno != ENOENT ? -1 : 0;
-    char data[160], temp[SNAG_ID_HEX_LEN + 1u];
+    char data[176], temp[SNAG_ID_HEX_LEN + 1u], listen[SNAG_WEB_ENDPOINT_SIZE];
     const struct web_return *t = &s->ticket;
-    int n = snprintf(data, sizeof(data), "%d\n%s%s%s%s", s->port,
+    if (s->endpoint.address) snag_cli_web_format(s->endpoint, listen);
+    else (void)snprintf(listen, sizeof(listen), "%d", s->endpoint.port);
+    int n = snprintf(data, sizeof(data), "%s\n%s%s%s%s", listen,
         s->tls ? "tls:" : "", t->tag, t->proof, t->digest);
     if (n < 0 || (size_t)n >= sizeof(data) || snag_random_id(temp) < 0) return -1;
     int fd = snag_create_private_at(dir, temp, true);
@@ -646,12 +649,12 @@ snag_web_close(struct snag_web *s)
 }
 
 struct snag_web *
-snag_web_open(int *port, int directory, const struct snag_config *config)
+snag_web_open(struct snag_web_endpoint *endpoint, int directory, const struct snag_config *config)
 {
     struct snag_web *s = calloc(1u, sizeof(*s));
     if (!s) return NULL;
     bool secure = false;
-    int previous = load_listener(directory, &s->ticket, &secure);
+    struct snag_web_endpoint previous = load_listener(directory, &s->ticket, &secure);
     if (config->tls_certificate) s->tls = snag_tls_config(config, true);
     if ((config->tls_certificate || secure) && !s->tls) {
         free(s);
@@ -662,8 +665,9 @@ snag_web_open(int *port, int directory, const struct snag_config *config)
     s->vim = true;
     s->input.max = WEB_BODY;
     for (size_t i = 0u; i < WEB_CLIENTS; ++i) s->slots[i].fd = -1;
-    struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
-    address.sin_port = htons((uint16_t)*port);
+    struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr =
+        endpoint->address ? endpoint->address : htonl(INADDR_LOOPBACK)};
+    address.sin_port = htons((uint16_t)endpoint->port);
     socklen_t length = sizeof(address);
     memcpy(s->bearer, "Bearer ", 7u);
     int fd = s->listener = snag_socket_open(AF_INET, SOCK_STREAM, 0);
@@ -678,12 +682,16 @@ snag_web_open(int *port, int directory, const struct snag_config *config)
         errno = saved;
         return NULL;
     }
-    s->port = ntohs(address.sin_port);
-    if (!*port || previous != s->port || secure != !!s->tls)
+    s->endpoint = *endpoint;
+    s->endpoint.port = ntohs(address.sin_port);
+    if (!endpoint->port || previous.port != s->endpoint.port ||
+        previous.address != endpoint->address || secure != !!s->tls)
         memset(&s->ticket, 0, sizeof(s->ticket));
-    *port = s->port;
-    (void)snprintf(s->origin, sizeof(s->origin), "%s://127.0.0.1:%d",
-        s->tls ? "https" : "http", s->port);
+    *endpoint = s->endpoint;
+    char listen[SNAG_WEB_ENDPOINT_SIZE];
+    snag_cli_web_format(*endpoint, listen);
+    (void)snprintf(s->origin, sizeof(s->origin), "%s://%s",
+        s->tls ? "https" : "http", listen);
     (void)snprintf(s->link, sizeof(s->link), "%s/#%s", s->origin, s->bearer + 7u);
     return s;
 }
@@ -806,9 +814,9 @@ snag_web_run(const char *program, int argc, char **argv, const struct snag_cli *
         (void)fprintf(stderr, "%s: %s\n", program, error[0] ? error : strerror(errno));
         return 3;
     }
-    int port = snag_cli_web_choice(load_listener(directory, NULL, NULL), cli->web != NULL,
+    struct snag_web_endpoint endpoint = snag_cli_web_choice(load_listener(directory, NULL, NULL), cli->web != NULL,
         cli->no_web, cli->web_listen);
-    if (port < 0) {
+    if (endpoint.port < 0) {
         struct snag_cli selected = *cli;
         snag_cli_select(&selected, id);
         int result = snag_app_run(&selected, program, -1);
@@ -823,7 +831,7 @@ snag_web_run(const char *program, int argc, char **argv, const struct snag_cli *
     char *dotdir = snag_app_dotdir(cli->dotdir, error, sizeof(error));
     struct snag_web *s = NULL;
     if (dotdir && !snag_config_load(&config, cli->config_path, dotdir, error, sizeof(error)))
-        s = snag_web_open(&port, directory, &config);
+        s = snag_web_open(&endpoint, directory, &config);
     int saved = errno;
     free(dotdir);
     snag_config_free(&config);

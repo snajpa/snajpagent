@@ -2,6 +2,7 @@
 #include "cli.h"
 #include "base.h"
 #include "config.h"
+#include "net.h"
 #include "snajpagent.h"
 #include "store.h"
 
@@ -196,29 +197,52 @@ invalid:
     return -1;
 }
 
-int
-snag_cli_web_port(const char *text)
+struct snag_web_endpoint
+snag_cli_web_endpoint(const char *text)
 {
-    if (!text) return 0;
-    if (!strncmp(text, "127.0.0.1:", 10u) || !strncmp(text, "localhost:", 10u)) text += 10u;
-    else if (*text == ':') ++text;
-    if (!*text) return -1;
-    int port = 0;
-    for (; *text; ++text) {
-        if (*text < '0' || *text > '9') return -1;
-        port = port * 10 + *text - '0';
-        if (port > 65535) return -1;
+    const struct snag_web_endpoint invalid = {.port = -1};
+    struct snag_web_endpoint result = {0};
+    if (!text) return result;
+    const char *colon = strchr(text, ':');
+    if (colon) {
+        char host[INET_ADDRSTRLEN];
+        size_t length = (size_t)(colon - text);
+        if (length >= sizeof(host)) return invalid;
+        memcpy(host, text, length);
+        host[length] = '\0';
+        if (length && strcmp(host, "localhost")) {
+            struct in_addr address;
+            if (inet_pton(AF_INET, host, &address) != 1 || !address.s_addr) return invalid;
+            if (address.s_addr != htonl(INADDR_LOOPBACK)) result.address = address.s_addr;
+        }
+        text = colon + 1;
     }
-    return port;
+    if (!*text) return invalid;
+    for (; *text; ++text) {
+        if (*text < '0' || *text > '9') return invalid;
+        result.port = result.port * 10 + *text - '0';
+        if (result.port > 65535) return invalid;
+    }
+    return result;
 }
 
 /* An omitted operand keeps the saved listener. An explicit zero requests a new one. */
-int
-snag_cli_web_choice(int saved, bool web, bool off, const char *listen)
+struct snag_web_endpoint
+snag_cli_web_choice(struct snag_web_endpoint saved, bool web, bool off, const char *listen)
 {
-    if (off) return -1;
-    if (listen) return snag_cli_web_port(listen);
-    return web && saved < 0 ? 0 : saved;
+    if (off) return (struct snag_web_endpoint){.port = -1};
+    if (listen) return snag_cli_web_endpoint(listen);
+    if (web && saved.port < 0) return (struct snag_web_endpoint){0};
+    return saved;
+}
+
+void
+snag_cli_web_format(struct snag_web_endpoint endpoint, char text[SNAG_WEB_ENDPOINT_SIZE])
+{
+    struct in_addr address = {.s_addr = endpoint.address ? endpoint.address : htonl(INADDR_LOOPBACK)};
+    char host[INET_ADDRSTRLEN];
+    (void)inet_ntop(AF_INET, &address, host, sizeof(host));
+    (void)snprintf(text, SNAG_WEB_ENDPOINT_SIZE, "%s:%u", host, (unsigned int)(uint16_t)endpoint.port);
 }
 
 const char *
@@ -321,8 +345,8 @@ parse_options(
                 return snag_errorf(error, error_size, "specify -w once as a separate option");
             cli->web = arg;
             cli->web_listen = snag_cli_web_listen(argc, argv, index);
-            if (snag_cli_web_port(cli->web_listen) < 0)
-                return snag_errorf(error, error_size, "Use -w [PORT or 127.0.0.1:PORT]");
+            if (snag_cli_web_endpoint(cli->web_listen).port < 0)
+                return snag_errorf(error, error_size, "Use -w [PORT or IPV4:PORT]");
             return 0;
         }
         if (option->toggle) {
@@ -592,7 +616,7 @@ snag_cli_usage(int fd)
         "       " SNAJPAGENT_NAME " [OPTIONS] login status [PROVIDER]\n"
         "       " SNAJPAGENT_NAME " [OPTIONS] mcp list|status|tools|reload|login|logout [SERVER]\n"
         "       " SNAJPAGENT_NAME " [OPTIONS] logout [PROVIDER]\n"
-        "  -w, --web [LISTEN]           local browser (PORT or 127.0.0.1:PORT)\n"
+        "  -w, --web [LISTEN]           local browser (PORT or IPV4:PORT)\n"
         "      --no-web                  resume in the terminal and remember that choice\n"
         "  -s, --listen[=ENDPOINT]      host the IRC server on ENDPOINT\n"
         "  -c, --client[=ENDPOINT]      connect to IRC; repeatable\n"

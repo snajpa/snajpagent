@@ -72,8 +72,12 @@ void snag_cli_free(struct snag_cli *cli);
 int snag_cli_parse(struct snag_cli *cli, int argc, char **argv, char *error, size_t error_size);
 /* A separate listen operand must be distinguishable from ordinary prompt text. */
 const char *snag_cli_web_listen(int, char **, int *);
-int snag_cli_web_port(const char *);
-int snag_cli_web_choice(int saved, bool web, bool off, const char *listen);
+/* Zero address selects 127.0.0.1; otherwise the address is in network order. */
+struct snag_web_endpoint { uint32_t address; int port; };
+#define SNAG_WEB_ENDPOINT_SIZE 22u
+struct snag_web_endpoint snag_cli_web_endpoint(const char *);
+struct snag_web_endpoint snag_cli_web_choice(struct snag_web_endpoint, bool, bool, const char *);
+void snag_cli_web_format(struct snag_web_endpoint, char [SNAG_WEB_ENDPOINT_SIZE]);
 void snag_cli_usage(int fd);
 void snag_cli_help(bool manual);
 

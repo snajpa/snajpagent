@@ -2619,9 +2619,9 @@ complete link printed by the command in your browser:
     snajpagent vm -w 8080 --last
 .fi
 .PP
-Use a port number, :PORT, localhost:PORT or 127.0.0.1:PORT after -w.
-For example, -w 127.0.0.1:8080 listens on port 8080. Use -- before a
-numeric initial prompt.
+Use a port number, :PORT, localhost:PORT or IPV4:PORT after -w.
+For example, -w 10.77.245.1:8080 listens on that local WireGuard address.
+A bare port binds to 127.0.0.1. Use -- before a numeric initial prompt.
 .SS "HTTPS and IRC certificates"
 Set both paths in config.ini or a config.d file to use
 HTTPS for every browser terminal and to enable encrypted IRC listeners:
@@ -2678,11 +2678,12 @@ On macOS and iOS, the last row starts one cell in from the rounded corner.
 This space is outside the terminal text and is never copied.
 .SS "Private links and SSH"
 The link grants terminal control. Keep it private, including the fragment
-after the # sign. The server uses HTTP on 127.0.0.1 only.
+after the # sign. The server defaults to HTTP on 127.0.0.1.
+Bind an explicit address only on a trusted network, or use HTTPS.
 The page removes the fragment from the address bar; use the link from the
 launching terminal to open a new tab. A missing fragment or an expired link
-requires the current complete link. For remote use, forward the same loopback
-port through SSH and open the printed URL locally. Keep the listener private.
+requires the current complete link. For remote use, open the printed link on a
+trusted network or forward the same loopback port through SSH.
 .SS "Share a terminal workspace"
 In an open Vim terminal, press Escape and enter :web on or :web on 8080.
 Open the private link shown in the terminal. Both displays control the same
@@ -4109,7 +4110,8 @@ running and starts the session if stored.
 .TP
 .BR \-w " [LISTEN], " \-\-web "[=LISTEN]"
 Serve one interactive session or Vim workspace in a local browser. Specify
-this flag separately. Omit the port to reuse the saved port or choose a free one.
+this flag separately. Omit the address and port to reuse the saved listener or
+choose a free loopback port.
 See Browser terminal for examples, the private link and keys.
 .TP
 .B \-\-no-web
@@ -9929,7 +9931,7 @@ unknown data.  Session deletion does not erase shared prompt history.
 .TP
 .B The browser link does not open a terminal.
 Check that the launching command is still running.  Use its complete
-loopback link, including the fragment.  In a shared terminal workspace,
+link, including the fragment.  In a shared terminal workspace,
 use :web link.  A new launch issues a new link.  If the port is busy,
 try -w 0.  See Private links and SSH for a remote session.
 .TP

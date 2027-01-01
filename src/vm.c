@@ -116,7 +116,7 @@ static const char *const help_rows[] = {
     "Conversations and browser",
     ":buffers: conversations    :buffer ADDRESS/ID    :bn/:bp: cycle",
     "/query NICK opens your chat; model conversations are available for viewing",
-    ":web: status    :web on [PORT or 127.0.0.1:PORT]    :web link    :web off",
+    ":web: status    :web on [PORT or IPV4:PORT]    :web link    :web off",
     "Keep the browser link private: it grants control of this workspace."
 };
 
@@ -225,7 +225,7 @@ enum insert_state { VM_NORMAL, VM_INSERT, VM_ATTACHING, VM_RETAIN };
 
 struct vm {
     struct snag_web *web;
-    int web_port;
+    struct snag_web_endpoint web_endpoint;
     bool browser, web_input, show_link;
     bool app, tabs;
     unsigned int app_rows, app_columns;
@@ -724,8 +724,10 @@ state_snapshot(const struct vm *vm)
         "focus", (json_int_t)vm->windows[vm->focus].id, "layout", layout,
         "windows", windows, "buffers", buffers);
     /* Absent means terminal-only; old snapshots with zero get a port on first resume. */
-    if (result && vm->web_port >= 0 &&
-        json_object_set_new(result, "web", json_integer(vm->web_port)) < 0) {
+    char listen[SNAG_WEB_ENDPOINT_SIZE];
+    if (vm->web_endpoint.address) snag_cli_web_format(vm->web_endpoint, listen);
+    if (result && vm->web_endpoint.port >= 0 && json_object_set_new(result, "web",
+        vm->web_endpoint.address ? json_string(listen) : json_integer(vm->web_endpoint.port)) < 0) {
         json_decref(result);
         return NULL;
     }
@@ -786,6 +788,16 @@ state_snapshot(const struct vm *vm)
     return result;
 }
 
+static struct snag_web_endpoint
+saved_web_endpoint(const json_t *value)
+{
+    if (json_is_string(value) && strlen(json_string_value(value)) == json_string_length(value))
+        return snag_cli_web_endpoint(json_string_value(value));
+    json_int_t port = json_integer_value(value);
+    return (struct snag_web_endpoint){.port = json_is_integer(value) && port >= 0 && port <= 65535 ?
+        (int)port : -1};
+}
+
 static int
 state_restore(struct vm *vm, const json_t *state, char *error, size_t size)
 {
@@ -799,9 +811,7 @@ state_restore(struct vm *vm, const json_t *state, char *error, size_t size)
     size_t count = json_array_size(json_object_get(state, "windows")), focus = SIZE_MAX;
     const json_t *saved_input = json_object_get(state, "native_input");
     const json_t *web = json_object_get(state, "web");
-    uint64_t port;
-    if (web && (version != 16 || snag_json_integer_u64(state, "web", &port) < 0 ||
-        port > 65535u)) goto invalid;
+    if (web && (version != 16 || saved_web_endpoint(web).port < 0)) goto invalid;
     if (!snag_json_exact_keys(state, web ? (saved_input ?
         "v focus layout windows buffers classic native_input web" :
         "v focus layout windows buffers classic web") : saved_input && version >= 15 ?
@@ -1265,8 +1275,8 @@ write_state(struct vm *vm, const char *name, json_t *state)
     }
     json_decref(state);
 #ifndef _WIN32
-    if (!rc && (vm->web || vm->web_port < 0) &&
-        snag_web_save(vm->web_port < 0 ? NULL : vm->web, vm->workspace->dir_fd) < 0)
+    if (!rc && (vm->web || vm->web_endpoint.port < 0) &&
+        snag_web_save(vm->web_endpoint.port < 0 ? NULL : vm->web, vm->workspace->dir_fd) < 0)
         notice(vm, "Cannot save browser reconnection; open the next private link");
 #endif
     if (rc < 0) command_error(vm, error);
@@ -1570,8 +1580,8 @@ install_workspace(struct vm *vm, struct snag_vm_workspace *next)
     const json_t *web = json_object_get(state, "web");
     /* A browser-only frontend is the controlling display, just like stdin.
      * A terminal mirror, however, belongs only to its original workspace. */
-    if (vm->app) vm->web_port = -1;
-    else if (!vm->browser) vm->web_port = web ? (int)json_integer_value(web) : -1;
+    if (vm->app) vm->web_endpoint.port = -1;
+    else if (!vm->browser) vm->web_endpoint = saved_web_endpoint(web);
     vm->meaningful = true;
     vm->save_dirty = false;
     notice(vm, vm->native ? "Retained frontend input; :recover restores unsent text" :
@@ -1581,10 +1591,10 @@ install_workspace(struct vm *vm, struct snag_vm_workspace *next)
 #ifndef _WIN32
     if (!vm->browser && (vm->output >= 0 || vm->app)) {
         snag_web_close(vm->web);
-        vm->web = vm->web_port < 0 ? NULL :
-            snag_web_open(&vm->web_port, vm->workspace->dir_fd, &vm->config);
+        vm->web = vm->web_endpoint.port < 0 ? NULL :
+            snag_web_open(&vm->web_endpoint, vm->workspace->dir_fd, &vm->config);
         vm->show_link = false;
-        if (vm->web_port >= 0)
+        if (vm->web_endpoint.port >= 0)
             notice(vm, vm->web ? "Workspace restored; use :web link" :
                 "Workspace restored; port unavailable, use :web on 0 or :web off");
     }
@@ -3145,7 +3155,7 @@ web_command(struct vm *vm, const char *args)
     bool on = !strcmp(args, "on") || !strncmp(args, "on ", 3u);
     bool link = !strcmp(args, "link");
     if (!strcmp(args, "off")) {
-        vm->web_port = -1;
+        vm->web_endpoint.port = -1;
         changed(vm);
         if (vm->browser) {
             detach_workspace(vm);
@@ -3158,17 +3168,19 @@ web_command(struct vm *vm, const char *args)
     } else if (on) {
         const char *spec = args + 2;
         while (*spec == ' ') ++spec;
-        int port = snag_cli_web_choice(vm->web_port, true, false, *spec ? spec : NULL);
-        if (port < 0) {
-            command_error(vm, "Use :web on [PORT or 127.0.0.1:PORT]");
+        struct snag_web_endpoint endpoint = snag_cli_web_choice(vm->web_endpoint, true, false,
+            *spec ? spec : NULL);
+        if (endpoint.port < 0) {
+            command_error(vm, "Use :web on [PORT or IPV4:PORT]");
             return;
         }
-        if (!vm->web || port != vm->web_port) {
+        if (!vm->web || endpoint.port != vm->web_endpoint.port ||
+            endpoint.address != vm->web_endpoint.address) {
             if (vm->browser || vm->web_input) {
                 command_error(vm, "Change the port in the launching terminal with -w PORT");
                 return;
             }
-            struct snag_web *next = snag_web_open(&port, vm->workspace->dir_fd, &vm->config);
+            struct snag_web *next = snag_web_open(&endpoint, vm->workspace->dir_fd, &vm->config);
             if (!next) {
                 command_error(vm, "Cannot start web server; check the port or use :web on 0");
                 return;
@@ -3176,7 +3188,7 @@ web_command(struct vm *vm, const char *args)
             snag_web_close(vm->web);
             vm->web = next;
             vm->browser_keys = (struct snag_vm_input){0};
-            vm->web_port = port;
+            vm->web_endpoint = endpoint;
             changed(vm);
         }
     } else if (*args && !link && strcmp(args, "status")) {
@@ -8158,7 +8170,7 @@ usage(void)
         "       snajpagent vm [--dotdir DIR] -l [STORED_COUNT]\n"
         "       snajpagent vm --help | --version\n\n"
         "Open a Vim workspace with the session picker; :help lists available controls.\n"
-        "-w, --web [PORT or 127.0.0.1:PORT] serves this workspace in a local browser.\n"
+        "-w, --web [PORT or IPV4:PORT] serves this workspace in a local browser.\n"
         "Resume remembers web mode. Use --no-web for a terminal, :web for controls.\n"
         "-l lists saved workspaces, with all open rows and ten stored rows by default.");
 }
@@ -8179,7 +8191,7 @@ snag_vm_run(int argc, char **argv, const char *program, int input_fd, int frame_
     bool list = false, last = false;
     struct vm vm = {.input_fd = input_fd, .frame_fd = frame_fd,
         .peer.fd = -1, .listener = {.fd = -1, .dir_fd = -1},
-        .web_port = -1, .output = -1, .stored_limit = 10u, .next_window = 2u, .mouse = true,
+        .web_endpoint = {.port = -1}, .output = -1, .stored_limit = 10u, .next_window = 2u, .mouse = true,
         .clipboard = {.output = -1, .pending_fd = -1}};
     char error[sizeof(vm.message)] = "invalid workspace arguments";
     int rc = 2;
@@ -8208,7 +8220,7 @@ snag_vm_run(int argc, char **argv, const char *program, int input_fd, int frame_
             !strncmp(arg, "--web=", 6u)) && !web) {
             web = true;
             listen = snag_cli_web_listen(argc, argv, &i);
-            if (snag_cli_web_port(listen) < 0) goto invalid;
+            if (snag_cli_web_endpoint(listen).port < 0) goto invalid;
         } else if (!strcmp(arg, "--no-web") && !no_web) no_web = true;
 #ifndef _WIN32
         else if (!strcmp(arg, "--internal-app") && !vm.app) {
@@ -8270,11 +8282,11 @@ snag_vm_run(int argc, char **argv, const char *program, int input_fd, int frame_
             goto failed;
         }
     }
-    vm.web_port = snag_cli_web_choice(vm.web_port, web, no_web, listen);
+    vm.web_endpoint = snag_cli_web_choice(vm.web_endpoint, web, no_web, listen);
     stopped = 0;
-    if (vm.web_port >= 0) {
+    if (vm.web_endpoint.port >= 0) {
 #ifndef _WIN32
-        vm.web = snag_web_open(&vm.web_port, vm.workspace->dir_fd, &vm.config);
+        vm.web = snag_web_open(&vm.web_endpoint, vm.workspace->dir_fd, &vm.config);
         if (!vm.web) {
             (void)snprintf(error, sizeof(error), "web server: %s; use -w 0 or --no-web",
                 strerror(errno));
