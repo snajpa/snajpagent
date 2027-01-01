@@ -354,7 +354,8 @@ route(struct snag_config *config, struct snag_tunnel *t, const char *name, bool 
         snprintf(address, sizeof(address), "%s/s%zu", t->dir, index);
     } else {
         int port = (int)json_integer_value(json_object_get(service, reverse ? "remote" : "local"));
-        snprintf(address, sizeof(address), "127.0.0.1:%d", port);
+        const char *host = json_string_value(json_object_get(service, "bind"));
+        snprintf(address, sizeof(address), "%s:%d", host ? host : "127.0.0.1", port);
     }
     if (add && json_object_set_new(t->active, name, json_string(address)) < 0) return -1;
     char *spec = json_dumps(service, JSON_COMPACT);

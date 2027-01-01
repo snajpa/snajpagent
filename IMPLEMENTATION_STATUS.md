@@ -222,7 +222,7 @@ behaviors are included in 0.99.8c; older release assets remain unchanged.
 
 ## Machines, IRC and transfers
 
-Release builds support HTTPS on the browser loopback listener and verified
+Release builds support HTTPS on the browser listener (loopback by default) and verified
 `ircs://` connections to the built-in server or another IRC server. Both use
 Mbed TLS. IRC listeners accept clients without a login.
 

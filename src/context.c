@@ -3145,7 +3145,7 @@ remote_schemas(json_t *tools, const struct snag_config *config, uint32_t wait)
             json_pack("{s:{s:s,s:[s,s,s]}}", "action", "type", "string", "enum",
                 "open", "status", "close")) < 0 ||
         remote_schema(tools, config, wait, "route", "endpoint service action",
-            "Add or remove one configured service on an open ssh_tunnel. TCP listeners are "
+            "Add or remove one configured service on an open ssh_tunnel. TCP listeners default to "
             "loopback: -> connects a local client, <- serves a remote client. Unix listeners "
             "return a local socket path for e.g. spice connect. Check the service separately. "
             "Direct WireGuard services use their interface addresses without SSH.",

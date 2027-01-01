@@ -163,6 +163,7 @@ On POSIX with Vim support, run `snajpagent -w` for a new session or
 and leave the command running. **Keep the link private. It grants terminal
 control.** Use `F2` instead of `Ctrl-W` if your browser reserves the key.
 
+To listen on a specific interface, pass `-w IPV4:PORT`.
 For HTTPS, set `certificate` and `private_key` under `[tls]` before launch.
 Use `:web on` to share an open workspace, `:web off` to stop sharing and
 `--no-web` at launch to return to the terminal. See [browser controls](https://agent.snajpa.net/manual.html#Browser_terminal).

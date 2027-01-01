@@ -111,7 +111,7 @@ active(int fd, short events)
 }
 
 static int
-local_socket(const char *path, int port, bool server)
+local_socket(const char *path, const char *host, int port, bool server)
 {
     struct sockaddr_un un = {.sun_family = AF_UNIX};
     struct sockaddr_in in = {.sin_family = AF_INET};
@@ -124,6 +124,7 @@ local_socket(const char *path, int port, bool server)
     } else {
         if (port < 1 || port > 65535) return -1;
         in.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (host && inet_pton(AF_INET, host, &in.sin_addr) != 1) return -1;
         in.sin_port = htons((uint16_t)port);
         addr = (struct sockaddr *)&in;
         len = sizeof(in);
@@ -189,7 +190,7 @@ out:
 static int
 use_session(const char *path, char **args)
 {
-    int fd = local_socket(path, 0, false);
+    int fd = local_socket(path, NULL, 0, false);
     int io[] = {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO};
     unsigned char status = 255;
     if (fd < 0 || pass_stdio(fd, io, true) < 0) goto out;
@@ -340,13 +341,15 @@ listen_route(struct client *c, bool add, const char *address, const char *spec)
     int local = (int)json_integer_value(json_object_get(service, "local"));
     int remote = (int)json_integer_value(json_object_get(service, "remote"));
     const char *path = json_string_value(json_object_get(service, "socket"));
+    const char *host = json_string_value(json_object_get(service, "bind"));
+    if (!host) host = "127.0.0.1";
     struct listener **slot = &c->routes;
     while (*slot && (reverse != ((*slot)->fd < 0) || strcmp((*slot)->address, address)))
         slot = &(*slot)->next;
     struct listener *l = *slot;
     int rc = 1;
     if (!add) {
-        if (!l || (reverse && ssh_channel_cancel_forward(c->session, "127.0.0.1",
+        if (!l || (reverse && ssh_channel_cancel_forward(c->session, host,
                 l->port) != SSH_OK)) goto out;
         *slot = l->next;
         free_listener(l);
@@ -360,10 +363,12 @@ listen_route(struct client *c, bool add, const char *address, const char *spec)
         l->destination = reverse ? local : remote;
         if (!l->address || (path && !(l->path = strdup(path)))) goto failed;
         if (reverse) {
-            if (ssh_channel_listen_forward(c->session, "127.0.0.1", remote, NULL) != SSH_OK)
-                goto failed;
+            /* libssh identifies accepted reverse channels by port, not bind address. */
+            for (struct listener *other = c->routes; other; other = other->next)
+                if (other->fd < 0 && other->port == remote) goto failed;
+            if (ssh_channel_listen_forward(c->session, host, remote, NULL) != SSH_OK) goto failed;
         } else {
-            l->fd = local_socket(local ? NULL : address, local, true);
+            l->fd = local_socket(local ? NULL : address, local ? host : NULL, local, true);
             if (l->fd < 0) goto failed;
         }
         *slot = l;
@@ -493,7 +498,7 @@ forward(struct client *c)
     if (!ch) return;
     for (struct listener *l = c->routes; l; l = l->next) {
         if (l->fd >= 0 || l->port != port) continue;
-        int fd = local_socket(NULL, l->destination, false);
+        int fd = local_socket(NULL, NULL, l->destination, false);
         if (fd < 0) break;
         int io[] = {fd, fd, -1};
         if (stream_open(c, -1, io, NULL, NULL, 0, ch)) close(fd);
@@ -652,7 +657,7 @@ snag_ssh_main(int argc, char **argv)
     int io[] = {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO};
 #ifndef _WIN32
     if (!strcmp(argv[6], "open")) {
-        c.server = local_socket(argv[7], 0, true);
+        c.server = local_socket(argv[7], NULL, 0, true);
         if (c.server < 0) goto out;
     } else
 #endif

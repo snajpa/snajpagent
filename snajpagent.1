@@ -4684,8 +4684,11 @@ or socket paths. A listener confirms forwarding setup; check the application
 at the other end separately. Only the operator's configured services on
 these two machines are available. Choose among these service definitions:
 .IP \(bu 2
-local and remote: TCP from local loopback to remote loopback. Add
-reverse=true to listen on the SSH machine and reach the local service.
+local and remote: TCP from local loopback to remote loopback by default. Add
+bind to select a numeric IPv4 listen address on the side accepting connections.
+Add reverse=true to listen on the SSH machine and reach the local service.
+The SSH server must allow the requested reverse bind address (GatewayPorts
+clientspecified in OpenSSH). Use a trusted network for non-loopback routes.
 .IP \(bu 2
 remote alone: a private local Unix socket to a remote loopback TCP port.
 Each session gets its own directory, so a second session can use the same

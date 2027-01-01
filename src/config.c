@@ -2,6 +2,7 @@
 #include "config.h"
 #include "fs.h"
 #include "base.h"
+#include "net.h"
 #include "snajpagent.h"
 #include "rules.h"
 
@@ -2077,11 +2078,17 @@ remote_services(json_t *services)
                 return false;
         } else if (json_object_size(service) == 1u) {
             if (!remote_port(json_object_get(service, "remote"))) return false;
-        } else if (!snag_json_arg_keys(service, "local remote", "reverse", NULL, 0u) ||
-            !remote_port(json_object_get(service, "local")) ||
-            !remote_port(json_object_get(service, "remote")) ||
-            (json_object_get(service, "reverse") &&
-                !json_is_boolean(json_object_get(service, "reverse")))) return false;
+        } else {
+            const json_t *bind = json_object_get(service, "bind");
+            const char *address = snag_json_bounded_string(bind, INET_ADDRSTRLEN - 1u);
+            struct in_addr parsed;
+            if (!snag_json_arg_keys(service, "local remote", "reverse bind", NULL, 0u) ||
+                !remote_port(json_object_get(service, "local")) ||
+                !remote_port(json_object_get(service, "remote")) ||
+                (bind && (!address || inet_pton(AF_INET, address, &parsed) != 1)) ||
+                (json_object_get(service, "reverse") &&
+                    !json_is_boolean(json_object_get(service, "reverse")))) return false;
+        }
     }
     return true;
 }
