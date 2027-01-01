@@ -60,7 +60,8 @@ class Terminal(unittest.TestCase):
 
     def link(self, link):
         url = urlsplit(link)
-        self.assertEqual((url.scheme, url.hostname), ('https' if self.tls else 'http', '127.0.0.1'))
+        self.assertEqual((url.scheme, url.hostname),
+                         ('https' if self.tls else 'http', getattr(self, 'listen_address', '127.0.0.1')))
         self.host = url.netloc
         self.headers = {'Origin': url.scheme + '://' + self.host, 'Authorization': 'Bearer ' + url.fragment}
 
@@ -308,6 +309,35 @@ class WebTests(Terminal):
         self.connect(False)
         self.wait('›')
         self.request('/input', b'/exit\r')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+
+    def test_explicit_ipv4_listener(self):
+        address = os.environ.get('SNAJPAGENT_TEST_IPV4', '127.0.0.2')
+        with socket.socket() as probe:
+            try:
+                probe.bind((address, 0))
+            except OSError:
+                if 'SNAJPAGENT_TEST_IPV4' in os.environ:
+                    raise
+                self.skipTest(f'{address} is not assigned on this host')
+        self.listen_address = address
+        self.start('vm', '-w', f'{address}:0', '-N', 'address')
+        initial = self.url
+        self.request('/open', b'24 100', 403,
+                     headers={**self.headers, 'Host': '127.0.0.1:' + str(urlsplit(initial).port)})
+        self.request('/open', b'24 100', 403,
+                     headers={**self.headers, 'Authorization': 'Bearer invalid'})
+        self.connect(True)
+        self.wait('New session')
+        self.request('/input', b':qa\r')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+        self.start('vm', '--resume', 'address')
+        self.assertEqual(urlsplit(self.url).netloc, urlsplit(initial).netloc)
+        self.request('/open', b'24 100', 403,
+                     headers={**self.headers, 'Authorization': 'Bearer ' + urlsplit(initial).fragment})
+        self.connect(True)
+        self.wait('New session')
+        self.request('/input', b':qa\r')
         self.assertEqual(self.process.wait(timeout=8), 0)
 
     def test_live_listen(self):
