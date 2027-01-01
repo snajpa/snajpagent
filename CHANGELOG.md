@@ -9,6 +9,10 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Keep recent tool results when the provider accepts a compacted request
+  above a small context window. The session reports the measured input and
+  budget and waits for new history before compacting again.
+
 - Set checkpoints in a skill. Use `skills install --triggers DIR` to send its
   guidance at a response interval or before a matching tool call.
 

@@ -619,7 +619,9 @@ run_compaction(struct app_state *app, const char *reason, bool active_prefix,
     if (rc == 0 && did_compact) {
         app->compaction_failures = 0u;
         app->compaction_bounded = false;
-        app->compact_headroom_active = true;
+        memcpy(app->compact_headroom_scope, app->session.compact_scope,
+            sizeof(app->compact_headroom_scope));
+        app->compact_headroom_limit = 0u;
         app->compact_headroom_bytes = 0u;
     } else if (rc < 0 && app->compaction_failures < 8u) {
         ++app->compaction_failures;
@@ -692,30 +694,49 @@ static bool
 compact_headroom_matches(const struct app_state *app,
     const struct snag_context_projection *projection)
 {
-    return app->compact_headroom_active && app->session.compact_scope[0] &&
-           app->session.compact_seq >= app->session.context_rebase_seq &&
-           strcmp(app->session.compact_scope, projection->continuation_scope) == 0;
+    return app->compact_headroom_scope[0] &&
+           strcmp(app->compact_headroom_scope, projection->continuation_scope) == 0;
 }
 
-void
+bool
 snag_app_compact_observe_request(struct app_state *app,
-    const struct snag_context_projection *projection)
+    const struct snag_context_projection *projection, bool recovered, uint64_t input_tokens)
 {
-    if (!app->compact_headroom_bytes && compact_headroom_matches(app, projection))
-        app->compact_headroom_bytes = projection->request_input_bytes;
+    if (recovered) {
+        memcpy(app->compact_headroom_scope, projection->continuation_scope,
+            sizeof(app->compact_headroom_scope));
+        app->compact_headroom_bytes = 0u;
+    }
+    if (!compact_headroom_matches(app, projection)) return false;
+    if (app->compact_headroom_bytes) {
+        if (input_tokens && input_tokens <= app->compact_headroom_limit)
+            app->compact_headroom_limit = 0u;
+        return false;
+    }
+    app->compact_headroom_bytes = projection->request_input_bytes;
+    /* Even a minimal continuation can exceed a locally selected window.
+     * Remember only a limit the provider already accepted after fitting. */
+    const struct snag_model_capacity *capacity = &app->turn_capacity;
+    bool above = capacity->hard_input_known && input_tokens > capacity->hard_input_tokens;
+    app->compact_headroom_limit = above ? capacity->hard_input_tokens : 0u;
+    return above;
 }
 
 static bool
 compact_has_growth(const struct app_state *app, uint64_t threshold,
-    const struct snag_context_projection *projection)
+    const struct snag_context_projection *projection, bool over_hard)
 {
     if (!compact_headroom_matches(app, projection)) return true;
-    /* A large fixed request (tools and a summary) can still approach the soft
-     * threshold. Wait for a meaningful amount of new history before spending
-     * another summary call on it. Exact overflow and rejection bypass this. */
+    uint64_t limit = app->turn_capacity.hard_input_tokens;
     uint64_t growth = threshold / 10u;
-    if (app->turn_capacity.hard_input_known && app->turn_capacity.hard_input_tokens > threshold) {
-        uint64_t reserve = app->turn_capacity.hard_input_tokens - threshold;
+    if (over_hard) {
+        /* An accepted continuation already above the window has no reserve.
+         * Count new history toward the selected budget from that baseline;
+         * a single ordinary tool result can consume the whole soft margin. */
+        if (app->compact_headroom_limit != limit) return true;
+        growth = threshold && threshold < limit ? threshold : limit;
+    } else if (app->turn_capacity.hard_input_known && limit > threshold) {
+        uint64_t reserve = limit - threshold;
         if (growth > reserve) growth = reserve;
     }
     if (!growth) return true;
@@ -739,10 +760,9 @@ snag_app_compact_after_turn(struct app_state *app,
     threshold = snag_model_compact_threshold(app->turn_provider, &app->turn_capacity);
     if (!snag_app_measured_input(app, &input_tokens) || !threshold || input_tokens < threshold)
         return 0;
-    if ((!app->turn_capacity.hard_input_known ||
-            input_tokens <= app->turn_capacity.hard_input_tokens) &&
-        !compact_has_growth(app, threshold, projection))
-        return 0;
+    bool over_hard = app->turn_capacity.hard_input_known &&
+                     input_tokens > app->turn_capacity.hard_input_tokens;
+    if (!compact_has_growth(app, threshold, projection, over_hard)) return 0;
     return run_compaction(app, "proactive", false, NULL, NULL, error, error_size);
 }
 
@@ -776,11 +796,12 @@ snag_app_compact_before_response(struct app_state *app, const struct snag_creden
         uint64_t current = !strcmp(count_method, "exact")
                                ? input_tokens_bound : app->request_context_estimate;
         bool over_proactive = threshold &&
-            (current >= threshold || (measured_known && measured >= threshold)) &&
-            compact_has_growth(app, threshold, projection);
+            (current >= threshold || (measured_known && measured >= threshold));
         int rc;
 
         if (!over_hard && !over_proactive) return 0;
+        if (!(over_hard && !strcmp(count_method, "exact")) &&
+            !compact_has_growth(app, threshold, projection, over_hard)) return 0;
         rc = run_compaction(app, over_hard ? "hard_budget" : "proactive", true, credential,
             compacted, error, error_size);
         if (rc != 0) return rc;

@@ -557,6 +557,9 @@ commit_event_with_request(struct app_state *app, const char *type, json_t *data,
         json_object_clear(app->skill_reviews);
     if (!strcmp(type, "input_cancelled")) app->direct_input_ready = false;
     if (!strcmp(type, "context_rebased")) app->prompt_context.valid = false;
+    if (snag_string_in(type, "context_rebased context_selection_changed turn_model_changed "
+                             "model_selection_changed"))
+        app->compact_headroom_scope[0] = '\0';
     if (view_request[0]) {
         /* Receipt publication follows fsync/reducer admission. A disconnected
          * frontend never changes a successfully committed input into failure. */
@@ -5993,6 +5996,14 @@ compaction_unavailable(int rc)
     return rc == SNAG_PROVIDER_COMPACT_BUSY || rc == SNAG_PROVIDER_UNSUPPORTED;
 }
 
+static int
+warn_history_recovery(struct app_state *app, int rc)
+{
+    return app_warning(app, rc == SNAG_PROVIDER_COMPACT_BUSY
+        ? "native compaction busy (HTTP 429); recovering from durable history"
+        : "native compaction unavailable; recovering from durable history");
+}
+
 static bool
 compaction_use_history(int rc)
 {
@@ -6032,6 +6043,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
     char rejected_request_hash[SNAG_SHA256_HEX_LEN + 1u] = {0};
     bool compacted_before_response = false;
     bool skip_proactive_compaction = false;
+    bool warned_small_window = false;
     bool continuing = app->session.active_turn;
     enum { FALLBACK_NONE, FALLBACK_PREPARE, FALLBACK_READY } fallback = FALLBACK_NONE;
     bool fallback_history_only = false;
@@ -6433,9 +6445,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                 (compaction_unavailable(compact_rc) && (over_hard || repeated_rejection))) {
                 if (compaction_unavailable(compact_rc)) {
                     skip_proactive_compaction = true;
-                    if (app_warning(app,
-                            "native compaction unavailable; recovering from durable history") < 0)
-                        goto output_fail;
+                    if (warn_history_recovery(app, compact_rc) < 0) goto output_fail;
                 }
                 app->history_orientation = SNAG_HISTORY_ORIENTATION_RECOVERY;
                 app->history_recovery_rebase = true;
@@ -6752,12 +6762,19 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
             !(strcmp(admitted_tier, "priority") == 0 && strcmp(graph.service_tier, "fast") == 0))
             (void)app_textf(app, SNAG_UI_WARNING, "Provider reported tier %s; requested %s",
                 graph.service_tier, admitted_tier);
-        /* Bound repeated proactive and hard-budget compactions within one request,
-         * not for the whole (possibly very long) active turn. A completed
-         * provider response is genuine progress; its new tool/assistant group
-         * may need another checkpoint later instead of a summary-less rebase. */
-        if (!fallback_call && !pure_history_recovery)
-            snag_app_compact_observe_request(app, &projection);
+        if (!fallback_call && !scoped_goal) {
+            bool above = snag_app_compact_observe_request(app, &projection,
+                pure_history_recovery, graph.usage.input_known ? graph.usage.input_tokens : 0u);
+            if (above && !warned_small_window) {
+                warned_small_window = true;
+                if (app_textf(app, SNAG_UI_WARNING,
+                        "fitted request used %llu tokens; input budget is %llu; "
+                        "check /context or select a larger window",
+                        (unsigned long long)graph.usage.input_tokens,
+                        (unsigned long long)app->compact_headroom_limit) < 0)
+                    goto output_fail;
+            }
+        }
         {
             struct snag_usage_totals *totals = &app->program_usage;
             const struct snag_response_usage *u = &graph.usage;
@@ -7000,10 +7017,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
         if (snag_provider_preflight_handled(provider_rc)) goto preflight_failure;
         if (compaction_unavailable(provider_rc)) {
             skip_proactive_compaction = true;
-            if (app_warning(app,
-                    "native compaction unavailable; recovering from durable history") < 0) {
-                goto output_fail;
-            }
+            if (warn_history_recovery(app, provider_rc) < 0) goto output_fail;
         }
         if (provider_rc != 0 && !compaction_use_history(provider_rc)) {
             if (app->compaction_bounded) retry->stop_retries = true;

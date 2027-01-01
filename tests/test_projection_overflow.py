@@ -648,6 +648,94 @@ def check_compaction_headroom(binary, hard_overflow):
         provider.close()
 
 
+def check_recovery_floor(binary, busy, restart=False):
+    """The provider accepts the fitted prompt but reports more than the chosen window."""
+    provider = FakeResponses()
+    compacts, calls = [], []
+    entered, release = threading.Event(), threading.Event()
+
+    def compact(handler, request):
+        compacts.append(len(calls))
+        if busy:
+            provider.reply(handler, json.dumps({'error': {'code': 'proxy_overloaded',
+                'type': 'rate_limit_error', 'message': 'busy'}}).encode(), 'application/json', 429)
+            return
+        provider.reply(handler, json.dumps({'object': 'response.compaction', 'output': [
+            {'type': 'compaction', 'encrypted_content': 'small-window'}]}).encode(),
+            'application/json')
+
+    def respond(handler, request, sequence):
+        calls.append(request)
+        n = len(calls)
+        if restart and n == 1:
+            entered.set()
+            assert release.wait(15)
+            return
+        if n == 1:
+            body = provider.response_body(sequence, 'original reply')
+        elif n <= 5:
+            body = provider.functions_body(sequence, [(f'floor-{n}', 'read_file',
+                {'path': str(large if n == 5 else small)})], input_tokens=35029)
+        else:
+            body = provider.response_body(sequence, 'continued after growth')
+        provider.reply(handler, body.encode())
+
+    provider.runtime_compact_handler = compact
+    provider.runtime_handler = respond
+    try:
+        with tempfile.TemporaryDirectory(prefix='snag-recovery-floor-') as directory:
+            root = Path(directory).resolve()
+            state, config = root / 'state', root / 'config.ini'
+            small, large = root / 'small.txt', root / 'large.txt'
+            small.write_text('keep this result' + ('x' * 14000 if restart else ''))
+            large.write_text('substantial new tool output\n' * 5500)
+            write_irc_config(config, provider.port, 'host-model')
+            text = config.read_text().replace('native_compaction = false', 'native_compaction = true')
+            if not busy:
+                text = text.replace('auto_compact_input_tokens = 0', 'auto_compact_input_tokens = 22032')
+            config.write_text(text)
+            env = {**os.environ, 'HOME': str(root), 'SNAJPAGENT_IRC_UI_KEY': 'irc-ui-secret'}
+            prefix = [str(binary), '--config', str(config), '--dotdir', str(state)]
+
+            def run(prompt, *args):
+                return subprocess.run([*prefix, *args, '-e', '--', prompt], cwd=root,
+                                      env=env, capture_output=True, timeout=30)
+
+            model = 'two-model' if busy else 'host-model'
+            selector = f'fake/{model}/medium:27200'
+            if restart:
+                owner = subprocess.Popen([*prefix, '-m', selector, '-e', '--', 'restart here'],
+                    cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                try:
+                    assert entered.wait(10), 'owner did not open a response'
+                finally:
+                    owner.kill()
+                    owner.communicate(timeout=10)
+                    release.set()
+                journal, = state.glob('sessions/*/journal.bin')
+                result = subprocess.run([*prefix, '--resume', journal.parent.name, '-e'],
+                    cwd=root, env=env, input=b'', capture_output=True, timeout=30)
+            else:
+                seed = run('previous work')
+                assert seed.returncode == 0, seed.stderr
+                journal, = state.glob('sessions/*/journal.bin')
+                result = run('continue the smaller window', '--resume', journal.parent.name,
+                             '-m', selector)
+            assert result.returncode == 0, result.stderr
+            assert compacts == ([5] if restart else [2, 5]), (busy, compacts, result.stderr)
+            assert result.stderr.count(b'fitted request used 35029 tokens; input budget is 24480') == 1
+            assert result.stderr.count(b'native compaction busy (HTTP 429)') == (2 if busy else 0)
+            assert len(calls) == 6 and all(c['model'] == model for c in calls[1:])
+            assert 'keep this result' in json.dumps(calls[3]['input'])
+            events = read_events(journal)
+            assert sum(e['type'] == 'tool_finished' for e in events) == 4
+            assert sum(e['type'] == 'context_rebased' for e in events) == (1 if restart else 2 if busy else 0)
+            assert provider.failure is None, provider.failure
+            print('recovery floor', 'restart' if restart else 'busy' if busy else 'summary', 'PASS', flush=True)
+    finally:
+        provider.close()
+
+
 def check_minimal_recovery_usage(binary, mode):
     provider = FakeResponses()
     ordinary, compacts, counts = [], [], []
@@ -757,6 +845,9 @@ def check_minimal_recovery_usage(binary, mode):
 
 if __name__ == '__main__':
     binary = Path(sys.argv[1]).resolve()
+    check_recovery_floor(binary, False, restart=True)
+    for busy in (True, False):
+        check_recovery_floor(binary, busy)
     for hard_overflow in (False, True):
         check_compaction_headroom(binary, hard_overflow)
     for mode in ('unknown', 'exact', 'rejected'):

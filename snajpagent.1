@@ -6834,8 +6834,20 @@ After a successful compaction, another proactive pass on the same continuation
 waits for new conversation input estimated at one tenth of the proactive
 threshold, or the remaining margin to a known higher hard limit if smaller.
 Tool definitions included in every request do not count as new input.
-Measured hard-limit overflow, provider rejection and explicit compaction
-do not wait for this growth.
+When the provider accepts the first request after a summary or durable-history
+recovery but reports usage above the input budget, the session reports both
+numbers. Check the selected window with
+.B /context
+and use
+.B /context default
+to restore the configured or advertised window. The accepted request becomes
+the baseline for new input. While its measured usage stays above that same
+budget, the next summary waits for new history estimated at the input budget
+or the enabled proactive threshold, whichever is smaller.
+An exact count above budget, a new crossing from below the budget, a provider
+capacity rejection or an explicit
+.B /compact
+can still trigger immediate fitting.
 .PP
 Compaction covers complete older event prefixes; each completed summary
 records its covered boundary and later compactions start at that boundary, not
