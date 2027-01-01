@@ -665,6 +665,28 @@ class RemoteTools(unittest.TestCase):
         self.assertEqual(remote.read_text(), 'contents')
         self.assertFalse(Path(active['listeners']['console']).parent.exists())
 
+    def test_explicit_route_listener(self):
+        address = os.environ.get('SNAJPAGENT_TEST_IPV4', '127.0.0.2')
+        with socket.socket() as probe:
+            try:
+                probe.bind((address, 0))
+            except OSError:
+                if 'SNAJPAGENT_TEST_IPV4' in os.environ:
+                    raise
+                self.skipTest(f'{address} is not assigned on this host')
+            port = probe.getsockname()[1]
+        self.server()
+        profiles = json.loads(self.profiles.read_text())
+        profiles['desk']['services']['api'].update(bind=address, local=port)
+        self.profiles.write_text(json.dumps(profiles))
+        req = self.run_calls([('ssh_tunnel', dict(endpoint='desk', action='open')),
+                              ('route', dict(endpoint='desk', service='api', action='add')),
+                              ('ssh_tunnel', dict(endpoint='desk', action='status')),
+                              ('route', dict(endpoint='desk', service='api', action='remove')),
+                              ('ssh_tunnel', dict(endpoint='desk', action='status'))])
+        self.assertEqual(json.loads(self.outputs(req[-3])[-1])['listeners']['api'], f'{address}:{port}')
+        self.assertNotIn('api', json.loads(self.outputs(req[-1])[-1])['listeners'])
+
     def randomize_ports(self):
         profiles = json.loads(self.profiles.read_text())
         desk = profiles['desk']
