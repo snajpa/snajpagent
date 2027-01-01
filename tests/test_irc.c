@@ -840,6 +840,22 @@ test_server(void)
         memcpy(foreign.text, "foreign topic must not leak", 28u);
         foreign.op = true;
         assert(snag_irc_restore_event(server, &foreign) == 0);
+
+        /* The host model can set a topic without a channel operator prefix.
+         * Its local action must not promote the nick in replay membership. */
+        struct snag_irc_event hosted = {.kind = SNAG_IRC_JOIN,
+            .timestamp_ms = foreign.timestamp_ms};
+        strcpy(hosted.endpoint, config.irc.listen);
+        strcpy(hosted.room, "#lab");
+        strcpy(hosted.nick, "host-model");
+        assert(snag_irc_restore_event(server, &hosted) == 0);
+        hosted.kind = SNAG_IRC_TOPIC;
+        hosted.op = true;
+        hosted.local = true;
+        strcpy(hosted.text, "agent topic");
+        assert(snag_irc_restore_event(server, &hosted) == 0);
+        hosted.local = false;
+        assert(snag_irc_restore_event(server, &hosted) < 0);
     }
 
     assert(send_all(server, true, SNAG_IRC_MESSAGE, "history marker", error, sizeof(error)) == 0);
