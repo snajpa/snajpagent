@@ -3891,6 +3891,22 @@ insert_move(unsigned char key)
         .wire = (const unsigned char *)request, .wire_length = strlen(request)};
 }
 
+/* A command receipt can precede the owner state advertising the new tab. */
+static bool
+selection_advertised(const struct snag_vm_connection *c, const json_t *selection)
+{
+    const char *catalogs[] = {"channels", "queries", "connections"};
+    const char *conversation = snag_json_string(selection, "conversation");
+    for (size_t i = 0u; i < sizeof(catalogs) / sizeof(catalogs[0]); ++i) {
+        json_t *rows = json_object_get(c->state, catalogs[i]);
+        for (size_t j = 0u; j < json_array_size(rows); ++j) {
+            json_t *route = json_object_get(json_array_get(rows, j), "route");
+            if (!strcmp(conversation, snag_json_string(route, "conversation"))) return true;
+        }
+    }
+    return false;
+}
+
 static int
 native_broker_step(struct vm *vm, struct vm_native *native)
 {
@@ -4107,20 +4123,7 @@ native_broker_step(struct vm *vm, struct vm_native *native)
         json_decref(message);
         if (rc < 0) return -1;
     }
-    bool selection_ready = false;
-    if (native->selection) {
-        /* The command receipt may precede the state advertising its new tab. */
-        const char *catalogs[] = {"channels", "queries", "connections"};
-        const char *conversation = snag_json_string(native->selection, "conversation");
-        for (size_t i = 0u; i < sizeof(catalogs) / sizeof(catalogs[0]); ++i) {
-            json_t *rows = json_object_get(c->state, catalogs[i]);
-            for (size_t j = 0u; j < json_array_size(rows); ++j) {
-                json_t *route = json_object_get(json_array_get(rows, j), "route");
-                if (!strcmp(conversation, snag_json_string(route, "conversation")))
-                    selection_ready = true;
-            }
-        }
-    }
+    bool selection_ready = native->selection && selection_advertised(c, native->selection);
     /* The active editor owns its draft. Mirrors still need draft refreshes. */
     if (!channel->output && native->acknowledged == native->serial &&
         (!native->serial || selection_ready || native->revision == UINT64_MAX ||
@@ -6258,6 +6261,10 @@ connections_step(struct vm *vm)
                 }
                 b->level_ready = false;
             }
+            /* Keep editing the source until the destination can actually
+             * display the addressed conversation in its first frame. */
+            if (b->selection && origin && window->native && c != source->connection &&
+                c->bound && !selection_advertised(c, b->selection)) continue;
             if (b->report_open && source) {
                 struct snag_journal_cursor tail;
                 uint64_t seq = b->report_seq;
