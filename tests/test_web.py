@@ -161,6 +161,74 @@ class WebTests(Terminal):
         self.request('/input', b':wqa!\r')
         self.assertEqual(self.process.wait(timeout=8), 0)
 
+    def test_all_preserves_drafts_and_deduplicates_sessions(self):
+        self.start('vm', '-N', 'batch', '-w')
+        self.connect(True, b'32 160')
+        self.wait('New session')
+        self.request('/input', b':new first\r')
+        self.wait('INSERT')
+        self.request('/input', b'first-unsent\x1b[27u:vsplit\r')
+        self.wait('NORMAL')
+        self.request('/input', b':vsplit; new second\r')
+        self.wait('INSERT')
+        self.request('/input', b'second-unsent\x1b[27u:all /model none\r')
+        self.wait(':all [2] /model none')
+        self.request('/input', b'\r')
+        self.wait('command completed')
+        wanted = {p.parent.name[:8] for p in self.state.glob('sessions/*/view.sock')}
+        self.assertEqual(len(wanted), 2)
+        for prefix in wanted:
+            self.wait(f'{prefix}  command completed')
+        self.request('/input', b'\x1b[27u')
+        self.wait('second-unsent')
+        self.wait('first-unsent')
+        self.request('/input', b':all\r')
+        self.wait(':all [2]')
+        self.request('/input', b'\x1b[200~first line\nsecond line\x1b[201~')
+        self.wait('second line')
+        self.request('/input', b'\r')
+        for prefix in wanted:
+            self.wait(f'{prefix}  discarded: model none')
+        self.request('/input', b'\x1b[27u:wqa!\r')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+
+    def test_all_terminal_cancel_and_results(self):
+        child = self.tty('-N', 'batch-tty')
+        child.command('new terminal-owner')
+        child.painted_until(b'INSERT')
+        child.write(b'terminal-unsent\x1b[27u:all /model none\r')
+        child.painted_until(b':all [1] /model none')
+        child.write(b'\x1b[27u:all /model none\r\r')
+        child.painted_until(b'command completed')
+        child.write(b'\x1b[27u:all?\r')
+        child.painted_until(b'command completed')
+        child.write(b'\x1b[27u')
+        child.painted_until(b'terminal-unsent')
+        child.command('wqa!')
+
+    def test_hosted_room_rollout_restores_prompt(self):
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            port = listener.getsockname()[1]
+        config = self.state / 'config.ini'
+        with config.open('a') as out:
+            out.write(f'\n[irc]\nlisten = 127.0.0.1:{port}\nroom_name = lab\n')
+        self.start('vm', '-w')
+        self.connect(True)
+        self.wait('New session')
+        self.request('/input', b':new host\r')
+        self.wait('INSERT')
+        self.request('/input', b'/chat\r')
+        self.wait('#lab')
+        self.request('/input', b'/rollout\r')
+        self.wait('── rollout ──')
+        self.request('/input', b'after-switch')
+        self.wait('› after-switch')
+        self.request('/input', b'\r')
+        self.wait('Local test answer.')
+        self.request('/input', b'\x1b[27u:wqa!\r')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+
     def tty(self, *args):
         import test_vm_frontend as vm
         vm.BINARY = owners.BINARY
