@@ -2768,7 +2768,7 @@ def run_long_model_resume_recovery_case(binary, root):
                    for e in event_list(after_same_window, "turn_started")[-3:])
 
         # Select a genuinely smaller target and exit before its first turn.
-        # Its rejected history request fits in advancing compaction stages;
+        # Its restored history fits in advancing compaction stages;
         # later tool growth can compact another complete uncovered prefix.
         terminal = TmuxTerminal(case / "select-c", binary, workspace, state, config, 120, 28,
             args=("--no-listen", "--no-client", "--resume", sid), environment=environment)
@@ -2789,9 +2789,15 @@ def run_long_model_resume_recovery_case(binary, root):
         assert len(completed) == len(started)
         assert summaries and all(model == "small-c" for model, _ in summaries), [m for m, _ in summaries]
         assert all(e["data"].get("compaction_model") == "small-c" for e in started)
-        assert {e["data"]["reason"] for e in started} <= {"hard_budget", "provider_rejection"}
-        assert sum(e["data"]["reason"] == "provider_rejection" for e in started) == 1
-        assert_rejected_summary_recovery(log, 1)
+        # The small model must fit before its first ordinary response. No
+        # oversized request or provider rejection should drive the recovery.
+        assert all(e["data"]["reason"] == "hard_budget" for e in started)
+        assert not event_list(log, "response_capacity_rejected")
+        assert not event_list(log, "context_rebased")
+        first = next(e for e in log if e["type"] == "response_started" and
+                     e["data"]["model"] == "small-c")
+        assert sum(e["seq"] < first["seq"] for e in completed) >= 2
+        assert first["data"]["model_input_bytes"] <= first["data"]["hard_input_tokens"] * 4
         boundaries = [e["data"]["source_seq"] for e in started]
         assert boundaries == sorted(boundaries) and len(set(boundaries)) == len(boundaries), boundaries
 
@@ -8608,7 +8614,10 @@ def run_token_accounting_cases(binary, root, modes=("exact", "count-overflow", "
                 summaries.clear()
                 failed[0] = False
                 rebuilt[0] = False
-                config.write_text(base.replace("local/host-model", "local/one-model"))
+                # This case forces a provider rejection of a *fitting* portable
+                # summary. Leave room for the tool and policy overhead, too.
+                config.write_text(base.replace("local/host-model", "local/one-model").replace(
+                    "max_input_tokens=10000", "max_input_tokens=30000"))
             result = run("recover", sid, "local/one-model/medium" if mode == "scope-switch" else None)
             _, events = read_events(dotdir)
             if mode in ("summary-irreducible", "summary-auth"):
