@@ -9,6 +9,10 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Keep Vim panes up to date after a search or scroll. New output brings the
+  latest messages into view. A search with no match leaves the prompt and
+  draft in place.
+
 - Highlight the active Vim pane on the existing split dividers. The browser
   no longer draws a second border over the pane.
 - Stop the session instead of detaching it when you press Ctrl-D at an empty
@@ -1264,9 +1268,6 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 - Reserve sufficient stack for direct session startup, turns and shutdown on
   hosts with small default thread stacks.
 
-- Show newer retained output in a workspace pane's HOLD prompt while preserving
-  the selected history range.
-
 - Resume sessions with older interrupted responses whose streamed text falls
   outside the current checkpoint. Retrieve missing verified history and report
   replay errors before exiting.
@@ -1396,7 +1397,7 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 - Restore older workspace history positions in their original journal coordinates,
   including search, copying, resizing and verbosity changes. G returns to the
   current retained display history.
-- Keep held positions in retained output after changing configured secrets,
+- Keep source positions in retained output after changing configured secrets,
   including redactions spanning streamed fragments and workspace detach/resume.
 - Keep conversation read positions in journal coordinates so background, held
   and detached views retain their unread counts.
@@ -1460,8 +1461,7 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
   preserving formatted-text anchors and Unicode matching. Reuse the verified
   page boundary when opening a match, avoiding a second read and render.
 
-- Preserve live FOLLOW when clicking into an attached pane to type. Text dragging
-  and scrolling still hold history for navigation and selection.
+- Keep the prompt active when clicking into an attached pane to type.
 
 - Preserve summarized IRC steering during active-turn compaction and resumed
   context reconstruction; response requests still validate their steering snapshot.
@@ -1501,7 +1501,7 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
   VISUAL selection. Support i/a/I/A from history and identify NORMAL, INSERT,
   VISUAL and COMMAND-LINE consistently in the focused status bar and help.
 
-- Place the focused workspace cursor at its prompt immediately in FOLLOW,
+- Place the focused workspace cursor at its prompt immediately,
   including restore, pane navigation and resize. Keep history selection at its
   source cursor. Use a white status bar for the active pane and light blue for
   inactive panes.
@@ -1859,7 +1859,7 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 - Group the Vim conversation directory by session and endpoint, with unread
   counts, connection state and last message time. Read markers advance after
-  the focused FOLLOW pane paints its tail; HOLD, background panes and terminal
+  the focused pane paints its tail; selections, background panes and terminal
   focus loss preserve unread messages. Version 11 workspaces retain read positions
   across resume and accept earlier snapshots. Older owners expose unknown counts.
 
@@ -2082,7 +2082,7 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 - Add the development `vm` workspace frontend with named layout persistence,
   session/workspace pickers, Vim-style splits and focus, metadata filtering,
   mouse input, paged retained transcripts, retrospective verbosity and terminal
-  restoration. Transcript anchors and FOLLOW/HOLD state survive workspace resume.
+  restoration. Transcript anchors survive workspace resume.
   Idle live-history observation avoids rereading unchanged checkpoints or repainting.
   Attach with `:attach`, edit and submit plain rollout prompts,
   and share each session's draft/controller across splits. Saved submissions

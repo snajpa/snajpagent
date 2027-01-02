@@ -808,7 +808,7 @@ scan_text(struct snag_vm_reader *reader, struct snag_vm_read_result *result)
     page.request.selection.kind = SNAG_VM_SELECT_NONE;
     page.request.navigation.kind = SNAG_VM_NAV_NONE;
     page.request.blocks_only = page.request.project = true;
-    page.request.reverse = page.request.tail_only = page.request.if_changed = false;
+    page.request.reverse = page.request.if_changed = false;
     page.request.before_seq = 0u;
     struct snag_vm_cursor begin = navigating ? request->cursor : (struct snag_vm_cursor){0};
     page.request.cursor = begin;
@@ -1072,7 +1072,7 @@ read_output(struct snag_vm_reader *reader, struct snag_vm_read_result *result)
     result->unchanged = request->previous.origin == origin &&
                         request->previous.offset == result->tail.offset &&
                         !strcmp(request->previous.prev_sha256, result->tail.prev_sha256);
-    if (request->tail_only || (request->if_changed && result->unchanged)) return 1;
+    if (request->if_changed && result->unchanged) return 1;
     uint64_t forward = request->start_seq ? request->start_seq : request->cursor.next_seq;
     bool prefix = request->reverse ? request->before_seq && request->before_seq <= origin
                                    : (!forward || forward < origin);
@@ -1199,7 +1199,7 @@ read_page(struct snag_vm_reader *reader, struct snag_vm_read_result *result)
                         request->previous.offset == result->tail.offset &&
                         request->previous.next_seq == result->tail.next_seq &&
                         !strcmp(request->previous.prev_sha256, result->tail.prev_sha256);
-    if (request->tail_only || (request->if_changed && result->unchanged)) return;
+    if (request->if_changed && result->unchanged) return;
     result->events = json_array();
     if (!result->events) goto failed;
     struct read_page page = {.reader = reader,

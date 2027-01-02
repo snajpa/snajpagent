@@ -1760,9 +1760,8 @@ to reconnect. A timeout leaves the session owner running.
 Use :history to open the retained, read-only transcript for workspace search,
 navigation and selection. History views use the Markdown and tool formatter at
 the pane's width. New history views start at verbosity0; saved views retain their
-selected level. :verbosity changes the historical view. FOLLOW fills its height
-with recent history; HOLD preserves the selected source position in read-only
-history. Attached session panes resume at the latest output, even if you
+selected level. :verbosity changes the historical view. Attached session panes
+resume at the latest output, even if you
 scrolled back before detaching. Pending reads
 continue after resize or catalogue refresh. Transcript-only restore reads the
 displayed sessions; :sessions loads the session catalogue.
@@ -1809,7 +1808,6 @@ Mouse reporting is enabled inside the workspace. Click an attached, writable
 session pane to focus it and enter INSERT. A click on its prompt also positions
 the draft cursor through the shared terminal editor, including wrapped Unicode
 text; a body or status click uses the remembered draft position.
-Clicking preserves FOLLOW or HOLD. Scrolling and dragging text select HOLD.
 .PP
 Dragging transcript text enters VISUAL selection. Read-only history and report
 clicks place the source cursor. Hits on a wide character,
@@ -1880,7 +1878,7 @@ is ready.
 Clicking an attached writable pane also enters INSERT. INSERT accepts
 text, literal bracketed paste, arrows, Home/End and Backspace/Delete.
 .PP
-In FOLLOW, the prompt follows the displayed output. Multiline drafts use the
+The prompt appears below the displayed output. Multiline drafts use the
 same visible range as standalone sessions and keep the editing cursor visible.
 The standalone input editor supplies these controls. Ctrl-U clears the whole draft;
 Ctrl-W deletes the preceding word. Ctrl-_ undoes the current edit group.
@@ -1895,7 +1893,7 @@ the end of the draft queues a future turn. An older owner without queue
 capability retains the draft and directs you to /queue TEXT.
 .PP
 Ctrl-C clears a nonempty draft; with an empty active draft it requests interruption.
-Enter submits; Ctrl-J inserts a newline. Submitting returns the pane to FOLLOW
+Enter submits; Ctrl-J inserts a newline. Submitting returns to the latest output
 and appends the prompt or command and its output to the transcript. Commands
 keep the composer in INSERT, including /query and /chat selections of a writable
 conversation; :report and :reports open retained command output
@@ -1917,7 +1915,7 @@ Press y to copy the selection to the workspace register and clipboard. h/j/k/l o
 endpoint; 0/$ move to the displayed row's first/last cell. Escape cancels it.
 Copy preserves whole Unicode graphemes and joins terminal soft wraps. Explicit
 line breaks and indentation from the standalone renderer remain in the copy.
-Clicking in scrollback preserves HOLD. Typing, pasting or entering INSERT with
+Typing, pasting or entering INSERT with
 i/I/a/A returns to the live prompt so the cursor stays visible as text wraps.
 Dragging over the prompt selects text without moving the draft cursor.
 .PP
@@ -1995,11 +1993,10 @@ Press o in the agent picker, or use
 .B :history SESSION_ID
 with a full ID or unique prefix, to browse retained history without taking the
 session's writer lock. gg and G load the oldest and newest source ranges;
-j/k, arrows and half-page movement cross source-page boundaries. Opening history
-or pressing G enables FOLLOW at a fresh tail. Moving away from the tail enters
-HOLD: incoming output adds \[lq]newer\[rq] to the pane prompt while the viewport stays
-in place. R refreshes the current range while retaining the selected source
-anchor and FOLLOW/HOLD state. Live workspace-capable owners supply committed
+j/k, arrows and half-page movement cross source-page boundaries. Incoming output
+brings the newest messages into view after scrolling or searching. Press G to
+jump there immediately. R refreshes the current range at the selected source
+position. Live workspace-capable owners supply committed
 journal positions to read-only observers; browsing leaves their attachment
 status and controller unchanged. The prompt identifies a view that needs :attach
 before input can be sent.
@@ -2045,8 +2042,7 @@ through output. Older workspace positions are converted when loaded.
 Retained display history preserves these original offsets when newly configured
 secrets shorten or expand earlier text, including across streamed fragments.
 Positions saved before retained display history keep their original journal
-coordinates while held, including search and copying. G returns to the current
-display history and enables FOLLOW.
+coordinates for search and copying. G returns to the latest display history.
 Level 0 shows conversation, level 1 adds tool
 headings, level 2 adds arguments and result previews of up to 512 characters,
 and level 3 adds retained process bytes.
@@ -2367,7 +2363,7 @@ when no window displays or selects them. Owner updates continue while terminal
 output is stalled; the directory refreshes when drawing resumes.
 .PP
 Unread counts include incoming messages and notices since this workspace last
-displayed the conversation's tail in a focused FOLLOW window. Held history,
+displayed the conversation's tail in a focused window. Active selections,
 background splits and the directory preserve unread counts. Terminal focus reports,
 when available, also preserve them while another application is focused.
 Public channels and connection views share read positions across local identities;
@@ -2529,7 +2525,7 @@ any nondefault --dotdir.
 .SS "Workspace files and recovery"
 Snapshots are private files under $DOTDIR/workspaces/WORKSPACE_ID/workspace.json.
 They retain the layout, focus, selection, filters, transcript source anchors,
-verbosity, FOLLOW/HOLD, per-conversation drafts, command transcript references
+verbosity, per-conversation drafts, command transcript references
 and unresolved submissions, including queued-turn intent. Version16 snapshots read
 earlier workspace versions; older binaries cannot resume a newly saved version16 workspace.
 Pending frontend input retains its originating window as well as its session.
@@ -2550,8 +2546,7 @@ state, :attach reports the missing support and preserves the owner and saved
 text. Use :classic to interact with that owner's terminal. A normal session quit
 also requires owner support for inspecting its terminal drafts; quit! discards them.
 .PP
-Read-only history retains its source position in HOLD and opens at the latest
-output in FOLLOW.
+Read-only history reopens at its saved source position.
 Corrupt or newer unsupported
 state is reported and preserved. Bracketed paste inserts literal text in command
 or filter input; it cannot execute a command by itself. Escape returns to normal

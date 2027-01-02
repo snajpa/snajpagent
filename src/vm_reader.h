@@ -47,8 +47,8 @@ struct snag_vm_read_request {
     char owned_session_id[SNAG_ID_HEX_LEN + 1u];
     char session_id[SNAG_ID_HEX_LEN + 1u];
     bool trusted_tail, pin_tail, refresh, reverse;
-    bool project, if_changed, tail_only;
-    /* A saved canonical anchor keeps journal coordinates until FOLLOW resumes. */
+    bool project, if_changed;
+    /* A saved canonical anchor keeps journal coordinates during navigation. */
     bool canonical;
     bool blocks_only, plain, no_color;
     unsigned int verbosity, columns;
@@ -62,7 +62,7 @@ struct snag_vm_read_request {
     struct snag_vm_selection selection;
     struct snag_vm_navigation_request navigation;
     /* tail is the owner's bound when trusted; previous is the already
-     * displayed bound, independently used by if_changed and tail_only. */
+     * displayed bound, used by if_changed. */
     struct snag_vm_cursor tail, previous, cursor;
     uint64_t before_seq;
     /* Inclusive source event for an anchored viewport, followed by enough

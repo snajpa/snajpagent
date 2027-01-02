@@ -143,8 +143,8 @@ struct vm_window {
     char session_id[SNAG_ID_HEX_LEN + 1u], anchor_key[160];
     uint64_t anchor_seq;
     size_t anchor_byte;
-    bool anchor_heading, anchor_source, incomplete, best_effort, follow, source_failed;
-    uint64_t follow_at;
+    bool anchor_heading, anchor_source, incomplete, best_effort, source_failed;
+    uint64_t poll_at;
     unsigned int verbosity;
     bool verbosity_set;
     enum history_load load;
@@ -207,7 +207,7 @@ struct vm_motion_origin {
     uint64_t window;
     size_t selected, top;
     struct snag_vm_cursor begin, end, tail;
-    bool follow, incomplete, best_effort;
+    bool incomplete, best_effort;
 };
 
 struct vm_clipboard {
@@ -296,7 +296,7 @@ struct vm {
     bool composer, quit_all, detach_suspend, command_failed, skip_exit_save;
     const char *sol; /* Borrowed config name until terminal handoff. */
     bool classic_pending, classic_ready, classic_uncertain, resume_panes;
-    bool mouse, mouse_reported, mouse_down, mouse_select, mouse_follow, unfocused;
+    bool mouse, mouse_reported, mouse_down, mouse_select, unfocused;
     uint64_t mouse_window;
     struct snag_vm_separator mouse_separator;
     uint64_t quit_window, detach_deadline;
@@ -327,7 +327,6 @@ static void
 native_live(struct vm_window *window)
 {
     window->native_offset = 0u;
-    window->follow = true;
     window->native_select = false;
 }
 
@@ -615,7 +614,6 @@ restore_motion(struct vm *vm, bool restore)
         window->begin = origin->begin;
         window->end = origin->end;
         window->tail = origin->tail;
-        window->follow = origin->follow;
         window->incomplete = origin->incomplete;
         window->best_effort = origin->best_effort;
         window->load = LOAD_NONE;
@@ -704,11 +702,11 @@ state_snapshot(const struct vm *vm)
             row = NULL;
         }
         if (row && window->kind == VIEW_TRANSCRIPT) {
-            json_t *history = json_pack("{s:s,s:s,s:I,s:I,s:b,s:i,s:b,s:b,s:O}",
+            json_t *history = json_pack("{s:s,s:s,s:I,s:I,s:b,s:i,s:b,s:O}",
                 "session", window->session_id, "key", window->anchor_key,
                 "seq", (json_int_t)window->anchor_seq, "byte", (json_int_t)window->anchor_byte,
                 "heading", window->anchor_heading, "verbosity", (int)window->verbosity,
-                "follow", window->follow, "source", window->anchor_source,
+                "source", window->anchor_source,
                 "route", window->route ? window->route : json_null());
             if (!history || json_object_set_new(row, "history", history) < 0) {
                 json_decref(row);
@@ -742,7 +740,7 @@ state_snapshot(const struct vm *vm)
         json_decref(windows);
         return NULL;
     }
-    json_t *result = json_pack("{s:i,s:I,s:o,s:o,s:o}", "v", 16,
+    json_t *result = json_pack("{s:i,s:I,s:o,s:o,s:o}", "v", 17,
         "focus", (json_int_t)vm->windows[vm->focus].id, "layout", layout,
         "windows", windows, "buffers", buffers);
     /* Absent means terminal-only; old snapshots with zero get a port on first resume. */
@@ -833,14 +831,14 @@ state_restore(struct vm *vm, const json_t *state, char *error, size_t size)
     size_t count = json_array_size(json_object_get(state, "windows")), focus = SIZE_MAX;
     const json_t *saved_input = json_object_get(state, "native_input");
     const json_t *web = json_object_get(state, "web");
-    if (web && (version != 16 || saved_web_endpoint(web).port < 0)) goto invalid;
+    if (web && (version < 16 || saved_web_endpoint(web).port < 0)) goto invalid;
     if (!snag_json_exact_keys(state, web ? (saved_input ?
         "v focus layout windows buffers classic native_input web" :
         "v focus layout windows buffers classic web") : saved_input && version >= 15 ?
         "v focus layout windows buffers classic native_input" :
         version >= 5 ? "v focus layout windows buffers classic" :
         version >= 3 ? "v focus layout windows buffers" :
-        "v focus layout windows") || (version < 1 || version > 16) || !count ||
+        "v focus layout windows") || (version < 1 || version > 17) || !count ||
         (version >= 3 &&
          snag_vm_connections_load(json_object_get(state, "buffers"), &connections) < 0) ||
         snag_json_integer_u64(state, "focus", &focus_id) < 0 ||
@@ -905,13 +903,16 @@ state_restore(struct vm *vm, const json_t *state, char *error, size_t size)
             const char *sid = snag_json_string(saved, "session");
             const char *key = snag_json_string(saved, "key");
             uint64_t byte, level;
-            bool following = json_object_get(saved, "follow") != NULL;
-            if (!snag_json_exact_keys(saved, version >= 8 ?
+            /* Older workspaces stored an extra display preference. Accept it
+             * without carrying it into the pane or writing it back. */
+            const json_t *legacy = json_object_get(saved, "follow");
+            if (!snag_json_exact_keys(saved, version >= 17 ?
+                "session key seq byte heading verbosity source route" : version >= 8 ?
                 "session key seq byte heading verbosity follow source route" : version >= 7 ?
-                "session key seq byte heading verbosity follow source" : following ?
+                "session key seq byte heading verbosity follow source" : legacy ?
                 "session key seq byte heading verbosity follow" :
                 "session key seq byte heading verbosity") ||
-                (following && !json_is_boolean(json_object_get(saved, "follow"))) ||
+                (legacy && !json_is_boolean(legacy)) ||
                 (version >= 7 && !json_is_boolean(json_object_get(saved, "source"))) ||
                 !sid || strlen(sid) != SNAG_ID_HEX_LEN ||
                 json_string_length(json_object_get(saved, "session")) != SNAG_ID_HEX_LEN ||
@@ -932,14 +933,13 @@ state_restore(struct vm *vm, const json_t *state, char *error, size_t size)
             window->verbosity = (unsigned int)level;
             window->verbosity_set = true;
             window->native = json_is_true(json_object_get(row, "native"));
-            window->follow = json_is_true(json_object_get(saved, "follow"));
             json_t *route = json_object_get(saved, "route");
             if (version >= 8 && !json_is_null(route)) {
                 struct snag_irc_conversation_target target;
                 if (snag_irc_conversation_read(route, &target) < 0) goto invalid;
                 window->route = json_incref(route);
             }
-            window->load = !window->follow && window->anchor_seq ? LOAD_ANCHOR : LOAD_LAST;
+            window->load = window->anchor_seq ? LOAD_ANCHOR : LOAD_LAST;
         }
         if (report || reports) {
             const char *sid = snag_json_bounded_string(json_object_get(row, "session"),
@@ -1051,7 +1051,6 @@ state_restore(struct vm *vm, const json_t *state, char *error, size_t size)
         if (snag_session_host_supported() && editor && snag_vm_buffer_writable(buffer))
             window->native = true;
         if (window->native || buffer->connection->control) {
-            window->follow = true;
             window->load = LOAD_LAST;
         }
     }
@@ -1092,13 +1091,11 @@ native_step(struct vm *vm, struct vm_native *native)
 #endif
     size_t after = snag_vm_terminal_history_rows(native->terminal);
     vm->reading_input = reading;
-    if (before == after) return progress;
+    if (after <= before) return progress;
     for (size_t i = 0u; i < vm->count; ++i) {
         struct vm_window *window = &vm->windows[i];
-        if (window->follow || native_for(vm, window) != native->terminal) continue;
-        size_t offset = window->native_offset < before ? window->native_offset : before;
-        window->native_offset = after >= before ? offset + (after - before) :
-            offset < after ? offset : after;
+        if (window->native_offset && !window->native_select &&
+            native_for(vm, window) == native->terminal) window->native_offset = 0u;
     }
     return progress;
 }
@@ -1480,7 +1477,7 @@ canonical_history(const struct vm_window *window)
 {
     /* A restored key predating presentation records has journal coordinates.
      * A canonical prefix in an already loaded mixed page keeps its output tail. */
-    return window->kind == VIEW_TRANSCRIPT && !window->follow && !window->tail.origin &&
+    return window->kind == VIEW_TRANSCRIPT && !window->tail.origin &&
         window->anchor_key[0] && strncmp(window->anchor_key, "presentation:", 13u);
 }
 
@@ -1499,12 +1496,6 @@ search(struct vm *vm, const char *query, bool reverse, bool command_input)
             }
             break;
         }
-        /* Search navigates the retained document, not the live terminal grid.
-         * Keep the owner and selected route; INSERT reopens its actual frontend. */
-        window->native = false;
-        window->follow = false;
-        leave_composer(vm);
-        native_unused(vm);
     }
     if (query && *query) {
         char *copy = snag_strdup_checked(query, SNAG_MAX_DIRECT_PROMPT);
@@ -1545,7 +1536,6 @@ search(struct vm *vm, const char *query, bool reverse, bool command_input)
     vm->scan.window = window->id;
     vm->scan.load = LOAD_NONE;
     window->load = LOAD_NONE;
-    window->follow = false;
     leave_composer(vm);
     search_notice(vm, "Searching… Ctrl-C cancels");
     changed(vm);
@@ -1790,8 +1780,8 @@ view(struct vm *vm, enum view_kind kind)
     window->native = false;
     window->visual.kind = SNAG_VM_SELECT_NONE;
     window->yank_motion = window->yank_after_load = false;
-    window->follow = window->source_failed = false;
-    window->follow_at = 0u;
+    window->source_failed = false;
+    window->poll_at = 0u;
     window->session_id[0] = window->anchor_key[0] = 0;
     window->launch = 0u;
     window->anchor_seq = window->anchor_byte = 0u;
@@ -1823,7 +1813,6 @@ open_history(struct vm *vm, const char *selector)
         memcpy(window->session_id, location.id, sizeof(window->session_id));
         window->verbosity = 0u;
         window->verbosity_set = false;
-        window->follow = true;
         window->best_effort = true;
         struct snag_vm_connection *c = connection_for(vm, location.id, true);
         if (c && !snag_view_channel_opened(&c->channel) && snag_session_host_supported())
@@ -1848,7 +1837,6 @@ open_conversation(struct vm *vm, struct snag_vm_buffer *buffer)
     window->route = route;
     window->verbosity = 0u;
     window->verbosity_set = false;
-    window->follow = true;
     window->best_effort = true;
     queue_history(vm, window, LOAD_LAST);
     notice(vm, snag_vm_buffer_writable(buffer) ?
@@ -2912,8 +2900,8 @@ load_history(struct vm *vm)
             request.tail = window->visual_tail;
             request.trusted_tail = request.pin_tail = true;
         }
-        if (vm->motion_loading && !window->follow && vm->motion_origin.window == window->id &&
-            vm->motion_origin.tail.next_seq) {
+        if (vm->motion_loading && vm->motion_origin.window == window->id &&
+            window->load != LOAD_LAST && vm->motion_origin.tail.next_seq) {
             request.tail = vm->motion_origin.tail;
             request.trusted_tail = request.pin_tail = true;
         }
@@ -2924,10 +2912,8 @@ load_history(struct vm *vm)
             window->load = LOAD_NONE;
             continue;
         }
-        if (load == LOAD_POLL) {
-            request.if_changed = true;
-            request.tail_only = !window->follow;
-        }
+        request.if_changed = load == LOAD_POLL;
+        if (load == LOAD_LAST) request.canonical = false;
         /* A lower verbosity may have skipped the anchor's entire page. Reload
          * from that source event when detail returns or the view is reflowed. */
         if ((load == LOAD_KEEP || load == LOAD_REFRESH) && window->anchor_seq &&
@@ -2954,7 +2940,7 @@ load_history(struct vm *vm)
         vm->page.window = vm->page.generation ? window->id : 0u;
         vm->page.load = load;
         window->load = LOAD_NONE;
-        window->follow_at = snag_monotonic_ms() + 1000u;
+        window->poll_at = snag_monotonic_ms() + 1000u;
         return;
     }
 }
@@ -3631,8 +3617,6 @@ selection(struct vm *vm, size_t at)
     size_t count = row_count(vm, window);
     window->selected = !count ? 0u : at < count ? at : count - 1u;
     if (document_view(window)) {
-        if (window->selected + 1u < count || window->end.next_seq < window->tail.next_seq)
-            window->follow = false;
         remember_anchor(window);
         changed(vm);
         return;
@@ -3651,7 +3635,6 @@ move(struct vm *vm, bool down, size_t amount)
     size_t at = window->selected, count = row_count(vm, window);
     if (window->kind == VIEW_TRANSCRIPT) {
         if (!down && !at && window->begin.next_seq > 1u) {
-            window->follow = false;
             queue_history(vm, window, LOAD_PREVIOUS);
             return;
         }
@@ -3916,7 +3899,6 @@ submit_draft(struct vm *vm, bool queued)
     if (snag_vm_buffer_send(target) < 0) notice(vm, "Submission was not sent; text retained");
     else {
         struct vm_window *window = &vm->windows[vm->focus];
-        window->follow = true;
         queue_history(vm, window, LOAD_LAST);
         notice(vm, target->message);
     }
@@ -4451,7 +4433,6 @@ history_cursor(struct vm *vm, const struct snag_vm_document_row *row, size_t at)
     window->anchor_source = true;
     window->anchor_byte = snag_vm_document_source(window->document, row, at);
     window->selected = locate_anchor(window);
-    window->follow = false;
     changed(vm);
 }
 
@@ -4487,7 +4468,6 @@ visual_begin(struct vm *vm, enum snag_vm_selection_kind kind)
     struct vm_window *window = &vm->windows[vm->focus];
     if (vm->page.window == window->id) cancel_read(&vm->page);
     window->load = LOAD_NONE;
-    window->follow = false;
     window->visual_tail = window->tail;
     window->visual.exclusive = false;
     window->visual.first = history_anchor(window);
@@ -4508,9 +4488,8 @@ motion_origin(struct vm *vm, struct vm_window *window)
         .document = snag_vm_document_ref(window->document), .anchor = history_anchor(window),
         .window = window->id, .selected = window->selected, .top = window->top,
         .begin = window->begin, .end = window->end, .tail = window->tail,
-        .follow = window->follow, .incomplete = window->incomplete,
+        .incomplete = window->incomplete,
         .best_effort = window->best_effort};
-    window->follow = false;
 }
 
 static void
@@ -4777,7 +4756,6 @@ history_key(struct vm *vm, const struct snag_vm_input_event *event,
             motion_origin(vm, window);
             vm->motion_loading = true;
             window->yank_after_load = window->yank_motion;
-            window->follow = window->kind == VIEW_TRANSCRIPT && !window->visual.kind;
             queue_history(vm, window, LOAD_LAST);
         }
         return true;
@@ -4994,7 +4972,6 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
                     count - window->native_offset < 3u ? count - window->native_offset : 3u;
                 else window->native_offset -= window->native_offset < 3u ?
                     window->native_offset : 3u;
-                window->follow = window->native_offset == 0u;
                 changed(vm);
                 return 0;
             }
@@ -5027,7 +5004,6 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
                 } else if (window->native_select || at != window->native_anchor) {
                     window->native_cursor = at;
                     window->native_select = true;
-                    window->follow = false;
                     leave_composer(vm);
                     if (event->release) {
                         vm->mouse_down = false;
@@ -5065,17 +5041,12 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
                 selection(vm, at);
                 window->top = top;
             } else if (height) move(vm, button == 65u, 3u);
-            window->follow = false;
             vm->focus = focus;
             changed(vm);
             return 0;
         }
         if (dragging && !vm->mouse_select && event->release) {
             vm->mouse_down = false;
-            if (vm->mouse_follow) {
-                window->follow = true;
-                changed(vm);
-            }
             return 0;
         }
         if (!dragging) {
@@ -5111,7 +5082,6 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
                 return 0;
             }
             vm->mouse_window = window->id;
-            vm->mouse_follow = vm->insert && window->follow;
             vm->mouse_down = true;
         }
         if (!window->history_rows) return 0;
@@ -5662,9 +5632,6 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
             step : window->native_offset;
         else handled = false;
         if (handled) {
-            if (key != 'g' || !vm->prefix)
-                window->follow = key == 'G' || key == SNAG_VM_KEY_END ||
-                    (down && window->native_offset == 0u);
             if (key != 'g') vm->prefix = 0;
             window->native_select = false;
             changed(vm);
@@ -5724,7 +5691,6 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
         if (vm->prefix == 'g') {
             if (window->kind == VIEW_TRANSCRIPT ||
                 (window->kind == VIEW_REPORT && !window->document)) {
-                window->follow = false;
                 queue_history(vm, window, LOAD_FIRST);
             } else selection(vm, 0u);
             vm->prefix = 0;
@@ -5742,7 +5708,6 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
         } else if (key == 'G') {
             if (window->kind == VIEW_TRANSCRIPT ||
                 (window->kind == VIEW_REPORT && !window->document)) {
-                window->follow = window->kind == VIEW_TRANSCRIPT && !window->visual.kind;
                 queue_history(vm, window, LOAD_LAST);
             } else selection(vm, SIZE_MAX);
         }
@@ -6116,7 +6081,7 @@ inline_report(struct vm *vm, struct snag_vm_buffer *source,
     for (size_t i = 0u; i < vm->count; ++i) {
         struct vm_window *w = &vm->windows[i];
         if (w->kind == VIEW_TRANSCRIPT && window_buffer(vm, w) == source)
-            queue_history(vm, w, w->follow ? LOAD_LAST : LOAD_KEEP);
+            queue_history(vm, w, LOAD_LAST);
     }
     changed(vm);
 }
@@ -6190,7 +6155,7 @@ connection_step(struct vm *vm, struct snag_vm_connection *c)
             for (size_t i = 0u; i < vm->count; ++i) {
                 struct vm_window *window = &vm->windows[i];
                 if (window->kind == VIEW_TRANSCRIPT && !window->source_failed &&
-                    !strcmp(window->session_id, c->session)) window->follow_at = 0u;
+                    !strcmp(window->session_id, c->session)) window->poll_at = 0u;
             }
         }
         if (focused_connection(vm) == c && strcmp(previous, c->message) &&
@@ -6540,10 +6505,8 @@ window_prompt(struct vm *vm, struct vm_window *window, struct snag_vm_connection
                 destination, sizeof(destination));
         }
     }
-    if (snag_buf_printf(&window->prompt, "[%s%s%s%s%s%s] %s%s",
+    if (snag_buf_printf(&window->prompt, "[%s%s%s%s] %s%s",
         name && *name ? name : identity, *access ? "; " : "", access,
-        window->follow ? "" : "; HOLD",
-        !window->follow && window->end.next_seq < window->tail.next_seq ? "; newer" : "",
         window->source_failed ? "; history error, R" :
             window->load && window->load != LOAD_POLL ? "; loading" : "",
         destination, term.label) < 0) return -1;
@@ -6576,7 +6539,7 @@ draw_composer(struct vm *vm, struct vm_window *window, struct snag_vm_buffer *bu
     *height -= rows;
     size_t gap = 0u;
     struct snag_vm_document_row last;
-    if (window->follow && history_rows &&
+    if (history_rows && window->end.next_seq == window->tail.next_seq &&
         !snag_vm_document_row(window->document, history_rows - 1u, &last)) {
         gap = (size_t)json_integer_value(json_object_get(
             snag_vm_document_block(window->document, last.block), "prompt_gap"));
@@ -6584,7 +6547,7 @@ draw_composer(struct vm *vm, struct vm_window *window, struct snag_vm_buffer *bu
         *height -= gap;
     }
     window->composer_row = r->row +
-        (window->follow && history_rows < *height ? history_rows : *height) + gap;
+        (history_rows < *height ? history_rows : *height) + gap;
     window->composer_rows = rows;
     int rc = 0;
     for (size_t i = 0u, at = 0u; i < top + rows && at <= frame.len; ++i) {
@@ -6856,12 +6819,12 @@ workspace_request(struct vm *vm, const json_t *request)
     for (size_t i = 0u; i < vm->count; ++i) {
         struct vm_window *window = &vm->windows[i];
         struct snag_vm_connection *c = connection_for(vm, window->session_id, false);
-        json_t *row = json_pack("{s:I,s:s,s:s,s:b,s:b,s:b,s:b,s:b,s:i,s:s?,s:s?}",
+        json_t *row = json_pack("{s:I,s:s,s:s,s:b,s:b,s:b,s:b,s:i,s:s?,s:s?}",
             "id", (json_int_t)window->id, "view", view_names[window->kind],
             "session", window->session_id, "controlled", c && c->bound,
             "syncing", c && c->bound && draft_sync_pending(c), "starting", window->launch != 0u,
             "native", window->native,
-            "follow", window->follow, "verbosity", (int)window->verbosity,
+            "verbosity", (int)window->verbosity,
             "name", c ? snag_json_string(c->state, "name") : NULL,
             "attachment", c && !c->bound ? c->message : NULL);
         if (!row || json_array_append_new(rows, row) < 0) {
@@ -6986,12 +6949,14 @@ draw_window(void *opaque, const struct snag_vm_rectangle *rectangle)
     struct snag_vm_buffer *b = window_buffer(vm, window);
     bool editing = index == vm->focus && vm->composer && snag_vm_buffer_writable(b) && !vm->mode;
     size_t count = row_count(vm, window);
-    bool prompt_cursor = index == vm->focus && !vm->mode &&
-        window->kind == VIEW_TRANSCRIPT && (editing || window->follow || !count);
+    bool at_end = window->kind == VIEW_TRANSCRIPT && !window->visual.kind &&
+        !canonical_history(window) &&
+        window->end.next_seq == window->tail.next_seq && window->selected + 1u >= count;
+    bool prompt_cursor = index == vm->focus && !vm->mode && (editing || at_end);
     if (window->kind == VIEW_TRANSCRIPT && height &&
         draw_composer(vm, window, b, &height, count, prompt_cursor) < 0) return -1;
     window->history_rows = height;
-    if (document_view(window) && window->follow)
+    if (at_end)
         window->top = count > height ? count - height : 0u;
     if (window->selected >= count) window->selected = count ? count - 1u : 0u;
     if (window->top > window->selected) window->top = window->selected;
@@ -7001,7 +6966,7 @@ draw_window(void *opaque, const struct snag_vm_rectangle *rectangle)
         if (window->document && (taller ||
             snag_vm_document_columns(window->document) != rectangle->columns) &&
             !window->load && vm->page.window != window->id && vm->scan.window != window->id)
-            queue_history(vm, window, window->follow ? LOAD_LAST : LOAD_KEEP);
+            queue_history(vm, window, at_end ? LOAD_LAST : LOAD_KEEP);
         struct snag_vm_document_row row;
         for (size_t i = window->top; i < count && i - window->top < height; ++i) {
             int rc = i == window->top ? snag_vm_document_row(window->document, i, &row) :
@@ -7123,7 +7088,7 @@ painted_read(struct vm *vm)
 {
     if (vm->dirty || resized || vm->unfocused) return 0;
     struct vm_window *window = &vm->windows[vm->focus];
-    if (window->kind != VIEW_TRANSCRIPT || !window->rectangle.visible || !window->follow ||
+    if (window->kind != VIEW_TRANSCRIPT || !window->rectangle.visible || window->visual.kind ||
         !window->document || window->incomplete || window->source_failed ||
         window->load || vm->page.window == window->id || vm->scan.window == window->id ||
         window->end.next_seq != window->tail.next_seq || !window->end.next_seq) return 0;
@@ -7474,6 +7439,11 @@ collect(struct vm *vm, struct vm_read *read)
             for (size_t i = 0u; result->found && i < vm->count; ++i) {
                 struct vm_window *window = &vm->windows[i];
                 if (window->id != target || !document_view(window)) continue;
+                /* A miss or canceled search leaves the prompt and draft intact. */
+                if (window->native) {
+                    window->native = false;
+                    native_unused(vm);
+                }
                 /* Selection and motions must see the matched viewport even
                  * when input arrives before its asynchronous page read. */
                 motion_origin(vm, window);
@@ -7501,7 +7471,7 @@ collect(struct vm *vm, struct vm_read *read)
             if (vm->windows[i].id != target) continue;
             vm->windows[i].source_failed = true;
             vm->windows[i].report_open_pending = false;
-            vm->windows[i].follow_at = UINT64_MAX;
+            vm->windows[i].poll_at = UINT64_MAX;
             vm->windows[i].load = LOAD_NONE;
         }
     } else if (target) {
@@ -7561,17 +7531,16 @@ collect(struct vm *vm, struct vm_read *read)
             }
             if (window->id != target || window->kind != VIEW_TRANSCRIPT ||
                 strcmp(window->session_id, result->request.session_id)) continue;
-            window->follow_at = snag_monotonic_ms() + 1000u;
+            window->poll_at = snag_monotonic_ms() + 1000u;
             struct snag_vm_cursor latest;
             if (history_tail(connection_for(vm, window->session_id, false), &latest)) {
                 if (result->request.canonical)
                     latest = snag_vm_cursor_journal(snag_vm_cursor_canonical(latest));
                 if (latest.origin != result->tail.origin || latest.next_seq > result->tail.next_seq)
-                    window->follow_at = 0u;
+                    window->poll_at = 0u;
             }
-            if (load == LOAD_POLL &&
-                (result->unchanged || result->request.tail_only || !window->follow)) {
-                if (!result->unchanged || window->incomplete != result->incomplete ||
+            if (load == LOAD_POLL && (result->unchanged || window->visual.kind)) {
+                if (window->incomplete != result->incomplete ||
                     window->best_effort != result->best_effort)
                     vm->dirty = true;
                 if (!window->visual.kind) window->tail = result->tail;
@@ -7617,7 +7586,7 @@ collect(struct vm *vm, struct vm_read *read)
             size_t height = window->history_rows ? window->history_rows : 1u;
             window->top = window->selected >= height ? window->selected - height + 1u : 0u;
             if (count) {
-                if (!result->request.rows && window->follow && window->begin.next_seq > 1u &&
+                if (!result->request.rows && load == LOAD_LAST && window->begin.next_seq > 1u &&
                     count < height) queue_history(vm, window, LOAD_LAST);
                 if (!keeps_anchor(load) || !window->anchor_source) remember_anchor(window);
                 /* Forward and reverse page boundaries differ when a large
@@ -8018,7 +7987,7 @@ classic_run(struct vm *vm)
     for (size_t i = 0u; i < vm->count; ++i) {
         struct vm_window *window = &vm->windows[i];
         if (window->kind == VIEW_TRANSCRIPT)
-            queue_history(vm, window, window->follow ? LOAD_LAST : LOAD_KEEP);
+            queue_history(vm, window, LOAD_LAST);
     }
     refresh(vm);
     return 0;
@@ -8173,7 +8142,7 @@ interactive(struct vm *vm)
                 window->rectangle.visible &&
                 !window->visual.kind && !window->load &&
                 vm->page.window != window->id && vm->scan.window != window->id &&
-                window->follow_at <= now)
+                window->poll_at <= now)
                 window->load = LOAD_POLL;
         }
         if (vm->prompt_due && now >= vm->prompt_due) vm->dirty = true;
@@ -8204,7 +8173,7 @@ interactive(struct vm *vm)
                 if (window->native || window->kind != VIEW_TRANSCRIPT || !window->document ||
                     !window->rectangle.visible || window->source_failed ||
                     window->visual.kind || vm->scan.window == window->id) continue;
-                int remaining = window->follow_at > now ? (int)(window->follow_at - now) : 0;
+                int remaining = window->poll_at > now ? (int)(window->poll_at - now) : 0;
                 if (timeout < 0 || timeout > remaining) timeout = remaining;
             }
         }

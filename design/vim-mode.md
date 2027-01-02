@@ -129,8 +129,8 @@ The ordinary renderer's explicit wrapping and indentation remain in the copy.
 The existing workspace register owns the copied bytes. Paste enters the shared
 editor through bracketed input. Escape cancels the selection without replacing
 the register; y without a selection retains it. Highlight boundaries include the
-complete wide glyph. A click in scrollback preserves HOLD. Editing and i/I/a/A
-resume FOLLOW. Only a completed click on the live screen positions the draft
+complete wide glyph. Editing and i/I/a/A reveal the prompt.
+Only a completed click on the live screen positions the draft
 cursor, so dragging a selection leaves the insertion point alone.
 
 Unrouted chat drafts stay in their original frontend across Escape. Window
@@ -196,8 +196,8 @@ physical-device behavior remains unqualified by these UI and lifecycle fixtures.
 
 Primary terminal history retains complete glyphs, attributes and continuation
 metadata. NORMAL gg/G, row/page navigation and generic wheel input select terminal
-rows. Incoming output, typing and clicking preserve a held position; i/I/a/A
-resume the live screen. Applications that request mouse input receive mouse events.
+rows. Appended rows and editing return the viewport to the prompt.
+Applications that request mouse input receive mouse events.
 The separately built terminal parser reflows history across width changes. A redraw at
 unchanged dimensions preserves an active mouse drag; a geometry change cancels it.
 Native history supports painted-cell selection; search opens retained semantic
@@ -221,8 +221,8 @@ use its remembered position. Transcript drags enter VISUAL; read-only history an
 report clicks retain source navigation. NORMAL
 window navigation accepts letters, arrows and Ctrl-held Vim variants, honors
 split boundaries and cancels pending history movement.
-The focused FOLLOW pane anchors the terminal cursor to its prompt even before
-editing begins or history loads. HOLD and visual selection retain the source
+The focused pane at the tail anchors the terminal cursor to its prompt even before
+editing begins or history loads. Navigation and visual selection retain the source
 cursor. Session prompts carry their name, activity and conversation; session panes
 have no separate status bar. The focused prompt uses normal reverse colors;
 inactive prompts use the cyan reverse style. Automatic frame updates cover cursor and focus changes
@@ -262,12 +262,12 @@ queued behind a partially written draft update.
 
 Display checkpoint: the grid uses semantic ANSI colors under the existing color
 policy, with visible split separators and the session prompt carrying status. Growing
-a FOLLOW viewport moves its top to retain a full tail; background reads continue
+a viewport at the end keeps the latest output visible; background reads continue
 across byte pages until they contain the requested rendered rows or reach the
 source boundary. A previous/next page containing no rendered rows extends the
 known source boundary while retaining the existing viewport, preventing hidden
 metadata at either end from erasing visible output. Raw process output is omitted below verbosity3, where bounded
-result previews own its display. HOLD keeps its source anchor through reflow.
+result previews own its display. Reflow preserves the selected source position.
 Replacing a page-worker request preserves the displaced pane's pending load,
 including initial history and report catalogues, so resize and refresh cannot
 leave a pane empty with no scheduled work.
@@ -355,10 +355,10 @@ An optional checkpoint field preserves the unchanged conversation-directory
 schema for older readers. Its sequence basis records missing older accounting.
 Owner state publishes the counters as advisory metadata; older owners show unknown.
 Version11 workspace read markers keep sequence, received count and accounting basis.
-Only a successfully flushed focused FOLLOW pane at its loaded tail marks read;
+Only a successfully flushed focused pane at its loaded tail marks read;
 Owner updates consumed during terminal-output callbacks invalidate the buffer
 directory for the main loop to rebuild before its next frame.
-HOLD, hidden/background panes, terminal focus loss and interrupted painting preserve
+Selections, hidden/background panes, terminal focus loss and interrupted painting preserve
 unread counts. Public channel and connection views share the history's local-role
 scope; private queries remain role/conversation scoped. Draft routes never refresh
 as a side effect of reading. Earlier workspace formats remain readable.
@@ -576,13 +576,11 @@ merges public response fragments, and formats tool/input/IRC events. A sparse
 wrapped-row index is built on the reader thread and preserves source anchors
 through width and verbosity changes. The frontend opens read-only retained
 history from the picker or :history, with bounded pages and oldest/newest jumps.
-Workspace state v2 retains transcript anchors while accepting v1 picker layouts.
-FOLLOW now observes appended records without rereading an unchanged complete
-checkpoint or reprojecting an idle page. Verified descriptors remain cached for
-open buffers; HOLD retains its viewport and reports newer output. Source identity
-failure stops polling until explicit retry. Version2 workspace state accepts the
-optional follow flag, defaulting older read-only transcript snapshots to HOLD.
-Live session panes always resume in FOLLOW, regardless of the saved scroll position.
+Workspace state v17 stores source positions. It accepts older layouts and
+ignores their obsolete display preference. Attached sessions resume at the
+latest output. New records bring the tail into view after scrolling or searching.
+An idle poll avoids projecting unchanged history. Open buffers cache verified
+descriptors; an identity mismatch stops polling until explicit retry.
 The native semantic owner backend now exposes a private, independently framed
 view endpoint. It shares the classic controller lease, publishes committed-tail
 snapshots, and admits plain rollout input through the existing engine queue.
@@ -595,7 +593,7 @@ command echoes/results as immutable private presentation files. Completed comman
 receipts survive live-owner reconnect; commands needing terminal adapters
 return a terminal requirement before effects. The frontend now submits typed
 commands and appends their immutable reports at the acknowledged journal boundary
-in the originating transcript. Submission returns that pane to FOLLOW and keeps
+in the originating transcript. Submission returns to the newest output and keeps
 INSERT active. Explicit :report opens a separate report view. `:reports` lists saved
 references; `:report [ID]` reopens one. Version6 workspace snapshots retain report
 metadata and positions while accepting earlier layouts. Background reads verify
@@ -953,7 +951,7 @@ untouched initial picker does not accumulate empty records.
 On POSIX, `vm --resume`, `vm --last` and the workspace picker use the same
 session lifecycle as `vm --session ID` for each displayed session. Native panes
 and writable transcripts with saved control intent or a synchronized draft
-baseline reopen the editor in FOLLOW. A history-only view has no such baseline.
+baseline reopen the editor at the latest output. A history-only view has no such baseline.
 After display setup, the workspace reattaches running owners and starts each
 stopped session once, sharing the launch across its splits. Read-only history,
 reports and hidden buffers alone never start an owner. A controller refusal
@@ -1222,7 +1220,7 @@ than stealing its existing terminal or creating a replacement connection.
 Incoming operator DMs create/reopen the corresponding hidden query buffer and
 add an unread indication without moving focus or submitting a model turn.
 Unread state is per conversation. A focused window following its latest painted
-message advances the presentation read cursor; held/background views do not.
+message advances the presentation read cursor; background views do not.
 This UI cursor is independent of IRC delivery, model admission and compaction.
 Closing a query view preserves history, draft and connection; later traffic
 continues to accumulate and can make it visible in the buffer tree again.
@@ -1670,12 +1668,12 @@ Keep the original source anchor so restoring detail can recover the position.
 Retained presentation maps current redactions to each operation's original bytes
 before composing the shared renderer's formatting origins. Public fragments keep
 their original lengths even when a secret spans fragments with intervening
-notices. Changing the secret snapshot therefore preserves held source positions.
+notices. Changing the secret snapshot therefore preserves source positions.
 These maps are reader-owned projection data; the stored operation format is unchanged.
 
-An older saved canonical anchor retains journal coordinates while held. Its
+An older saved canonical anchor retains journal coordinates during navigation. Its
 page reads, search, motions and selections use the same canonical projection;
-resizing and verbosity changes preserve the original byte. G enables FOLLOW
+resizing and verbosity changes preserve the original byte. G leaves that projection
 and selects the current presentation tail. A loaded mixed-history page retains
 its presentation tail when navigating through the canonical prefix. Canonical
 journal bounds remain separate from presentation ordinals, including owner
@@ -1688,11 +1686,10 @@ windows of the same session retain theirs.
 The controlling window's next presentation hint communicates the applicable
 setting to the owner without rewriting durable session history.
 
-`G` places the cursor at the newest visible text and enables FOLLOW. Navigation
-away from the tail, search and visual selection enter HOLD. Incoming events add
-a “new output” indicator without moving a held viewport. Returning to the tail
-with `G` resumes following. Resize/reflow preserves the logical anchor, not its
-old row number. A verbosity change preserves FOLLOW/HOLD state.
+`G` places the cursor at the newest visible text. Search scans the retained history
+without changing the pane until a match is found. New output returns to the tail.
+A selection uses a stable source range until copy or cancellation. Resize and
+verbosity changes preserve the logical source position.
 
 A selection pins a committed source boundary and the selected text projection.
 New output cannot extend it. Resize can reflow its highlight. Verbosity changes
@@ -1705,7 +1702,7 @@ The transcript is a read-only buffer. The composer is an editable draft. The
 command line identifies `NORMAL`, `INSERT`, `VISUAL`, `VISUAL LINE`, `VISUAL BLOCK`
 or `COMMAND-LINE` for Ex command/search entry. Session identity, provider/model/effort,
 clock and activity belong in the shared session prompt. Its workspace prefix
-identifies the session and marks HOLD, loading, history failure or the action
+identifies the session and marks loading, history failure or the action
 needed to control a viewing-only/stored session. Session panes have no separate
 status bar. Session names, conversation labels, owner prompts and history-search
 labels retain their complete text through rendering and editing. Engine activity
@@ -1823,7 +1820,6 @@ Mouse mode is enabled inside VM and can be toggled with `:set mouse` /
 `:set nomouse`. Use SGR mouse reports: clicking a writable attached pane enters
 INSERT; clicking its prompt also positions the draft cursor. Body and status
 clicks use the remembered draft position. Read-only clicks place source cursors.
-Click focus preserves FOLLOW/HOLD; text dragging and scrolling select HOLD.
 The wheel scrolls the hovered window, dragging text enters VISUAL, and dragging
 a separator resizes splits. Use one click/drag implementation before adding multi-click gestures.
 Terminal-native selection remains available through the terminal's own bypass
@@ -2119,7 +2115,7 @@ data-structure shape.
 | Pager failure paths | Spawn failure, early/nonzero exit, resize, suspend/resume, interrupt, detach and terminal loss restore ownership and preserve retained ranges. Exercise native and direct frontends, and `WITH_VM=0`. |
 | Durable history | `gg`, `G`, page movement and search traverse a multi-gigabyte synthetic journal, older formats, large checkpoints, interrupted responses, compaction and mixed tool streams without a full reducer replay. Corruption yields an explicit incomplete range. |
 | Cache and responsiveness | A history scan and live output run together. Record input-to-paint latency, read volume, RSS and idle CPU. Repeated local motion reads cached/adjacent ranges; repeated redraw does not reread the journal prefix. Cancelling search lets a visible-page request progress. |
-| View projection | Retrospective verbosity toggles preserve source position; hidden anchors restore predictably. Completion records do not duplicate streamed text. HOLD does not move on incoming output. |
+| View projection | Retrospective verbosity toggles preserve source position; hidden anchors restore predictably. Completion records do not duplicate streamed text. Appends reveal the newest output. |
 | Input | Slow/fragmented Escape, UTF-8 and bracketed paste; a paste ending exactly at a read boundary appears without an extra key. Pasted Vim commands never execute. Composer edits, undo and queue handling preserve text. |
 | Grid | PTY screen assertions cover partial writes, blocked output, resize, wide/combining text, external return and force-redraw. No protocol frame or raw model escape reaches the visible terminal. |
 | Windows and lifecycle | Same-conversation splits share one draft; different queries/channels have distinct drafts and frozen routes. Session buffers share one controller. Verify pane-local `:q`/`:q!` and workspace-wide `:qa`/`:qa!` scope in transcripts and queries, `:wq`/`:wqa`, busy refusals, failed writes, `:close`, `:only`, `:detach`, unsent drafts, failed attach, stale generation and lost acknowledgement without duplicate input or owner kill. |
