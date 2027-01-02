@@ -849,7 +849,8 @@ draft_sync(struct snag_vm_buffer *buffer)
             if (buffer->send_pending && buffer->pending)
                 buffer->reconcile_pending = buffer->restore_draft = true;
             buffer->send_pending = false;
-            buffer_message(buffer, "Draft conflict; both copies retained; :draft local or :draft owner");
+            buffer_message(buffer,
+                "Draft conflict; both copies retained; :draft local or :draft owner");
         }
     }
     if (!connection->inflight && buffer->send_pending &&
@@ -1305,7 +1306,8 @@ receive(struct snag_vm_connection *connection, const json_t *value)
                 /* The actual frontend already records this command in the
                  * owner's presentation stream. Keep legacy and forwarded
                  * reports, but do not add a second copy before that stream. */
-                if (!broadcast && (!json_object_get(buffer->pending, "capture") || buffer->origin)) {
+                if (!broadcast &&
+                    (!json_object_get(buffer->pending, "capture") || buffer->origin)) {
                     json_decref(buffer->report_open);
                     buffer->report_open = json_incref(report);
                     buffer->report_seq = seq;
@@ -1362,7 +1364,8 @@ receive(struct snag_vm_connection *connection, const json_t *value)
             buffer->restore_draft = !broadcast && !json_object_get(buffer->pending, "literal");
             if (broadcast) {
                 bool unknown = !strcmp(status, "unknown");
-                buffer->broadcast_result = unknown ? "unknown; inspect before retrying" : "rejected";
+                buffer->broadcast_result =
+                    unknown ? "unknown; inspect before retrying" : "rejected";
                 if (!unknown) {
                     json_decref(buffer->pending);
                     buffer->pending = NULL;
@@ -1708,7 +1711,8 @@ load_buffer(struct snag_vm_connection *connection, const json_t *row, bool legac
         (literal || !json_is_true(json_object_get(pending, "echoed")))) return -1;
     if (json_object_get(pending, "verbosity")) {
         uint64_t level;
-        if (queued || (literal && !broadcast) || origin || !snag_verbosity_input(text, strlen(text)) ||
+        if (queued || (literal && !broadcast) || origin ||
+            !snag_verbosity_input(text, strlen(text)) ||
             snag_json_integer_u64(pending, "verbosity", &level) < 0 ||
             level > SNAG_VERBOSITY_MAX) return -1;
     }

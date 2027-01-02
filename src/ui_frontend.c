@@ -370,7 +370,8 @@ snag_ui_frontend_main(const char *descriptor)
                     continue;
                 }
                 /* The default hosted chat has no exact conversation ID. */
-                json_t *route = ui.input_view == SNAG_RENDER_CHAT && ui.input_conversation.connection[0] ?
+                json_t *route = ui.input_view == SNAG_RENDER_CHAT &&
+                        ui.input_conversation.connection[0] ?
                     snag_irc_conversation_route(&ui.input_conversation) : json_null();
                 pending = route ? json_pack("{s:s,s:i,s:s,s:o,s:i,s:b,s:b}", "type", "input",
                     "action", (int)action, "text", text ? text : "", "route", route,

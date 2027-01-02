@@ -7270,8 +7270,8 @@ draw(struct vm *vm)
         struct vm_broadcast *batch = &vm->last_broadcast;
         snag_vm_grid_begin(&vm->grid);
         char line[160];
-        (void)snprintf(line, sizeof(line), ":all results  %zu sessions  ·  j/k scroll  ·  Escape close",
-            batch->count);
+        (void)snprintf(line, sizeof(line),
+            ":all results  %zu sessions  ·  j/k scroll  ·  Escape close", batch->count);
         if (snag_vm_grid_text(&vm->grid, 0u, 0u, columns, line, strlen(line), SNAG_VM_BOLD) < 0)
             return -1;
         for (size_t i = batch->top, y = 1u; i < batch->count && y < rows; ++i, ++y) {
@@ -8300,7 +8300,8 @@ snag_vm_run(int argc, char **argv, const char *program, int input_fd, int frame_
     bool list = false, last = false;
     struct vm vm = {.input_fd = input_fd, .frame_fd = frame_fd,
         .peer.fd = -1, .listener = {.fd = -1, .dir_fd = -1},
-        .web_endpoint = {.port = -1}, .output = -1, .stored_limit = 10u, .next_window = 2u, .mouse = true,
+        .web_endpoint = {.port = -1}, .output = -1, .stored_limit = 10u,
+        .next_window = 2u, .mouse = true,
         .clipboard = {.output = -1, .pending_fd = -1}};
     char error[sizeof(vm.message)] = "invalid workspace arguments";
     int rc = 2;

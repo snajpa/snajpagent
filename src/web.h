@@ -16,7 +16,8 @@ struct snag_web_endpoint;
 struct snag_vm_grid;
 struct snag_buf;
 struct pollfd;
-struct snag_web *snag_web_open(struct snag_web_endpoint *, int directory, const struct snag_config *);
+struct snag_web *snag_web_open(
+    struct snag_web_endpoint *, int directory, const struct snag_config *);
 int snag_web_save(const struct snag_web *, int directory);
 void snag_web_close(struct snag_web *);
 const char *snag_web_audio(const struct snag_web *);

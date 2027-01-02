@@ -4708,7 +4708,8 @@ view_single_command_native(const char *line, bool chained)
     verb[length] = '\0';
     if (snag_string_in(verb,
             "/help /? /status /history /model /fallback /fast /ultrafast /effort /context /retry "
-            "/state /goal /steering /banner /configure /compact /yield /verbose /cat /chat /rollout "
+            "/state /goal /steering /banner /configure /compact /yield /verbose /cat "
+            "/chat /rollout "
             "/attachments /detach /skills /voice "
             "/query /msg /notice /me /chat /join /part /names /topic /connections /whois /nick"))
         return true;

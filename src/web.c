@@ -814,8 +814,8 @@ snag_web_run(const char *program, int argc, char **argv, const struct snag_cli *
         (void)fprintf(stderr, "%s: %s\n", program, error[0] ? error : strerror(errno));
         return 3;
     }
-    struct snag_web_endpoint endpoint = snag_cli_web_choice(load_listener(directory, NULL, NULL), cli->web != NULL,
-        cli->no_web, cli->web_listen);
+    struct snag_web_endpoint endpoint = snag_cli_web_choice(
+        load_listener(directory, NULL, NULL), cli->web != NULL, cli->no_web, cli->web_listen);
     if (endpoint.port < 0) {
         struct snag_cli selected = *cli;
         snag_cli_select(&selected, id);

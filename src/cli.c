@@ -239,10 +239,12 @@ snag_cli_web_choice(struct snag_web_endpoint saved, bool web, bool off, const ch
 void
 snag_cli_web_format(struct snag_web_endpoint endpoint, char text[SNAG_WEB_ENDPOINT_SIZE])
 {
-    struct in_addr address = {.s_addr = endpoint.address ? endpoint.address : htonl(INADDR_LOOPBACK)};
+    struct in_addr address = {
+        .s_addr = endpoint.address ? endpoint.address : htonl(INADDR_LOOPBACK)};
     char host[INET_ADDRSTRLEN];
     (void)inet_ntop(AF_INET, &address, host, sizeof(host));
-    (void)snprintf(text, SNAG_WEB_ENDPOINT_SIZE, "%s:%u", host, (unsigned int)(uint16_t)endpoint.port);
+    (void)snprintf(text, SNAG_WEB_ENDPOINT_SIZE, "%s:%u", host,
+        (unsigned int)(uint16_t)endpoint.port);
 }
 
 const char *
