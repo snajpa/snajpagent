@@ -249,12 +249,19 @@ frontend_feedback(struct snag_ui_display *display, const json_t *route,
     return 0;
 }
 
+json_t *
+snag_ui_editor_route(bool chat, const struct snag_irc_conversation_target *target)
+{
+    /* The default hosted chat has no exact conversation ID. Its echoes and
+     * commands must identify the same editor. */
+    return chat && target->connection[0] ? snag_irc_conversation_route(target) : json_null();
+}
+
 static int
 editor_feedback(void *opaque, enum snag_term_feedback kind, const char *label, const char *text)
 {
     struct snag_ui_display *display = opaque;
-    json_t *route = display->term.chat ?
-        snag_irc_conversation_route(&display->term.conversation) : json_null();
+    json_t *route = snag_ui_editor_route(display->term.chat, &display->term.conversation);
     if (!route) return -1;
     int rc = 0;
     if (display->frontend) rc = frontend_feedback(display, route, kind, label, text);
@@ -270,8 +277,8 @@ present_local(struct snag_ui_display *display, enum snag_ui_operation kind, cons
 {
     if (display->frontend && kind == SNAG_UI_SUBMITTED && input && text &&
         snag_workspace_search(text, strlen(text))) return 0;
-    json_t *route = origin && origin->view == SNAG_RENDER_CHAT ?
-        snag_irc_conversation_route(&origin->conversation) : json_null();
+    json_t *route = origin ? snag_ui_editor_route(origin->view == SNAG_RENDER_CHAT,
+        &origin->conversation) : json_null();
     if (!route) return -1;
     struct snag_ui_command command = {
         .kind = kind, .label = label, .text = text, .data.value = input, .route = route};
@@ -1606,9 +1613,8 @@ view_submit(void *opaque, const char *id, const char *text, const json_t *route,
     if (capture) {
         if (terminal || !generation || input_capture_read(capture, item) < 0) goto stale;
         item->verbosity = (int)item->snapshot.verbosity;
-        json_t *captured_route = item->snapshot.view == SNAG_RENDER_CHAT &&
-                item->snapshot.conversation.connection[0] ?
-            snag_irc_conversation_route(&item->snapshot.conversation) : json_null();
+        json_t *captured_route = snag_ui_editor_route(item->snapshot.view == SNAG_RENDER_CHAT,
+            &item->snapshot.conversation);
         bool equal = captured_route && (json_equal(captured_route, route) ||
             (json_is_null(captured_route) && json_is_string(route) &&
                 !strcmp(json_string_value(route), "rollout")));
@@ -2791,6 +2797,7 @@ finish_input(struct snag_ui_display *display, struct ui_action *item, int rc)
         item->history_refresh = true;
     }
     if (item->action == SNAG_TERM_SUBMIT && item->text) {
+        enum snag_render_view view = snag_view_command(item->text);
         uint32_t id;
         size_t body;
         enum snag_irc_target_command command =
@@ -2815,9 +2822,7 @@ finish_input(struct snag_ui_display *display, struct ui_action *item, int rc)
                 goto fail;
             take_snapshot(display, &item->snapshot, item->text);
             item->local = true;
-        } else if (!strcmp(item->text, "/chat") || !strcmp(item->text, "/rollout")) {
-            enum snag_render_view view =
-                !strcmp(item->text, "/chat") ? SNAG_RENDER_CHAT : SNAG_RENDER_ROLLOUT;
+        } else if (view != SNAG_RENDER_VIEW_COUNT) {
             if (view == SNAG_RENDER_CHAT) {
                 const struct snag_irc_destination *destination = selected_destination(term);
                 if (!destination && term->destinations && term->destinations->count) {
@@ -3554,8 +3559,8 @@ send_message(struct snag_ui *ui, struct ui_message *message, const char *text)
 static int
 send_input_message(struct snag_ui *ui, struct ui_message *message, const char *text)
 {
-    json_t *route = ui->input_view == SNAG_RENDER_CHAT ?
-        snag_irc_conversation_route(&ui->input_conversation) : json_null();
+    json_t *route = snag_ui_editor_route(ui->input_view == SNAG_RENDER_CHAT,
+        &ui->input_conversation);
     if (!route) return -1;
     message->command.route = route;
     int rc = send_message(ui, message, text);

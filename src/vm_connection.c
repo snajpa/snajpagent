@@ -1253,11 +1253,20 @@ receive(struct snag_vm_connection *connection, const json_t *value)
             if (receipt_draft(buffer, value) < 0) return -1;
             buffer->submitting = buffer->query = false;
             buffer->receipt_at = 0u;
-            buffer->reconcile_pending = buffer->terminal_result = !broadcast;
-            if (broadcast) {
-                buffer->broadcast_result = "unsupported: needs a terminal";
+            /* The shared editor already switched views. An older owner can
+             * still ask for a terminal, including on a later receipt query. */
+            bool view = snag_view_command(snag_json_string(buffer->pending, "text")) !=
+                        SNAG_RENDER_VIEW_COUNT;
+            buffer->reconcile_pending = buffer->terminal_result = !broadcast && !view;
+            if (broadcast || view) {
+                if (broadcast) buffer->broadcast_result = "unsupported: needs a terminal";
+                buffer->draft_get = connection->drafts;
                 json_decref(buffer->pending);
                 buffer->pending = NULL;
+            } else if (!buffer->terminal_auto) {
+                /* A receipt read on resume cannot hand off the original
+                 * terminal. No command ran; put its text back without Enter. */
+                buffer->restore_draft = true;
             } else buffer_message(buffer, "Command needs :classic; not executed");
         } else if (!strcmp(status, "discarded")) {
             if (strcmp(connection->instance, snag_json_string(buffer->pending, "instance")))

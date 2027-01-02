@@ -179,7 +179,6 @@ struct vm_native {
     char frontend_id[SNAG_ID_HEX_LEN + 1u], audio_instance[SNAG_ID_HEX_LEN + 1u];
     struct snag_view_channel channel;
     char session[SNAG_ID_HEX_LEN + 1u];
-    enum { NATIVE_TERMINAL, NATIVE_RECONCILE, NATIVE_READY } phase;
 };
 
 struct vm_broadcast_target {
@@ -312,7 +311,7 @@ static int clipboard_step(struct vm *);
 static int emit(void *, const void *, size_t);
 static void clipboard_settle(struct vm *);
 static int native_broker_step(struct vm *, struct vm_native *);
-static void native_reconcile_step(struct vm *);
+static bool native_attach_ready(struct vm *, struct vm_window *, struct vm_native *);
 static void attach(struct vm *, const char *);
 static int draw(struct vm *);
 
@@ -1010,7 +1009,6 @@ state_restore(struct vm *vm, const json_t *state, char *error, size_t size)
             native->pending_input.max = SIZE_MAX;
             memcpy(native->session, session, sizeof(native->session));
             native->window = window;
-            native->phase = NATIVE_RECONCILE;
         }
     }
     while (vm->native) {
@@ -1175,10 +1173,11 @@ native_checkpoint_until(struct vm *vm, struct vm_native *native, uint64_t deadli
         if (stopped || snag_monotonic_ms() >= deadline)
             return snag_errno(stopped ? EINTR : ETIMEDOUT);
         snag_vm_connection_step(c);
-        native_reconcile_step(vm);
-        if (native->phase == NATIVE_READY) attach(vm, "");
+        struct vm_window *window = &vm->windows[vm->focus];
+        if (pane_editor(vm, window) != native) return snag_errno(EPIPE);
+        if (native_attach_ready(vm, window, native)) attach(vm, "");
         if (native->terminal) break;
-        if (native->phase != NATIVE_RECONCILE) return snag_errno(EPIPE);
+        if (!window->native) return snag_errno(EPIPE);
         struct pollfd fd = {.fd = c->channel.fd, .events = POLLIN |
             (c->channel.output ? POLLOUT : 0)};
         if (poll(&fd, 1u, 10) < 0 && errno != EINTR) return -1;
@@ -2241,10 +2240,9 @@ attach(struct vm *vm, const char *selector)
             return;
         }
         if (window->launch) {
-            native->phase = NATIVE_RECONCILE;
             vm->composer = true;
             vm->insert = VM_ATTACHING;
-            notice(vm, "Starting owner; frontend input is retained until it is ready");
+            notice(vm, "");
             changed(vm);
             return;
         }
@@ -2264,10 +2262,8 @@ attach(struct vm *vm, const char *selector)
             native->serial = native->acknowledged = 0u;
             native->revision = native->feedback_sequence = 0u;
             native->frontend_id[0] = 0;
-            native->phase = controlled(c) ? NATIVE_READY : NATIVE_RECONCILE;
         }
-        if (!native->terminal && native->phase != NATIVE_READY) {
-            native->phase = NATIVE_RECONCILE;
+        if (!native->terminal && (!c->bound || !c->state)) {
             vm->composer = true;
             vm->insert = VM_ATTACHING;
             notice(vm, "");
@@ -2299,7 +2295,6 @@ attach(struct vm *vm, const char *selector)
                 return;
             }
             snag_view_channel_init(&native->channel, pair[0]);
-            native->phase = NATIVE_TERMINAL;
             window->native = true;
 #else
             command_error(vm, "Private frontend unavailable on this platform");
@@ -2724,7 +2719,7 @@ draft_sync_pending(struct snag_vm_connection *c)
     if (!c || !c->drafts) return false;
     if (c->draft_wait) return true;
     for (struct snag_vm_buffer *b = c->buffers; b; b = b->next) {
-        if (snag_vm_buffer_writable(b) && snag_vm_buffer_supported(b) &&
+        if (!b->reconcile_pending && snag_vm_buffer_writable(b) && snag_vm_buffer_supported(b) &&
             (b->draft_get || !b->draft_ready || b->draft_dirty)) return true;
     }
     return false;
@@ -5286,10 +5281,8 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
             (event->key == 'w' || event->key == 'z');
         struct vm_native *native = pane_editor(vm, window);
         if (escape) {
-            if (native && !window->launch && (native->pending_input.len || native->insert_move) &&
-                native_checkpoint_until(vm, native, snag_monotonic_ms() + 500u) < 0 &&
-                native->pending_input.len)
-                notice(vm, "Opening session editor");
+            if (native && !window->launch && (native->pending_input.len || native->insert_move))
+                (void)native_checkpoint_until(vm, native, snag_monotonic_ms() + 500u);
             leave_composer(vm);
             vm->windows[vm->focus].native_select = false;
             vm->dirty = true;
@@ -5312,7 +5305,6 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
             if (event->kind == SNAG_VM_PASTE_END || (event->kind == SNAG_VM_KEY &&
                 event->key == 'c' && control)) native->pending_paste = false;
             changed(vm);
-            notice(vm, "Opening session editor");
             return 0;
         }
     }
@@ -6170,70 +6162,38 @@ connection_step(struct vm *vm, struct snag_vm_connection *c)
     }
 }
 
-static void
-native_reconcile_step(struct vm *vm)
+/* Start the ordinary editor as soon as the owner supplies its view. Receipts
+ * and draft writes belong to the connection, not the pane lifecycle. */
+static bool
+native_attach_ready(struct vm *vm, struct vm_window *window, struct vm_native *native)
 {
-    for (struct vm_native *native = vm->native; native; native = native->next) {
-        if (native->phase != NATIVE_RECONCILE) continue;
-        size_t pane = 0u;
-        while (pane < vm->count && vm->windows[pane].id != native->window) ++pane;
-        if (pane == vm->count || !vm->windows[pane].native || vm->windows[pane].launch ||
-            strcmp(vm->windows[pane].session_id, native->session)) continue;
-        struct snag_vm_connection *c = connection_for(vm, native->session, false);
-        const char *error = NULL;
-        if (!c || !snag_view_channel_opened(&c->channel) ||
-            (c->hello && !c->bound && !c->deadline)) {
-            error = c ? c->message : "Draft controller unavailable";
-        } else if (!c->bound) {
-            continue;
-        } else if (!c->state) {
-            continue;
-        } else if (!json_is_object(json_object_get(c->state, "frontend")) ||
-            !json_is_object(json_object_get(c->state, "prompt")) ||
-            !json_is_object(json_object_get(c->state, "presentation"))) {
-            error = "Owner cannot supply the standalone frontend state; use :classic";
-        } else {
-            bool waiting = c->draft_wait != NULL || c->channel.output != NULL;
-            for (struct snag_vm_buffer *b = c->buffers; b; b = b->next) {
-                waiting |= b->pending && !b->terminal_result;
-                if (b->draft_conflict) {
-                    error = "Draft conflict; use :draft local or :draft owner, then :attach";
-                    break;
-                }
-                if (!snag_vm_buffer_writable(b) || !snag_vm_buffer_supported(b)) {
-                    if (b->draft.len) error = "Saved draft route unavailable; draft retained";
-                    continue;
-                }
-                waiting |= b->draft_get || !b->draft_ready || b->draft_dirty;
-            }
-            if (!error && waiting) continue;
-            if (!error) {
-                native->phase = NATIVE_READY;
-                continue;
-            }
-        }
-        vm->windows[pane].native = false;
-        if (pane == vm->focus) leave_composer(vm);
-        /* Input from a refused attempt is review-only. A later successful
-         * attachment must never receive it, especially a queued Enter. */
-        if (native->pending_input.len) {
-            native->retained.max = SIZE_MAX;
-            if (snag_buf_append(&native->retained, native->pending_input.data,
-                    native->pending_input.len) == 0) snag_buf_reset(&native->pending_input);
-        }
-        native->insert_move = 0u;
-        native->pending_paste = false;
-        native->phase = NATIVE_TERMINAL;
-        if (c && !c->bound) c->control = false;
-        command_error(vm, error);
-        changed(vm);
+    if (window->launch) return false;
+    struct snag_vm_connection *c = connection_for(vm, native->session, false);
+    const char *error;
+    if (!c || !snag_view_channel_opened(&c->channel) ||
+        (c->hello && !c->bound && !c->deadline)) {
+        error = c ? c->message : "Session controller unavailable";
+    } else if (!c->bound || !c->state) {
+        return false;
+    } else if (!json_is_object(json_object_get(c->state, "frontend")) ||
+        !json_is_object(json_object_get(c->state, "prompt")) ||
+        !json_is_object(json_object_get(c->state, "presentation"))) {
+        error = "Owner cannot supply the standalone frontend state; use :classic";
+    } else {
+        return true;
     }
+    window->native = false;
+    if (window == &vm->windows[vm->focus]) leave_composer(vm);
+    if (c && !c->bound) c->control = false;
+    command_error(vm, error);
+    (void)restore_native_input(vm, native, true);
+    changed(vm);
+    return false;
 }
 
 static void
 connections_step(struct vm *vm)
 {
-    native_reconcile_step(vm);
     bool waiting = false, connected = false;
     bool catalog = false;
     for (size_t i = 0u; i < vm->count; ++i)
@@ -6977,11 +6937,7 @@ draw_window(void *opaque, const struct snag_vm_rectangle *rectangle)
         }
         return 0;
     }
-    if (window->native) {
-        static const char text[] = "Opening standalone frontend; saved drafts remain retained";
-        return snag_vm_grid_text(&vm->grid, rectangle->row, rectangle->column,
-            rectangle->columns, text, sizeof(text) - 1u, SNAG_VM_DIM);
-    }
+    if (window->native) return 0;
     struct snag_vm_buffer *b = window_buffer(vm, window);
     bool editing = index == vm->focus && vm->composer && snag_vm_buffer_writable(b) && !vm->mode;
     size_t count = row_count(vm, window);
@@ -8073,7 +8029,7 @@ interactive(struct vm *vm)
                 /* Replace a dead editor without trying to acquire a new owner lease. */
                 if (!native_disconnected(native) || native->replacing ||
                     !controlled(connection_for(vm, native->session, false))) continue;
-            } else if (native && native->phase != NATIVE_READY) continue;
+            } else if (native && !native_attach_ready(vm, &vm->windows[i], native)) continue;
             size_t focus = vm->focus;
             bool composer = vm->composer;
             enum insert_state insert = vm->insert;
@@ -8116,7 +8072,6 @@ interactive(struct vm *vm)
                 }
                 /* The pane process lost its editor, not the workspace's owner
                  * lease. Replace it from the latest acknowledged draft. */
-                native->phase = NATIVE_READY;
                 if (native->replacing) notice(vm, "Cannot open session editor; draft saved");
                 else replace_editor = true;
             }

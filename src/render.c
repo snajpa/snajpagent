@@ -146,6 +146,14 @@ snag_verbosity_name(unsigned int level)
     return level <= SNAG_VERBOSITY_MAX ? names[level] : NULL;
 }
 
+enum snag_render_view
+snag_view_command(const char *text)
+{
+    if (!strcmp(text, "/chat")) return SNAG_RENDER_CHAT;
+    if (!strcmp(text, "/rollout")) return SNAG_RENDER_ROLLOUT;
+    return SNAG_RENDER_VIEW_COUNT;
+}
+
 bool
 snag_verbosity_apply(const char *text, unsigned int *level, enum snag_render_view view,
     char *feedback, size_t size)

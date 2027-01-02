@@ -9,6 +9,11 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Resume Vim panes in the session editor even when an older owner requested a
+  terminal for a previous view change.
+- Fit restored history to the selected model before sending the first request
+  after a switch, including on providers without exact token counts.
+
 - Restore drafts and the normal session prompt automatically if a Vim pane
   loses its editor. Reopening a workspace puts unsent text in the draft.
 

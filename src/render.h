@@ -205,6 +205,7 @@ void snag_render_attach_term(struct snag_render *render, struct snag_term *term)
 /* End the physical block on the old, quiescent endpoint without completing
  * its semantic stream. The caller discards that endpoint's output afterward. */
 int snag_render_rebind(struct snag_render *render);
+enum snag_render_view snag_view_command(const char *text);
 enum snag_render_view snag_render_view(const struct snag_render *render);
 int snag_render_set_view(struct snag_render *render, enum snag_render_view view);
 int snag_render_set_chat_room(

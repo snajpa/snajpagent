@@ -2529,7 +2529,10 @@ and workspace navigation continue. A saved workspace also retains those commands
 .PP
 On resume, saved input becomes draft text in its original session. Return keys
 become newlines. Uncertain classic input follows the same rule.
-Each pane compares its saved drafts with the owner before opening its editor.
+Each pane opens the ordinary session editor while drafts synchronize.
+A view change already handled by the editor stays local if an older owner
+requests a terminal. Other interrupted terminal commands return as editable
+text when the owner confirms they have not run.
 If another terminal controls the owner, detach there before attaching here.
 .PP
 If both copies changed, use :draft local or :draft owner, then :attach to reopen
@@ -6324,6 +6327,9 @@ session history. This bounds verbatim context carried between compactions, inclu
 IRC updates and host context. A model, endpoint or account change rebuilds earlier
 history when the encrypted result cannot be reused and the history fits.
 The request labels restored history, which can increase its input size.
+When switching models, the client checks the rebuilt input against the new
+budget before sending. If exact counting is unavailable, it uses the estimate
+for the selected model.
 .PP
 If automatic fitting for a capacity or request-size limit would move the
 checkpoint backward, the session continues from durable history. A soft

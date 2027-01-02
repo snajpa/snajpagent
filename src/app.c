@@ -906,6 +906,16 @@ context_observe(struct app_state *app, const char *type, const json_t *data)
     }
 }
 
+static bool
+context_binding_changed(const struct snag_session *session, const char *provider,
+    const char *model, const char *scope)
+{
+    const struct snag_input_observation *previous = &session->context_meter;
+    return (previous->valid && (strcmp(previous->model, model) ||
+               strcmp(previous->provider, provider))) ||
+           (session->compact_scope[0] && strcmp(session->compact_scope, scope));
+}
+
 static int
 context_preview(struct app_state *app, const struct snag_provider_config *provider,
     const char *model, const char *effort, const struct snag_model_capacity *capacity)
@@ -942,6 +952,12 @@ context_preview(struct app_state *app, const struct snag_provider_config *provid
         input.model_input_bytes = projection.model_input.bytes;
         input.input_tokens =
             snag_app_context_estimate(app, provider, model, effort, &projection);
+        /* Don't display a restored archive that preflight still has to fit. */
+        if (capacity->hard_input_known && input.input_tokens > capacity->hard_input_tokens &&
+            context_binding_changed(&app->session, provider->name, model, continuation_scope)) {
+            rc = -1;
+            goto out;
+        }
         input.valid = true;
         app->prompt_context = input;
         app->prompt_context_estimated = true;
@@ -4390,9 +4406,8 @@ handle_common_command(
     int irc_rc = snag_app_irc_command(app, line, handled);
     if (*handled || irc_rc < 0) return irc_rc;
     *handled = true;
-    if (!strcmp(line, "/chat") || !strcmp(line, "/rollout")) {
-        enum snag_render_view view = !strcmp(line, "/chat") ? SNAG_RENDER_CHAT :
-            SNAG_RENDER_ROLLOUT;
+    enum snag_render_view view = snag_view_command(line);
+    if (view != SNAG_RENDER_VIEW_COUNT) {
         bool applied = app->ui.input_view_applied && !app->ui.input_interface;
         if (applied &&
             snag_app_save_resume_options(app, error, sizeof(error)) < 0)
@@ -4706,12 +4721,11 @@ view_single_command_native(const char *line, bool chained)
     if (length >= sizeof(verb)) return false;
     memcpy(verb, line, length);
     verb[length] = '\0';
-    if (snag_string_in(verb,
+    if (snag_view_command(verb) != SNAG_RENDER_VIEW_COUNT || snag_string_in(verb,
             "/help /? /status /history /model /fallback /fast /ultrafast /effort /context /retry "
             "/state /goal /steering /banner /configure /compact /yield /verbose /cat "
-            "/chat /rollout "
             "/attachments /detach /skills /voice "
-            "/query /msg /notice /me /chat /join /part /names /topic /connections /whois /nick"))
+            "/query /msg /notice /me /join /part /names /topic /connections /whois /nick"))
         return true;
     if (strcmp(verb, "/session") && strcmp(verb, "/s")) {
         if (!chained) return false;
@@ -6043,6 +6057,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
     char provider_source_hash[SNAG_SHA256_HEX_LEN + 1u];
     char rejected_request_hash[SNAG_SHA256_HEX_LEN + 1u] = {0};
     bool compacted_before_response = false;
+    bool fitting_switch = false;
     bool skip_proactive_compaction = false;
     bool warned_small_window = false;
     bool continuing = app->session.active_turn;
@@ -6397,6 +6412,16 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
                              measured > app->turn_capacity.hard_input_tokens;
             int compact_rc;
 
+            /* Changing models can expand an opaque checkpoint back into the
+             * entire archive. Fit that projection before the first call even
+             * on routes without a token counter. Never reuse the old count. */
+            fitting_switch |= selected_new_model || context_binding_changed(&app->session,
+                app->turn_provider->name, app->turn_model, projection.continuation_scope);
+            if (!pure_history_recovery && !fallback_call && fitting_switch &&
+                strcmp(count_method, "exact") && app->turn_capacity.hard_input_known &&
+                app->request_context_estimate > app->turn_capacity.hard_input_tokens)
+                goto fit_hard_context;
+
             if (fallback_call && over_hard && !pure_history_recovery) {
                 fallback_history_only = true;
                 goto rebuild_request;
@@ -6521,7 +6546,7 @@ run_turn(struct app_state *app, struct turn_retry *retry, const char *prompt,
         bool sent_with_fallback_history_only = fallback_history_only;
         fallback = FALLBACK_NONE;
         fallback_history_only = false;
-        compacted_before_response = false;
+        compacted_before_response = fitting_switch = false;
         app->history_orientation = SNAG_HISTORY_ORIENTATION_NONE;
         app->history_recovery_rebase = false;
         json_decref(projection.count_request.value);

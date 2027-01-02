@@ -121,6 +121,7 @@ snag_wake_fd snag_ui_input_wake(const struct snag_ui *);
 /* Owned immutable context of the action most recently returned by poll. */
 json_t *snag_ui_input_capture(const struct snag_ui *);
 json_t *snag_ui_input_capture_forward(json_t *, const json_t *, const char *);
+json_t *snag_ui_editor_route(bool, const struct snag_irc_conversation_target *);
 int snag_ui_prompt_frame(struct snag_ui *, const json_t *);
 /* Transfer owner descriptors to the presentation thread before opening input. */
 int snag_ui_session_start(struct snag_ui *, struct snag_session_process *);
