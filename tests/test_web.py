@@ -187,6 +187,35 @@ class WebTests(Terminal):
         self.request('/input', b':wqa!\r')
         self.assertEqual(self.process.wait(timeout=8), 0)
 
+    def test_slow_workspace_display_keeps_the_delta_base(self):
+        self.start('vm', '-w')
+        # A dense grid of horizontal rules makes one large display write.
+        # Stop reading mid-frame, then edit just the command line. Even if
+        # the kernel buffers the whole write, the edit must stay a delta.
+        self.connect(True, b'320 3200')
+        self.wait('New session')
+        splits = ''.join(f'focus {i};split;' for level in range(6)
+                         for i in range(1, 2 ** level + 1))
+        self.request('/input', f':{splits}wincmd =\r'.encode())
+        # Skip any outstanding small updates to the original session list.
+        for _ in range(10):
+            prefix = self.stream.readline(2048)
+            if not prefix.endswith(b'\n'):
+                break
+        self.assertNotIn(b'\n', prefix)
+        self.request('/input', b':edit-during-paint')
+        frame = json.loads(prefix + self.stream.readline())
+        self.assertEqual(frame[5].count(';'), 64)
+        for _ in range(10):
+            delta = self.stream.readline()
+            self.assertTrue(delta)
+            if b'edit-during-paint' in delta:
+                break
+        self.assertIn(b'edit-during-paint', delta)
+        self.assertLess(len(json.loads(delta)[6:]), 320)
+        self.request('/input', b'\x1b[27u:qa!\r')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+
     def test_focus_recolors_existing_split_cells(self):
         config = self.state / 'config.ini'
         config.write_text(config.read_text().replace('color = never', 'color = always'))

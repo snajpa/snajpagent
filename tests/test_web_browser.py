@@ -297,6 +297,59 @@ class BrowserTests(Terminal):
         page.keyboard.press('Enter')
         self.assertEqual(self.process.wait(timeout=8), 0)
 
+    def test_font_size_is_local_and_remeasures_the_grid(self):
+        self.intercept()
+        page = self.open('vm', '-w')
+        self.enter(page, ':new')
+        self.until(page, "display.innerText.includes('INSERT')")
+        page.keyboard.type('draft-kept')
+        self.until(page, "display.innerText.includes('draft-kept')")
+        before = page.evaluate('gridColumns')
+        page.keyboard.press('F7')
+        size = page.get_by_role('spinbutton')
+        size.fill('11')
+        size.press('Enter')
+        self.until(page, '''cols => gridColumns > cols && document.activeElement === keys &&
+            gridColumns === viewport.cols && painted.length === viewport.rows''', before)
+        page.keyboard.press('F7')
+        size.fill('0')
+        size.press('Enter')
+        self.assertTrue(size.is_visible())
+        size.press('Escape')
+        page.reload()
+        self.until(page, "display.innerText.includes('draft-kept')")
+        self.assertEqual(page.evaluate('getComputedStyle(display).fontSize'), '11px')
+        self.select(page, 'draft-kept')
+        self.assertFalse(self.provider.requests)
+        page.keyboard.press('Escape')
+        self.enter(page, ':wqa!')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+
+    def test_repaint_reuses_runs_and_keeps_copy_snapshot(self):
+        page = self.open('vm', '-w')
+        self.until(page, "display.innerText.includes('New session')")
+        result = page.evaluate('''async () => {
+            const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
+            const frame = (...runs) => draw([1, 80, -1, -1, 1, '1;0,0,80,1,1', [0, ...runs]]);
+            const divider = [1, 2, 7, 0, '│'];
+            frame(2, 1, 2, 0, '界', ...divider, 3, 65536, 0, 0, 'abc');
+            await tick();
+            const row = display.firstChild, first = row.firstChild.firstChild;
+            const bar = row.children[1], last = row.lastChild;
+            const snapshot = painted[0];
+            frame(3, 0, 0, 0, 'new', ...divider, 3, 0, 0, 0, 'abc');
+            await tick();
+            const update = [row.textContent, first === row.firstChild.firstChild,
+                bar === row.children[1], getComputedStyle(bar).opacity,
+                row.firstChild.style.fontWeight, last.style.color !== 'transparent',
+                copyCells(snapshot)];
+            frame(1, 0, 0, 0, 'x');
+            await tick();
+            return [update, row.childElementCount, row.textContent];
+        }''')
+        self.assertEqual(result, [['new│abc', True, True, '1', '', True,
+                                   ['界', '', '│', ' ', ' ', ' ']], 1, 'x'])
+
     def test_paint_coalesces_partial_updates(self):
         page = self.open('-w')
         self.until(page, "document.querySelector('#screen').innerText.includes('›')")
