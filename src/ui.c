@@ -229,6 +229,10 @@ static int
 frontend_feedback(struct snag_ui_display *display, const json_t *route,
     enum snag_term_feedback kind, const char *label, const char *text)
 {
+    /* The echo belongs to the view before /chat or /rollout switches it.
+     * Keep feedback from a read-only conversation local to the pane. */
+    const char *identity = snag_json_string(route, "identity");
+    if (identity && !strcmp(identity, "agent")) return 0;
     if (display->frontend_sequence == INT64_MAX) return snag_errno(EOVERFLOW);
     struct ui_action *item = calloc(1u, sizeof(*item));
     json_t *message = json_pack("{s:s,s:s,s:O,s:s,s:s,s:{s:s,s:I}}",

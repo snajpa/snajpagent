@@ -9,6 +9,9 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Keep the Vim pane connected when you use /chat to leave a model-owned
+  private conversation. You can type in the channel immediately.
+
 - Keep Vim panes up to date after a search or scroll. New output brings the
   latest messages into view. A search with no match leaves the prompt and
   draft in place.

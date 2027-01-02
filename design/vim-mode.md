@@ -141,6 +141,9 @@ to the original recipient even after a nickname change.
 
 Editor checkpoints wait for captured frontend feedback independently of owner
 receipts. The controller connection retains ordered feedback through detach.
+A command echo belongs to the conversation shown before the switch. In a
+model-owned conversation that echo stays local. The owner accepts editor
+feedback only for writable routes, even when the command opens another view.
 Frontend frame acknowledgements and editor snapshots remain readable while an
 older submission waits for reconciliation. Captured input actions wait in FIFO
 order while the same channel continues carrying feedback and editor snapshots.
