@@ -187,6 +187,33 @@ class WebTests(Terminal):
         self.request('/input', b':wqa!\r')
         self.assertEqual(self.process.wait(timeout=8), 0)
 
+    def test_focus_recolors_existing_split_cells(self):
+        config = self.state / 'config.ini'
+        config.write_text(config.read_text().replace('color = never', 'color = always'))
+        self.start('vm', '-w')
+        self.connect(True, b'32 160')
+        self.wait('New session')
+        self.request('/input', b':vsplit\r')
+        self.wait('│')
+        self.assertIn('▶', ''.join(self.screen))
+        self.request('/input', b':split\r')
+        self.wait('▼')
+
+        def dividers(row):
+            runs = self.runs[row]
+            return [(runs[i + 2], runs[i + 4]) for i in range(0, len(runs), 5)
+                    if runs[i + 4] in ('│', '▶', '◀')]
+
+        self.assertEqual(dividers(1), [(7, '│')])  # dim cyan
+        self.assertEqual(dividers(28), [(4, '│')])  # bold yellow
+        self.request('/input', b'\x17h')
+        self.wait('◀')
+        self.assertEqual(dividers(1), [(4, '│')])
+        self.assertEqual(dividers(28), [(4, '│')])
+        self.assertNotIn('▼', ''.join(self.screen))
+        self.request('/input', b':qa!\r')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+
     def test_ctrl_d_stops_only_the_session_in_the_editing_pane(self):
         self.start('vm', '-w')
         self.connect(True, b'24 140')

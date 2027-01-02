@@ -96,9 +96,10 @@ class BrowserTests(Terminal):
         self.until(page, "document.querySelector('#screen').lastChild.innerText.startsWith('INSERT')")
         keys.type('rightdraft')
         self.until(page, "document.querySelector('#screen').innerText.includes('rightdraft')")
-        self.until(page, "document.querySelector('#focus')?.offsetLeft > innerWidth / 2 - 20")
+        self.until(page, "document.querySelector('#screen').innerText.includes('▶')")
+        self.assertEqual(page.locator('#focus').count(), 0)
         self.select(page, 'leftdraft')
-        self.until(page, "document.querySelector('#focus').offsetLeft < 5")
+        self.until(page, "document.querySelector('#screen').innerText.includes('◀')")
         self.until(page, "document.querySelector('#cursor').hidden")
         self.snapshot(page, 'mouse')
         keys.press('Escape')
@@ -106,7 +107,7 @@ class BrowserTests(Terminal):
         self.until(page, "document.querySelector('#screen').innerText.includes('leftdraft-continued')")
         self.until(page, "document.querySelector('#screen').innerText.includes('rightdraft')")
         page.mouse.click(830, 130)
-        self.until(page, "document.querySelector('#focus').offsetLeft > innerWidth / 2 - 20")
+        self.until(page, "document.querySelector('#screen').innerText.includes('▶')")
         keys.press('Control+u')
         keys.type('lots of output')
         keys.press('Enter')
@@ -125,13 +126,13 @@ class BrowserTests(Terminal):
         self.until(page, "document.querySelector('#screen').innerText.includes('end-marker')")
         if split:
             page.mouse.click(100, 120)
-            self.until(page, "document.querySelector('#focus').offsetLeft < 5")
+            self.until(page, "document.querySelector('#screen').innerText.includes('◀')")
         page.mouse.move(900, 110)
         for _ in range(4):
             page.mouse.wheel(0, -100)
         self.until(page, "!document.querySelector('#screen').innerText.includes('end-marker')")
         if split:
-            self.assertLess(page.locator('#focus').bounding_box()['x'], 5)
+            self.assertIn('◀', page.locator('#screen').inner_text())
         for _ in range(5):
             page.mouse.wheel(0, 100)
         self.until(page, "document.querySelector('#screen').innerText.includes('end-marker')")
@@ -162,7 +163,7 @@ class BrowserTests(Terminal):
         self.assertEqual(posts[1], 'Z')
         if split:
             self.assertEqual(posts[0].count('\x1b[<'), 120)
-            self.assertLess(page.locator('#focus').bounding_box()['x'], 5)
+            self.assertIn('◀', page.locator('#screen').inner_text())
         else:
             self.assertEqual(len(posts[0].split(',')), 120)
         page.keyboard.press('Backspace')
@@ -261,7 +262,7 @@ class BrowserTests(Terminal):
         self.until(page, 'window.played > 0')
         page.keyboard.press('Escape')
         self.enter(page, ':split')
-        self.until(page, "!document.querySelector('#focus').hidden")
+        self.until(page, "document.querySelector('#screen').innerText.includes('▼')")
         self.enter(page, ':new')
         self.until(page, "document.querySelector('#screen').lastChild.innerText.startsWith('INSERT')")
         self.enter(page, '/voice on')
