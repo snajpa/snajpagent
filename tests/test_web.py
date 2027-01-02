@@ -346,6 +346,26 @@ class WebTests(Terminal):
         self.request('/input', b':qa\r')
         self.assertEqual(self.process.wait(timeout=8), 0)
 
+    def test_scroll_burst_reverses_at_edge_and_rejects_partial_updates(self):
+        answer = ''.join(f'line-{n:03} more text\n' for n in range(60)) + 'end-marker'
+        self.provider.runtime_handler = lambda h, r, s: self.provider.reply(
+            h, self.provider.response_body(s, answer).encode(), close_header=True)
+        self.start('-w')
+        self.connect(False, b'12 100')
+        self.wait('›')
+        self.request('/input', b'scroll me\r')
+        self.wait('end-marker')
+        self.request('/scroll', b'-65535,65535')
+        self.wait('line-000')
+        self.request('/scroll', b'-65535,', 400)
+        self.request('/scroll', b'-65535' + b',0' * 256, 400)
+        self.request('/scroll', b'-3')
+        self.wait('line-008')
+        self.request('/scroll', b'65535,-65535')
+        self.wait('end-marker')
+        self.request('/input', b'/exit\r')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+
     def test_single_overrides_and_terminal_preference(self):
         import test_vm_frontend as vm
         vm.BINARY = owners.BINARY

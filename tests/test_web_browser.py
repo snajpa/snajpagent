@@ -136,6 +136,37 @@ class BrowserTests(Terminal):
             page.mouse.wheel(0, 100)
         self.until(page, "document.querySelector('#screen').innerText.includes('end-marker')")
 
+        # A burst must not strand the next edit behind one POST per tick.
+        # Down at the bottom, then up, has a visible effect despite net zero.
+        page.evaluate("""() => {
+            const send = window.fetch;
+            window.wheelPosts = [];
+            window.fetch = async (path, options) => {
+                if (path === '/input' || path === '/scroll') {
+                    window.wheelPosts.push(options.body);
+                    await new Promise(resolve => setTimeout(resolve, 30));
+                }
+                return send(path, options);
+            };
+            const screen = document.querySelector('#screen');
+            for (let i = 0; i < 120; i++) screen.dispatchEvent(new WheelEvent('wheel', {
+                clientX: 900, clientY: 110, deltaY: i % 20 < 10 ? 100 : -100,
+                bubbles: true, cancelable: true
+            }));
+        }""")
+        self.until(page, "!document.querySelector('#screen').innerText.includes('end-marker')")
+        page.keyboard.type('Z')
+        self.until(page, "document.querySelector('#screen').innerText.includes('Z')")
+        posts = page.evaluate('window.wheelPosts')
+        self.assertEqual(len(posts), 2)
+        self.assertEqual(posts[1], 'Z')
+        if split:
+            self.assertEqual(posts[0].count('\x1b[<'), 120)
+            self.assertLess(page.locator('#focus').bounding_box()['x'], 5)
+        else:
+            self.assertEqual(len(posts[0].split(',')), 120)
+        page.keyboard.press('Backspace')
+
     def audio_fixture(self):
         import http.server
         import threading
