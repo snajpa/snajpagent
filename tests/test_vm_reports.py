@@ -81,7 +81,6 @@ class ReportTests(unittest.TestCase):
         rows = self.wait_snapshot(lambda rows:
             next(iter(rows.values()))['state']['windows'][0]['history']['key']
             .startswith('presentation:') and
-            not next(iter(rows.values()))['state']['windows'][0]['history']['follow'] and
             next(iter(rows.values()))['state']['windows'][0]['history']['byte'] == 0)
         first = dict(next(iter(rows.values()))['state']['windows'][0]['history'])
         child.write(b'n')
@@ -196,7 +195,7 @@ class ReportTests(unittest.TestCase):
             resumed.repaint_until(report['id'][:8].encode())
             resumed.command('workspace save')
             rows = self.wait_snapshot(lambda rows:
-                next(iter(rows.values()))['state']['v'] == 16 and
+                next(iter(rows.values()))['state']['v'] == 17 and
                 next(iter(rows.values()))['state']['windows'][0].get('source'))
             window = next(iter(rows.values()))['state']['windows'][0]
             self.assertEqual(window['byte'], saved['windows'][0]['byte'])

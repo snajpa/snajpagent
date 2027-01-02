@@ -1223,7 +1223,7 @@ mode_identity_test(struct snag_store *store, const char *root)
     assert(snag_session_commit(&source, "effort_changed", json_pack("{s:s,s:s}",
         "old_effort", "high", "new_effort", "low"), NULL, error, sizeof(error)) == 0);
     request.trusted_tail = false;
-    request.tail_only = true;
+    request.if_changed = true;
     struct snag_vm_read_result *result = await_page(reader,
         snag_vm_reader_request(reader, &request));
     assert(!result->error_number && result->best_effort && result->tail.offset == source.log_end);
@@ -1244,8 +1244,6 @@ mode_identity_test(struct snag_store *store, const char *root)
     request.tail.offset = source.log_end;
     request.tail.next_seq = source.next_seq;
     memcpy(request.tail.prev_sha256, source.prev_sha256, sizeof(request.tail.prev_sha256));
-    request.tail_only = false;
-    request.if_changed = true;
     request.reverse = false;
     request.cursor = request.previous;
     assert(write(source.log_fd, "{unfinished", 11u) == 11);
@@ -2120,11 +2118,10 @@ main(void)
     result = await_page(reader, generation);
     assert(!result->error_number && result->unchanged && !result->document && !result->events);
     snag_vm_read_result_free(result);
-    poll.tail_only = true;
     --poll.previous.next_seq;
     generation = snag_vm_reader_request(reader, &poll);
     result = await_page(reader, generation);
-    assert(!result->error_number && !result->unchanged && !result->document && !result->events);
+    assert(!result->error_number && !result->unchanged && result->document);
     snag_vm_read_result_free(result);
     /* Catalogue reads use the same cancellable worker and immutable secrets.
      * Identifying an in-process writer avoids dropping its POSIX lock. */

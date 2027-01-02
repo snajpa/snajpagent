@@ -666,7 +666,7 @@ class NativePaneTests(unittest.TestCase):
         self.owner.status('detached')
         self.assertEqual(self.owner.identity(), self.owner.owner_identity)
 
-    def test_history_position_stays_on_its_rows_when_output_arrives(self):
+    def test_new_output_returns_from_scrollback_without_a_key(self):
         provider = self.owner.provider
         waiting, release = threading.Event(), threading.Event()
         self.addCleanup(release.set)
@@ -694,12 +694,8 @@ class NativePaneTests(unittest.TestCase):
         pane.send_key('C-f')
         pane.wait_until(lambda screen: screen.splitlines()[0].lstrip().startswith('anchor-row-'),
                         'a history row at the top of the viewport')
-        before = pane.capture().splitlines()[:6]
         release.set()
         self.owner.wait_event('turn_completed', previous)
-        time.sleep(.2)
-        self.assertEqual(pane.capture().splitlines()[:6], before)
-        pane.send_text('G')
         pane.wait('new-tail')
         self.assertEqual(len(provider.requests), 2)
         self.assertEqual(self.owner.identity(), self.owner.owner_identity)
@@ -1809,7 +1805,7 @@ class NativePaneTests(unittest.TestCase):
     def test_saved_native_pane_reopens_the_standalone_frontend(self):
         snapshot = self.saved_pane()
         state = json.loads(snapshot.read_text())['state']
-        self.assertEqual(state['v'], 16)
+        self.assertEqual(state['v'], 17)
         self.assertTrue(state['windows'][0]['native'])
         pane = self.resume_pane(snapshot)
         pane.wait('saved-native-draft')
@@ -1853,7 +1849,7 @@ class NativePaneTests(unittest.TestCase):
             pane.wait('Workspace saved')
             saved = json.loads(snapshot.read_text())['state']
             self.assertEqual(saved['native_input'][0]['session'], self.owner.sid)
-            self.assertEqual(saved['v'], 16)
+            self.assertEqual(saved['v'], 17)
             self.assertEqual(saved['native_input'][0]['window'], saved['focus'])
             self.assertEqual(base64.b64decode(saved['native_input'][0]['input'], validate=True),
                              b'-queued-before-ready\r')
@@ -1885,7 +1881,7 @@ class NativePaneTests(unittest.TestCase):
         snapshot, = (self.root / 'state' / 'workspaces').glob('*/workspace.json')
         saved = json.loads(snapshot.read_text())
         state = saved['state']
-        self.assertEqual(state['v'], 16)
+        self.assertEqual(state['v'], 17)
         self.assertEqual(len(state['windows']), 2)
         state['native_input'] = [dict(session=self.owner.sid, window=window['id'],
             input=base64.b64encode(f"-window-{window['id']}\r".encode()).decode())
@@ -1908,15 +1904,16 @@ class NativePaneTests(unittest.TestCase):
         saved = json.loads(snapshot.read_text())
         state = saved['state']
         state['v'] = 15
+        state['windows'][0]['history']['follow'] = True
         state['native_input'] = [dict(session=self.owner.sid,
             input=base64.b64encode(b'-legacy-input\r').decode())]
         snapshot.write_text(json.dumps(saved))
         pane = self.resume_pane(snapshot)
         pane.submit(':w')
-        pane.wait_until(lambda screen: json.loads(snapshot.read_text())['state']['v'] == 16,
+        pane.wait_until(lambda screen: json.loads(snapshot.read_text())['state']['v'] == 17,
                         'legacy input migration checkpoint')
         migrated = json.loads(snapshot.read_text())['state']
-        self.assertEqual(migrated['v'], 16)
+        self.assertEqual(migrated['v'], 17)
         self.assertNotIn('native_input', migrated)
         self.assertEqual(self.owner.provider.requests, [])
         pane.wait('offline-native-draft-legacy-input')
@@ -2024,6 +2021,7 @@ class NativePaneTests(unittest.TestCase):
         saved['state']['v'] = 14
         for window in saved['state']['windows']:
             del window['native']
+            window['history']['follow'] = False
         snapshot.write_text(json.dumps(saved))
         pane = self.resume_pane(snapshot)
         time.sleep(.2)

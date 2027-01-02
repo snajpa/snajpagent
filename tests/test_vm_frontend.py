@@ -274,7 +274,7 @@ class Terminal:
                 r'fake/host-model/medium\s+[^\r\n]*[›»] ', output)
             for label in labels:
                 if re.search(r'\[' + re.escape(label) +
-                             r'(?:; (?:HOLD|newer|loading|history error, R))*\] ', output):
+                             r'(?:; (?:loading|history error, R))*\] ', output):
                     attached = True
             if attached:
                 # These workspace fixtures issue navigation keys next. Native
@@ -629,34 +629,22 @@ class WorkspaceTests(unittest.TestCase):
         time.sleep(.06)
         child.finish('workspace d')
 
-    def test_follow_hold_and_idle_polling(self):
+    def test_search_and_scrollback_keep_receiving_output(self):
         journal = self.seed_session()
-        first_input = next(e['seq'] for e in read_events(journal) if e['type'] == 'input_received')
-        child = self.start('-N', 'following')
+        child = self.start('-N', 'updates')
         child.command('history ' + journal.parent.name)
-        child.until(b'retained-answer-marker')
+        child.repaint_until(b'retained-answer-marker')
         while child.read(.1):
             pass
-        # Idle observation must not repaint or reload the transcript.
         self.assertEqual(child.read(1.2), b'')
+        child.write(b'/retained-question-marker\r')
+        child.repaint_until(b'Match')
         self.append_turn(journal, 'live-append-one')
-        child.until(b'live-append-one')
+        child.repaint_until(b'live-append-one')
         child.write(b'gg')
-        values = self.wait_snapshot(lambda values:
-            not next(iter(values.values()))['state']['windows'][0]['history']['follow'] and
-            next(iter(values.values()))['state']['windows'][0]['history']['seq'] == first_input)
-        anchor = next(iter(values.values()))['state']['windows'][0]['history']
-        self.append_turn(journal, 'live-append-two')
-        # HOLD keeps its source position while the stored tail advances.
-        child.read(1.2)
-        child.command('workspace save')
-        self.assertEqual(next(iter(self.snapshots().values()))['state']['windows'][0]['history'], anchor)
-        child.write(b'G')
         self.wait_snapshot(lambda values:
-            next(iter(values.values()))['state']['windows'][0]['history']['follow'] and
-            next(iter(values.values()))['state']['windows'][0]['history']['seq'] > anchor['seq'])
-        # The tail snapshot can precede its final response projection; a later
-        # grid diff may reuse "live-append-" already visible on another row.
+            next(iter(values.values()))['state']['windows'][0]['row'] == 0)
+        self.append_turn(journal, 'live-append-two')
         child.repaint_until(b'live-append-two')
         child.finish()
 
@@ -689,7 +677,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(unrelated.stat().st_atime_ns, stamp,
                          'transcript restore read an unrelated session journal')
 
-    def test_follow_fills_height_after_large_resize(self):
+    def test_tail_fills_height_after_large_resize(self):
         journal = self.seed_session('\n'.join(f'viewport-line-{i:03}' for i in range(100)))
         child = self.start('-N', 'large-display', rows=12, columns=255)
         child.command('history ' + journal.parent.name)
@@ -730,15 +718,14 @@ class WorkspaceTests(unittest.TestCase):
                            transport=[*tmux, '-f', '/dev/null', 'new-session',
                                       '-s', 'scroll', '--'])
 
-        def frame_until(marker, absent=''):
+        def frame_until(marker):
             deadline = time.monotonic() + 10
             frame = ''
             while time.monotonic() < deadline:
                 child.read(.03)
                 frame = subprocess.check_output([*tmux, 'capture-pane', '-p',
                                                  '-t', 'scroll:0.0'], text=True, timeout=5)
-                if (marker in frame and ' loading' not in frame and
-                        (not absent or absent not in frame)):
+                if marker in frame and ' loading' not in frame:
                     return frame
             self.fail((marker, frame))
 
@@ -754,9 +741,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIn('first-visible-marker', frame)
         # A new hidden tail must likewise leave the last visible output intact.
         append_event(journal, 'provider_request', {'padding': 'y' * (5 * 1024 * 1024)})
-        frame_until('newer')
-        wheel(65)
-        frame = frame_until('last-visible-marker', absent='newer')
+        frame = frame_until('last-visible-marker')
         self.assertIn('last-visible-marker', frame)
         child.finish('workspace detach')
 
@@ -855,7 +840,7 @@ class WorkspaceTests(unittest.TestCase):
                     self.assertNotIn(b'assistant final_answer', child.output)
                 child.finish()
 
-    def test_replaced_history_stops_follow_until_explicit_retry(self):
+    def test_replaced_history_stops_updates_until_explicit_retry(self):
         journal = self.seed_session()
         child = self.start('-N', 'source-change')
         child.command('history ' + journal.parent.name)
@@ -886,8 +871,7 @@ class WorkspaceTests(unittest.TestCase):
         # Earlier paints can already contain this question. Wait for the
         # navigation result before asking for a different projection.
         self.wait_snapshot(lambda values: values and
-            not next(iter(values.values()))['state']['windows'][0].get(
-                'history', {}).get('follow', True) and
+            next(iter(values.values()))['state']['windows'][0].get('history', {}).get('seq') and
             next(iter(values.values()))['state']['windows'][0]['row'] == 0)
         child.repaint_until(b'retained-question-marker')
         child.command('verbosity 4')
@@ -1178,7 +1162,7 @@ class WorkspaceTests(unittest.TestCase):
         path.write_text(json.dumps(value))
         child = self.start('--resume', 'legacy-picker')
         child.command('workspace save')
-        self.wait_snapshot(lambda values: next(iter(values.values()))['state']['v'] == 16)
+        self.wait_snapshot(lambda values: next(iter(values.values()))['state']['v'] == 17)
         child.finish()
 
     def test_unknown_state_is_preserved_and_terminal_not_entered(self):

@@ -90,7 +90,7 @@ class MouseTests(unittest.TestCase):
         mouse(child, row, column + 10, release=True)
         anchor = self.save(child)['windows'][0]['history']
         self.assertEqual(anchor['byte'], len('click-a é'.encode()))
-        self.assertFalse(anchor['follow'])
+        self.assertNotIn('follow', anchor)
         self.assertEqual(journal.read_bytes(), before)
         child.finish()
 
@@ -265,7 +265,7 @@ class MouseTests(unittest.TestCase):
         child.write(b'/tmux-marker\r')
         self.wait_snapshot(lambda rows: rows and
             next(iter(rows.values()))['state']['windows'][0]['history']['byte'] == 0 and
-            not next(iter(rows.values()))['state']['windows'][0]['history']['follow'])
+            next(iter(rows.values()))['state']['windows'][0]['top'] == 0)
         deadline = time.monotonic() + 5
         where = None
         while where is None and time.monotonic() < deadline:

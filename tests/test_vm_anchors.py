@@ -116,7 +116,7 @@ class AnchorTests(unittest.TestCase):
         saved = json.loads(path.read_text())
         anchor = saved['state']['windows'][0]['history']
         anchor.update(key=key, seq=event['seq'], byte=byte, heading=False,
-                      follow=False, source=True)
+                      source=True)
         path.write_text(json.dumps(saved))
         child = self.start('--resume', 'source', columns=27, expect=b'Workspace restored')
         child.repaint_until(b'anchor-marker-')
@@ -146,11 +146,11 @@ class AnchorTests(unittest.TestCase):
         # Split documents load independently; the first frame can precede
         # conversion of the other window's older coordinate.
         values = self.wait_snapshot(lambda rows:
-            next(iter(rows.values()))['state']['v'] == 16 and
+            next(iter(rows.values()))['state']['v'] == 17 and
             all(window['history']['source'] for window in
                 next(iter(rows.values()))['state']['windows']))
         upgraded = next(iter(values.values()))['state']
-        self.assertEqual(upgraded['v'], 16)
+        self.assertEqual(upgraded['v'], 17)
         for window in upgraded['windows']:
             self.assertTrue(window['history']['source'])
             self.assertEqual(window['history']['byte'], len(prefix.encode()))
@@ -168,7 +168,6 @@ class AnchorTests(unittest.TestCase):
                          'anchor-marker-')
         child.write(b'u\tG')
         values = self.wait_snapshot(lambda rows: any(
-            window['history']['follow'] and
             window['history']['key'].startswith('presentation:')
             for window in next(iter(rows.values()))['state']['windows']))
         self.assertTrue(values)
@@ -223,7 +222,7 @@ class AnchorTests(unittest.TestCase):
         anchor = self.save(child)['windows'][0]['history']
         self.assertTrue(anchor['key'].startswith('presentation:'), anchor)
         self.assertTrue(anchor['source'])
-        self.assertFalse(anchor['follow'])
+        self.assertNotIn('follow', anchor)
         before = [line.strip() for line in current_rows(child).values()
                   if 'retained-row-' in line]
         self.assertTrue(before)
@@ -294,7 +293,7 @@ class AnchorTests(unittest.TestCase):
         saved['state']['windows'][0]['history'].update(
             key=f"event/{event['seq']}/output", seq=event['seq'],
             byte=event['data']['offset'] + (0 if large else 7), heading=False,
-            follow=False, source=True, verbosity=3)
+            source=True, verbosity=3)
         path.write_text(json.dumps(saved))
         child = self.start('--resume', 'hidden', expect=b'Workspace restored')
         child.repaint_until(b'selected-tool-marker')

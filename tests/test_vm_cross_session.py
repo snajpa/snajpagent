@@ -364,7 +364,7 @@ class CrossSessionTests(ChannelFixture):
         self.wait_snapshot(lambda rows: rows and self.rollout(self.source)['draft'] == command)
         self.assertEqual(self.rollout(self.target)['draft'], 'keep-target-rollout')
         self.assertIsNone(self.rollout(self.target)['pending'])
-        self.assertEqual(self.state()['v'], 16)
+        self.assertEqual(self.state()['v'], 17)
         self.assertFalse(any('retained-text' in line for nick, line in self.server.lines))
         self.finish()
 

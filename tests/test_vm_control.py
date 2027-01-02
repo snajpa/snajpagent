@@ -1072,24 +1072,23 @@ class ControlTests(unittest.TestCase):
         self.assertIn('0 shown', rows)
         child.finish('workspace detach')
 
-    def test_resume_follows_attached_session_after_scrollback(self):
-        child = self.start('-N', 'live-follow', columns=140)
+    def test_resume_opens_attached_session_at_latest_output(self):
+        child = self.start('-N', 'live-output', columns=140)
         child.command('attach ' + self.owner.sid)
         child.attached()
-        child.write(b'ifollow seed\r')
+        child.write(b'itest seed\r')
         child.repaint_until(b'semantic-answer')
         self.escape(child)
         child.write(b'gg')
-        self.wait_snapshot(lambda rows:
-            not next(iter(rows.values()))['state']['windows'][0]['history']['follow'])
+        child.read(.1)
         child.finish('workspace detach')
         self.owner.status('detached')
-        child = self.start('--resume', 'live-follow', columns=140, expect=b'Workspace restored')
+        child = self.start('--resume', 'live-output', columns=140, expect=b'Workspace restored')
         child.attached()
         child.repaint_until(b'semantic-answer')
         child.finish('workspace detach')
         window = next(iter(self.snapshots().values()))['state']['windows'][0]
-        self.assertTrue(window['history']['follow'])
+        self.assertNotIn('follow', window['history'])
 
     def test_empty_native_history_reaches_its_logical_start(self):
         self.assertEqual(self.owner.journal.name, 'journal.bin')
@@ -1103,13 +1102,11 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(first_row.strip(), 'Attached session ' + self.owner.sid)
         self.assertNotIn('history: 0 shown', '\n'.join(rows.values()))
         child.write(b'gg')
-        self.wait_snapshot(lambda rows:
-            not next(iter(rows.values()))['state']['windows'][0]['history']['follow'])
+        child.read(.1)
         child.repaint_until(b'Attached session ' + self.owner.sid.encode())
         self.assertEqual(current_rows(child)[0], first_row)
         child.write(b'G')
-        self.wait_snapshot(lambda rows:
-            next(iter(rows.values()))['state']['windows'][0]['history']['follow'])
+        child.repaint_until(b'Attached session ' + self.owner.sid.encode())
         child.write(b'iempty-pane-draft')
         self.wait_synced('empty-pane-draft')
         self.escape(child)
@@ -1170,13 +1167,13 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(next(iter(self.snapshots().values()))['name'], 'command-scope')
         child.finish('workspace detach')
 
-    def test_click_keeps_follow_until_scrolling_or_dragging(self):
+    def test_click_edits_after_scrolling_or_dragging(self):
         from test_vm_mouse import mouse, position
 
-        child = self.start('-N', 'click-follow', rows=24, columns=140)
+        child = self.start('-N', 'click-edit', rows=24, columns=140)
         child.command('attach ' + self.owner.sid)
         child.attached()
-        child.write(b'ifollow seed\r')
+        child.write(b'itest seed\r')
         child.repaint_until(b'semantic-answer')
         self.escape(child)
         child.write(b'\tG')
@@ -1185,21 +1182,20 @@ class ControlTests(unittest.TestCase):
         mouse(child, row, column, release=True)
         child.write(b'unsent')
         state = next(iter(self.wait_synced('unsent').values()))['state']
-        self.assertTrue(state['windows'][0]['history']['follow'])
+        self.assertTrue(state['windows'][0]['native'])
         self.escape(child)
         row, column = position(child, 'semantic-answer')
         mouse(child, row, column)
         mouse(child, row, column + 4, button=32)
         mouse(child, row, column + 4, release=True)
-        self.wait_snapshot(lambda rows:
-            not next(iter(rows.values()))['state']['windows'][0]['history']['follow'])
+        child.read(.1)
         child.write(b'\x1b')
         child.read(.08)
         mouse(child, row, column)
         mouse(child, row, column, release=True)
         child.write(b'A')
         state = next(iter(self.wait_synced('unsentA').values()))['state']
-        self.assertTrue(state['windows'][0]['history']['follow'])
+        self.assertTrue(state['windows'][0]['native'])
         self.assertEqual(len(self.inputs()), 1)
         self.escape(child)
         child.finish('workspace detach')
@@ -1217,8 +1213,7 @@ class ControlTests(unittest.TestCase):
         mouse(child, row, column)
         mouse(child, row, column + len('semantic-answer') - 1, button=32)
         mouse(child, row, column + len('semantic-answer') - 1, release=True)
-        self.wait_snapshot(lambda rows: not next(iter(rows.values()))['state']
-                           ['windows'][0]['history']['follow'])
+        child.painted_until(b'semantic-answer')
         child.write(b'yP')
         self.wait_synced('semantic-answer')
         self.assertEqual(len(self.inputs()), 1)
@@ -1488,8 +1483,7 @@ class ControlTests(unittest.TestCase):
         child.repaint_until(b'semantic-answer')
         self.escape(child)
         child.write(b'\tgg')
-        self.wait_snapshot(lambda rows:
-            not next(iter(rows.values()))['state']['windows'][0]['history']['follow'])
+        child.read(.1)
         started = threading.Event()
 
         def respond(handler, request, sequence):
@@ -1504,9 +1498,7 @@ class ControlTests(unittest.TestCase):
         mouse(child, 0, 2)
         mouse(child, 0, 2, release=True)
         child.write(b'submitted-history-marker\r')
-        self.wait_snapshot(lambda rows:
-            next(iter(rows.values()))['state']['windows'][0]['history']['follow'] and
-            len(self.inputs()) == 2)
+        self.wait_for(lambda: len(self.inputs()) == 2)
         self.wait_for(started.is_set)
         child.repaint_until(b'submitted-history-marker')
         self.assertTrue(any('› submitted-history-marker' in row
@@ -1554,7 +1546,7 @@ class ControlTests(unittest.TestCase):
     def test_live_prompt_is_visible_in_each_horizontal_pane(self):
         self.check_live_prompts('split')
 
-    def test_follow_cursor_is_at_prompt_without_an_extra_key(self):
+    def test_cursor_is_at_prompt_without_an_extra_key(self):
         from test_vm_mouse import current_rows, mouse, positions
 
         def prompt_cursor(child, occurrence=0, rows=24):
@@ -1597,8 +1589,7 @@ class ControlTests(unittest.TestCase):
         mouse(child, row, column + 2)
         mouse(child, row, column + 3, button=32)
         mouse(child, row, column + 3, release=True)
-        self.wait_snapshot(lambda rows:
-            not next(iter(rows.values()))['state']['windows'][0]['history']['follow'])
+        child.read(.1)
         cursor = re.findall(rb'\x1b\[(\d+);(\d+)H\x1b\[\?25h', child.output)[-1]
         self.assertEqual(tuple(int(value) - 1 for value in cursor), (row, column + 3))
         child.write(b'\x1b')
@@ -1731,7 +1722,6 @@ class ControlTests(unittest.TestCase):
         self.assertIn('host-model/medium', frame)
         self.assertNotIn('[' + self.owner.sid[:8] + ']', frame)
         self.assertNotIn('history v', frame)
-        self.assertNotIn('FOLLOW committed', frame)
         self.assertNotIn(' seq ', frame)
         child.command('detach')
         child.repaint_until(b'view only; :attach')
@@ -1897,7 +1887,7 @@ class ControlTests(unittest.TestCase):
         child.repaint_until(b'observer-watermark-marker')
         child.repaint_until(b'view only; :attach')
         child.write(b'gg')
-        child.repaint_until(b'; HOLD')
+        child.repaint_until(b'view only; :attach')
         peer.send(type='detach', generation=peer.generation)
         peer.until('detached')
         peer.close()
@@ -2013,7 +2003,7 @@ class ControlTests(unittest.TestCase):
         self.owner.status('detached')
         self.assertEqual(self.owner_draft()['text'], 'retained 👩‍💻-final')
         saved = next(iter(self.snapshots().values()))['state']
-        self.assertEqual(saved['v'], 16)
+        self.assertEqual(saved['v'], 17)
         self.assertEqual(rollout(saved['buffers'][0])['draft'], 'retained 👩‍💻-final')
         self.assertTrue(saved['windows'][0]['native'])
         self.assertTrue(saved['buffers'][0]['control'])

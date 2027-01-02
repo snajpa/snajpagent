@@ -188,6 +188,21 @@ class ReportSearchTests(unittest.TestCase):
         child.finish('q')
         self.owner.status('detached')
 
+    def test_normal_search_miss_keeps_the_prompt_and_draft(self):
+        child = self.attached('search-miss')
+        child.write(b'ikept-draft')
+        child.repaint_until(b'kept-draft')
+        child.write(b'\x1b[27u/search\r')
+        child.repaint_until(b'No matches')
+        child.command('workspace save')
+        child.repaint_until(b'Workspace saved')
+        window = next(iter(self.snapshots().values()))['state']['windows'][0]
+        self.assertTrue(window['native'])
+        child.write(b'i-more')
+        child.repaint_until(b'kept-draft-more')
+        self.assertEqual(self.inputs(), [])
+        child.finish('q')
+
     def test_native_search_entry_stays_local_and_can_reopen_the_editor(self):
         child = self.attached('local-search-entry')
         before = self.owner.journal.read_bytes()

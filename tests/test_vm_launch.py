@@ -418,7 +418,7 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         after = next(iter(self.snapshots().values()))['state']
         self.assertEqual(after['layout'], state['layout'])
         self.assertEqual(after['focus'], state['focus'])
-        self.assertTrue(all(w['native'] and w['history']['follow'] for w in after['windows']))
+        self.assertTrue(all(w['native'] and 'follow' not in w['history'] for w in after['windows']))
         restored.write(b'A continued\r')
         restored.repaint_until(b'unsent on shutdown continued')
         deadline = time.monotonic() + 5
@@ -469,10 +469,11 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         self.status(sid, 'detached')
         owners = self.owner_pids()
         # A previous failed restore saved the control request but lost the
-        # native editor flag. Both FOLLOW and HOLD variants occur in the wild.
+        # native editor flag. Read both legacy preference values.
         path, = self.state.glob('workspaces/*/workspace.json')
         saved = json.loads(path.read_text())
         self.assertTrue(saved['state']['buffers'][0]['control'])
+        saved['state']['v'] = 16
         for i, window in enumerate(saved['state']['windows']):
             window['native'] = False
             window['history']['follow'] = bool(i)
@@ -483,7 +484,7 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         restored.command('wa')
         restored.repaint_until(b'Workspace saved')
         state = next(iter(self.snapshots().values()))['state']
-        self.assertTrue(all(w['native'] and w['history']['follow'] for w in state['windows']))
+        self.assertTrue(all(w['native'] and 'follow' not in w['history'] for w in state['windows']))
         self.assertEqual(self.owner_pids(), owners)
         restored.finish('wqa!')
 
