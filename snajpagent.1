@@ -2164,24 +2164,27 @@ During a direct terminal sequence, repainting waits for its complete emission;
 input, owner activity and retained output continue. Quit, suspend and classic
 handoff settle or cancel a pending copy before transferring terminal ownership.
 .SS "Send to all workspace sessions"
-Use
+In Normal mode, type
+.B :all TEXT
+or
+.B :all /model MODEL
+and press Enter once to send. Each controlled session receives the input
+once, even if it appears in multiple panes. Hidden splits count. Stored or
+read-only sessions are skipped. Existing drafts and keyboard focus stay put.
+.PP
+Use bare
 .B :all
-in Normal mode to open a one-shot composer, or prefill it with
-.BR ":all /model MODEL" .
-The count shows how many running sessions the workspace controls, including
-sessions in hidden splits. Multiple panes for a session count once. Stored or
-read-only sessions are skipped, and each target keeps its existing draft.
+to compose in the status bar. The count shows how many running sessions the
+workspace controls. Type or paste a prompt. Paste multiline text, or use
+Shift-Enter where supported. Enter sends, Tab queues a plain prompt, and
+Escape cancels. Slash commands that require an interactive terminal are
+reported as unsupported.
 .PP
-Type or paste a prompt. Paste multiline text, or use Shift-Enter where the
-terminal supports it. Press Enter to submit or Tab to queue a plain prompt.
-Escape cancels before sending. Slash commands run through the owner; commands
-that need a separate interactive terminal are reported as unsupported.
-.PP
-The results show admission or command completion for each session, not the
-completion of a model turn. Use j/k to scroll, Escape to return, and
+The status bar shows admission or command completion, not completion of a model
+turn. Repeat
 .B :all?
-to reopen the last results in this frontend. Inspect uncertain outcomes before
-sending again.
+to cycle through the last per-session results without leaving the panes.
+Inspect uncertain outcomes before sending again.
 .SS "Read command output"
 Submit a slash command from the transcript composer. Supported commands include
 /help, /status, /history, /model, /fallback, /fast, /ultrafast, /effort,

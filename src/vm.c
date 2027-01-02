@@ -62,7 +62,7 @@ static const char *const help_rows[] = {
     "INSERT needs control. :session resumes a stopped session. Esc: NORMAL    Enter: submit",
     "COMMAND-LINE: Tab/Shift-Tab complete commands and options; Enter executes",
     "INSERT: /help for session commands    NORMAL: :help for workspace keys",
-    ":all [TEXT]: compose once for all controlled sessions    :all?: results",
+    ":all TEXT: send now    :all: compose    :all?: next result in status bar",
     "",
     "Sessions and workspaces",
     ":sessions    :workspaces    :help    o: open selected history",
@@ -188,10 +188,11 @@ struct vm_broadcast_target {
 
 struct vm_broadcast {
     struct vm_broadcast_target *targets;
-    size_t count, eligible, top;
+    size_t count, eligible, detail;
+    bool showing;
 };
 
-enum { VM_ALL_COMPOSE = 'A', VM_ALL_RESULTS = 'B' };
+enum { VM_ALL_COMPOSE = 'A' };
 
 struct vm_pending_input {
     struct vm_pending_input *next;
@@ -404,6 +405,7 @@ resize_signal(int number)
 static void
 notice(struct vm *vm, const char *text)
 {
+    vm->last_broadcast.showing = false;
     (void)snprintf(vm->message, sizeof(vm->message), "%s", text);
     vm->dirty = true;
 }
@@ -3404,16 +3406,13 @@ command_single(struct vm *vm, const char *text, bool remote)
     vm->dirty = true;
 }
 
-static void
-broadcast_open(struct vm *vm, const char *text)
+static bool
+broadcast_prepare(struct vm *vm)
 {
     struct vm_broadcast batch = {.targets = calloc(vm->count, sizeof(*batch.targets))};
-    char *prefill = snag_strdup_checked(text, SNAG_MAX_DIRECT_PROMPT);
-    if (!batch.targets || !prefill) {
-        free(batch.targets);
-        free(prefill);
+    if (!batch.targets) {
         command_error(vm, "Cannot prepare :all");
-        return;
+        return false;
     }
     for (size_t i = 0u; i < vm->count; ++i) {
         const char *id = vm->windows[i].session_id;
@@ -3431,22 +3430,44 @@ broadcast_open(struct vm *vm, const char *text)
     }
     if (!batch.eligible) {
         free(batch.targets);
-        free(prefill);
         command_error(vm, ":all needs a controlled session in this workspace");
-        return;
+        return false;
     }
     free(vm->broadcast.targets);
     vm->broadcast = batch;
-    snag_buf_reset(&vm->command);
-    if (snag_buf_append(&vm->command, prefill, strlen(prefill)) < 0) {
-        free(prefill);
-        command_error(vm, "Cannot retain :all text");
-        return;
+    return true;
+}
+
+/* The status row stays live until the next input or workspace notice.
+ * :all? cycles through individual receipts without capturing any keys. */
+static void
+broadcast_status(struct vm *vm)
+{
+    struct vm_broadcast *batch = &vm->last_broadcast;
+    size_t pending = 0u;
+    const char *first = NULL;
+    bool mixed = false;
+    for (size_t i = 0u; i < batch->count; ++i) {
+        struct vm_broadcast_target *t = &batch->targets[i];
+        struct snag_vm_connection *c = connection_for(vm, t->session, false);
+        if (!t->result && c && c->rollout->broadcast_result)
+            t->result = c->rollout->broadcast_result;
+        if (!t->result && !controlled(c)) t->result = "disconnected; outcome unconfirmed";
+        if (!t->result) ++pending;
+        else if (!first) first = t->result;
+        else if (strcmp(first, t->result)) mixed = true;
     }
-    free(prefill);
-    vm->command_cursor = vm->command.len;
-    vm->mode = VM_ALL_COMPOSE;
-    vm->dirty = true;
+    if (batch->detail) {
+        struct vm_broadcast_target *t = &batch->targets[batch->detail - 1u];
+        (void)snprintf(vm->message, sizeof(vm->message), ":all [%zu/%zu] %.8s  %s",
+            batch->detail, batch->count, t->session, t->result ? t->result : "awaiting receipt");
+    } else if (pending) {
+        (void)snprintf(vm->message, sizeof(vm->message), ":all [%zu] %zu pending",
+            batch->count, pending);
+    } else {
+        (void)snprintf(vm->message, sizeof(vm->message), ":all [%zu] %s", batch->count,
+            mixed ? "mixed results; :all? for details" : first);
+    }
 }
 
 static void
@@ -3488,7 +3509,8 @@ broadcast_send(struct vm *vm, const char *text, bool queued)
     free(vm->last_broadcast.targets);
     vm->last_broadcast = *batch;
     *batch = (struct vm_broadcast){0};
-    vm->mode = VM_ALL_RESULTS;
+    vm->last_broadcast.showing = true;
+    vm->mode = 0;
     snag_buf_reset(&vm->command);
     vm->command_cursor = 0u;
     vm->dirty = true;
@@ -3502,12 +3524,22 @@ command(struct vm *vm, const char *text, bool remote)
             !strcmp(text + 3u, "?"))) {
         if (remote) command_error(vm, "This command requires the operator keyboard");
         else if (!strcmp(text, "all?")) {
-            if (vm->last_broadcast.count) vm->mode = VM_ALL_RESULTS;
-            else notice(vm, "No :all results in this workspace frontend");
+            struct vm_broadcast *batch = &vm->last_broadcast;
+            if (!batch->count) notice(vm, "No :all results in this workspace frontend");
+            else {
+                batch->detail = batch->detail % batch->count + 1u;
+                batch->showing = true;
+            }
         } else {
             const char *rest = text + 3u;
             while (*rest == ' ' || *rest == '\t') ++rest;
-            broadcast_open(vm, rest);
+            if (!broadcast_prepare(vm)) return;
+            if (!snag_text_blank(rest)) broadcast_send(vm, rest, false);
+            else {
+                snag_buf_reset(&vm->command);
+                vm->command_cursor = 0u;
+                vm->mode = VM_ALL_COMPOSE;
+            }
         }
         return;
     }
@@ -5187,6 +5219,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
         if (terminal) (void)snag_vm_terminal_input(terminal, event);
         return 0;
     }
+    if (vm->last_broadcast.showing) notice(vm, "");
     if (event->kind != SNAG_VM_MOUSE) vm->mouse_down = false;
     /* Vim uses an Escape prefix to leave the current mode before the next key.
      * Transport batching must preserve that order for text and control keys. */
@@ -5396,20 +5429,6 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
     if (event->kind == SNAG_VM_KEY && event->key == 'c' &&
         (event->modifiers & SNAG_VM_CTRL) && clipboard_cancel(vm)) {
         notice(vm, "Canceling clipboard copy; register retained");
-        return 0;
-    }
-    if (vm->mode == VM_ALL_RESULTS) {
-        unsigned int key = event->kind == SNAG_VM_TEXT && event->length == 1u ?
-            event->text[0] : event->kind == SNAG_VM_KEY ? event->key : 0u;
-        struct vm_broadcast *batch = &vm->last_broadcast;
-        if (key == SNAG_VM_KEY_ESCAPE || key == 'q' ||
-            ((event->modifiers & SNAG_VM_CTRL) && key == 'c')) vm->mode = 0;
-        else if ((key == 'j' || key == SNAG_VM_KEY_DOWN) && batch->top + 1u < batch->count)
-            ++batch->top;
-        else if ((key == 'k' || key == SNAG_VM_KEY_UP) && batch->top) --batch->top;
-        else if (key == SNAG_VM_KEY_HOME) batch->top = 0u;
-        else if (key == SNAG_VM_KEY_END) batch->top = batch->count - 1u;
-        vm->dirty = true;
         return 0;
     }
     if (vm->mode == VM_ALL_COMPOSE && event->kind == SNAG_VM_MOUSE) return 0;
@@ -6170,7 +6189,7 @@ connection_step(struct vm *vm, struct snag_vm_connection *c)
             (!vm->windows[vm->focus].native || c->control ||
              !snag_view_channel_opened(&c->channel)))
             notice(vm, c->message);
-        if (feedback && feedback->connection == c &&
+        if (!vm->last_broadcast.showing && feedback && feedback->connection == c &&
             strcmp(buffer_previous, feedback->message)) notice(vm, feedback->message);
         changed(vm);
     }
@@ -7240,25 +7259,7 @@ draw(struct vm *vm)
     if (place_windows(vm, height, (unsigned int)columns, draw_window, vm) < 0) return -1;
     if (pane_focus(vm) < 0) return -1;
     size_t cursor = 0u;
-    if (vm->mode == VM_ALL_RESULTS) {
-        struct vm_broadcast *batch = &vm->last_broadcast;
-        snag_vm_grid_begin(&vm->grid);
-        char line[160];
-        (void)snprintf(line, sizeof(line),
-            ":all results  %zu sessions  ·  j/k scroll  ·  Escape close", batch->count);
-        if (snag_vm_grid_text(&vm->grid, 0u, 0u, columns, line, strlen(line), SNAG_VM_BOLD) < 0)
-            return -1;
-        for (size_t i = batch->top, y = 1u; i < batch->count && y < rows; ++i, ++y) {
-            struct vm_broadcast_target *t = &batch->targets[i];
-            struct snag_vm_connection *c = connection_for(vm, t->session, false);
-            if (!t->result && c && c->rollout->broadcast_result)
-                t->result = c->rollout->broadcast_result;
-            const char *result = t->result ? t->result : controlled(c) ? "awaiting receipt" :
-                "disconnected; outcome unconfirmed";
-            (void)snprintf(line, sizeof(line), "%.8s  %s", t->session, result);
-            if (snag_vm_grid_text(&vm->grid, y, 0u, columns, line, strlen(line), 0u) < 0) return -1;
-        }
-    } else if (vm->mode) {
+    if (vm->mode) {
         const char *prefix = vm->search_command && vm->mode == '/' ? "command › /search " : NULL;
         char broadcast_prefix[96];
         size_t first = 0u, last = vm->command.len;
@@ -7308,6 +7309,7 @@ draw(struct vm *vm)
         char line[sizeof(vm->message) + sizeof("COMMAND-LINE") + 2u];
         const struct vm_window *window = &vm->windows[vm->focus];
         const char *mode = input_mode(vm, window);
+        if (vm->last_broadcast.showing) broadcast_status(vm);
         const char *message = vm->message;
         bool labeled = !strncmp(message, mode, strlen(mode));
         (void)snprintf(line, sizeof(line), "%s%s%s", labeled ? "" : mode,
@@ -7317,7 +7319,7 @@ draw(struct vm *vm)
     }
     bool pane = !vm->mode && vm->cursor_row < rows && vm->cursor_column < columns;
     size_t y = pane ? vm->cursor_row : rows - 1u, x = pane ? vm->cursor_column : cursor;
-    bool visible = vm->mode != VM_ALL_RESULTS && (pane || vm->mode);
+    bool visible = pane || vm->mode;
 #ifndef _WIN32
     /* The browser's difference-blended cursor would invert the last
      * selected cell a second time. Keep the terminal motion endpoint. */
