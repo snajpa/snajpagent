@@ -2642,6 +2642,15 @@ complete link printed by the command in your browser:
 Use a port number, :PORT, localhost:PORT or IPV4:PORT after -w.
 For example, -w 10.77.245.1:8080 listens on that local WireGuard address.
 A bare port binds to 127.0.0.1. Use -- before a numeric initial prompt.
+.SS "Adjust the browser font"
+Press F7 in a single session or Vim workspace. Enter a size from 8 to 48
+pixels and press Enter or choose Apply. Choose Reset and Apply to return to
+15 pixels. Escape cancels. The browser remembers the size for the same
+protocol, host and port when site storage is available.
+.PP
+Smaller text fits more rows, columns and panes. A browser opened with
+:web on scales the original terminal grid to fit. The local terminal
+keeps its own font and dimensions.
 .SS "HTTPS and IRC certificates"
 Set both paths in config.ini or a config.d file to use
 HTTPS for every browser terminal and to enable encrypted IRC listeners:

@@ -162,6 +162,7 @@ On POSIX with Vim support, run `snajpagent -w` for a new session or
 `snajpagent vm -w --resume review` for the workspace. Open the printed link
 and leave the command running. **Keep the link private. It grants terminal
 control.** Use `F2` instead of `Ctrl-W` if your browser reserves the key.
+Press `F7` to set the browser terminal font size. Smaller text fits more panes.
 
 To listen on a specific interface, pass `-w IPV4:PORT`.
 For HTTPS, set `certificate` and `private_key` under `[tls]` before launch.

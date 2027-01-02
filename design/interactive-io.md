@@ -43,6 +43,15 @@ the user encounters it.
 | Drafts and commands | Both displays use session input and command dispatch. Vim checkpoints unsent pane drafts; restoring a draft is not permission to submit it. | `test_vm_control.py`, `test_vm_terminal.py` |
 | Browser and voice | `cli.c` resolves the listener choice, `web.c` binds it and verifies a returning display, and `web.js` handles input and device consent. Vim owns the grid; a single session uses a PTY. Neither can reuse an earlier microphone grant. | `test_web.py`, `test_web_browser.py` |
 
+### Browser rendering
+
+While a browser-only workspace drains a frame, keep the published grid as
+the comparison point. Compose the latest changes when the socket drains.
+A terminal sharing its display still paints locally. The browser keeps
+one pending update per row, reuses styled runs and expands cells for copy
+from the rows captured on mouse-down. A font change uses the same measured
+geometry as a viewport resize. Only the pixel size goes into site storage.
+
 ### iOS terminal
 
 On iPad and Android the sidebar and the tab strip focus the same window

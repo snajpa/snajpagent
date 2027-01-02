@@ -8194,6 +8194,14 @@ interactive(struct vm *vm)
         bool clipboard_output = vm->clipboard.osc.source ||
             vm->clipboard.packet_at < vm->clipboard.packet_length;
         stage = "draw";
+#ifndef _WIN32
+        /* Defer ordinary paints only. An Ex chain can still need fresh
+         * rectangles immediately for a directional focus command. */
+        if (vm->dirty && vm->browser && snag_web_defer(vm->web)) {
+            vm->dirty = false;
+            vm->prompt_due = 0u;
+        }
+#endif
         if (vm->dirty && !clipboard_output && draw(vm) < 0) {
             if (vm->quit || stopped) break;
             goto out;

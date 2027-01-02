@@ -176,6 +176,16 @@ snag_web_settling(const struct snag_web *s)
     return s && s->display && s->paint_at && snag_monotonic_ms() < s->paint_at;
 }
 
+/* A browser-only workspace can keep the published grid as its delta base
+ * until the stream drains. A mirror must still flush its local terminal. */
+bool
+snag_web_defer(struct snag_web *s)
+{
+    if (!s || !s->display || !s->display->out.len) return false;
+    s->dirty = true;
+    return true;
+}
+
 int
 snag_grid_frame(struct snag_buf *out, struct snag_vm_grid *grid, const struct snag_buf *panes,
     size_t row, size_t column, bool visible, bool mouse, bool full, size_t *header)
@@ -206,7 +216,7 @@ snag_web_frame(struct snag_web *s, struct snag_vm_grid *grid, const struct snag_
     if (snag_grid_frame(out, grid, panes, row, column, visible, mouse, s->full, NULL) < 0 ||
         snag_buf_putc(out, '\n') < 0) return -1;
     s->paint_at = s->paint_by = 0u;
-    s->full = false;
+    s->dirty = s->full = false;
     return 1;
 }
 
@@ -224,7 +234,6 @@ paint(struct snag_web *s)
     if (snag_web_frame(s, grid, NULL, row, column, visible,
         snag_vm_terminal_mouse(s->terminal)) < 0) return -1;
     snag_vm_grid_commit(grid, row, column, visible);
-    s->dirty = false;
     return 0;
 }
 
@@ -607,7 +616,7 @@ snag_web_step(struct snag_web *s, const struct pollfd *fds, struct snag_buf *inp
         *input = s->input;
         s->input = (struct snag_buf){.max = WEB_BODY};
     }
-    return s->display && !s->display->out.len && (s->full || s->paint_at) &&
+    return s->display && !s->display->out.len && (s->dirty || s->full || s->paint_at) &&
         !snag_web_settling(s);
 }
 

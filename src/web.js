@@ -4,7 +4,8 @@
 const display = document.querySelector('#screen');
 const keys = document.querySelector('#keys');
 const cursor = document.querySelector('#cursor');
-const lines = [], painted = [];
+const painted = [];
+let paneLayout;
 const dirty = new Map();
 let nextFrame, animation;
 // Apple window corners can clip the mode label. Fit one extra cell into
@@ -36,36 +37,67 @@ function color(value, fallback) {
     return `rgb(${levels[Math.floor(cube/36)]},${levels[Math.floor(cube/6)%6]},${levels[cube%6]})`;
 }
 
+function runText(cells, i) {
+    return cells[i + 1] & 65536 ? ' '.repeat(cells[i]) : cells[i + 4];
+}
+
+// Opacity on thousands of individual dividers creates expensive compositing
+// groups. Blend each dim color against the terminal background instead.
+function dim(value) {
+    return `color-mix(in srgb, ${value} 67%, var(--bg))`;
+}
+
 function drawRow(cells) {
     const index = cells[0], old = painted[index];
-    if (old && old.length === cells.length && cells.every((value, i) => value === old[i])) return;
-    painted[index] = cells;
-    const fragment = document.createDocumentFragment();
-    const line = [];
-    lines[index] = line;
+    const row = display.children[index];
+    let span = row.firstChild;
+    // One row crosses many panes. Reuse its runs, including their text nodes,
+    // rather than rebuilding every pane when one clock or prompt changes.
     for (let i = 1; i < cells.length; i += 5) {
-        const [width, style, fg, bg, text] = cells.slice(i, i + 5);
-        const span = document.createElement('span');
-        const front = color(fg, 'var(--fg)'), back = color(bg, 'var(--bg)');
-        // Runs are ASCII or one grapheme, with explicit continuation cells.
-        const visible = style & 65536 ? ' '.repeat(width) : text;
-        span.textContent = visible;
-        if (/^[\x20-\x7e]*$/.test(visible)) line.push(...visible);
-        else {
-            line.push(visible);
-            for (let j = 1; j < width; j++) line.push('');
+        const width = cells[i], style = cells[i + 1];
+        if (!span) {
+            span = document.createElement('span');
+            span.append(document.createTextNode(''));
+            row.append(span);
         }
-        span.style.width = `calc(var(--w) * ${width})`;
-        span.style.color = style & 65536 ? 'transparent' : style & 8 ? back : front;
-        span.style.backgroundColor = style & 8 ? front : back;
-        if (style & 1) span.style.fontWeight = 'bold';
-        if (style & 2) span.style.opacity = '0.67';
-        if (style & 256) span.style.fontStyle = 'italic';
-        if (style & 4) span.style.textDecoration = style & 262144 ? 'underline double' : 'underline';
-        if (style & 131072) span.style.textDecoration = 'line-through';
-        fragment.append(span);
+        if (!old || width !== old[i]) span.style.width = `calc(var(--w) * ${width})`;
+        if (!old || style !== old[i + 1] || cells[i + 2] !== old[i + 2] ||
+            cells[i + 3] !== old[i + 3]) {
+            const fg = color(cells[i + 2], 'var(--fg)');
+            const bg = color(cells[i + 3], 'var(--bg)');
+            const front = style & 8 ? bg : fg, back = style & 8 ? fg : bg;
+            span.style.color = style & 65536 ? 'transparent' : style & 2 ? dim(front) : front;
+            span.style.backgroundColor = style & 2 ? dim(back) : back;
+            span.style.fontWeight = style & 1 ? 'bold' : '';
+            span.style.fontStyle = style & 256 ? 'italic' : '';
+            span.style.textDecoration = style & 131072 ? 'line-through' :
+                style & 4 ? style & 262144 ? 'underline double' : 'underline' : '';
+        }
+        if (!old || cells[i + 4] !== old[i + 4] || width !== old[i] ||
+            ((style ^ old[i + 1]) & 65536)) span.firstChild.data = runText(cells, i);
+        span = span.nextSibling;
     }
-    display.children[index].replaceChildren(fragment);
+    while (span) {
+        const next = span.nextSibling;
+        span.remove();
+        span = next;
+    }
+    painted[index] = cells;
+}
+
+// Expand only the rows being copied. Runs are ASCII or a single grapheme
+// with continuation cells. Never expose concealed text to the clipboard.
+function copyCells(cells) {
+    const line = [];
+    for (let i = 1; cells && i < cells.length; i += 5) {
+        const text = runText(cells, i);
+        if (/^[\x20-\x7e]*$/.test(text)) line.push(...text);
+        else {
+            line.push(text);
+            for (let j = 1; j < cells[i]; j++) line.push('');
+        }
+    }
+    return line;
 }
 
 // A wire update is a delta. Keep the latest version of *each* row and
@@ -92,17 +124,19 @@ function scaleGrid(rows, cols) {
 function present() {
     const [rows, cols, y, x, tracking, layout] = nextFrame;
     nextFrame = null;
-    if (rows !== lines.length || cols !== gridColumns) scaleGrid(rows, cols);
+    if (rows !== painted.length || cols !== gridColumns) scaleGrid(rows, cols);
     if (inset && cols !== gridColumns) {
         bottomScale = cols / (cols + inset);
         display.style.setProperty('--bottom', `scaleX(${bottomScale}) translateX(var(--w))`);
     }
     gridColumns = cols;
     painted.length = rows;
-    const [policy, ...areas] = layout.split(';');
-    copyEnabled = policy !== '0';
-    lines.length = rows;
-    panes = areas.map(area => area.split(',').map(Number));
+    if (paneLayout !== layout) {
+        const [policy, ...areas] = layout.split(';');
+        copyEnabled = policy !== '0';
+        panes = areas.map(area => area.split(',').map(Number));
+        paneLayout = layout;
+    }
     mouse = !!tracking;
     while (display.childElementCount > rows) display.lastChild.remove();
     while (display.childElementCount < rows) display.append(document.createElement('div'));
@@ -127,7 +161,7 @@ function fit() {
     const rows = Math.max(1, Math.floor(height / box.height));
     // Distribute the spare pixels so the status row meets the bottom edge.
     viewport = {rows, cols, width, height: height / rows};
-    scaleGrid(lines.length || rows, gridColumns || cols);
+    scaleGrid(painted.length || rows, gridColumns || cols);
     const size = `${rows} ${cols}`;
     if (view && dimensions !== size) {
         drag = null;
@@ -137,11 +171,35 @@ function fit() {
     return size;
 }
 
+// Browser preference only. Keep the dialog outside the input stream and
+// remeasure real glyphs before negotiating a new grid with the host.
+const font = document.querySelector('#font');
+const pixels = document.querySelector('#pixels');
+const fontKey = 'snajpagent.fontSize';
+try {
+    pixels.value = localStorage.getItem(fontKey) || '';
+    if (pixels.validity.valid) document.body.style.fontSize = `${pixels.valueAsNumber}px`;
+} catch { /* Storage can be disabled. */ }
+
+font.addEventListener('close', () => {
+    if (font.returnValue === 'apply') {
+        document.body.style.fontSize = `${pixels.valueAsNumber}px`;
+        try { localStorage.setItem(fontKey, pixels.value); } catch { /* This tab only. */ }
+        fit();
+    }
+    if (!closed) keys.focus({preventScroll:true});
+});
+document.querySelector('#reset').addEventListener('click', () => {
+    pixels.value = '15';
+    pixels.select();
+});
+
 function finish(message) {
     if (nextFrame) {
         cancelAnimationFrame(animation);
         present();
     }
+    if (font.open) font.close('cancel');
     releaseAudio();
     view = '';
     drag = null;
@@ -322,8 +380,16 @@ function key(e) {
 }
 
 window.addEventListener('keydown', e => {
-    if (!view || closed || e.defaultPrevented) return;
+    if (!view || closed || font.open || e.defaultPrevented) return;
     drag = null;
+    if (e.key === 'F7' && !e.isComposing) {
+        e.preventDefault();
+        font.returnValue = 'cancel';
+        pixels.value = parseFloat(getComputedStyle(document.body).fontSize);
+        font.showModal();
+        pixels.select();
+        return;
+    }
     if (device && e.key === 'F8') { e.preventDefault(); audioButton.click(); return; }
     const bytes = key(e);
     if (bytes !== undefined) {
@@ -342,7 +408,7 @@ function commitText() {
 keys.addEventListener('input', e => { if (!e.isComposing) commitText(); });
 keys.addEventListener('compositionend', () => queueMicrotask(commitText));
 window.addEventListener('paste', e => {
-    if (!view || closed || !e.clipboardData) return;
+    if (!view || closed || font.open || !e.clipboardData) return;
     e.preventDefault();
     const text = e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n')
         .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
@@ -359,7 +425,7 @@ let drag = null;
 function position(e) {
     const y = Math.max(0, Math.floor(e.clientY / cellHeight));
     let x = e.clientX / cellWidth;
-    if (y === lines.length - 1) x = x / bottomScale - inset;
+    if (y === painted.length - 1) x = x / bottomScale - inset;
     return [Math.max(0, Math.floor(x)), y];
 }
 function pointer(e, button, release = false) {
@@ -382,7 +448,7 @@ function selected(e) {
     if (first === last) return '';
     const result = [];
     for (let at = Math.floor(first / width); at <= Math.floor(last / width); at++) {
-        const line = drag.lines[top + at] || [];
+        const line = copyCells(drag.lines[top + at]);
         let from = left + Math.max(0, first - at * width);
         const to = left + Math.min(width, last - at * width + 1);
         while (from > left && line[from] === '') from--;
@@ -423,12 +489,12 @@ display.addEventListener('mousedown', e => {
     keys.focus({preventScroll:true});
     const [x, y] = position(e);
     const pane = panes.find(([l, t, w, h]) => x >= l && x < l + w && y >= t && y < t + h);
-    drag = {pane, lines: lines.slice(), start: pane && (y - pane[1]) * pane[2] + x - pane[0]};
+    drag = {pane, lines: painted.slice(), start: pane && (y - pane[1]) * pane[2] + x - pane[0]};
     pointer(e, 0);
 });
 window.addEventListener('mousemove', e => { if (drag && e.buttons === 1) pointer(e, 32); });
 window.addEventListener('mouseup', e => {
-    if (closed || e.button !== 0) return;
+    if (closed || font.open || e.button !== 0) return;
     if (drag) {
         pointer(e, 0, true);
         if (drag.pane) copy(selected(e));

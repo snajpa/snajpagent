@@ -9,6 +9,10 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Press F7 in the browser to set the terminal font size. Large workspaces
+  redraw faster during streaming output and send fewer full screens over
+  slow connections.
+
 - Run /status in a Vim pane while an IRC connection has no default room.
   In both standalone sessions and Vim, pasting /status with a line break
   and pressing Enter now shows the report instead of sending a prompt.

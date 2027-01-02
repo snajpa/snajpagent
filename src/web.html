@@ -24,6 +24,12 @@ body:focus-within #cursor {background: white}
 #audio {position: absolute; top: 4px; right: 6px; background: #19333c; color: #b7f1f8;
     border: 1px solid #60c6df; padding: 5px 9px; font: inherit; cursor: pointer}
 #status {position: absolute; bottom: 0; left: 0; padding: 3px 8px; background: #242d38; color: white}
+dialog {font: 15px/1.5 system-ui; background: #1b2531; color: white; border: 1px solid #526374;
+    border-radius: 8px; padding: 16px}
+dialog::backdrop {background: #0005}
+dialog input, dialog button {font: inherit; padding: 3px 8px}
+dialog input {width: 4em}
+dialog footer {margin-top: 16px; text-align: right}
 ::selection {background: #385491; color: white}
 </style>
 <body>
@@ -33,6 +39,16 @@ body:focus-within #cursor {background: white}
 <textarea id="keys" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"
     aria-label="Terminal input" autofocus></textarea>
 <button id="audio" title="Browser audio (F8)" hidden></button>
+<dialog id="font" aria-label="Terminal font size">
+    <form method="dialog">
+        <label>Font size <input id="pixels" type="number" min="8" max="48" required> px</label>
+        <footer>
+            <button type="button" id="reset">Reset</button>
+            <button value="apply">Apply</button>
+            <button value="cancel" formnovalidate>Cancel</button>
+        </footer>
+    </form>
+</dialog>
 <div id="status" role="status">Connecting…</div>
 <script src="/terminal.js"></script>
 </body>
