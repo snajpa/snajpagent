@@ -322,6 +322,14 @@ leave_composer(struct vm *vm)
     vm->insert = VM_NORMAL;
 }
 
+static void
+native_live(struct vm_window *window)
+{
+    window->native_offset = 0u;
+    window->follow = true;
+    window->native_select = false;
+}
+
 static struct vm_native *
 pane_editor(struct vm *vm, const struct vm_window *window)
 {
@@ -4064,9 +4072,7 @@ native_broker_step(struct vm *vm, struct vm_native *native)
                 for (size_t i = 0u; i < vm->count; ++i) {
                     struct vm_window *window = &vm->windows[i];
                     if (window->id != native->window) continue;
-                    window->follow = true;
-                    window->native_offset = 0u;
-                    window->native_select = false;
+                    native_live(window);
                 }
                 if (snag_vm_draft_replace(source, 0u, source->draft.len, text, strlen(text)) < 0)
                     rc = -1;
@@ -4991,8 +4997,14 @@ mouse_input(struct vm *vm, const struct snag_vm_input_event *event)
                     }
                     changed(vm);
                     return 0;
-                } else if (event->release) vm->mouse_down = false;
+                }
+                /* A press can still become a selection. Only a completed
+                 * click on the live screen may position the editor cursor. */
                 changed(vm);
+                if (!event->release) return 0;
+                vm->mouse_down = false;
+                if (window->native_offset) return 0;
+                local.release = false;
             }
             if (snag_vm_terminal_input(terminal, &local) < 0)
                 notice(vm, "Standalone frontend ended; :attach reconnects");
@@ -5175,6 +5187,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
         if (terminal) (void)snag_vm_terminal_input(terminal, event);
         return 0;
     }
+    if (event->kind != SNAG_VM_MOUSE) vm->mouse_down = false;
     /* Vim uses an Escape prefix to leave the current mode before the next key.
      * Transport batching must preserve that order for text and control keys. */
     if ((event->modifiers & SNAG_VM_ALT) && (event->kind == SNAG_VM_TEXT ||
@@ -5228,9 +5241,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
             .wire = (const unsigned char *)"\033[200~", .wire_length = 6u};
         vm->composer = true;
         vm->insert = VM_INSERT;
-        vm->windows[vm->focus].native_select = false;
-        vm->windows[vm->focus].native_offset = 0u;
-        vm->windows[vm->focus].follow = true;
+        native_live(window);
         if (input_event(vm, &paste) < 0) return -1;
         unsigned char bytes[4096];
         for (uint64_t offset = 0u; offset < vm->reg.length;) {
@@ -5341,6 +5352,9 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
             return 0;
         }
         if (vm->insert && !window_key && event->kind != SNAG_VM_MOUSE) {
+            /* A wheel or click can leave INSERT looking at scrollback.
+             * Follow the live editor before its first wrapped repaint. */
+            native_live(window);
             struct vm_native *selected = pane_editor(vm, window);
             struct snag_vm_buffer *buffer = focused_buffer(vm);
             bool retained_undo = buffer && buffer->native_history &&
@@ -5400,7 +5414,6 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
     }
     if (vm->mode == VM_ALL_COMPOSE && event->kind == SNAG_VM_MOUSE) return 0;
     if (event->kind == SNAG_VM_MOUSE) return mouse_input(vm, event);
-    vm->mouse_down = false;
     if (vm->copying || vm->navigating || vm->motion_loading) {
         bool control = (event->modifiers & SNAG_VM_CTRL) != 0u;
         bool cancel = event->kind == SNAG_VM_KEY &&
@@ -5444,9 +5457,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
             }
         } else vm->insert = VM_INSERT;
         vm->composer = true;
-        window->native_offset = 0u;
-        window->follow = true;
-        window->native_select = false;
+        native_live(window);
         vm->dirty = true;
         if (event->text[0] != 'i') {
             if (vm->insert == VM_ATTACHING) {
@@ -7308,7 +7319,10 @@ draw(struct vm *vm)
     size_t y = pane ? vm->cursor_row : rows - 1u, x = pane ? vm->cursor_column : cursor;
     bool visible = vm->mode != VM_ALL_RESULTS && (pane || vm->mode);
 #ifndef _WIN32
-    int sent = snag_web_frame(vm->web, &vm->grid, &vm->panes, y, x, visible, vm->mouse);
+    /* The browser's difference-blended cursor would invert the last
+     * selected cell a second time. Keep the terminal motion endpoint. */
+    bool web_cursor = visible && !(pane && vm->windows[vm->focus].native_select);
+    int sent = snag_web_frame(vm->web, &vm->grid, &vm->panes, y, x, web_cursor, vm->mouse);
     if (sent < 0) return -1;
     /* The URL belongs only on the local screen, never in the browser frame,
      * workspace command result, session or snapshot. */

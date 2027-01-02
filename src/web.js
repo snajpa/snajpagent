@@ -271,13 +271,21 @@ audioButton.addEventListener('click', () => {
 window.addEventListener('pagehide', () => releaseAudio(true));
 
 // Keep edits ordered even when a paste spans several PTY writes. Never retry input.
-let pending = Promise.resolve();
-function send(path, body) {
+let pending = Promise.resolve(), movement;
+function send(path, body, motion = false) {
     if (closed || !view) return;
     statusLine.hidden = true;
+    // A slow link must not replay a trail of old pointer positions. Only
+    // replace adjacent moves that have not yet reached the wire.
+    if (motion && movement) {
+        movement.body = body;
+        return;
+    }
+    const move = movement = motion ? {body} : null;
     const lease = ticket;
     pending = pending.then(async () => {
-        if (view && lease === ticket) await post(path, body);
+        if (movement === move) movement = null;
+        if (view && lease === ticket) await post(path, move ? move.body : body);
     }).catch(() => {
         if (view && lease === ticket) finish('Input interrupted. Reload to reconnect.');
     });
@@ -352,7 +360,9 @@ function position(e) {
 }
 function pointer(e, button, release = false) {
     const [x, y] = position(e);
-    write(`\x1b[<${button};${x + 1};${y + 1}${release ? 'm' : 'M'}`);
+    if (button === 32 && x === drag.x && y === drag.y) return;
+    if (drag) { drag.x = x; drag.y = y; }
+    send('/input', `\x1b[<${button};${x + 1};${y + 1}${release ? 'm' : 'M'}`, button === 32);
 }
 
 // Snapshot the painted cells on press. Streaming output, focus changes and
@@ -378,11 +388,27 @@ function selected(e) {
 async function copy(text) {
     if (!copyEnabled || !text || !text.trim()) return;
     try {
-        await navigator.clipboard.writeText(text);
-    } catch {
-        statusLine.textContent = 'Clipboard blocked. Allow clipboard access or Shift-drag to copy.';
-        statusLine.hidden = false;
-    }
+        if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(text);
+            return;
+        }
+        // Plain HTTP may expose only the synchronous, user-initiated Copy
+        // command. Supply the selected cells without refocusing the editor.
+        let supplied = false;
+        const provide = e => {
+            e.preventDefault();
+            e.clipboardData.setData('text/plain', text);
+            supplied = true;
+        };
+        document.addEventListener('copy', provide);
+        try {
+            if (document.execCommand('copy') && supplied) return;
+        } finally {
+            document.removeEventListener('copy', provide);
+        }
+    } catch { /* The browser denied the copy. */ }
+    statusLine.textContent = 'Clipboard blocked. Allow clipboard access or Shift-drag to copy.';
+    statusLine.hidden = false;
 }
 display.addEventListener('mousedown', e => {
     if (closed || e.button !== 0 || !mouse || e.shiftKey) return;
@@ -410,6 +436,7 @@ window.addEventListener('mouseup', e => {
 display.addEventListener('wheel', e => {
     if (e.ctrlKey || !e.deltaY || !view || closed) return;
     e.preventDefault();
+    drag = null;
     if (mouse) pointer(e, e.deltaY < 0 ? 64 : 65);
     else send('/scroll', e.deltaY < 0 ? '3' : '-3');
 }, {passive:false});

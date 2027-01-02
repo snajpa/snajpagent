@@ -1913,7 +1913,9 @@ Press y to copy the selection to the workspace register and clipboard. h/j/k/l o
 endpoint; 0/$ move to the displayed row's first/last cell. Escape cancels it.
 Copy preserves whole Unicode graphemes and joins terminal soft wraps. Explicit
 line breaks and indentation from the standalone renderer remain in the copy.
-Typing and clicking preserve HOLD; returning to INSERT with i/I/a/A resumes FOLLOW.
+Clicking in scrollback preserves HOLD. Typing, pasting or entering INSERT with
+i/I/a/A returns to the live prompt so the cursor stays visible as text wraps.
+Dragging over the prompt selects text without moving the draft cursor.
 .PP
 Legacy composer NORMAL controls:
 .TP

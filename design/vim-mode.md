@@ -121,7 +121,9 @@ The ordinary renderer's explicit wrapping and indentation remain in the copy.
 The existing workspace register owns the copied bytes. Paste enters the shared
 editor through bracketed input. Escape cancels the selection without replacing
 the register; y without a selection retains it. Highlight boundaries include the
-complete wide glyph. Typing and clicking preserve HOLD; i/I/a/A resume FOLLOW.
+complete wide glyph. A click in scrollback preserves HOLD. Editing and i/I/a/A
+resume FOLLOW. Only a completed click on the live screen positions the draft
+cursor, so dragging a selection leaves the insertion point alone.
 
 Unrouted chat drafts stay in their original frontend across Escape. Window
 commands refuse to replace that frontend until its draft is cleared or its

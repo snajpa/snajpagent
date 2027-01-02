@@ -9,6 +9,9 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Keep the Vim prompt visible when typing after scrolling up. Dragging over a
+  draft no longer moves its insertion point. Browser selections track the
+  latest mouse position instead of queuing every move on a slow connection.
 - Resume Vim panes in the session editor even when an older owner requested a
   terminal for a previous view change.
 - Fit restored history to the selected model before sending the first request
