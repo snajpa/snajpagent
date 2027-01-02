@@ -634,6 +634,10 @@ class QueryTests(QueryFixture):
         self.peer.drain(.1)
         self.assertNotIn(b'must-not-send-as-model', self.peer.buf)
         self.assertNotIn('must-not-send-as-model', json.dumps(self.seen))
+        self.term.write(b'\x15/chat\r')
+        self.term.repaint_until(b'[#lab]')
+        self.term.write(b'operator after model tab\r')
+        self.wait_wire(self.peer, b'PRIVMSG #lab :operator after model tab')
 
     def test_single_channel_prompt_and_hidden_query_do_not_show_unread(self):
         self.term.write(b'/chat\r')

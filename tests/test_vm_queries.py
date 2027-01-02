@@ -2,7 +2,9 @@
 """Conversation panes share one owner and preserve private drafts and history."""
 
 import json
+import os
 import re
+import signal
 import time
 import unittest
 
@@ -16,6 +18,10 @@ from tmux_terminal import read_events
 class QueryWorkspaceTests(QueryFixture):
     snapshots = frontend.WorkspaceTests.snapshots
     wait_snapshot = frontend.WorkspaceTests.wait_snapshot
+
+    def fixture_owners(self, term, ready):
+        self.owners = super().fixture_owners(term, ready)
+        return self.owners
 
     def setUp(self):
         super().setUp()
@@ -78,7 +84,7 @@ class QueryWorkspaceTests(QueryFixture):
         child.painted_until(b'[observer]')
         self.check_chat_prompt()
 
-    def test_chat_from_model_query_returns_to_operator_prompt(self):
+    def model_query(self):
         child = self.child
         child.resize(26, 99)
         self.direct('querybot', 'agent-only-message', notice=True)
@@ -99,6 +105,82 @@ class QueryWorkspaceTests(QueryFixture):
                 break
         self.assertEqual(route().get('identity'), 'agent')
         child.painted_until(b"viewing model's chat")
+
+    def test_chat_from_model_query_returns_to_operator_prompt(self):
+        self.model_query()
+        self.check_chat_prompt()
+
+    def test_normal_search_and_send_are_distinct_in_a_model_query(self):
+        self.model_query()
+        child = self.child
+        self.normal()
+        child.write(b'/chat\r')
+        child.painted_until(b'Search: chat')
+        self.assertEqual(self.state()['windows'][0]['history']['route']['identity'], 'agent')
+        child.command('send /chat')
+        child.painted_until(b'[#lab]')
+        child.write(b'ioperator after send\r')
+        self.wait_wire(self.peer, b'PRIVMSG #lab :operator after send')
+        self.normal()
+        child.finish('qa')
+
+    def test_send_does_not_consume_a_private_draft(self):
+        child = self.child
+        child.write(b'i/query query-peer\r')
+        child.painted_until(b'[query-peer]')
+        child.write(b'keep private')
+        child.painted_until(b'keep private')
+        self.normal()
+        child.command('send once; :qa')
+        self.wait_wire(self.peer, b'PRIVMSG query-peer :once; :qa')
+        child.write(b'i still private\r')
+        self.wait_wire(self.peer, b'PRIVMSG query-peer :keep private still private')
+        self.normal()
+        child.finish('qa')
+
+    def test_normal_model_query_accepts_commands(self):
+        self.model_query()
+        self.normal()
+        self.child.painted_until(b'NORMAL')
+        self.child.write(b'i')
+        self.child.painted_until(b'INSERT')
+        self.check_chat_prompt()
+
+    def test_model_query_refuses_text_but_accepts_query(self):
+        self.model_query()
+        child = self.child
+        child.write(b'must-not-send-as-model\r')
+        child.painted_until(b'use /query query-peer to reply as yourself')
+        child.painted_until(b'must-not-send-as-model')
+        child.write(b'\x15/query observer\r')
+        child.painted_until(b'[observer]')
+        child.write(b'as the operator\r')
+        self.wait_wire(self.observer, b'PRIVMSG observer :as the operator')
+        self.peer.drain(.1)
+        self.assertNotIn(b'must-not-send-as-model', self.peer.buf)
+        self.assertNotIn('must-not-send-as-model', json.dumps(self.seen))
+        self.normal()
+        child.finish('qa')
+
+    def test_insert_reconnects_a_disconnected_model_query(self):
+        self.model_query()
+        child = self.child
+        # Lose a feedback receipt in our own tab, then switch back before
+        # timeout. The last visible tab must permit the normal reconnect key.
+        child.write(b'\x1b[Z')
+        self.wait_snapshot(lambda rows: rows and
+                           (self.state()['windows'][0]['history']['route'] or {}).get(
+                               'identity') != 'agent')
+        owner, = (pid for pid, identity in self.owners.items()
+                  if identity and self.process_identity(pid) == identity)
+        os.kill(owner, signal.SIGSTOP)
+        try:
+            child.write(b'cancel this\x03\t')
+            child.painted_until(b"viewing model's chat")
+            child.painted_until(b'Feedback receipt unknown', timeout=9)
+        finally:
+            os.kill(owner, signal.SIGCONT)
+        child.write(b'i')
         self.check_chat_prompt()
 
     def check_chat_prompt(self):

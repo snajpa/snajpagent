@@ -1750,6 +1750,13 @@ conversation_snapshot_test(void)
     assert(agent && !snag_vm_buffer_writable(agent));
     assert(snag_vm_buffer_prepare(agent, agent, 1u, false, 0u, false, false) < 0 && errno ==
         EACCES);
+    assert(snag_vm_draft_replace(agent, 0u, 0u, "//chat", 6u) == 0);
+    assert(snag_vm_buffer_prepare(agent, agent, 1u, false, 0u, false, false) < 0 &&
+        errno == EACCES);
+    assert(snag_vm_draft_replace(agent, 0u, 1u, NULL, 0u) == 0);
+    assert(snag_vm_buffer_prepare(agent, agent, 1u, true, 0u, false, false) < 0 &&
+        errno == EACCES);
+    assert(snag_vm_draft_replace(agent, 0u, 5u, NULL, 0u) == 0);
     assert(!owner->rollout->draft.len && snag_vm_connection_unsaved(owner));
 
     struct snag_irc_conversation_target channel = {.kind = SNAG_IRC_CHANNEL,
