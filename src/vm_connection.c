@@ -547,14 +547,16 @@ prepare_input(struct snag_vm_buffer *buffer, struct snag_vm_buffer *source, uint
     bool broadcast)
 {
     struct snag_vm_connection *connection = buffer->connection;
-    if (!snag_vm_buffer_writable(buffer) || !snag_vm_buffer_writable(source))
-        return snag_errno(EACCES);
+    const char *text = literal ? literal :
+        source->draft.len ? (const char *)source->draft.data : "";
+    /* Read-only identifies the speaker, not the command prompt. */
+    if ((!snag_vm_buffer_writable(buffer) || !snag_vm_buffer_writable(source)) &&
+        (queued || !snag_prompt_command(text))) return snag_errno(EACCES);
     if (!snag_vm_buffer_supported(buffer)) return snag_errno(ENOTSUP);
     if (!connection->bound || buffer->pending || source->pending ||
         (!literal && !source->draft.len) || connection->quitting || connection->detaching ||
         (!broadcast && source->draft_conflict))
         return snag_errno(EBUSY);
-    const char *text = literal ? literal : (const char *)source->draft.data;
     if (!queued && snag_prompt_command(text) && snag_command_chained(text, strlen(text)) &&
         !connection->command_chains) return snag_errno(ENOTSUP);
     bool forwarded = source != buffer;
@@ -616,6 +618,14 @@ prepare_input(struct snag_vm_buffer *buffer, struct snag_vm_buffer *source, uint
      * to the next draft and can never be erased by this request's receipt. */
     buffer_message(buffer, "Submission saved; awaiting durable receipt");
     return 0;
+}
+
+int
+snag_vm_buffer_frontend(struct snag_vm_buffer *buffer, struct snag_vm_buffer *source,
+    uint64_t window, bool queued, const char *literal, unsigned int verbosity, bool echoed,
+    bool local)
+{
+    return prepare_input(buffer, source, window, queued, literal, verbosity, echoed, local, false);
 }
 
 int
@@ -786,9 +796,12 @@ static int
 draft_sync(struct snag_vm_buffer *buffer)
 {
     struct snag_vm_connection *connection = buffer->connection;
-    bool forwarded = buffer->pending &&
-                     (buffer->origin || json_is_true(json_object_get(buffer->pending, "literal")));
-    if (!snag_vm_buffer_writable(buffer) || !snag_vm_buffer_supported(buffer)) return 0;
+    bool writable = snag_vm_buffer_writable(buffer);
+    if (!snag_vm_buffer_supported(buffer) || (!writable && !buffer->pending)) return 0;
+    /* Commands from model conversations carry their own captured context.
+     * Like a forwarded submission, they never sync or clear an owner draft. */
+    bool forwarded = !writable || buffer->origin ||
+        json_is_true(json_object_get(buffer->pending, "literal"));
     if (!connection->bound || connection->channel.output || connection->draft_sent ||
         connection->quitting || connection->detach_sent || connection->draft_deadline)
         return 0;
@@ -1692,15 +1705,19 @@ load_buffer(struct snag_vm_connection *connection, const json_t *row, bool legac
     bool queued = json_object_get(pending, "queued") != NULL;
     bool literal = json_object_get(pending, "literal") != NULL;
     bool broadcast = json_object_get(pending, "broadcast") != NULL;
+    bool captured = json_is_object(json_object_get(pending, "capture"));
+    /* Captured prompt submissions can leave the destination draft intact.
+     * Uncaptured literals are still restricted to the fixed toolbar actions. */
+    bool one_shot = literal && captured && !queued && !broadcast;
     if ((queued && !json_is_true(json_object_get(pending, "queued"))) ||
         (broadcast && (!literal || !json_is_true(json_object_get(pending, "broadcast")) ||
             buffer != connection->rollout || !text || !*text ||
             (queued && snag_prompt_command(text)))) ||
-        (literal && (origin || !json_is_true(json_object_get(pending, "literal")) ||
-            (!broadcast && (queued || !text || (strcmp(text, "/receive") &&
-                strcmp(text, "/receive -d") && !app_action(text)))))) ||
+        (literal && !json_is_true(json_object_get(pending, "literal"))) ||
+        (literal && !one_shot && (origin || (!broadcast && (queued || !text ||
+            (strcmp(text, "/receive") && strcmp(text, "/receive -d") && !app_action(text)))))) ||
         !snag_json_arg_keys(pending,
-            literal  ? "id instance text literal"
+            literal  ? origin ? "id instance text literal origin" : "id instance text literal"
             : queued ? origin ? "id instance text origin queued" : "id instance text queued"
             : origin ? "id instance text origin"
                      : "id instance text", "verbosity echoed local capture broadcast queued",
@@ -1709,18 +1726,19 @@ load_buffer(struct snag_vm_connection *connection, const json_t *row, bool legac
         !snag_hex_is_lower(instance, SNAG_ID_HEX_LEN))
         return -1;
     if (json_object_get(pending, "capture") &&
-        (literal || !json_is_object(json_object_get(pending, "capture")))) return -1;
+        (!captured || (literal && !one_shot))) return -1;
     if (json_object_get(pending, "local") &&
-        (queued || literal || origin || !text || !snag_frontend_local_input(text, strlen(text)) ||
+        (queued || (literal && !one_shot) || origin || !text ||
+            !snag_frontend_local_input(text, strlen(text)) ||
             !json_is_true(json_object_get(pending, "local")) ||
             !json_is_true(json_object_get(pending, "echoed")) ||
             (!json_object_get(pending, "verbosity") &&
                 !json_is_object(json_object_get(pending, "capture"))))) return -1;
     if (json_object_get(pending, "echoed") &&
-        (literal || !json_is_true(json_object_get(pending, "echoed")))) return -1;
+        ((literal && !one_shot) || !json_is_true(json_object_get(pending, "echoed")))) return -1;
     if (json_object_get(pending, "verbosity")) {
         uint64_t level;
-        if (queued || (literal && !broadcast) || origin ||
+        if (queued || (literal && !broadcast && !one_shot) || origin ||
             !snag_verbosity_input(text, strlen(text)) ||
             snag_json_integer_u64(pending, "verbosity", &level) < 0 ||
             level > SNAG_VERBOSITY_MAX) return -1;
@@ -1803,7 +1821,7 @@ snag_vm_connections_load(const json_t *rows, struct snag_vm_connection **out)
             for (struct snag_vm_connection *owner = head; owner; owner = owner->next)
                 if (!strcmp(owner->session, snag_json_string(b->origin, "session")))
                     source = snag_vm_buffer_get(owner, json_object_get(b->origin, "route"), false);
-            if (!snag_vm_buffer_writable(source) || source->pending) goto failed;
+            if (!source || source->pending) goto failed;
             for (struct snag_vm_connection *owner = head; owner; owner = owner->next)
                 for (struct snag_vm_buffer *other = owner->buffers; other; other = other->next)
                     if (other != b && json_equal(b->origin, other->origin)) goto failed;

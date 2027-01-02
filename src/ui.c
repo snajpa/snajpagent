@@ -2040,9 +2040,7 @@ session_command(enum snag_ui_operation kind)
     return kind >= SNAG_UI_SESSION_START && kind <= SNAG_UI_SESSION_READY;
 }
 
-#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
 static int admit_input(struct snag_ui_display *, const char *, uint64_t);
-#endif
 
 static json_t *
 prompt_strings(const json_t *previous, const char *const *strings, size_t count)
@@ -2734,10 +2732,8 @@ apply_message(struct snag_ui_display *display, struct snag_ui_command *command, 
             display->update =
                 snag_update_start(command->label, command->text, display->runtime->commands[1]);
         return 0;
-#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
     case SNAG_UI_INPUT:
         return admit_input(display, command->text, command->data.seq);
-#endif
     case SNAG_UI_STOP:
         return 0;
     default:
@@ -2776,6 +2772,22 @@ finish_input(struct snag_ui_display *display, struct ui_action *item, int rc)
             free(previous);
         }
         snag_wakeup_send(runtime->actions.wake[1]);
+        return 0;
+    }
+    /* Standalone and pane editors keep rejected replies in the same tab.
+     * Never forward them to the session, a channel or the model. */
+    const struct snag_irc_conversation_target *target = &item->snapshot.conversation;
+    if (rc > 0 && (item->action == SNAG_TERM_SUBMIT || item->action == SNAG_TERM_QUEUE) &&
+        item->snapshot.view == SNAG_RENDER_CHAT && target->connection[0] &&
+        target->identity != SNAG_IRC_OPERATOR && item->text && !snag_text_blank(item->text) &&
+        (item->action == SNAG_TERM_QUEUE || !snag_prompt_command(item->text))) {
+        char message[256];
+        (void)snag_irc_reply_error(target, message, sizeof(message));
+        term->submit_awaiting_activity = false;
+        if (present_local(display, SNAG_UI_HOST, NULL, message, false, &item->snapshot) < 0 ||
+            (!item->interface_input && snag_term_restore_draft(term, item->text) < 0)) goto fail;
+        free(item->text);
+        free(item);
         return 0;
     }
     if (item->text && item->action != SNAG_TERM_UPLOAD)
@@ -2919,18 +2931,19 @@ fail:
     return -1;
 }
 
-#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
 static int
 admit_input(struct snag_ui_display *display, const char *text, uint64_t attachment)
 {
     struct snag_ui_runtime *runtime = display->runtime;
     if (!text || !snag_text_valid(text, 0u, SNAG_MAX_DIRECT_PROMPT)) return snag_errno(EINVAL);
-    if (!display->term.opened || display->suspended || display->input_closed ||
+    bool stale = !display->term.opened || display->suspended || display->input_closed ||
         display->native_barrier || atomic_load(&runtime->session_attachment) != attachment ||
-        (display->native && !attachment)) {
-        return snag_errno(ESTALE);
+        (display->native && !attachment);
+    if (stale || queue_full(&runtime->actions) || display->local) {
+        if (display->frontend)
+            return snag_render_warning_ctx(&display->render, "Prompt not ready; nothing sent");
+        return snag_errno(stale ? ESTALE : EAGAIN);
     }
-    if (queue_full(&runtime->actions) || display->local) return snag_errno(EAGAIN);
     struct ui_action *item = calloc(1u, sizeof(*item));
     if (!item) return -1;
     item->text = strdup(text);
@@ -2941,9 +2954,9 @@ admit_input(struct snag_ui_display *display, const char *text, uint64_t attachme
     item->action = SNAG_TERM_SUBMIT;
     item->attachment = attachment;
     item->interface_input = true;
+    item->verbosity = (int)display->render.verbosity;
     return finish_input(display, item, 1);
 }
-#endif /* SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS */
 
 static int local_feedback(struct snag_ui_display *display);
 
@@ -3401,11 +3414,9 @@ presentation_main(void *opaque)
             message->result = apply_display(display, message);
             message->saved_errno = errno;
             if (message->result < 0 && message->command.kind != SNAG_UI_VALIDATE &&
-#ifdef SNAJPAGENT_TEST_TRANSPORT_ENDPOINTS
                 !(message->command.kind == SNAG_UI_INPUT &&
                     (message->saved_errno == ESTALE || message->saved_errno == EAGAIN ||
                         message->saved_errno == EINVAL)) &&
-#endif
                 !session_command(message->command.kind) &&
                 !(message->saved_errno == ECANCELED && atomic_load(&runtime->exit_requested))) {
                 int error = errno ? errno : EIO;

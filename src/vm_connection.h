@@ -87,6 +87,8 @@ int snag_vm_connection_input_control(struct snag_vm_connection *, enum snag_term
 /* Prepare has no wire effects. Save the workspace before calling send. */
 int snag_vm_buffer_prepare(struct snag_vm_buffer *, struct snag_vm_buffer *source,
     uint64_t window, bool queued, unsigned int verbosity, bool echoed, bool local);
+int snag_vm_buffer_frontend(struct snag_vm_buffer *, struct snag_vm_buffer *, uint64_t window,
+    bool queued, const char *literal, unsigned int verbosity, bool echoed, bool local);
 int snag_vm_buffer_broadcast(struct snag_vm_buffer *, const char *text, bool queued,
     unsigned int verbosity);
 /* A workstation drop uses the existing terminal command receipt and keeps the draft. */

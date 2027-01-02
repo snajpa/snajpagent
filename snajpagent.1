@@ -878,7 +878,8 @@ For nonempty text, submit while idle. In an active rollout turn, Enter steers
 even if its captured prompt predates the turn or a local command redraws it.
 During model generation, interrupt the response and steer from its delivered prefix.  A running command is handed back alive;
 it is not killed. In operator chat, send to the selected room or private peer.
-Agent queries are read-only. A model-nick mention
+You can run commands in agent queries but cannot send as the agent.
+A model-nick mention
 steers at the next safe response/tool boundary without truncating generation.
 .TP
 .B Tab
@@ -2163,6 +2164,20 @@ clipboard written". Short capability waits precede local fallback.
 During a direct terminal sequence, repainting waits for its complete emission;
 input, owner activity and retained output continue. Quit, suspend and classic
 handoff settle or cancel a pending copy before transferring terminal ownership.
+.SS "Send to the focused prompt"
+In NORMAL mode,
+.B /TEXT
+searches the transcript, even if TEXT is a command name. For example,
+.B /chat
+searches for the word chat. To run the command, type
+.B :send /chat
+and press Enter. Alternatively, press i, type /chat at the prompt and press Enter.
+.PP
+.B :send TEXT
+submits one line to the focused session without replacing the draft.
+The prompt interprets the entire line, including any semicolons. The usual
+chat permissions apply. This keyboard command requires a controlled session;
+if the pane lost its connection, press i to reconnect and use the prompt.
 .SS "Send to all workspace sessions"
 In Normal mode, type
 .B :all TEXT
@@ -2396,7 +2411,9 @@ a pending viewport move and preserves the draft.
 Channel history includes public events from both local identities and compatible
 legacy room records. Case comparison follows the captured server rules. Other
 rooms, endpoints and private messages stay outside that channel view.
-The operator can inspect agent conversations; their composers are read-only.
+You can enter commands in a model conversation. Press i and type /chat
+or use :send /chat in NORMAL mode to return to the channel. To reply to the
+peer as yourself, use /query NICK. You cannot send as the model.
 Conversation windows and their drafts survive named-workspace resume.
 :close closes a conversation window and preserves its owner. :history returns to the rollout.
 .PP
@@ -2590,7 +2607,8 @@ Classic terminal editor drafts remain separate from these semantic drafts.
 The irc_queries capability publishes compact query metadata and accepts private
 routes containing the connection and conversation IDs, connection generation,
 local identity and peer nick. Operator sends preserve this exact recipient;
-agent queries remain read-only. Independent routes keep separate drafts and
+agent queries accept captured commands but no message or draft writes.
+Independent operator routes keep separate drafts and
 revisions. A changed nick or connection generation leaves an older draft
 available under its original route, with stale sends rejected. Private sends
 stay outside model input, including during an active turn. Their receipts
@@ -3915,7 +3933,7 @@ historical messages and nickname changes add context without requiring a reply.
 .PP
 Pending reply obligations survive resume. Opened queries appear in the classic
 Tab cycle, including queries addressed to the agent. Enter replies as the
-operator in operator queries; agent queries are read-only. Incoming traffic
+operator in operator queries; agent queries allow commands but not replies. Incoming traffic
 preserves the focused view. Each private query
 keeps its draft while this process runs. Drafts and queued submissions retain
 their original recipient across nickname changes; a stale send is rejected and

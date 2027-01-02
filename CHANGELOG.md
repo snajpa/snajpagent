@@ -9,8 +9,11 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
-- Keep the Vim pane connected when you use /chat to leave a model-owned
-  private conversation. You can type in the channel immediately.
+- Run commands in a model’s private chat without sending as the model.
+  In Vim, press i and type /chat to return to the channel, or use :send /chat
+  from NORMAL mode. The pane stays connected and ready for your reply.
+- Use :send TEXT to submit one line to the focused prompt without replacing
+  your draft. In NORMAL mode, / still searches the transcript.
 
 - Keep Vim panes up to date after a search or scroll. New output brings the
   latest messages into view. A search with no match leaves the prompt and

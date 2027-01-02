@@ -49,6 +49,15 @@ query_route_read(const json_t *route, struct snag_irc_query_target *target)
     return 0;
 }
 
+int
+snag_irc_reply_error(const struct snag_irc_conversation_target *target, char *error, size_t size)
+{
+    return snag_fail(error, size, EACCES,
+        "Viewing the model's chat; use %s %s to reply as yourself",
+        target->kind == SNAG_IRC_QUERY ? "/query" : "/chat",
+        target->kind == SNAG_IRC_QUERY ? target->peer : target->room);
+}
+
 const char *
 snag_irc_conversation_name(const json_t *route)
 {

@@ -463,8 +463,18 @@ interfaces, including builds with WITH_VM=0.
 Conversation frontend checkpoint: version11 workspace snapshots retain exact
 query, channel and connection routes per window and separate draft/editor/pending state per buffer,
 with one owner connection per session. Earlier flat rollout snapshots remain
-readable. Owner conversation metadata populates :buffers without changing focus; agent
-conversations are read-only. /query, /chat and /join select its originating focused window only while
+readable. Owner conversation metadata populates :buffers without changing focus.
+Model conversations restrict the sender, not command entry. The shared prompt
+keeps ordinary replies local and permits commands. The owner checks the captured
+route and accepts neither message nor draft writes under the model identity.
+
+NORMAL / always searches. The operator can press i to edit or use :send TEXT
+for one submission on the focused, controlled pane. The pane frontend passes
+that line to ordinary prompt admission without injecting keys. A captured
+one-shot submission has its own receipt and no draft revision. This also keeps
+/chat from consuming an existing draft in the destination channel.
+
+/query, /chat and /join select the originating focused window only while
 its composer remains current and empty. :buffer accepts known qualified addresses
 or picker IDs; :sp/:vsp can open them in a new window, and :bn/:bp cycle buffers.
 Successful private sends retain the current pane while retaining command reports.

@@ -62,6 +62,7 @@ static const char *const help_rows[] = {
     "INSERT needs control. :session resumes a stopped session. Esc: NORMAL    Enter: submit",
     "COMMAND-LINE: Tab/Shift-Tab complete commands and options; Enter executes",
     "INSERT: /help for session commands    NORMAL: :help for workspace keys",
+    ":send /chat: submit at the focused prompt    /TEXT: search the transcript",
     ":all TEXT: send now    :all: compose    :all?: next result in status bar",
     "",
     "Sessions and workspaces",
@@ -1048,7 +1049,7 @@ state_restore(struct vm *vm, const json_t *state, char *error, size_t size)
         /* A released editor can have both flags clear. Only a controller
          * receives a draft baseline; browsing history alone leaves it unset. */
         bool editor = window->native || buffer->connection->control || buffer->draft_base;
-        if (snag_session_host_supported() && editor && snag_vm_buffer_writable(buffer))
+        if (snag_session_host_supported() && editor)
             window->native = true;
         if (window->native || buffer->connection->control) {
             window->load = LOAD_LAST;
@@ -1841,7 +1842,7 @@ open_conversation(struct vm *vm, struct snag_vm_buffer *buffer)
     queue_history(vm, window, LOAD_LAST);
     notice(vm, snag_vm_buffer_writable(buffer) ?
         "Conversation  i: compose  :history: rollout" :
-        "Viewing model's chat; /query NICK opens your own chat  :history: rollout");
+        "Viewing model's chat  i: commands  :send /chat: channel  :send /query NICK: reply");
 }
 
 static char *
@@ -3502,10 +3503,52 @@ broadcast_send(struct vm *vm, const char *text, bool queued)
     vm->dirty = true;
 }
 
+/* Keep :send out of the Ex chain parser. Submit one action to the same
+ * editor that owns the prompt, never inject keystrokes or replace a draft. */
+static void
+send_prompt(struct vm *vm, const char *text)
+{
+    struct vm_window *window = &vm->windows[vm->focus];
+    struct snag_vm_connection *c = focused_connection(vm);
+    if (snag_text_blank(text)) {
+        command_error(vm, "Usage: :send TEXT or :send /COMMAND");
+        return;
+    }
+    if (window->kind != VIEW_TRANSCRIPT || !controlled(c)) {
+        command_error(vm, "Use :attach or i to control the session before :send");
+        return;
+    }
+    if (!window->native) {
+        attach(vm, "");
+        leave_composer(vm);
+    }
+    struct vm_native *native = pane_editor(vm, window);
+    if (!native || native_checkpoint(vm, native) < 0 || !controlled(c) ||
+        native->channel.output || native->selection || native->pending_actions) {
+        command_error(vm, "Prompt not ready; nothing sent");
+        return;
+    }
+    json_t *request = json_pack("{s:s,s:s}", "type", "send", "text", text);
+    if (!request || snag_view_channel_send(&native->channel, request) < 0)
+        command_error(vm, "Cannot submit to the focused prompt");
+    else {
+        native_live(window);
+        notice(vm, "");
+    }
+    json_decref(request);
+}
+
 static void
 command(struct vm *vm, const char *text, bool remote)
 {
     /* The argument is composer text, not an Ex command chain. */
+    if (!strncmp(text, "send", 4u) && (!text[4] || isspace((unsigned char)text[4]))) {
+        const char *rest = text + 4u;
+        while (*rest == ' ' || *rest == '\t') ++rest;
+        if (remote) command_error(vm, "This command requires the operator keyboard");
+        else send_prompt(vm, rest);
+        return;
+    }
     if (!strncmp(text, "all", 3u) && (!text[3] || isspace((unsigned char)text[3]) ||
             !strcmp(text + 3u, "?"))) {
         if (remote) command_error(vm, "This command requires the operator keyboard");
@@ -3715,7 +3758,7 @@ complete_command(struct vm *vm, bool previous)
         "cancel", "classic", "close", "detach", "draft", "focus", "help", "history", "new",
         "only", "q", "q!", "qa", "qa!", "quit", "quitall", "qall", "w", "w!", "write",
         "wa", "wa!", "wall", "wq", "wq!", "wqa", "wqa!", "wqall", "x", "x!", "xit", "exit",
-        "xa", "xa!", "xall", "report", "reports", "session",
+        "xa", "xa!", "xall", "report", "reports", "send", "session",
         "sessions", "set", "sp", "split", "verbosity", "vsp", "vsplit",
         "web", "web on", "web off", "web link", "web status",
         "wincmd", "workspace", "workspaces", "draft local", "draft owner", "session detach",
@@ -4028,6 +4071,7 @@ native_broker_step(struct vm *vm, struct vm_native *native)
             }
         } else if (type && !strcmp(type, "input")) {
             uint64_t action, verbosity;
+            bool preserve = json_is_true(json_object_get(message, "preserve"));
             const json_t *value = json_object_get(message, "text");
             const char *text = json_string_value(value);
             size_t length = json_string_length(value);
@@ -4047,7 +4091,7 @@ native_broker_step(struct vm *vm, struct vm_native *native)
                 /* Earlier editor snapshots are ordered before this action.
                  * Its frontend now waits for readiness, so another terminal
                  * checkpoint here would wait on the command being handled. */
-                if (snag_vm_draft_replace(source, 0u, source->draft.len,
+                if (!preserve && snag_vm_draft_replace(source, 0u, source->draft.len,
                         text, length) < 0) rc = -1;
                 else {
                     for (size_t i = 0u; i < vm->count; ++i) {
@@ -4060,7 +4104,8 @@ native_broker_step(struct vm *vm, struct vm_native *native)
                         vm->focus = i;
                         window->native = false;
                         native->authoritative = false;
-                        submit_draft(vm, false);
+                        if (preserve) search(vm, snag_workspace_search(text, length), false, true);
+                        else submit_draft(vm, false);
                         vm->focus = focus;
                         if (focus != i) {
                             vm->insert = insert;
@@ -4088,7 +4133,8 @@ native_broker_step(struct vm *vm, struct vm_native *native)
                     if (window->id != native->window) continue;
                     native_live(window);
                 }
-                if (snag_vm_draft_replace(source, 0u, source->draft.len, text, strlen(text)) < 0)
+                if (!preserve && snag_vm_draft_replace(source, 0u, source->draft.len,
+                        text, length) < 0)
                     rc = -1;
                 else {
                     struct snag_vm_buffer *target = command_buffer(vm, source, text);
@@ -4099,8 +4145,9 @@ native_broker_step(struct vm *vm, struct vm_native *native)
                         native->revision = UINT64_MAX;
                         changed(vm);
                         rc = 0;
-                    } else if (snag_vm_buffer_prepare(target, source, native->window,
-                            action == SNAG_TERM_QUEUE, (unsigned int)verbosity,
+                    } else if (snag_vm_buffer_frontend(target, source, native->window,
+                            action == SNAG_TERM_QUEUE, preserve ? text : NULL,
+                            (unsigned int)verbosity,
                             json_is_true(json_object_get(message, "echoed")),
                             json_is_true(json_object_get(message, "local"))) < 0) rc = -1;
                     else {
@@ -5422,7 +5469,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
             event->kind == SNAG_VM_TEXT && event->length == 1u &&
             (event->text[0] == 'i' || event->text[0] == 'a' ||
              event->text[0] == 'I' || event->text[0] == 'A') &&
-            snag_vm_buffer_writable(focused_buffer(vm));
+            focused_buffer(vm);
         if (cancel || compose) cancel_search(vm);
         else if (event->kind == SNAG_VM_KEY && control && event->key == 'l') {
             resized = 1;
@@ -5435,12 +5482,10 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
         !window->visual.kind && event->kind == SNAG_VM_TEXT && event->length == 1u &&
         strchr("iIaA", event->text[0])) {
         struct snag_vm_buffer *buffer = focused_buffer(vm);
-        if (!snag_vm_buffer_writable(buffer)) {
-            notice(vm, "Read-only conversation");
-            return 0;
-        }
+        if (!buffer) return 0;
         struct snag_vm_connection *c = buffer->connection;
-        if (controlled(c) && !window->native && (vm->composer || c->direct)) {
+        if (controlled(c) && !window->native && (vm->composer || c->direct) &&
+            snag_vm_buffer_writable(buffer)) {
             vm->composer = true;
             (void)composer_key(vm, event);
             return 0;

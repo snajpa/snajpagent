@@ -3743,10 +3743,7 @@ send_operator_conversation(
     struct snag_buf report = {.max = SNAG_MAX_IRC_SNAPSHOT};
     int rc;
     if (target->identity != SNAG_IRC_OPERATOR) {
-        rc = snag_fail(error, sizeof(error), EACCES,
-            "Viewing the model's chat; use %s %s to reply as yourself",
-            target->kind == SNAG_IRC_QUERY ? "/query" : "/chat",
-            target->kind == SNAG_IRC_QUERY ? target->peer : target->room);
+        rc = snag_irc_reply_error(target, error, sizeof(error));
     } else if (kind != SNAG_IRC_MESSAGE && kind != SNAG_IRC_NOTICE) {
         rc = snag_fail(error, sizeof(error), EINVAL, "this command requires a channel");
     } else {

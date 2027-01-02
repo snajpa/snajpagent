@@ -246,6 +246,11 @@ frontend_message(struct snag_ui *ui, struct frontend_source *source, const json_
         return snag_ui_send(ui, (struct snag_ui_command){.kind = SNAG_UI_PRESENTATION_REPLAY,
             .data.presentation = {.record = record, .journal = -1}});
     }
+    if (!strcmp(type, "send")) {
+        const char *text = snag_json_string(message, "text");
+        return text ? snag_ui_send(ui, (struct snag_ui_command){
+            .kind = SNAG_UI_INPUT, .text = text, .len = strlen(text)}) : snag_errno(EINVAL);
+    }
     if (!strcmp(type, "draft")) {
         const char *text = snag_json_string(message, "text");
         return text ? snag_ui_send(ui, (struct snag_ui_command){
@@ -377,6 +382,13 @@ snag_ui_frontend_main(const char *descriptor)
                         ui.input_verbosity, "echoed", ui.input_echoed,
                     "local", ui.input_local) : NULL;
                 free(text);
+                /* :send never consumes the prompt. A view switch has already
+                 * consumed its own line, not the destination tab's draft. */
+                if (pending && (ui.input_interface || ui.input_view_applied) &&
+                    json_object_set_new(pending, "preserve", json_true()) < 0) {
+                    json_decref(pending);
+                    break;
+                }
                 if (pending && (action == SNAG_TERM_SUBMIT || action == SNAG_TERM_QUEUE ||
                         action == SNAG_TERM_DICTATE_DONE || action == SNAG_TERM_DICTATE_CANCEL) &&
                     json_object_set_new(pending, "capture", snag_ui_input_capture(&ui)) < 0) {

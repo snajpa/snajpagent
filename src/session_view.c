@@ -335,6 +335,7 @@ snag_view_server_drafts(const struct snag_view_server *server)
         "instance", server->instance, "drafts");
     if (!snapshot) return NULL;
     for (const struct view_draft *draft = server->drafts; draft; draft = draft->next) {
+        if (!writable_route(draft->route)) continue;
         json_t *row = json_pack("{s:O,s:O,s:I,s:I}", "route", draft->route,
             "text", draft->text, "cursor", (json_int_t)draft->cursor,
             "revision", (json_int_t)draft->revision);
@@ -700,7 +701,13 @@ submit(struct snag_view_server *server, struct view_peer *peer, const json_t *me
     if ((!queued || independent) && command != snag_prompt_command(text))
         return refuse_request(peer, message, "use the command capability for slash commands");
     const json_t *route = json_object_get(message, "route");
-    if ((route && !writable_route(route)) || (command && !route) ||
+    /* A captured command may originate in a model tab. The route binds
+     * the receipt and capture, never a message or an owner draft edit. */
+    struct snag_irc_conversation_target target;
+    bool from_model = command && json_is_object(json_object_get(message, "capture")) &&
+        !json_object_get(message, "draft_revision") && json_is_object(route) &&
+        snag_irc_conversation_read(route, &target) == 0 && target.identity == SNAG_IRC_AGENT;
+    if ((route && !from_model && !writable_route(route)) || (command && !route) ||
         (queued && route && !json_is_string(route)))
         return refuse_request(peer, message, "unsupported submission route");
     uint64_t level = 0u;
