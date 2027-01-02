@@ -187,6 +187,27 @@ class WebTests(Terminal):
         self.request('/input', b':wqa!\r')
         self.assertEqual(self.process.wait(timeout=8), 0)
 
+    def test_ctrl_d_stops_only_the_session_in_the_editing_pane(self):
+        self.start('vm', '-w')
+        self.connect(True, b'24 140')
+        self.wait('New session')
+        self.request('/input', b':new first\r')
+        self.wait('INSERT')
+        self.request('/input', b'other-draft\x1b[27u:vsplit; new second\r')
+        self.wait('│')
+        self.wait('INSERT')
+        self.request('/input', b'close-me')
+        self.wait('close-me')
+        self.request('/input', b'\x15\x04')
+        self.wait('Session stopped', keep='other-draft')
+        self.request('/input', b'i-still-editing')
+        self.wait('other-draft-still-editing')
+        self.assertNotIn('│', ''.join(self.screen))
+        self.assertEqual(len(list(self.state.glob('sessions/*/view.sock'))), 1)
+        self.assertFalse(self.provider.requests)
+        self.request('/input', b'\x1b[27u:wqa!\r')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+
     def test_all_preserves_drafts_and_deduplicates_sessions(self):
         self.start('vm', '-N', 'batch', '-w')
         self.connect(True, b'32 160')

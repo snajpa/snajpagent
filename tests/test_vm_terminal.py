@@ -1048,6 +1048,38 @@ class NativePaneTests(unittest.TestCase):
         self.start(False).wait('clicked-native-draft')
         self.assertEqual(self.owner.provider.requests, [])
 
+    def test_ctrl_d_ends_an_active_session_without_waiting_for_the_model(self):
+        started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def held(handler, request, sequence):
+            started.set()
+            release.wait(15)
+
+        self.owner.provider.runtime_handler = held
+        pane = self.start(True)
+        pane.submit('active turn')
+        self.assertTrue(started.wait(5))
+        pane.send_key('C-d')
+        self.owner.status('stored')
+        release.set()
+        self.assertEqual(len(self.owner.provider.requests), 1)
+
+    def test_ctrl_d_edits_text_then_stops_the_session_on_empty_input(self):
+        pane = self.start(True)
+        pane.send_text('draftX')
+        pane.wait('draftX')
+        pane.send_key('Left')
+        pane.send_key('C-d')
+        pane.send_text('Y')
+        pane.wait('draftY')
+        self.assertNotIn('draftYX', pane.capture())
+        self.owner.status('attached')
+        pane.send_key('C-u')
+        pane.send_key('C-d')
+        self.owner.status('stored')
+        self.assertEqual(self.owner.provider.requests, [])
+
     def test_session_quit_refuses_unsent_draft_and_force_stops_owner(self):
         pane = self.start(True)
         pane.send_text('protected-quit-draft')
