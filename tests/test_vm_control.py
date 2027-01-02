@@ -1199,7 +1199,7 @@ class ControlTests(unittest.TestCase):
         mouse(child, row, column, release=True)
         child.write(b'A')
         state = next(iter(self.wait_synced('unsentA').values()))['state']
-        self.assertFalse(state['windows'][0]['history']['follow'])
+        self.assertTrue(state['windows'][0]['history']['follow'])
         self.assertEqual(len(self.inputs()), 1)
         self.escape(child)
         child.finish('workspace detach')

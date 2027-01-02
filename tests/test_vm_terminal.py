@@ -648,16 +648,17 @@ class NativePaneTests(unittest.TestCase):
         pane.wait('EXACT-host-model-PROMPT> unsent-draft')
         pane.send_text('\033[<64;10;4M' * 35)
         pane.wait('scrollback-begin')
-        pane.send_text('-typed')
-        pane.wait('scrollback-begin')
-        self.assertNotIn('EXACT-host-model-PROMPT> unsent-draft-typed', pane.capture())
+        # Merely focusing a scrolled pane keeps the viewport. Editing must
+        # bring the real cursor back, even when the prompt grows past a row.
         pane.send_text('\033[<0;10;4M\033[<0;10;4m')
         pane.wait('scrollback-begin')
-        self.assertNotIn('EXACT-host-model-PROMPT> unsent-draft-typed', pane.capture())
-        pane.send_key('Escape')
-        time.sleep(.08)
-        pane.send_text('i')
+        pane.send_text('-typed')
         pane.wait('EXACT-host-model-PROMPT> unsent-draft-typed')
+        pane.send_text('\033[<64;10;4M' * 3)
+        pane.send_text('wrapped-draft ' * 35 + 'visible-tail')
+        pane.wait('visible-tail', join_wrapped=True)
+        pane.send_text('-more')
+        pane.wait('visible-tail-more', join_wrapped=True)
         self.assertEqual(len(provider.requests), 1)
         pane.send_key('Escape')
         time.sleep(.08)
@@ -1012,6 +1013,26 @@ class NativePaneTests(unittest.TestCase):
         pane.submit(':qa')
         self.owner.status('detached')
         self.assertEqual(self.owner.provider.requests, [])
+
+    def test_native_drag_copies_without_repositioning_the_draft(self):
+        pane = self.start(True)
+        pane.send_text('before-DRAFT-after')
+        pane.wait('before-DRAFT-after')
+        lines = pane.capture().splitlines()
+        row, line = next((i, line) for i, line in enumerate(lines, 1) if 'DRAFT' in line)
+        col = line.index('DRAFT') + 1
+        pane.send_text(f'\033[<0;{col + 4};{row}M\033[<32;{col};{row}M\033[<0;{col};{row}m')
+        pane.wait('NORMAL')
+        pane.send_text('yp')
+        pane.wait('before-DRAFT-afterDRAFT')
+        # A click, unlike a drag, really does reposition the editor.
+        pane.send_text(f'\033[<0;{col};{row}M\033[<0;{col};{row}mX')
+        pane.wait('before-XDRAFT-afterDRAFT')
+        self.assertEqual(self.owner.provider.requests, [])
+        pane.send_key('Escape')
+        time.sleep(.08)
+        pane.submit(':qa')
+        self.owner.status('detached')
 
     def test_clicking_native_pane_focuses_the_real_editor(self):
         pane = self.start(True)
