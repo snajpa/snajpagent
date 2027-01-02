@@ -161,7 +161,7 @@ input()
         self.owner.status('detached')
         return request, reference
 
-    def test_resume_after_missed_terminal_handoff(self):
+    def resume_missed_terminal_handoff(self):
         child = self.attached('handoff')
         child.finish('q')
         request, reference = self.terminal_requirement()
@@ -174,6 +174,11 @@ input()
         resumed.attached()
         resumed.write(b'i')
         resumed.repaint_until(b'/config')
+        self.assertFalse((self.root / 'editor-runs').exists())
+        return resumed
+
+    def test_resume_after_missed_terminal_handoff(self):
+        resumed = self.resume_missed_terminal_handoff()
         resumed.write(b'\x15/verbose 2\r')
         self.wait_snapshot(lambda rows: next(iter(rows.values()))[
             'state']['windows'][0]['history']['verbosity'] == 2)
@@ -837,26 +842,9 @@ input()
         self.assertEqual(self.inputs(), [])
         self.owner.finish(classic, b'\x15/s d')
 
-    def test_workspace_restore_keeps_terminal_requirement_without_replay(self):
-        child = self.attached('manual')
-        child.finish('q')
-        self.owner.status('detached')
-        peer = self.owner.view(bind=True)
-        request = peer.command('/config')
-        result = peer.result(request)
-        self.assertEqual(result['status'], 'terminal')
-        peer.send(type='detach', generation=peer.generation)
-        peer.until('detached')
-        peer.close()
-        path, = (self.root / 'state' / 'workspaces').glob('*/workspace.json')
-        saved = json.loads(path.read_text())
-        rollout(saved['state']['buffers'][0])['pending'] = {
-            'id': request, 'instance': peer.capabilities['instance'], 'text': '/config'}
-        path.write_text(json.dumps(saved))
-        resumed = self.start('--resume', 'manual', expect=b'\x1b[?1049h')
-        resumed.repaint_until(b'Command needs :classic')
-        self.assertFalse((self.root / 'editor-runs').exists())
-        resumed.command('classic')
+    def test_restored_terminal_command_only_runs_after_explicit_enter(self):
+        resumed = self.resume_missed_terminal_handoff()
+        resumed.write(b'\r')
         resumed.until(b'terminal-editor-ready', 10)
         resumed.output.clear()
         resumed.write(b'done\r')
