@@ -371,12 +371,25 @@ dispatch(struct snag_web *s, struct client *c, const char *request, const char *
     if (!strcmp(request, "POST /size HTTP/1.1")) return open_display(s, c, body, false);
     if (!strcmp(request, "POST /scroll HTTP/1.1")) {
         if (s->vim) return empty(c, "200 OK");
-        size_t n, rows = snag_vm_terminal_history_rows(s->terminal);
-        if (!number(body + (*body == '-'), USHRT_MAX, &n)) return empty(c, "400 Bad Request");
-        if (s->offset > rows) s->offset = rows;
-        if (*body == '-') s->offset = n < s->offset ? s->offset - n : 0u;
-        else s->offset = n < rows - s->offset ? s->offset + n : rows;
-        s->dirty = true;
+        /* A single delta is the original wire format. Apply a burst in
+         * order, but publish only after validating the entire request. */
+        size_t rows = snag_vm_terminal_history_rows(s->terminal);
+        size_t offset = s->offset < rows ? s->offset : rows;
+        for (size_t step = 0u; ; ++step) {
+            char *next = strchr(body, ',');
+            if (next) *next++ = '\0';
+            size_t n;
+            if (step >= 256u || !number(body + (*body == '-'), USHRT_MAX, &n))
+                return empty(c, "400 Bad Request");
+            if (*body == '-') offset -= n < offset ? n : offset;
+            else offset += n < rows - offset ? n : rows - offset;
+            if (!next) break;
+            body = next;
+        }
+        if (s->offset != offset) {
+            s->offset = offset;
+            s->dirty = true;
+        }
     } else if (!strcmp(request, "POST /input HTTP/1.1")) {
         if (s->vim) {
             if (s->input.len) return empty(c, "409 Input pending");

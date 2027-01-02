@@ -271,21 +271,35 @@ audioButton.addEventListener('click', () => {
 window.addEventListener('pagehide', () => releaseAudio(true));
 
 // Keep edits ordered even when a paste spans several PTY writes. Never retry input.
-let pending = Promise.resolve(), movement;
-function send(path, body, motion = false) {
+let pending = Promise.resolve(), tail;
+function send(path, body, kind) {
     if (closed || !view) return;
     statusLine.hidden = true;
-    // A slow link must not replay a trail of old pointer positions. Only
-    // replace adjacent moves that have not yet reached the wire.
-    if (motion && movement) {
-        movement.body = body;
+    // Only the unsent tail can change. Edits, clicks, resize and reconnect
+    // seal a batch. Keep wheel order and coordinates: a reversal at the
+    // edge of scrollback is not equivalent to adding the deltas together.
+    if (kind && tail?.kind === kind && tail.path === path && tail.lease === ticket) {
+        if (kind === 'move') tail.body = body;
+        else {
+            if (tail.steps.length === 256) tail.steps.shift();
+            tail.steps.push(body);
+        }
         return;
     }
-    const move = movement = motion ? {body} : null;
     const lease = ticket;
+    const item = tail = {kind, path, lease, body};
+    if (kind === 'wheel') {
+        item.steps = [body];
+        // Start the short collection window now, not after a slow request.
+        item.ready = new Promise(resolve => setTimeout(resolve, 12));
+    }
     pending = pending.then(async () => {
-        if (movement === move) movement = null;
-        if (view && lease === ticket) await post(path, move ? move.body : body);
+        if (item.ready) await item.ready;
+        if (tail === item) tail = null;
+        if (view && lease === ticket) {
+            const data = item.steps ? item.steps.join(path === '/scroll' ? ',' : '') : item.body;
+            await post(path, data);
+        }
     }).catch(() => {
         if (view && lease === ticket) finish('Input interrupted. Reload to reconnect.');
     });
@@ -362,7 +376,8 @@ function pointer(e, button, release = false) {
     const [x, y] = position(e);
     if (button === 32 && x === drag.x && y === drag.y) return;
     if (drag) { drag.x = x; drag.y = y; }
-    send('/input', `\x1b[<${button};${x + 1};${y + 1}${release ? 'm' : 'M'}`, button === 32);
+    const kind = button === 32 ? 'move' : button >= 64 ? 'wheel' : undefined;
+    send('/input', `\x1b[<${button};${x + 1};${y + 1}${release ? 'm' : 'M'}`, kind);
 }
 
 // Snapshot the painted cells on press. Streaming output, focus changes and
@@ -438,7 +453,7 @@ display.addEventListener('wheel', e => {
     e.preventDefault();
     drag = null;
     if (mouse) pointer(e, e.deltaY < 0 ? 64 : 65);
-    else send('/scroll', e.deltaY < 0 ? '3' : '-3');
+    else send('/scroll', e.deltaY < 0 ? '3' : '-3', 'wheel');
 }, {passive:false});
 window.addEventListener('focus', () => keys.focus({preventScroll:true}));
 window.addEventListener('blur', () => { drag = null; });

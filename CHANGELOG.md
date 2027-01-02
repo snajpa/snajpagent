@@ -9,6 +9,9 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Batch browser scrolling so a burst of wheel events no longer holds up
+  typing for one round trip per tick. Browse one pane while typing in another.
+
 - Keep the Vim prompt visible when typing after scrolling up. Dragging over a
   draft no longer moves its insertion point. Browser selections track the
   latest mouse position instead of queuing every move on a slow connection.

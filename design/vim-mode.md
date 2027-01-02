@@ -46,6 +46,14 @@ several PTY reads (erase, output, restore). The server groups reads up to
 still advances. The deadline participates in the existing poll loop. It does
 not sleep the input or audio paths. A mirrored workspace still draws locally.
 
+Wheel input shares the ordered edit queue. The page gathers adjacent wheel
+reports for 12 ms or until the preceding request finishes, whichever is later.
+It keeps the newest 256 reports per unsent burst. Each report retains its
+position and direction, including across splits and at scrollback limits.
+Vim consumes the original terminal reports in one input turn. Single-session
+scrollback applies a list of signed row deltas before painting. Neither path
+needs a round trip or repaint for each tick.
+
 The page holds the latest update for each row and the latest cursor, mouse
 mode and pane layout. One animation callback applies them together. Keeping
 only the last packet would lose edits to other rows. A resize supersedes the
