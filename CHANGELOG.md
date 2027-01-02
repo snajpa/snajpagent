@@ -9,6 +9,8 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Highlight the active Vim pane on the existing split dividers. The browser
+  no longer draws a second border over the pane.
 - Stop the session instead of detaching it when you press Ctrl-D at an empty
   Vim pane prompt. Other sessions stay open.
 - Batch browser scrolling so a burst of wheel events no longer holds up

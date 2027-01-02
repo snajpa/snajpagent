@@ -7158,10 +7158,10 @@ pane_focus(struct vm *vm)
             if (area->visible && snag_buf_printf(out, ";%u,%u,%u,%u,%d", area->column,
                 area->row, area->columns, area->rows, i == vm->focus) < 0) return -1;
         }
-        if (vm->browser || vm->app) return 0;
+        if (vm->app) return 0;
     }
     if (!r->visible || vm->count < 2u) return 0;
-    unsigned int style = SNAG_VM_CYAN | SNAG_VM_BOLD;
+    unsigned int style = SNAG_VM_YELLOW | SNAG_VM_BOLD;
     for (unsigned int side = 0u; side < 2u; ++side) {
         if ((side && r->column + r->columns < vm->grid.columns) || (!side && r->column)) {
             size_t column = side ? r->column + r->columns : r->column - 1u;

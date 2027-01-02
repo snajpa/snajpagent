@@ -4,7 +4,6 @@
 const display = document.querySelector('#screen');
 const keys = document.querySelector('#keys');
 const cursor = document.querySelector('#cursor');
-const border = document.querySelector('#focus');
 const lines = [], painted = [];
 const dirty = new Map();
 let nextFrame, animation;
@@ -104,15 +103,6 @@ function present() {
     copyEnabled = policy !== '0';
     lines.length = rows;
     panes = areas.map(area => area.split(',').map(Number));
-    const active = panes.find(area => area[4]);
-    border.hidden = !active || panes.length < 2;
-    if (!border.hidden) {
-        const [left, top, width, height] = active;
-        border.style.left = `calc(var(--w) * ${left})`;
-        border.style.top = `calc(var(--h) * ${top})`;
-        border.style.width = `calc(var(--w) * ${width})`;
-        border.style.height = `calc(var(--h) * ${height})`;
-    }
     mouse = !!tracking;
     while (display.childElementCount > rows) display.lastChild.remove();
     while (display.childElementCount < rows) display.append(document.createElement('div'));

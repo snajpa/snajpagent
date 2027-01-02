@@ -2679,8 +2679,10 @@ until it exists. Running owners follow the usual terminal detach
 and quit rules.
 .PP
 The server groups terminal writes up to 4 ms apart for at most 16 ms per
-batch. The browser paints changed rows, the cursor and the active pane
-together at the next display refresh. Input and audio run independently.
+batch. The browser paints changed rows and the cursor together at the next
+display refresh. Input and audio run independently. As in the terminal, the
+active pane uses the existing split dividers. They turn bold yellow when
+color is enabled. An arrow in each shared divider points into the active pane.
 On macOS and iOS, the last row starts one cell in from the rounded corner.
 This space is outside the terminal text and is never copied.
 .SS "Private links and SSH"

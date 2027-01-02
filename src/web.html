@@ -19,8 +19,6 @@ body {
 #measure {position: absolute; visibility: hidden; white-space: pre}
 #keys, #cursor {position: absolute; width: var(--w); height: var(--h); pointer-events: none}
 #keys {padding: 0; margin: 0; border: 0; opacity: 0; font: inherit; resize: none}
-#focus {position: absolute; pointer-events: none; outline: 2px solid #60c6df; outline-offset: -2px;
-    background: rgb(96 198 223 / 4%)}
 #cursor {box-shadow: inset 0 0 0 1px var(--fg); mix-blend-mode: difference}
 body:focus-within #cursor {background: white}
 #audio {position: absolute; top: 4px; right: 6px; background: #19333c; color: #b7f1f8;
@@ -31,7 +29,6 @@ body:focus-within #cursor {background: white}
 <body>
 <span id="measure">MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM</span>
 <main id="screen" aria-label="Terminal"></main>
-<div id="focus" hidden></div>
 <div id="cursor" hidden></div>
 <textarea id="keys" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"
     aria-label="Terminal input" autofocus></textarea>
