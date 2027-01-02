@@ -70,6 +70,55 @@ class QueryWorkspaceTests(QueryFixture):
         self.normal()
         child.finish('qa')
 
+    def test_bare_chat_after_private_conversations_keeps_channel_prompt(self):
+        child = self.child
+        child.write(b'i/query query-peer\r')
+        child.painted_until(b'[query-peer]')
+        child.write(b'/query observer\r')
+        child.painted_until(b'[observer]')
+        self.check_chat_prompt()
+
+    def test_chat_from_model_query_returns_to_operator_prompt(self):
+        child = self.child
+        child.resize(26, 99)
+        self.direct('querybot', 'agent-only-message', notice=True)
+        child.write(b'i/query query-peer\r')
+        child.painted_until(b'[query-peer]')
+        # Both identities have a tab for the same peer. Wait for each switch
+        # rather than assuming which IRC event reached the pane first.
+        def route():
+            return self.state()['windows'][0]['history']['route'] or {}
+
+        self.wait_snapshot(lambda rows: rows and route().get('identity') == 'operator' and
+                           route().get('peer') == 'query-peer')
+        for _ in range(3):
+            previous = route()
+            child.write(b'\t')
+            self.wait_snapshot(lambda rows: rows and route() != previous)
+            if route().get('identity') == 'agent':
+                break
+        self.assertEqual(route().get('identity'), 'agent')
+        child.painted_until(b"viewing model's chat")
+        self.check_chat_prompt()
+
+    def check_chat_prompt(self):
+        child = self.child
+        child.output.clear()
+        child.write(b'/chat\r')
+        child.painted_until(b'[#lab]')
+        child.write(b'channel reply after DMs')
+        child.painted_until(b'channel reply after DMs')
+        self.wait_snapshot(lambda rows: rows and any(
+            isinstance(buf['route'], dict) and buf['route'].get('room') == '#lab' and
+            buf['route']['identity'] == 'operator' and buf['draft'] == 'channel reply after DMs'
+            for owner in self.state()['buffers'] for buf in owner['buffers']))
+        child.write(b'\r')
+        self.wait_wire(self.peer, b'PRIVMSG #lab :channel reply after DMs')
+        self.assertNotIn(b'PRIVMSG query-peer :channel reply after DMs', self.peer.buf)
+        self.assertNotIn(b'Feedback receipt unknown', child.output)
+        self.normal()
+        child.finish('qa')
+
     def test_tab_order_matches_standalone(self):
         child = self.child
         self.query('query-peer')
