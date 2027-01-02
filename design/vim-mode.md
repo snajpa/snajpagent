@@ -86,8 +86,8 @@ The frontend refuses model commands during partial keyboard input and keeps
 forced shutdown, editor recovery, classic takeover and the last pane under
 operator control. A command chain can partially succeed. Reinspect `starting`,
 `controlled` and `syncing` after launch or attach. Only a bound controller can
-report `syncing`. If the editor disconnects, `:recover` converts queued keys
-to unsent text before `:attach` replaces the editor. `sessions` can send work
+report `syncing`. If the editor disconnects, the workspace replaces it under the existing owner
+lease and restores unsent text as a draft. `sessions` can send work
 without taking over the editor and can interrupt or stop detached owners by
 acquiring the ordinary controller lease.
 
@@ -126,9 +126,8 @@ complete wide glyph. Typing and clicking preserve HOLD; i/I/a/A resume FOLLOW.
 Unrouted chat drafts stay in their original frontend across Escape. Window
 commands refuse to replace that frontend until its draft is cleared or its
 session is explicitly discarded. Workspace snapshots keep the text as private
-unsent input for `:recover` after resume. For retained submissions, recovery
-uses the originating window and restores the original recipient even after
-a nickname change.
+draft text for automatic restoration on resume. Rejected submissions return
+to the original recipient even after a nickname change.
 
 Editor checkpoints wait for captured frontend feedback independently of owner
 receipts. The controller connection retains ordered feedback through detach.
@@ -136,10 +135,8 @@ Frontend frame acknowledgements and editor snapshots remain readable while an
 older submission waits for reconciliation. Captured input actions wait in FIFO
 order while the same channel continues carrying feedback and editor snapshots.
 Workspace snapshots retain unforwarded action text with each pane's private input.
-After restart, the editor accepts new input while the saved bytes stay separate
-from the live input queue. :recover appends them as unsent text for review.
-Queued actions retain a closed pane until recovery and prevent classic handoff
-or owner shutdown from discarding them.
+On restart, saved bytes become draft text rather than keyboard input. Unresolved
+owner receipts remain independent of the draft until reconciled.
 A renamed conversation's pending result follows its originating window.
 Editor checkpoints carry the frontend's actual verbosity into its saved window
 state. Local /verbose changes affect future output in that frontend; existing
@@ -306,7 +303,7 @@ Message-bearing commands and drafts retain the pane's captured generation.
 An uncertain body can be selected in retained history, yanked, pasted into an
 explicitly reopened query and submitted after review. Resume, copy and reselect
 never replay a chunk; a subsequent nickname change rejects the recovered draft.
-Owner admission recovery remains the existing :recover operation.
+Rejected owner admissions return to the original draft.
 
 File-transfer checkpoint: /receive and /attach use the existing whole-terminal
 transaction and return on completion or cancellation. /attachments and /detach
@@ -331,7 +328,7 @@ workspace. The addressed session must already have a controller in this workspac
 an unattached or externally controlled session leaves the source command intact.
 Dispatch uses the target rollout mailbox without consuming its existing draft.
 The pending record retains the originating session and route, so feedback,
-selection and :recover return there. New typing and focus changes suppress automatic
+selection and unsent text return there. New typing and focus changes suppress automatic
 selection. Successful /msg and /notice preserve the window. Version14 snapshots
 retain forwarded submissions, queued intent, draft-preserving upload requests
 and inline report references and read versions1–13; resume queries their receipts
@@ -1193,7 +1190,7 @@ resolved routes and failures remain visible.
 
 For cross-session commands, attach the addressed session in another split before
 sending. Dispatch preserves its draft and retains the source composer for receipt
-feedback and :recover. A session controlled elsewhere stays read-only; the command
+feedback and draft restoration. A session controlled elsewhere stays read-only; the command
 remains in the source draft. The workspace never claims that controller implicitly.
 
 Keep a draft per conversation and reuse it when returning to that buffer. At
@@ -1724,9 +1721,9 @@ commands report briefly and leave the buffer unchanged.
 
 INSERT requires control of a writable conversation. Keep the pane in NORMAL
 while attaching and until the editor has the owner's draft. Apply the requested
-cursor placement before the first typed character. On refusal, keep queued
-text for explicit `:recover` only. If an editor disconnects during
-INSERT, RECOVER retains further input as text until Escape. After suspension,
+cursor placement before the first typed character. On refusal, restore unsent
+text as a draft. If the editor disconnects during INSERT, replace it without
+replaying keyboard input. After suspension,
 restore INSERT only once the owner and editor are ready again.
 Stored history needs an explicit `:session` to start its owner.
 

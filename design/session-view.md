@@ -149,9 +149,7 @@ successful store commit and precedes presentation or provider execution.
 The journal format stays unchanged.
 
 A `rejected` receipt with `event: draft_retained` confirms the owner left the
-prompt unsent. Vim restores the text in the originating editor if it is still
-focused and empty. Otherwise, `:recover` keeps the submission available for
-review without replacing newer typing.
+prompt unsent. Vim restores the text in the originating draft without replacing newer typing.
 
 The owner retains request IDs, exact routes, text digests and results across
 connection loss. Repeating the same ID/route/text returns the receipt; changing
@@ -355,8 +353,8 @@ rechecks the generation, so a lost/replaced attachment cannot be detached by an
 older completion. Other terminal commands remain attached until /s d.
 
 VM automatically hands off only a newly submitted terminal-required command.
-Saved pending requests and failed/uncertain handoffs require explicit :classic
-or :recover. An owner restart changes instance and cannot consume an old reference.
+Saved pending requests and failed or uncertain handoffs require an explicit
+`:classic`. An owner restart changes instance and cannot consume an old reference.
 Classic SA/5 clients send their existing frames; older owners never receive the
 extension because they do not advertise this capability.
 

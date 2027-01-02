@@ -109,7 +109,6 @@ static const char *const help_rows[] = {
     "gj/gk: wrapped rows    H/M/L: visible rows    zz: center    Ctrl-U/D/B/F: pages",
     "i/a/I/A/o/O: INSERT    d/c/y + motion, dd/cc/yy, x, p/P    u/Ctrl-R: undo/redo",
     "Bracketed paste never runs commands.",
-    ":recover: review retained input as a draft",
     "Draft conflict: :draft local keeps this copy; :draft owner uses the owner's copy.",
     "v/V/Ctrl-V: character/line/block selection    y: yank    p/P: paste into composer",
     "yy or y + motion: copy    Esc: cancel selection    Ctrl-C: cancel copy",
@@ -172,7 +171,7 @@ struct vm_native {
     /* Restored bytes are review-only. Only fresh keystrokes may reach the PTY. */
     struct snag_buf retained, pending_input;
     json_t *selection, *pending_actions, *unrouted_text;
-    bool recover_input, pending_paste, authoritative, ready, unrouted;
+    bool pending_paste, authoritative, ready, unrouted, replacing;
     /* Keep editor positioning separate from recoverable draft bytes. */
     unsigned char insert_move;
     uint64_t window, serial, acknowledged, revision, state_revision, feedback_sequence;
@@ -234,7 +233,7 @@ struct vm_read {
 
 /* Typeahead goes only to the requesting pane while the owner and editor
  * handshake. Escape and focus changes cancel entry into INSERT. */
-enum insert_state { VM_NORMAL, VM_INSERT, VM_ATTACHING, VM_RETAIN };
+enum insert_state { VM_NORMAL, VM_INSERT, VM_ATTACHING };
 
 struct vm {
     struct snag_web *web;
@@ -1598,10 +1597,7 @@ install_workspace(struct vm *vm, struct snag_vm_workspace *next)
     else if (!vm->browser) vm->web_endpoint = saved_web_endpoint(web);
     vm->meaningful = true;
     vm->save_dirty = false;
-    notice(vm, vm->native ? "Retained frontend input; :recover restores unsent text" :
-        vm->classic_uncertain ?
-        "Saved classic input has an uncertain outcome; inspect history, then :recover" :
-        "Workspace restored");
+    notice(vm, "Workspace restored");
 #ifndef _WIN32
     if (!vm->browser && (vm->output >= 0 || vm->app)) {
         snag_web_close(vm->web);
@@ -2203,6 +2199,8 @@ open_report(struct vm *vm, struct snag_vm_connection *connection, json_t *report
     notice(vm, "Command report  gg/G: first/last  :reports: earlier output  :history: session");
 }
 
+static bool restore_native_input(struct vm *, struct vm_native *, bool disconnected);
+
 static void
 attach(struct vm *vm, const char *selector)
 {
@@ -2238,13 +2236,8 @@ attach(struct vm *vm, const char *selector)
         /* A replacement editor must not replay keys (including Enter) that
          * were queued while the previous editor was disconnected. */
         bool disconnected = native_disconnected(native) || (native->terminal && !c->bound);
-        if (disconnected &&
-            (native->pending_input.len || json_array_size(native->pending_actions)))
-            native->recover_input = true;
-        if (native->recover_input) {
+        if (!restore_native_input(vm, native, disconnected)) {
             window->native = false;
-            command_error(vm,
-                "Retained frontend input; :recover restores unsent text before :attach");
             return;
         }
         if (window->launch) {
@@ -2263,6 +2256,7 @@ attach(struct vm *vm, const char *selector)
             return;
         }
         if (disconnected) {
+            native->replacing = true;
             snag_view_channel_close(&native->channel);
             snag_vm_terminal_free(native->terminal);
             native->terminal = NULL;
@@ -2270,7 +2264,7 @@ attach(struct vm *vm, const char *selector)
             native->serial = native->acknowledged = 0u;
             native->revision = native->feedback_sequence = 0u;
             native->frontend_id[0] = 0;
-            native->phase = NATIVE_RECONCILE;
+            native->phase = controlled(c) ? NATIVE_READY : NATIVE_RECONCILE;
         }
         if (!native->terminal && native->phase != NATIVE_READY) {
             native->phase = NATIVE_RECONCILE;
@@ -2562,12 +2556,12 @@ classic_request(struct vm *vm, const char *selector)
     for (struct vm_native *native = vm->native; native; native = native->next)
         if (native->retained.len || native->pending_input.len ||
             json_array_size(native->pending_actions)) {
-            command_error(vm, "Retained frontend input; :recover before classic attachment");
+            command_error(vm, "Saved frontend input has not reached its draft");
             return;
         }
     if (vm->classic_uncertain && vm->classic.bytes.len) {
         command_error(vm,
-            "Saved classic input has an uncertain outcome; inspect history, then :recover");
+            "Saved classic input has an uncertain outcome; inspect history");
         return;
     }
     const struct vm_window *window = &vm->windows[vm->focus];
@@ -2589,7 +2583,7 @@ classic_request(struct vm *vm, const char *selector)
         return;
     }
     if (vm->classic.bytes.len && strcmp(id, vm->classic.session)) {
-        command_error(vm, "Queued classic input belongs to another session; :recover it first");
+        command_error(vm, "Queued classic input belongs to another session");
         return;
     }
     for (struct vm_native *native = vm->native; native; native = native->next)
@@ -2621,39 +2615,21 @@ classic_request(struct vm *vm, const char *selector)
 }
 
 static bool
-native_recover(struct vm *vm)
+restore_native_input(struct vm *vm, struct vm_native *native, bool disconnected)
 {
-    const struct vm_window *window = &vm->windows[vm->focus];
-    struct vm_native *native = NULL;
-    for (struct vm_native *n = vm->native; n; n = n->next) {
-        if ((!n->retained.len && !n->pending_input.len && !json_array_size(n->pending_actions)) ||
-            strcmp(n->session, window->session_id)) continue;
-        if (n->window == window->id) { native = n; break; }
-        bool present = false;
-        for (size_t i = 0u; i < vm->count; ++i)
-            present |= vm->windows[i].id == n->window;
-        if (present) continue;
-        if (native) {
-            command_error(vm, "Multiple closed-pane inputs remain; inspect their workspace");
-            return true;
-        }
-        native = n;
-    }
-    if (!native) return false;
-    if (json_array_size(native->pending_actions) &&
-        snag_view_channel_opened(&native->channel)) {
-        command_error(vm, "Frontend commands still await owner receipts");
-        return true;
-    }
+    const struct snag_buf *input = disconnected ? &native->pending_input : &native->retained;
     struct snag_buf held = {.max = SIZE_MAX};
-    const struct snag_buf *input = &native->pending_input;
-    if (native->retained.len || json_array_size(native->pending_actions)) {
+    if (disconnected && (native->retained.len || json_array_size(native->pending_actions))) {
         if (native_pending_text(native, &held) < 0) {
             snag_buf_free(&held);
-            command_error(vm, "Cannot recover queued input; original input remains saved");
-            return true;
+            command_error(vm, "Cannot restore queued input; original input remains saved");
+            return false;
         }
         input = &held;
+    }
+    if (!input->len) {
+        snag_buf_free(&held);
+        return true;
     }
     struct snag_buf text = {.max = SNAG_MAX_DIRECT_PROMPT};
     for (size_t i = 0u; i < input->len;) {
@@ -2667,44 +2643,44 @@ native_recover(struct vm *vm)
             rc = snag_buf_printf(&text, "\\x%02x", *bytes);
         } else rc = snag_buf_append(&text, bytes, count);
         if (rc < 0) {
-            command_error(vm, "Cannot recover queued input; original bytes remain saved");
+            command_error(vm, "Draft is full; saved text could not be added");
             snag_buf_free(&held);
             snag_buf_free(&text);
-            return true;
+            return false;
         }
         i += count;
     }
     snag_buf_free(&held);
     struct snag_vm_connection *connection = connection_for(vm, native->session, true);
     struct snag_vm_buffer *buffer = connection ? connection->rollout : NULL;
-    if (!buffer || snag_vm_draft_replace(buffer, buffer->draft.len, buffer->draft.len,
-        (const char *)text.data, text.len) < 0) {
-        command_error(vm, "Cannot recover queued input; original bytes remain saved");
+    bool restored = buffer && snag_vm_draft_replace(buffer, buffer->draft.len, buffer->draft.len,
+        (const char *)text.data, text.len) == 0;
+    if (!restored) {
+        command_error(vm, "Cannot restore queued input; original bytes remain saved");
     } else {
         snag_buf_reset(&native->retained);
-        snag_buf_reset(&native->pending_input);
-        json_decref(native->pending_actions);
-        native->pending_actions = NULL;
-        native->recover_input = false;
+        if (disconnected) {
+            snag_buf_reset(&native->pending_input);
+            native->insert_move = 0u;
+            native->pending_paste = false;
+            json_decref(native->pending_actions);
+            native->pending_actions = NULL;
+        }
         for (struct vm_native *n = vm->native; n; n = n->next) {
             if (strcmp(n->session, native->session)) continue;
             n->authoritative = n->ready = false;
             n->revision = UINT64_MAX;
         }
-        vm->composer = !window->native;
-        vm->insert = VM_NORMAL;
         changed(vm);
-        if (save(vm, NULL) == 0)
-            notice(vm, "Frontend input recovered as unsent text; review before submitting");
     }
     snag_buf_free(&text);
-    return true;
+    return restored;
 }
 
-static bool
-classic_recover(struct vm *vm)
+static void
+restore_classic_input(struct vm *vm)
 {
-    if (!vm->classic.bytes.len) return false;
+    if (!vm->classic_uncertain || !vm->classic.bytes.len) return;
     struct snag_buf text = {.max = SNAG_MAX_DIRECT_PROMPT};
     for (size_t i = 0u; i < vm->classic.bytes.len;) {
         const unsigned char *bytes = vm->classic.bytes.data + i;
@@ -2720,29 +2696,26 @@ classic_recover(struct vm *vm)
         } else rc = snag_buf_append(&text, bytes, count);
         if (rc < 0) {
             command_error(vm,
-                "Recovered input exceeds the draft limit; classic input remains saved");
+                "Draft is full; saved text could not be added");
             snag_buf_free(&text);
-            return true;
+            return;
         }
         i += count;
     }
-    if (open_history(vm, vm->classic.session)) {
-        struct snag_vm_buffer *c = focused_buffer(vm);
+    struct snag_vm_connection *owner = connection_for(vm, vm->classic.session, true);
+    if (owner) {
+        struct snag_vm_buffer *c = owner->rollout;
         if (c && snag_vm_editor_end(c) == 0 && snag_vm_editor_replace(c,
             c->draft.len, c->draft.len, text.data, text.len) == 0) {
             (void)snag_vm_editor_end(c);
             snag_buf_reset(&vm->classic.bytes);
             vm->classic.session[0] = 0;
             vm->classic_uncertain = false;
-            vm->composer = true;
-            vm->insert = VM_NORMAL;
             changed(vm);
-            notice(vm, "Classic input recovered as unsent draft; review it before submitting");
-            (void)save(vm, NULL);
-        } else command_error(vm, "Cannot recover into this draft; classic input remains saved");
+            notice(vm, "Classic input restored as a draft; check history before submitting");
+        } else command_error(vm, "Draft is full; saved text could not be added");
     }
     snag_buf_free(&text);
-    return true;
 }
 
 static bool
@@ -2778,7 +2751,7 @@ quit_sessions(struct vm *vm, bool all, bool force, enum quit_write write)
         if ((native->retained.len || native->pending_input.len ||
                 json_array_size(native->pending_actions)) &&
             (all || (focused && !strcmp(native->session, focused->session)))) {
-            command_error(vm, "Retained frontend input; :recover before stopping its owner");
+            command_error(vm, "Unsent frontend input is still saved in this workspace");
             return;
         }
     /* Frontends own editors; this process retains the single controller lease. */
@@ -2811,7 +2784,7 @@ quit_sessions(struct vm *vm, bool all, bool force, enum quit_write write)
     if (vm->classic.bytes.len && (all || vm->count == 1u || (focused &&
         !strcmp(focused->session, vm->classic.session)))) {
         if (!force && !write) {
-            command_error(vm, "Unsent classic input; :recover it, :q preserves it, "
+            command_error(vm, "Unsent classic input; :q preserves it, "
                 "or :session quit! discards it");
             return;
         }
@@ -3239,7 +3212,7 @@ command_single(struct vm *vm, const char *text, bool remote)
     if (remote && (ex.action == EX_EXIT || ex.action == EX_WQ || ex.force ||
         (ex.action == EX_QUIT && (ex.all || vm->count == 1u)) ||
         (ex.action == EX_CLOSE && vm->count == 1u) ||
-        snag_string_in(word, "classic draft recover web sol") ||
+        snag_string_in(word, "classic draft web sol") ||
         (!strcmp(word, "workspace") && snag_string_in(rest, "detach d")) ||
         (!strcmp(word, "sessions") && *rest) ||
         (!strcmp(word, "session") && (!strcmp(rest, "quit!") ||
@@ -3251,7 +3224,7 @@ command_single(struct vm *vm, const char *text, bool remote)
     for (struct vm_native *native = vm->native; native; native = native->next) {
         if (native->window != vm->windows[vm->focus].id || !native->unrouted) continue;
         /* Navigation must keep this editor alive. Workspace writes and exit
-         * already retain its text for explicit recovery without routing it. */
+         * save its draft without routing it. */
         if (snag_string_in(word, "workspace web") || ex.action == EX_WRITE ||
             ex.action == EX_ONLY || (ex.action == EX_QUIT && (ex.all || vm->count == 1u)) ||
             (!strcmp(word, "session") && snag_string_in(rest, "quit quit!"))) break;
@@ -3326,7 +3299,7 @@ command_single(struct vm *vm, const char *text, bool remote)
         if (strcmp(rest, "local") && strcmp(rest, "owner"))
             command_error(vm, "Use :draft local or :draft owner to resolve a draft conflict");
         else if (!c || snag_vm_draft_choose(c, !strcmp(rest, "local")) < 0)
-            command_error(vm, "No ready draft conflict; recover any retained submission first");
+            command_error(vm, "No draft conflict ready for resolution");
         else {
             notice(vm, c->message);
             changed(vm);
@@ -3407,46 +3380,6 @@ command_single(struct vm *vm, const char *text, bool remote)
     else if (ex.action) leave_windows(vm, ex);
     else if (!strcmp(word, "detach")) {
         detach_session(vm);
-    } else if (!strcmp(word, "recover") && native_recover(vm)) {
-        /* Saved terminal controls become unsent text, never input replay. */
-    } else if (!strcmp(word, "recover") && classic_recover(vm)) {
-        /* The original destination owns recovered input. */
-    } else if (!strcmp(word, "recover")) {
-        struct snag_vm_buffer *c = focused_buffer(vm);
-        struct snag_vm_buffer *pending = submission_from(vm, c);
-        if (!pending && c && !c->draft.len) {
-            for (struct snag_vm_connection *owner = vm->connections; owner; owner = owner->next) {
-                for (struct snag_vm_buffer *b = owner->buffers; b; b = b->next) {
-                    struct snag_vm_buffer *source = submission_source(vm, b);
-                    if (!b->pending || b->request_window != vm->windows[vm->focus].id ||
-                        !source || source->connection != c->connection) continue;
-                    if (pending) {
-                        command_error(vm, "Multiple submissions belong to this window; "
-                            "select the original conversation to recover");
-                        free(word);
-                        return;
-                    }
-                    pending = b;
-                }
-            }
-            if (pending) c = submission_source(vm, pending);
-        }
-        if (!pending || snag_vm_buffer_recover(pending, c) < 0)
-            command_error(vm,
-                "Recovery needs an empty draft and a resolved or disconnected submission");
-        else {
-            struct vm_window *window = &vm->windows[vm->focus];
-            json_decref(window->route);
-            window->route = json_is_string(c->route) ? NULL : json_incref(c->route);
-            for (struct vm_native *native = vm->native; native; native = native->next) {
-                if (native->window != window->id) continue;
-                native->authoritative = native->ready = false;
-                native->revision = UINT64_MAX;
-            }
-            vm->composer = !window->native;
-            notice(vm, c->message);
-            changed(vm);
-        }
     } else if (!strcmp(word, "buffers")) {
         if (buffer_catalog(vm) == 0) view(vm, VIEW_BUFFERS);
     } else if (!strcmp(word, "bnext") || !strcmp(word, "bn")) buffer_cycle(vm, false);
@@ -3545,7 +3478,7 @@ broadcast_send(struct vm *vm, const char *text, bool queued)
         if (t->result) continue;
         struct snag_vm_buffer *b = connection_for(vm, t->session, false)->rollout;
         if (!saved || snag_vm_buffer_send(b) < 0) {
-            t->result = "not sent; :recover retains the input";
+            t->result = "not sent; payload retained";
             b->broadcast_result = t->result;
         }
     }
@@ -3764,7 +3697,7 @@ complete_command(struct vm *vm, bool previous)
         "cancel", "classic", "close", "detach", "draft", "focus", "help", "history", "new",
         "only", "q", "q!", "qa", "qa!", "quit", "quitall", "qall", "w", "w!", "write",
         "wa", "wa!", "wall", "wq", "wq!", "wqa", "wqa!", "wqall", "x", "x!", "xit", "exit",
-        "xa", "xa!", "xall", "recover", "report", "reports", "session",
+        "xa", "xa!", "xall", "report", "reports", "session",
         "sessions", "set", "sp", "split", "verbosity", "vsp", "vsplit",
         "web", "web on", "web off", "web link", "web status",
         "wincmd", "workspace", "workspaces", "draft local", "draft owner", "session detach",
@@ -3904,7 +3837,7 @@ submit_draft(struct vm *vm, bool queued)
     const char *query = snag_workspace_search(text, strlen(text));
     if (query) {
         if (c->pending || c->draft_conflict) {
-            notice(vm, "Resolve the retained submission or draft conflict first");
+            notice(vm, "Wait for the submission or resolve the draft conflict");
             return;
         }
         bool entry = !*query;
@@ -3928,7 +3861,7 @@ submit_draft(struct vm *vm, bool queued)
     struct snag_vm_buffer *target = command_buffer(vm, c, text);
     if (!target) return;
     if (target != c && submission_from(vm, target)) {
-        notice(vm, "Addressed composer has a retained submission; inspect its receipt");
+        notice(vm, "Addressed session is waiting for a submission receipt");
         return;
     }
     if (snag_vm_buffer_prepare(target, c, vm->windows[vm->focus].id, queued,
@@ -3938,14 +3871,14 @@ submit_draft(struct vm *vm, bool queued)
             snag_command_chained(text, strlen(text)) && !target->connection->command_chains ?
             "Chained commands need an updated owner; exit and resume the session" :
             "This owner needs :classic for slash commands" :
-            target->pending ? "Addressed composer has a retained submission; inspect its receipt" :
+            target->pending ? "Addressed session is waiting for a submission receipt" :
             c->draft_conflict ? "Resolve the draft conflict with :draft local or :draft owner" :
             !target->connection->bound ? "Read-only session; :attach to submit" : "Draft is empty");
         return;
     }
     changed(vm);
     if (save(vm, NULL) < 0) return;
-    if (snag_vm_buffer_send(target) < 0) notice(vm, "Submission was not sent; :recover its text");
+    if (snag_vm_buffer_send(target) < 0) notice(vm, "Submission was not sent; text retained");
     else {
         struct vm_window *window = &vm->windows[vm->focus];
         window->follow = true;
@@ -4015,6 +3948,7 @@ native_broker_step(struct vm *vm, struct vm_native *native)
             serial == native->serial) {
             native->acknowledged = serial;
             native->ready = true;
+            native->replacing = false;
             if (vm->insert == VM_ATTACHING && pane_editor(vm, &vm->windows[vm->focus]) == native)
                 vm->insert = VM_INSERT;
             uint64_t audio;
@@ -5355,7 +5289,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
             if (native && !window->launch && (native->pending_input.len || native->insert_move) &&
                 native_checkpoint_until(vm, native, snag_monotonic_ms() + 500u) < 0 &&
                 native->pending_input.len)
-                notice(vm, "Retained frontend input; use :recover before :attach");
+                notice(vm, "Opening session editor");
             leave_composer(vm);
             vm->windows[vm->focus].native_select = false;
             vm->dirty = true;
@@ -5378,8 +5312,7 @@ input_event(void *opaque, const struct snag_vm_input_event *event)
             if (event->kind == SNAG_VM_PASTE_END || (event->kind == SNAG_VM_KEY &&
                 event->key == 'c' && control)) native->pending_paste = false;
             changed(vm);
-            notice(vm, vm->insert == VM_RETAIN ? "Input retained; Escape then :recover" :
-                "Input retained until the standalone frontend is ready");
+            notice(vm, "Opening session editor");
             return 0;
         }
     }
@@ -5901,7 +5834,7 @@ app_request(struct vm *vm, json_t *request)
             }
             changed(vm);
             if (save(vm, NULL) == 0 && snag_vm_buffer_send(c->rollout) < 0)
-                notice(vm, "Command retained; check :recover");
+                notice(vm, "Command retained as unsent text");
             break;
         }
         return 0;
@@ -6262,10 +6195,7 @@ native_reconcile_step(struct vm *vm)
         } else {
             bool waiting = c->draft_wait != NULL || c->channel.output != NULL;
             for (struct snag_vm_buffer *b = c->buffers; b; b = b->next) {
-                if (b->pending || b->reconcile_pending) {
-                    error = "Retained submission; inspect its receipt or :recover before :attach";
-                    break;
-                }
+                waiting |= b->pending && !b->terminal_result;
                 if (b->draft_conflict) {
                     error = "Draft conflict; use :draft local or :draft owner, then :attach";
                     break;
@@ -6289,8 +6219,7 @@ native_reconcile_step(struct vm *vm)
         if (native->pending_input.len) {
             native->retained.max = SIZE_MAX;
             if (snag_buf_append(&native->retained, native->pending_input.data,
-                    native->pending_input.len) < 0) native->recover_input = true;
-            else snag_buf_reset(&native->pending_input);
+                    native->pending_input.len) == 0) snag_buf_reset(&native->pending_input);
         }
         native->insert_move = 0u;
         native->pending_paste = false;
@@ -6341,17 +6270,20 @@ connections_step(struct vm *vm)
                 !vm->classic_pending && !vm->detach_deadline && !vm->switch_workspace &&
                 !vm->detach_suspend && !vm->quit_all && !vm->quit_window;
             if (b->restore_draft) {
-                /* A newer draft may still be on the editor channel. Leave
-                 * the rejected submission for :recover if typing won. */
-                b->restore_draft = false;
-                struct vm_native *editor = pane_editor(vm, window);
-                if (origin && (!window->native || (editor && native_checkpoint(vm, editor) == 0)) &&
-                    snag_vm_buffer_recover(b, b) == 0) {
-                    if (editor) {
-                        editor->authoritative = editor->ready = false;
-                        editor->revision = UINT64_MAX;
+                bool ready = source != NULL;
+                for (struct vm_native *n = vm->native; ready && n; n = n->next) {
+                    if (strcmp(n->session, source->connection->session) || !n->authoritative ||
+                        !n->terminal || native_disconnected(n)) continue;
+                    ready = native_checkpoint(vm, n) == 0;
+                }
+                if (ready && snag_vm_buffer_recover(b, source) == 0) {
+                    b->restore_draft = false;
+                    for (struct vm_native *n = vm->native; n; n = n->next) {
+                        if (strcmp(n->session, source->connection->session)) continue;
+                        n->authoritative = n->ready = false;
+                        n->revision = UINT64_MAX;
                     }
-                    notice(vm, "Draft retained");
+                    if (origin) notice(vm, source->message);
                     changed(vm);
                 }
             }
@@ -6833,7 +6765,6 @@ static const char *
 input_mode(const struct vm *vm, const struct vm_window *window)
 {
     return vm->mode ? "COMMAND-LINE" : vm->insert == VM_INSERT ? "INSERT" :
-        vm->insert == VM_RETAIN ? "RECOVER" :
         window->visual.kind == SNAG_VM_SELECT_LINE ? "VISUAL LINE" :
         window->visual.kind == SNAG_VM_SELECT_BLOCK ? "VISUAL BLOCK" :
         window->visual.kind ? "VISUAL" : "NORMAL";
@@ -6906,7 +6837,7 @@ workspace_request(struct vm *vm, const json_t *request)
                 native_checkpoint(vm, n) < 0)
                 return json_pack("{s:s,s:s}", "type", "error", "message",
                     native_disconnected(n) ?
-                    "Editor disconnected; operator must :recover before :attach" :
+                    "Editor disconnected; draft remains saved" :
                     "Pending editor input");
         }
         vm->command_failed = false;
@@ -7400,22 +7331,13 @@ draw(struct vm *vm)
         cursor = column - start_column + prefix_cells;
         if (cursor >= columns) cursor = columns - 1u;
     } else {
-        static const char recover[] = "  Retained frontend input; :recover  ";
-        char line[sizeof(vm->message) + sizeof("COMMAND-LINE") + sizeof(recover) + 2u];
+        char line[sizeof(vm->message) + sizeof("COMMAND-LINE") + 2u];
         const struct vm_window *window = &vm->windows[vm->focus];
         const char *mode = input_mode(vm, window);
-        bool retained = false;
         const char *message = vm->message;
-        for (const struct vm_native *native = vm->native; native; native = native->next) {
-            if (strcmp(native->session, window->session_id)) continue;
-            if (native->retained.len || native->recover_input) retained = true;
-            if (!*message && native->window == window->id && native->phase == NATIVE_RECONCILE)
-                message = "Reconciling saved drafts before opening the frontend";
-        }
-        bool labeled = !retained && !strncmp(message, mode, strlen(mode));
-        (void)snprintf(line, sizeof(line), "%s%s%s%s", labeled ? "" : mode,
-            retained ? recover : "",
-            labeled || !*message || retained ? "" : "  ", message);
+        bool labeled = !strncmp(message, mode, strlen(mode));
+        (void)snprintf(line, sizeof(line), "%s%s%s", labeled ? "" : mode,
+            labeled || !*message ? "" : "  ", message);
         if (snag_vm_grid_text(&vm->grid, rows - 1u, 0u, columns,
             line, strlen(line), 0u) < 0) return -1;
     }
@@ -8135,20 +8057,23 @@ interactive(struct vm *vm)
         if (enter_screen(vm, true) < 0) goto out;
     }
     refresh(vm);
-    for (struct vm_native *native = vm->native; native; native = native->next)
-        if (native->retained.len)
-            notice(vm, "Retained frontend input; :recover restores unsent text");
+    restore_classic_input(vm);
     if (vm->start_session) session_request(vm, vm->start_session);
     while (!vm->quit && !stopped) {
+        for (struct vm_native *native = vm->native; native; native = native->next)
+            if (native->retained.len && !native->terminal)
+                (void)restore_native_input(vm, native, false);
         if (vm->resume_panes) resume_panes(vm);
         native_unused(vm);
         for (size_t i = 0u; i < vm->count; ++i) {
             if (vm->classic_pending || vm->detach_deadline ||
-                !vm->windows[i].native || native_for(vm, &vm->windows[i])) continue;
+                !vm->windows[i].native) continue;
             struct vm_native *native = pane_editor(vm, &vm->windows[i]);
-            /* An existing reconciliation owns its attachment attempt. Retrying
-             * here could erase a refusal and acquire control without user input. */
-            if (native && native->phase != NATIVE_READY) continue;
+            if (native && native->terminal) {
+                /* Replace a dead editor without trying to acquire a new owner lease. */
+                if (!native_disconnected(native) || native->replacing ||
+                    !controlled(connection_for(vm, native->session, false))) continue;
+            } else if (native && native->phase != NATIVE_READY) continue;
             size_t focus = vm->focus;
             bool composer = vm->composer;
             enum insert_state insert = vm->insert;
@@ -8174,33 +8099,35 @@ interactive(struct vm *vm)
         launches_step(vm);
         connections_step(vm);
         if (vm->quit || stopped) break;
+        bool replace_editor = false;
         for (struct vm_native *native = vm->native; native; native = native->next) {
             if (!native->terminal || !snag_view_channel_opened(&native->channel)) continue;
             if (native_broker_step(vm, native) < 0) {
-                char error[192];
-                (void)snprintf(error, sizeof(error),
-                    "Standalone frontend channel failed (%s); drafts remain retained",
-                    strerror(errno));
-                notice(vm, error);
                 native->ready = false;
                 snag_view_channel_close(&native->channel);
-                /* Audio belongs to the visible attachment. Losing its frontend
-                 * must end that generation even while the independent owner lives. */
-                struct snag_vm_connection *connection = connection_for(vm, native->session, false);
-                if (connection) snag_vm_connection_close(connection);
+                struct snag_vm_connection *owner = connection_for(vm, native->session, false);
+                const json_t *audio = owner ? json_object_get(owner->state, "audio") : NULL;
+                if (json_integer_value(json_object_get(audio, "voice")) ||
+                    json_is_true(json_object_get(audio, "dictating"))) {
+                    /* Releasing the controller also releases its live microphone. */
+                    snag_vm_connection_close(owner);
+                    notice(vm, "Audio disconnected; draft saved");
+                    continue;
+                }
+                /* The pane process lost its editor, not the workspace's owner
+                 * lease. Replace it from the latest acknowledged draft. */
+                native->phase = NATIVE_READY;
+                if (native->replacing) notice(vm, "Cannot open session editor; draft saved");
+                else replace_editor = true;
             }
         }
+        if (replace_editor) continue;
         if (vm->insert && !vm->detach_suspend && !vm->suspend) {
             struct vm_window *window = &vm->windows[vm->focus];
             struct vm_native *editor = pane_editor(vm, window);
             bool lost = !controlled(focused_connection(vm));
-            if (vm->insert != VM_RETAIN && editor && editor->terminal &&
-                (native_disconnected(editor) || lost)) {
-                /* An unavailable owner ends INSERT. Only a broken editor
-                 * can strand typed bytes that still need explicit recovery. */
-                if (vm->insert == VM_INSERT && native_disconnected(editor))
-                    vm->insert = VM_RETAIN;
-                else leave_composer(vm);
+            if (editor && editor->terminal && lost) {
+                leave_composer(vm);
                 vm->dirty = true;
             } else if (!editor && (vm->insert != VM_INSERT || lost)) {
                 leave_composer(vm);

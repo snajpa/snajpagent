@@ -1838,17 +1838,14 @@ and undo history. Different conversations keep separate drafts. In INSERT,
 Tab and Shift-Tab switch the selected conversation in the workspace as well
 as in the editor.
 .PP
-If the owner exits, the pane returns to NORMAL. If the editor itself fails
-while you type, RECOVER holds further input as unsent text. Press Escape
-and use :recover in that pane before :attach. Review the recovered draft
-before sending it.
-:detach releases control for all those views and preserves
-the running owner. In NORMAL, Ctrl-C requests the owner's ordinary turn interruption.
-The session prompt shows the provider, model, effort and activity reported by
-its owner. Workspace session and conversation prefixes preserve that full prompt
-while typing, placing the cursor and searching input history. A live session
-opened for viewing says "view only; :attach". Press i to attach and type.
-Stored history says "stored; :session"; :session starts that session again.
+If the owner exits, the pane returns to NORMAL. If only the editor fails,
+the pane replaces it and restores the last saved draft.
+:detach releases control for all those views and preserves the running owner.
+In NORMAL, Ctrl-C requests the owner's ordinary turn interruption.
+The session prompt uses the same appearance as a standalone session in the
+same view. A live session opened for viewing says "view only; :attach". Press i
+to attach and type. Stored history says "stored; :session"; :session starts
+that session again.
 .PP
 The workspace command line names the current mode:
 .B NORMAL
@@ -1870,12 +1867,11 @@ In a transcript, press i or the Insert key to type at the remembered draft curso
 Press a to type after it, I to start at the first nonblank character or A to
 append at the end of the logical line. Each key attaches the running session
 first. The pane stays in NORMAL until it has control and the editor is ready.
-If attachment fails, use :recover to review any retained input as unsent text.
+If attachment fails, the draft remains available in the pane.
 .PP
-If the editor disconnects during INSERT, the pane shows RECOVER. Further
-typing stays in that pane. Press Escape and use :recover to review the text
-before reconnecting with :attach. After Ctrl-Z, INSERT resumes when the
-workspace regains control and the editor is ready.
+If the editor disconnects, the pane restores the draft without submitting it.
+After Ctrl-Z, INSERT resumes when the workspace regains control and the editor
+is ready.
 .PP
 Clicking an attached writable pane also enters INSERT. INSERT accepts
 text, literal bracketed paste, arrows, Home/End and Backspace/Delete.
@@ -1954,13 +1950,9 @@ edit. Explicit saves and autosave use the latest copy the workspace has received
 If an editor fails, keystrokes it never reported may be missing. An unfinished
 bracketed paste stays out of the editor draft until the paste ends.
 .PP
-Input typed while a frontend is starting stays with that session until attachment
-completes. Workspace saves also retain undelivered input. After a workspace resume,
-.B :recover
-appends that input to the session's unsent rollout draft. Enter becomes a newline;
-other control bytes become visible escape text. Review the draft before
-.BR :attach .
-Resolve retained input before classic attachment or stopping its owner.
+The workspace keeps input with its session while the editor opens. On resume,
+undelivered text goes into the session draft. The workspace converts saved
+Return keys to newlines and other control bytes to visible escape text.
 .PP
 Owners advertising draft support retain an acknowledged copy while detached.
 On attachment, the workspace compares both copies with their last shared text.
@@ -1989,15 +1981,9 @@ The composer then accepts the next draft. A durable admission receipt clears
 only that submitted copy. Reconnecting queries its receipt; an unknown result
 or changed owner leaves the submission retained without automatic retransmission.
 .PP
-Inspect history, then use
-.B :recover
-with an empty draft to recover its text if needed. A refused submission also
-remains recoverable. Each conversation retains its own pending submission and
-frozen recipient. A nick or connection change preserves the old draft and rejects
-sending it to a different recipient.
-If a nickname change selects the renamed conversation, :recover follows the
-window's retained submission back to its original recipient. Recovery requires
-an empty draft and refuses an ambiguous choice between retained submissions.
+The workspace restores refused or uncertain submissions to their original
+draft. Inspect history before sending an uncertain submission again. A nick or
+connection change preserves the original recipient rather than redirecting it.
 .SS "Browse session history"
 Press o in the agent picker, or use
 .B :history SESSION_ID
@@ -2269,10 +2255,9 @@ workspace. Its draft stays saved; inspect /attachments before explicitly retryin
 .PP
 The handoff references the already submitted command and live owner instance;
 repeated references cannot execute it twice. A command recovered from a saved
-workspace waits for an explicit :classic or :recover. Uncertain attachment outcomes
+workspace waits for an explicit :classic. Uncertain attachment outcomes
 are reconciled through the existing command receipt, without automatic replay.
-Owners lacking terminal-command support require :recover and manual execution
-through :classic. An owner without semantic command support preserves the draft.
+For an older owner, run terminal-only commands through :classic. An owner without semantic command support preserves the draft.
 .SS "Use an owner's full terminal"
 .B :sol NAME
 Give the local terminal to a configured Serial-over-LAN console on Linux
@@ -2301,14 +2286,9 @@ unsent keys remain associated with that session. :classic retries that
 destination; workspace save/detach/exit preserves them. :session quit requires
 recovery or explicit :session quit! discard.
 .PP
-After workspace resume, saved classic input has an uncertain delivery outcome
-and is never replayed automatically. Inspect the session history, then use
-.B :recover
-to append it to that session's unsent workspace draft. Return becomes a newline;
-other control bytes and invalid UTF-8 are shown as literal \[rs]xHH text.
-Review the recovered draft before attaching and submitting it. Pending classic
-input takes precedence over ordinary submission recovery. Recovery exceeding
-the draft limit leaves the original queued input saved.
+On resume, the workspace restores classic input as an unsent draft and reports
+an uncertain outcome. Inspect the session history before sending. Return becomes
+a newline and other control bytes are displayed literally.
 .SS "IRC connection and conversation windows"
 Open a known connection with :buffer SESSION/ENDPOINT/ or :vsp SESSION/ENDPOINT/.
 The trailing slash selects status and server notices for both local identities.
@@ -2347,7 +2327,7 @@ with v or V and copy it with y. Reopen the intended peer with /query ENDPOINT/NI
 return to NORMAL and use P to put the copied text in its composer. Review the
 recipient and text, then enter INSERT and press Enter to send. Copying, reconnecting
 and restoring a workspace never resubmit these chunks. A later nickname change
-rejects the recovered draft and leaves it available through :recover.
+keeps the affected draft with its original recipient.
 .PP
 Use /query SESSION/ENDPOINT/NICK to address another session by its saved name
 or unique ID prefix. First attach that session in another split with :attach ID.
@@ -2361,8 +2341,8 @@ IDs in forwarded slash commands require the updated owner parser.
 Selections and command output return to the originating window while it remains
 focused with an empty next draft. New typing preserves that window and its draft.
 Successful /msg and /notice preserve the selected buffer. Saved forwarded
-submissions reconcile their receipts on resume; use :recover in the original
-composer to restore an uncertain or rejected command without sending it again.
+submissions reconcile their receipts on resume. The originating composer restores
+an uncertain or rejected command as draft text.
 .PP
 .B :buffers
 lists the workspace's rollout, connection, channel and private conversation buffers, including
@@ -2513,7 +2493,7 @@ These commands do not send SIGKILL.
 .PP
 An unsent chat draft without an exact recipient stays in its editor. Press i to
 edit or clear it before replacing that pane. You can still save and exit the
-workspace. After reopening it, use :recover to review the text before choosing
+workspace. Reopening it restores the text as a draft for review before choosing
 a recipient. Use :session quit! to discard the draft and stop its owner.
 .PP
 The session picker's first entry, "New session", creates a session when Enter
@@ -2547,14 +2527,10 @@ Pending frontend input retains its originating window as well as its session.
 Captured commands waiting for owner receipts stay ordered while editor feedback
 and workspace navigation continue. A saved workspace also retains those commands.
 .PP
-The editor accepts new input while saved keystrokes wait for review.
-Use :recover in the originating window to append the retained input to the
-session draft as text. Return keys become newlines. Review the draft before
-submitting it.
-Unsent classic-attachment input retains its destination session too.
-Each pane reconciles its saved drafts with the agent before opening its editor.
-If another terminal controls the agent, detach there and use :attach in the pane.
-If startup fails, correct the reported problem and retry with :session.
+On resume, saved input becomes draft text in its original session. Return keys
+become newlines. Uncertain classic input follows the same rule.
+Each pane compares its saved drafts with the owner before opening its editor.
+If another terminal controls the owner, detach there before attaching here.
 .PP
 If both copies changed, use :draft local or :draft owner, then :attach to reopen
 the frontend with the selected text. If an older owner cannot supply the frontend

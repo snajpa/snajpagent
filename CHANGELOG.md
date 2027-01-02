@@ -9,6 +9,9 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Restore drafts and the normal session prompt automatically if a Vim pane
+  loses its editor. Reopening a workspace puts unsent text in the draft.
+
 - Use `:all` in Vim workspaces to send a prompt or slash command once per
   controlled session. Review per-session results without changing their drafts.
 - Restore the rollout prompt after leaving hosted IRC chat in a Vim pane.

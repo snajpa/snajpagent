@@ -679,9 +679,19 @@ int
 snag_vm_buffer_recover(struct snag_vm_buffer *buffer, struct snag_vm_buffer *target)
 {
     struct snag_vm_connection *connection = buffer->connection;
-    if (!buffer->pending || target->draft.len || buffer->submitting) return snag_errno(EBUSY);
+    if (!buffer->pending || buffer->submitting || buffer->query || buffer->send_pending)
+        return snag_errno(EBUSY);
     const char *text = snag_json_string(buffer->pending, "text");
-    if (snag_vm_draft_replace(target, 0u, 0u, text, strlen(text)) < 0) return -1;
+    size_t size = strlen(text);
+    if (target->draft.len != size || memcmp(target->draft.data, text, size)) {
+        struct snag_buf append = {.max = SNAG_MAX_DIRECT_PROMPT};
+        int rc = target->draft.len ? snag_buf_putc(&append, '\n') : 0;
+        if (!rc) rc = snag_buf_append(&append, text, size);
+        if (!rc) rc = snag_vm_draft_replace(target, target->draft.len, target->draft.len,
+            append.data, append.len);
+        snag_buf_free(&append);
+        if (rc < 0) return -1;
+    }
     json_decref(target->native_history);
     target->native_history = NULL;
     snag_vm_editor_reset(&target->editor);
@@ -694,7 +704,7 @@ snag_vm_buffer_recover(struct snag_vm_buffer *buffer, struct snag_vm_buffer *tar
     buffer->send_pending = buffer->reconcile_pending = false;
     buffer->draft_get = connection->drafts;
     buffer->receipt_at = 0u;
-    buffer_message(target, "Submission recovered into draft; verify history before sending again");
+    buffer_message(target, "Input restored as a draft; verify history before submitting");
     ++connection->revision;
     return 0;
 }
@@ -836,12 +846,10 @@ draft_sync(struct snag_vm_buffer *buffer)
             buffer->draft_conflict = true;
             json_decref(buffer->conflict_draft);
             buffer->conflict_draft = json_incref(buffer->owner_draft);
+            if (buffer->send_pending && buffer->pending)
+                buffer->reconcile_pending = buffer->restore_draft = true;
             buffer->send_pending = false;
-            buffer_message(
-                buffer, buffer->pending
-                            ? "Draft conflict; :recover the unsent prompt, then :draft local or "
-                              ":draft owner"
-                            : "Draft conflict; both copies retained; :draft local or :draft owner");
+            buffer_message(buffer, "Draft conflict; both copies retained; :draft local or :draft owner");
         }
     }
     if (!connection->inflight && buffer->send_pending &&
@@ -1249,8 +1257,7 @@ receive(struct snag_vm_connection *connection, const json_t *value)
                 buffer->broadcast_result = "unsupported: needs a terminal";
                 json_decref(buffer->pending);
                 buffer->pending = NULL;
-            } else buffer_message(
-                buffer, "Command needs :classic; not executed; :recover restores its text");
+            } else buffer_message(buffer, "Command needs :classic; not executed");
         } else if (!strcmp(status, "discarded")) {
             if (strcmp(connection->instance, snag_json_string(buffer->pending, "instance")))
                 return snag_errno(EPROTO);
@@ -1352,10 +1359,7 @@ receive(struct snag_vm_connection *connection, const json_t *value)
             buffer->query = false;
             buffer->receipt_at = 0u;
             buffer->reconcile_pending = true;
-            buffer->restore_draft = !strcmp(status, "rejected") &&
-                snag_string_in(snag_json_string(value, "event"), "draft_retained") &&
-                !strcmp(connection->instance, snag_json_string(buffer->pending, "instance")) &&
-                !buffer->origin && !json_object_get(buffer->pending, "literal");
+            buffer->restore_draft = !broadcast && !json_object_get(buffer->pending, "literal");
             if (broadcast) {
                 bool unknown = !strcmp(status, "unknown");
                 buffer->broadcast_result = unknown ? "unknown; inspect before retrying" : "rejected";
@@ -1366,8 +1370,8 @@ receive(struct snag_vm_connection *connection, const json_t *value)
                 }
             } else buffer_message(
                 buffer, !strcmp(status, "unknown")
-                            ? "Submission outcome unknown; inspect history, then :recover if needed"
-                            : "Submission rejected; :recover restores its text");
+                            ? "Submission outcome unknown; inspect history before submitting"
+                            : "Submission rejected; input stays unsent");
         } else
             return snag_errno(EPROTO);
     } else if (!strcmp(type, "error")) {
@@ -1395,6 +1399,7 @@ receive(struct snag_vm_connection *connection, const json_t *value)
                 if (connection->inflight == buffer) connection->inflight = NULL;
                 if (json_is_true(json_object_get(buffer->pending, "broadcast")))
                     buffer->broadcast_result = "refused; inspect before retrying";
+                else if (!json_object_get(buffer->pending, "literal")) buffer->restore_draft = true;
             } else if (!id) {
                 /* Control errors do not resolve a submission's outcome. */
                 buffer->query = true;
@@ -1482,6 +1487,8 @@ snag_vm_connection_step(struct snag_vm_connection *connection)
         b->query = false;
         b->receipt_at = 0u;
         if (strcmp(connection->instance, snag_json_string(b->pending, "instance"))) {
+            b->reconcile_pending = true;
+            b->restore_draft = !json_object_get(b->pending, "literal");
             buffer_message(b, "Owner changed; submission outcome unknown; inspect history");
         } else if (send_message(connection, json_pack("{s:s,s:s}", "type", "receipt", "id",
                                                 snag_json_string(b->pending, "id"))) < 0)
