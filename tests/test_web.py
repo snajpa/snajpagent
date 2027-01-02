@@ -107,8 +107,10 @@ class Terminal(unittest.TestCase):
             height, width, y, x, mouse, panes, *lines = json.loads(data)
             if height != len(self.screen):
                 self.screen = [''] * height
+                self.runs = [()] * height
             for row, *runs in lines:
                 self.screen[row] = ''.join(runs[4::5])
+                self.runs[row] = runs
             if keep:
                 self.assertIn(keep, '\n'.join(self.screen))
             if matched():
@@ -117,6 +119,30 @@ class Terminal(unittest.TestCase):
 
 
 class WebTests(Terminal):
+    def test_rollout_prompt_color_matches_single_session(self):
+        config = self.state / 'config.ini'
+        original = config.read_text()
+        for color in ('always', 'never'):
+            config.write_text(original.replace('color = never', f'color = {color}'))
+            styles = []
+            for vm in (False, True):
+                name = f'parity-{color}-{vm}'
+                self.start(*(['vm'] if vm else []), '-w', '-N', name)
+                self.connect(vm)
+                if vm:
+                    self.wait('New session')
+                    self.request('/input', f':new {name}\r'.encode())
+                    self.wait('INSERT')
+                self.wait('›')
+                self.request('/input', b'parity-draft')
+                self.wait('› parity-draft')
+                row = next(r for r in self.runs if '› parity-draft' in ''.join(r[4::5]))
+                i = next(i for i in range(0, len(row), 5) if '›' in row[i + 4])
+                styles.append(tuple(row[i + 1:i + 4]))
+                self.stop(self.process)
+            self.assertEqual(styles[0], styles[1])
+            self.assertEqual(bool(styles[0][1]), color == 'always')
+
     def test_interactive_only(self):
         for args in (('-w', '-e'), ('-w', '-l'), ('-w', 'login'), ('-w', 'mcp'),
                      ('vm', '-w', '-l'), ('vm', '-wrong=3210'), ('-w', '65536'),

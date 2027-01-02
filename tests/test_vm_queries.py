@@ -260,20 +260,16 @@ class QueryWorkspaceTests(QueryFixture):
         child.write(b'\r')
         child.repaint_until(b'Submission rejected')
         self.normal()
-        child.command('recover')
         child.command('workspace save')
         self.wait_snapshot(lambda rows: rows and self.state()['buffers'] and
                            self.buffers().get('query-peer', {}).get('draft') == 'never retarget this draft')
         child.output.clear()
         child.write(b'i\r')
-        self.wait_snapshot(lambda rows: rows and self.buffers().get('query-peer', {}).get('pending'))
+        child.repaint_until(b'Input restored as a draft')
         self.normal()
         child.command('workspace save')
-        self.wait_snapshot(lambda rows: rows and self.buffers().get('query-peer', {}).get('pending'))
-        retained = self.buffers()['query-peer']
-        self.assertEqual(retained['pending']['text'], 'never retarget this draft')
-        self.assertEqual(retained['pending']['capture']['conversation']['route']['peer'],
-                         'query-peer')
+        self.wait_snapshot(lambda rows: rows and
+            self.buffers().get('query-peer', {}).get('draft') == 'never retarget this draft')
         replacement.drain(.1)
         self.peer.drain(.1)
         self.assertNotIn(b'never retarget this draft', bytes(replacement.buf))

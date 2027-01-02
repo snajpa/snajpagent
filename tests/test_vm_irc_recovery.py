@@ -130,10 +130,16 @@ class RecoveryTests(ChannelFixture):
         self.server.send('queryop', ':peer!u@fake NICK :renamed-peer\r\n')
         self.wait(lambda: any(e['data'].get('text') == 'renamed-peer'
                              for e in self.events()))
+        self.child.output.clear()
         self.child.write(b'i\r')
-        self.child.repaint_until(b'Submission rejected')
+
+        def editor_finished():
+            self.child.read(.05)
+            return any(message in self.child.output for message in
+                       (b'Submission rejected', b'Input restored as a draft'))
+
+        self.wait(editor_finished)
         self.normal()
-        self.child.command('recover')
         self.child.command('workspace save')
         self.wait_snapshot(lambda rows: rows and
             self.focused_buffer()['draft'] == text)

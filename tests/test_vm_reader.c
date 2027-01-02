@@ -1873,10 +1873,12 @@ forwarded_snapshot_test(void)
     json_decref(saved);
 
     assert(snag_vm_draft_replace(source->rollout, 0u, 0u, "new", 3u) == 0);
+    target->rollout->submitting = true;
     assert(snag_vm_buffer_recover(target->rollout, source->rollout) < 0 && errno == EBUSY);
-    assert(snag_vm_draft_replace(source->rollout, 0u, 3u, NULL, 0u) == 0);
+    target->rollout->submitting = false;
     assert(snag_vm_buffer_recover(target->rollout, source->rollout) == 0);
-    assert(!strcmp((const char *)source->rollout->draft.data, text));
+    assert(!strcmp((const char *)source->rollout->draft.data,
+        "new\n/query other/server/peer hello"));
     assert(!strcmp((const char *)target->rollout->draft.data, "kept"));
     assert(!target->rollout->pending && !target->rollout->origin);
     snag_vm_connections_free(source);

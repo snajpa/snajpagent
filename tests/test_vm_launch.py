@@ -208,7 +208,7 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         child.finish('wqa!')
         self.status(sid, 'stored')
 
-    def test_failed_startup_keeps_typeahead_for_explicit_recovery(self):
+    def test_failed_startup_restores_typeahead_as_draft(self):
         journal = self.seed()
         sid = journal.parent.name
         child, receipt, release = self.barrier(fail=True)
@@ -218,11 +218,6 @@ os.execv({str(BINARY)!r}, [{str(BINARY)!r}] + sys.argv[1:])
         release.touch()
         child.repaint_until(b'Owner attachment unavailable', timeout=10)
         self.assertEqual(self.owner_pids(), [])
-        child.command('workspace save')
-        self.wait_snapshot(lambda rows: rows and any(
-            row['state'].get('native_input') for row in rows.values()))
-        child.command('recover')
-        child.repaint_until(b'Frontend input recovered as unsent text')
         child.command('workspace save')
         self.wait_snapshot(lambda rows: rows and any(
             any(b['draft'] == 'kept-after-startup-failure\n'

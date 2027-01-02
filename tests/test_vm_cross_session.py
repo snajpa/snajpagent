@@ -359,10 +359,7 @@ class CrossSessionTests(ChannelFixture):
         path.write_text(json.dumps(saved))
         self.child = self.workspace_start('--resume', 'cross-session')
         self.term = self.child
-        self.child.repaint_until(b'Submission outcome unknown')
         self.assertFalse(any('retained-text' in line for nick, line in self.server.lines))
-        self.child.command('recover')
-        self.child.repaint_until(b'Submission recovered')
         self.child.command('workspace save')
         self.wait_snapshot(lambda rows: rows and self.rollout(self.source)['draft'] == command)
         self.assertEqual(self.rollout(self.target)['draft'], 'keep-target-rollout')

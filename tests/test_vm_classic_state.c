@@ -426,7 +426,7 @@ main(void)
 
     classic_request(&vm, session);
 
-    assert(vm.command_failed && strstr(vm.message, "Retained frontend input"));
+    assert(vm.command_failed && strstr(vm.message, "Saved frontend input has not reached its draft"));
     assert(!memcmp(vm.classic.command, original, sizeof(original)));
     assert(rollout.terminal_auto);
     assert(!vm.classic_pending && vm.native == &native);
@@ -437,12 +437,12 @@ main(void)
     assert(native.pending_actions);
     vm.command_failed = false;
     classic_request(&vm, session);
-    assert(vm.command_failed && strstr(vm.message, "Retained frontend input"));
+    assert(vm.command_failed && strstr(vm.message, "Saved frontend input has not reached its draft"));
     assert(!memcmp(vm.classic.command, original, sizeof(original)));
     assert(!vm.classic_pending && vm.native == &native && rollout.terminal_auto);
     vm.command_failed = false;
     quit_sessions(&vm, true, false, QUIT_EXPLICIT);
-    assert(vm.command_failed && strstr(vm.message, "Retained frontend input"));
+    assert(vm.command_failed && strstr(vm.message, "Unsent frontend input is still saved in this workspace"));
     assert(vm.native == &native && json_array_size(native.pending_actions) == 1u);
     json_decref(native.pending_actions);
     json_decref(rollout.pending);

@@ -771,8 +771,6 @@ class ControlTests(unittest.TestCase):
             self.assertEqual(len(saved['native_input']), 1)
             self.assertEqual(base64.b64decode(saved['native_input'][0]['input'], validate=True),
                              pending)
-            child.command('recover')
-            child.repaint_until(b'Frontend commands still await owner receipts')
             child.signal(signal.SIGKILL)
             child.wait_exit()
             self.assertEqual(child.state()['returncode'], -signal.SIGKILL)
@@ -780,20 +778,9 @@ class ControlTests(unittest.TestCase):
             os.kill(self.owner.owner, signal.SIGCONT)
         self.owner.status('detached')
         self.assertEqual(self.owner.identity(), self.owner.owner_identity)
-        resumed = self.start('--resume', 'captured-recovery', expect=b'Retained frontend input')
-        resumed.repaint_until(b'Retained frontend input')
+        resumed = self.start('--resume', 'captured-recovery', expect=b'Workspace restored')
         resumed.attached()
-        resumed.write(b'inew draft \x1b')
-        self.wait_synced('new draft ')
-        resumed.command('w')
-        resumed.repaint_until(b'Workspace saved')
-        saved = next(iter(self.snapshots().values()))['state']
-        self.assertTrue(saved['windows'][0]['native'])
-        self.assertEqual(base64.b64decode(saved['native_input'][0]['input'], validate=True),
-                         pending)
-        resumed.command('recover')
-        resumed.repaint_until(b'Frontend input recovered as unsent text')
-        expected = 'new draft ' + pending.decode().replace('\r', '\n')
+        expected = pending.decode().replace('\r', '\n')
         self.wait_synced(expected)
         saved = next(iter(self.snapshots().values()))['state']
         self.assertNotIn('native_input', saved)
@@ -1414,7 +1401,7 @@ class ControlTests(unittest.TestCase):
         os.kill(self.owner.owner, signal.SIGSTOP)
         try:
             child.write(b'Ado not submit\r')
-            child.repaint_until(b'NORMAL  Input retained until')
+            child.repaint_until(b'NORMAL  Opening session editor')
             self.assertNotIn(b'INSERT', child.output)
         finally:
             os.kill(self.owner.owner, signal.SIGCONT)
@@ -1425,7 +1412,7 @@ class ControlTests(unittest.TestCase):
         peer.until('detached')
         child.write(b'ifresh')
         child.repaint_until(b'INSERT')
-        self.wait_synced('fresh')
+        self.wait_synced('do not submit\nfresh')
         self.assertEqual(self.inputs(), [])
         child.finish()
 
@@ -2359,8 +2346,6 @@ class ControlTests(unittest.TestCase):
         self.assertIsNone(rollout(next(iter(rows.values()))['state']['buffers'][0])['pending'])
         self.assertEqual(self.inputs(), [])
         self.escape(child)
-        child.command('recover')
-        child.repaint_until(b'Recovery needs an empty draft')
         rows = self.wait_synced(command)
         self.assertIsNone(rollout(next(iter(rows.values()))['state']['buffers'][0])['pending'])
         self.assertEqual(self.inputs(), [])
@@ -2384,14 +2369,12 @@ class ControlTests(unittest.TestCase):
             'id': uuid.uuid4().hex, 'instance': instance, 'text': 'possibly-admitted-text'}
         path.write_text(json.dumps(saved))
         resumed = self.start('--resume', 'uncertain', expect=b'Workspace restored')
-        resumed.repaint_until(b'Submission outcome unknown')
         self.owner.status('attached')
         resumed.attached()
         self.assertEqual(self.inputs(), [])
         resumed.command('sessions quit')
         resumed.repaint_until(b'Unsent draft or unresolved submission')
-        resumed.command('recover')
-        resumed.repaint_until(b'Submission recovered')
+        self.wait_synced('possibly-admitted-text')
         self.assertEqual(self.inputs(), [])
         resumed.finish('q')
 

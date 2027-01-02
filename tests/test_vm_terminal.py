@@ -986,8 +986,6 @@ class NativePaneTests(unittest.TestCase):
         held, = saved['native_input']
         self.assertEqual(base64.b64decode(held['input'], validate=True), b'without-recipient')
         resumed = self.resume_pane(snapshot)
-        resumed.wait('Retained frontend input')
-        resumed.submit(':recover')
         resumed.wait('without-recipient')
         resumed.send_key('Escape')
         resumed.submit(':qa')
@@ -1102,33 +1100,6 @@ class NativePaneTests(unittest.TestCase):
         pane.submit(':qa')
         self.owner.status('detached')
 
-    def test_frontend_death_can_reconnect_without_replacing_owner(self):
-        pane = self.start(True)
-        pane.send_text('surviving-draft')
-        pane.wait('surviving-draft')
-        frontend = self.pane_process(pane, '--internal-ui-frontend ')
-        os.kill(frontend, signal.SIGKILL)
-        pane.wait('channel failed')
-        # The broker releases the dead frontend's attachment so capture stops.
-        self.owner.status('detached')
-        self.assertEqual(self.owner.identity(), self.owner.owner_identity)
-        pane.send_key('Escape')
-        time.sleep(.08)
-        pane.submit(':vsplit')
-        pane.wait('Editor disconnected; use :attach')
-        self.owner.status('detached')
-        pane.submit(':attach')
-        self.owner.status('attached')
-        pane.wait('surviving-draft')
-        pane.send_text('-reconnected')
-        pane.wait('surviving-draft-reconnected')
-        pane.send_key('Escape')
-        time.sleep(.08)
-        pane.submit(':qa')
-        self.owner.status('detached')
-
-
-
     def test_frozen_frontend_cannot_trap_insert_or_prevent_last_window_exit(self):
         pane = self.start(True)
         pane.send_text('saved before freeze')
@@ -1152,30 +1123,30 @@ class NativePaneTests(unittest.TestCase):
         self.owner.status('detached')
         self.assertTrue(self.checkpointed_draft('saved before freeze'))
 
-    def test_dead_editor_typeahead_needs_recovery_before_reconnect(self):
+    def test_dead_editor_restores_prompt_and_draft_without_a_command(self):
         pane = self.start(True)
-        pane.send_text('draft')
-        pane.wait('PROMPT> draft')
-        os.kill(self.pane_process(pane, '--internal-ui-frontend '), signal.SIGKILL)
-        pane.wait('channel failed')
-        self.owner.status('detached')
-        pane.wait('RECOVER')
-        pane.submit('-unsent')
-        pane.wait('Input retained')
-        self.assertEqual(self.owner.provider.requests, [])
-        pane.send_key('Escape')
-        pane.wait('NORMAL')
-        pane.submit(':attach')
-        pane.wait(':recover restores unsent text', timeout=2)
-        self.owner.status('detached')
-        pane.submit(':recover')
-        pane.wait('Frontend input recovered as unsent text', timeout=2)
-        pane.send_key('Escape')
-        pane.wait('NORMAL')
-        pane.submit(':attach')
+        pane.send_text('draft survives editor death')
+        pane.wait('PROMPT> draft survives editor death')
+        frontend = self.pane_process(pane, '--internal-ui-frontend ')
+        os.kill(frontend, signal.SIGKILL)
+
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                replacement = self.pane_process(pane, '--internal-ui-frontend ')
+            except (AssertionError, subprocess.CalledProcessError):
+                replacement = frontend
+            if replacement != frontend:
+                break
+            time.sleep(.05)
+        else:
+            self.fail('The workspace did not replace its editor')
+        pane.wait('PROMPT> draft survives editor death')
         self.owner.status('attached')
-        pane.wait('draft-unsent')
+        self.assertEqual(self.owner.identity(), self.owner.owner_identity)
         self.assertEqual(self.owner.provider.requests, [])
+        pane.send_text('-still-editable')
+        pane.wait('PROMPT> draft survives editor death-still-editable')
         pane.send_key('Escape')
         pane.wait('NORMAL')
         pane.submit(':qa')
@@ -1230,35 +1201,6 @@ class NativePaneTests(unittest.TestCase):
         self.owner.status('detached')
         self.assertEqual(self.owner.identity(), self.owner.owner_identity)
         self.assertEqual(self.owner.provider.requests, [])
-
-    def test_frontend_loss_releases_the_audio_attachment_without_stopping_owner(self):
-        pane = self.start(True)
-        shell = int(pane.run('display-message', '-p', '-t', pane.target,
-                             '#{pane_pid}').strip())
-        processes = subprocess.check_output(['ps', '-axo', 'pid=,ppid=,command='], text=True)
-        rows = [line.split(None, 2) for line in processes.splitlines()]
-        managers = [int(row[0]) for row in rows if len(row) == 3 and
-                    int(row[1]) == shell and ' vm ' in row[2]]
-        if not managers:
-            managers = [shell]
-        frontends = [int(row[0]) for row in rows if len(row) == 3 and
-                     int(row[1]) in managers and '--internal-ui-frontend' in row[2]]
-        self.assertEqual(len(frontends), 1)
-        os.kill(frontends[0], signal.SIGKILL)
-        pane.wait('Standalone frontend channel failed')
-        self.owner.status('detached')
-        self.assertEqual(self.owner.identity(), self.owner.owner_identity)
-        pane.send_key('Escape')
-        time.sleep(.08)
-        pane.submit(':attach')
-        pane.wait('EXACT-host-model-PROMPT>')
-        self.owner.status('attached')
-        pane.send_text('replacement-editor')
-        pane.wait('replacement-editor')
-        pane.send_key('Escape')
-        time.sleep(.08)
-        pane.submit(':qa')
-        self.owner.status('detached')
 
     def test_detach_releases_the_native_frontend_and_attach_restores_it(self):
         pane = self.start(True)
@@ -1371,13 +1313,12 @@ class NativePaneTests(unittest.TestCase):
         pane.wait_until(lambda screen: self.checkpointed_draft('before-checkpoint-failure-after'),
                         'updated checkpoint before frontend failure')
         os.kill(frontend, signal.SIGKILL)
-        self.owner.status('detached')
+        self.owner.status('attached')
         self.assertEqual(self.owner.identity(), self.owner.owner_identity)
         pane.submit(':workspace name offline-editor')
         pane.wait('Workspace named and saved')
         self.assertEqual(json.loads(snapshot.read_text())['name'], 'offline-editor')
         self.assertTrue(self.checkpointed_draft('before-checkpoint-failure-after'))
-        pane.submit(':attach')
         pane.wait('EXACT-host-model-PROMPT> before-checkpoint-failure-after')
         pane.send_key('Escape')
         time.sleep(.08)
@@ -1869,13 +1810,7 @@ class NativePaneTests(unittest.TestCase):
             os.kill(self.owner.owner, signal.SIGCONT)
         self.owner.status('detached')
         resumed = self.resume_pane(snapshot)
-        resumed.wait('Retained frontend input')
-        resumed.submit(':w')
-        resumed.wait('Workspace saved')
-        resumed.wait('Retained frontend input')
-        time.sleep(.15)
         self.assertEqual(self.owner.provider.requests, [])
-        resumed.submit(':recover')
         resumed.wait('offline-native-draft-queued-before-ready')
         self.assertEqual(self.owner.provider.requests, [])
         resumed.send_key('Escape')
@@ -1884,7 +1819,7 @@ class NativePaneTests(unittest.TestCase):
         self.owner.status('detached')
         self.assertEqual(self.owner.identity(), self.owner.owner_identity)
 
-    def test_each_mirror_recovers_only_its_own_pending_input(self):
+    def test_mirror_inputs_restore_once_into_shared_draft(self):
         pane = self.start(True)
         pane.send_key('Escape')
         time.sleep(.08)
@@ -1902,32 +1837,15 @@ class NativePaneTests(unittest.TestCase):
         state['native_input'] = [dict(session=self.owner.sid, window=window['id'],
             input=base64.b64encode(f"-window-{window['id']}\r".encode()).decode())
             for window in state['windows']]
-        focused = state['focus']
-        other, = [window['id'] for window in state['windows'] if window['id'] != focused]
         snapshot.write_text(json.dumps(saved))
         resumed = self.resume_pane(snapshot)
-        resumed.wait('Retained frontend input')
-        resumed.submit(':recover')
-        resumed.wait(f'-window-{focused}')
-        resumed.send_key('Escape')
-        time.sleep(.08)
-        resumed.submit(':w')
-        # Attachment feedback can replace a save notice before the next capture.
-        resumed.wait_until(lambda _: [row['window'] for row in
-            json.loads(snapshot.read_text())['state'].get('native_input', [])] == [other],
-            'only the other mirror input remains saved')
-        remaining = json.loads(snapshot.read_text())['state']['native_input']
-        self.assertEqual([row['window'] for row in remaining], [other])
-        resumed.send_key('C-w')
-        resumed.send_text('h')
-        resumed.submit(':recover')
-        resumed.wait(f'-window-{other}')
-        resumed.send_key('Escape')
-        time.sleep(.08)
+        resumed.wait('PROMPT>')
         resumed.submit(':w')
         resumed.wait_until(lambda _: 'native_input' not in
-            json.loads(snapshot.read_text())['state'], 'both mirror inputs recovered')
-        self.assertNotIn('native_input', json.loads(snapshot.read_text())['state'])
+            json.loads(snapshot.read_text())['state'], 'saved input migrated to the shared draft')
+        restored = json.loads(snapshot.read_text())['state']['buffers'][0]['buffers'][0]['draft']
+        for window in state['windows']:
+            self.assertEqual(restored.count(f"-window-{window['id']}"), 1)
         self.assertEqual(self.owner.provider.requests, [])
         resumed.submit(':qa')
         self.owner.status('detached')
@@ -1941,15 +1859,13 @@ class NativePaneTests(unittest.TestCase):
             input=base64.b64encode(b'-legacy-input\r').decode())]
         snapshot.write_text(json.dumps(saved))
         pane = self.resume_pane(snapshot)
-        pane.wait('Retained frontend input')
         pane.submit(':w')
         pane.wait_until(lambda screen: json.loads(snapshot.read_text())['state']['v'] == 16,
                         'legacy input migration checkpoint')
         migrated = json.loads(snapshot.read_text())['state']
         self.assertEqual(migrated['v'], 16)
-        self.assertEqual(migrated['native_input'][0]['window'], migrated['focus'])
+        self.assertNotIn('native_input', migrated)
         self.assertEqual(self.owner.provider.requests, [])
-        pane.submit(':recover')
         pane.wait('offline-native-draft-legacy-input')
         pane.send_key('Escape')
         time.sleep(.08)
@@ -1964,7 +1880,7 @@ class NativePaneTests(unittest.TestCase):
             pane = self.resume_pane(snapshot)
             pane.wait('Opening standalone frontend')
             pane.send_text('i\x1b[200~-queued-paste')
-            pane.wait('Input retained')
+            pane.wait('Opening session editor')
         finally:
             os.kill(self.owner.owner, signal.SIGCONT)
         pane.wait('EXACT-host-model-PROMPT>')
@@ -1986,7 +1902,7 @@ class NativePaneTests(unittest.TestCase):
             pane = self.resume_pane(snapshot)
             pane.wait('Opening standalone frontend')
             pane.send_text('i-typed-before-ready')
-            pane.wait('NORMAL  Input retained until')
+            pane.wait('NORMAL  Opening session editor')
         finally:
             os.kill(self.owner.owner, signal.SIGCONT)
         pane.wait('INSERT')
