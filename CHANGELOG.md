@@ -9,6 +9,10 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Run /status in a Vim pane while an IRC connection has no default room.
+  In both standalone sessions and Vim, pasting /status with a line break
+  and pressing Enter now shows the report instead of sending a prompt.
+
 - Run commands in a model’s private chat without sending as the model.
   In Vim, press i and type /chat to return to the channel, or use :send /chat
   from NORMAL mode. The pane stays connected and ready for your reply.

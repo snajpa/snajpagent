@@ -765,7 +765,10 @@ take_snapshot(struct snag_ui_display *display, struct ui_snapshot *snapshot, con
     snapshot->turn_generation = display->turn_generation;
     snapshot->selection = display->term.destination;
     snapshot->conversation = display->term.conversation;
-    snag_irc_capture_scopes(display->term.destinations, &snapshot->scopes);
+    /* /status reads the owner's live state and resolves no IRC addresses.
+     * Older owners reject a captured connection without a default room. */
+    snag_irc_capture_scopes(text && !strcmp(text, "/status") ? NULL : display->term.destinations,
+        &snapshot->scopes);
     memcpy(snapshot->label, display->term.label, sizeof(snapshot->label));
     display_capture_conversation(display, text, snapshot);
 }
@@ -1536,8 +1539,11 @@ input_capture_read(const json_t *capture, struct ui_action *item)
             SNAG_ID_HEX_LEN);
         const char *endpoint = snag_json_bounded_string(json_object_get(row, "endpoint"),
             sizeof(scope->endpoint) - 1u);
-        const char *room = snag_json_bounded_string(json_object_get(row, "room"),
-            sizeof(scope->room) - 1u);
+        /* A server can be known before it supplies a default room. */
+        const json_t *room_value = json_object_get(row, "room");
+        const char *room = json_string_length(room_value) ?
+            snag_json_bounded_string(room_value, sizeof(scope->room) - 1u) :
+            json_string_value(room_value);
         const json_t *mapping = json_object_get(row, "casemapping");
         const json_t *chantypes = json_object_get(row, "chantypes");
         if (!snag_json_exact_keys(row,

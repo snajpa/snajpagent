@@ -126,7 +126,12 @@ on a disposable emulator with SELinux enforcing.
 The shared base lexer recognizes explicitly slash-prefixed session input and
 workspace Ex input. It trims command-edge whitespace, splits unquoted semicolons,
 preserves each command's argument syntax and removes only separator escapes.
-Normal prompts, literal leading slashes and multiline input retain their text.
+The shared prompt editor recognizes a bare /status surrounded by whitespace
+before classifying multiline input. Other multiline text and escaped slashes
+keep their usual prompt semantics. The owner reads live state for /status, so
+its submission needs no IRC address scopes. Other input captures every
+endpoint, including those with an empty default room, to preserve explicit
+routing and ambiguity checks.
 Complete syntax validation precedes dispatch. Completion uses the same separator
 scanner to select the command word under the cursor.
 

@@ -5273,7 +5273,12 @@ all pinned resume hooks durably first.
 .TP
 .B /status
 Show the session, model, queue, verbosity, token usage, command concurrency
-and network state. The fast setting applies to future requests. For the last
+and network state. Press Enter to run /status locally, even while an IRC
+connection is waiting for its default room. You can paste /status with
+surrounding spaces or blank lines. To send the literal text /status from
+the rollout prompt, type //status.
+.sp
+The fast setting applies to future requests. For the last
 completed response, compare the requested and reported tiers and check time
 to first output and total time. See Choose a service tier for an example.
 Context selection, configured limits and advertised limits appear together

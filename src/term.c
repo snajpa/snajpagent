@@ -2548,9 +2548,14 @@ complete_action(
     if (!snag_utf8_valid(term->draft.data, term->draft.len, true)) return snag_errno(EILSEQ);
     copy = snag_strdup_checked((char *)term->draft.data, SNAG_MAX_DIRECT_PROMPT);
     if (!copy) return -1;
-    /* A completion separator is not an argument to a bare slash command.
-     * Preserve argument/body whitespace and all ordinary or escaped text. */
-    if (copy[0] == '/' && copy[1] != '/' && !strchr(copy, '\n') && !strchr(copy, '\r')) {
+    const char *start = copy + strspn(copy, " \t\r\n");
+    /* A line ending copied with /status must not turn it into model or IRC
+     * text. Keep multiline commands with side effects and literal // as text. */
+    if (action == SNAG_TERM_SUBMIT && !strncmp(start, "/status", 7u) &&
+        snag_text_blank(start + 7u)) {
+        memcpy(copy, "/status", sizeof("/status"));
+    } else if (copy[0] == '/' && copy[1] != '/' && !strchr(copy, '\n') && !strchr(copy, '\r')) {
+        /* A completion separator is not an argument to a bare slash command. */
         size_t token = strcspn(copy, " \t");
         if (copy[token] && strspn(copy + token, " \t") == strlen(copy + token)) copy[token] = '\0';
     }
