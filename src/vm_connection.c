@@ -543,7 +543,8 @@ snag_vm_connection_detach(struct snag_vm_connection *connection)
 
 static int
 prepare_input(struct snag_vm_buffer *buffer, struct snag_vm_buffer *source, uint64_t window,
-    bool queued, const char *literal, unsigned int verbosity, bool echoed, bool local)
+    bool queued, const char *literal, unsigned int verbosity, bool echoed, bool local,
+    bool broadcast)
 {
     struct snag_vm_connection *connection = buffer->connection;
     if (!snag_vm_buffer_writable(buffer) || !snag_vm_buffer_writable(source))
@@ -551,7 +552,7 @@ prepare_input(struct snag_vm_buffer *buffer, struct snag_vm_buffer *source, uint
     if (!snag_vm_buffer_supported(buffer)) return snag_errno(ENOTSUP);
     if (!connection->bound || buffer->pending || source->pending ||
         (!literal && !source->draft.len) || connection->quitting || connection->detaching ||
-        source->draft_conflict)
+        (!broadcast && source->draft_conflict))
         return snag_errno(EBUSY);
     const char *text = literal ? literal : (const char *)source->draft.data;
     if (!queued && snag_prompt_command(text) && snag_command_chained(text, strlen(text)) &&
@@ -582,7 +583,8 @@ prepare_input(struct snag_vm_buffer *buffer, struct snag_vm_buffer *source, uint
         return -1;
     }
     if ((queued && json_object_set_new(pending, "queued", json_true()) < 0) ||
-        (literal && json_object_set_new(pending, "literal", json_true()) < 0)) {
+        (literal && json_object_set_new(pending, "literal", json_true()) < 0) ||
+        (broadcast && json_object_set_new(pending, "broadcast", json_true()) < 0)) {
         json_decref(pending);
         return -1;
     }
@@ -603,7 +605,7 @@ prepare_input(struct snag_vm_buffer *buffer, struct snag_vm_buffer *source, uint
     json_decref(buffer->origin);
     buffer->origin = origin;
     buffer->request_window = window;
-    buffer->terminal_auto = connection->terminal_commands;
+    buffer->terminal_auto = !broadcast && connection->terminal_commands;
     buffer->reconcile_pending = true;
     if (!literal) {
         json_decref(source->native_history);
@@ -621,7 +623,19 @@ snag_vm_buffer_prepare(
     struct snag_vm_buffer *buffer, struct snag_vm_buffer *source, uint64_t window, bool queued,
     unsigned int verbosity, bool echoed, bool local)
 {
-    return prepare_input(buffer, source, window, queued, NULL, verbosity, echoed, local);
+    return prepare_input(buffer, source, window, queued, NULL, verbosity, echoed, local, false);
+}
+
+int
+snag_vm_buffer_broadcast(struct snag_vm_buffer *buffer, const char *text, bool queued,
+    unsigned int verbosity)
+{
+    /* A literal controlled submission has no draft revision on the wire. */
+    if (buffer != buffer->connection->rollout || !*text ||
+        (queued && snag_prompt_command(text))) return snag_errno(EINVAL);
+    int rc = prepare_input(buffer, buffer, 0u, queued, text, verbosity, false, false, true);
+    if (!rc) buffer->broadcast_result = NULL;
+    return rc;
 }
 
 /* Toolbar actions share command admission and receipts with typed input, but
@@ -638,7 +652,7 @@ int
 snag_vm_buffer_action(struct snag_vm_buffer *buffer, uint64_t window, const char *text)
 {
     if (!app_action(text)) return snag_errno(EINVAL);
-    return prepare_input(buffer, buffer, window, false, text, 0u, false, false);
+    return prepare_input(buffer, buffer, window, false, text, 0u, false, false, false);
 }
 
 int
@@ -646,7 +660,7 @@ snag_vm_buffer_upload(struct snag_vm_buffer *buffer, uint64_t window, bool direc
 {
     if (!buffer->connection->terminal_commands) return snag_errno(ENOTSUP);
     return prepare_input(buffer, buffer, window, false,
-        directory ? "/receive -d" : "/receive", 0u, false, false);
+        directory ? "/receive -d" : "/receive", 0u, false, false, false);
 }
 
 int
@@ -655,7 +669,8 @@ snag_vm_buffer_send(struct snag_vm_buffer *buffer)
     struct snag_vm_connection *connection = buffer->connection;
     if (!connection->bound || !buffer->pending || connection->detaching) return snag_errno(EBUSY);
     buffer->send_pending = true;
-    if (!buffer->origin) buffer->draft_dirty = true;
+    if (!buffer->origin && !json_is_true(json_object_get(buffer->pending, "broadcast")))
+        buffer->draft_dirty = true;
     buffer->reconcile_pending = false;
     return 0;
 }
@@ -1211,6 +1226,7 @@ receive(struct snag_vm_connection *connection, const json_t *value)
         for (buffer = connection->buffers; buffer; buffer = buffer->next)
             if (buffer->pending && !strcmp(id, snag_json_string(buffer->pending, "id"))) break;
         if (!buffer) return 0;
+        bool broadcast = json_is_true(json_object_get(buffer->pending, "broadcast"));
         if (strcmp(status, "pending") && connection->inflight == buffer)
             connection->inflight = NULL;
         if (!strcmp(status, "pending")) {
@@ -1228,8 +1244,12 @@ receive(struct snag_vm_connection *connection, const json_t *value)
             if (receipt_draft(buffer, value) < 0) return -1;
             buffer->submitting = buffer->query = false;
             buffer->receipt_at = 0u;
-            buffer->reconcile_pending = buffer->terminal_result = true;
-            buffer_message(
+            buffer->reconcile_pending = buffer->terminal_result = !broadcast;
+            if (broadcast) {
+                buffer->broadcast_result = "unsupported: needs a terminal";
+                json_decref(buffer->pending);
+                buffer->pending = NULL;
+            } else buffer_message(
                 buffer, "Command needs :classic; not executed; :recover restores its text");
         } else if (!strcmp(status, "discarded")) {
             if (strcmp(connection->instance, snag_json_string(buffer->pending, "instance")))
@@ -1241,6 +1261,7 @@ receive(struct snag_vm_connection *connection, const json_t *value)
             buffer->terminal_result = buffer->terminal_auto = false;
             buffer->draft_get = connection->drafts;
             buffer->receipt_at = 0u;
+            if (broadcast) buffer->broadcast_result = "discarded: model none";
             buffer_message(buffer, "Input discarded: model none");
         } else if (!strcmp(status, "local")) {
             if (!json_is_true(json_object_get(buffer->pending, "local")) ||
@@ -1277,7 +1298,7 @@ receive(struct snag_vm_connection *connection, const json_t *value)
                 /* The actual frontend already records this command in the
                  * owner's presentation stream. Keep legacy and forwarded
                  * reports, but do not add a second copy before that stream. */
-                if (!json_object_get(buffer->pending, "capture") || buffer->origin) {
+                if (!broadcast && (!json_object_get(buffer->pending, "capture") || buffer->origin)) {
                     json_decref(buffer->report_open);
                     buffer->report_open = json_incref(report);
                     buffer->report_seq = seq;
@@ -1308,7 +1329,11 @@ receive(struct snag_vm_connection *connection, const json_t *value)
                 }
             }
             json_decref(buffer->selection);
-            buffer->selection = json_incref(selection);
+            buffer->selection = broadcast ? NULL : json_incref(selection);
+            if (broadcast) buffer->broadcast_result = command ?
+                (!strcmp(snag_json_string(value, "outcome"), "ok") ? "command completed" :
+                    "command failed; see :reports") :
+                json_is_true(json_object_get(buffer->pending, "queued")) ? "queued" : "accepted";
             json_decref(buffer->pending);
             buffer->pending = NULL;
             buffer->terminal_result = buffer->terminal_auto = false;
@@ -1331,7 +1356,15 @@ receive(struct snag_vm_connection *connection, const json_t *value)
                 snag_string_in(snag_json_string(value, "event"), "draft_retained") &&
                 !strcmp(connection->instance, snag_json_string(buffer->pending, "instance")) &&
                 !buffer->origin && !json_object_get(buffer->pending, "literal");
-            buffer_message(
+            if (broadcast) {
+                bool unknown = !strcmp(status, "unknown");
+                buffer->broadcast_result = unknown ? "unknown; inspect before retrying" : "rejected";
+                if (!unknown) {
+                    json_decref(buffer->pending);
+                    buffer->pending = NULL;
+                    buffer->reconcile_pending = false;
+                }
+            } else buffer_message(
                 buffer, !strcmp(status, "unknown")
                             ? "Submission outcome unknown; inspect history, then :recover if needed"
                             : "Submission rejected; :recover restores its text");
@@ -1360,6 +1393,8 @@ receive(struct snag_vm_connection *connection, const json_t *value)
                 buffer->reconcile_pending = true;
                 buffer->receipt_at = 0u;
                 if (connection->inflight == buffer) connection->inflight = NULL;
+                if (json_is_true(json_object_get(buffer->pending, "broadcast")))
+                    buffer->broadcast_result = "refused; inspect before retrying";
             } else if (!id) {
                 /* Control errors do not resolve a submission's outcome. */
                 buffer->query = true;
@@ -1637,15 +1672,20 @@ load_buffer(struct snag_vm_connection *connection, const json_t *row, bool legac
     json_t *origin = json_object_get(pending, "origin");
     bool queued = json_object_get(pending, "queued") != NULL;
     bool literal = json_object_get(pending, "literal") != NULL;
+    bool broadcast = json_object_get(pending, "broadcast") != NULL;
     if ((queued && !json_is_true(json_object_get(pending, "queued"))) ||
-        (literal && (origin || queued || !json_is_true(json_object_get(pending, "literal")) ||
-                        !text || (strcmp(text, "/receive") && strcmp(text, "/receive -d") &&
-                                      !app_action(text)))) ||
+        (broadcast && (!literal || !json_is_true(json_object_get(pending, "broadcast")) ||
+            buffer != connection->rollout || !text || !*text ||
+            (queued && snag_prompt_command(text)))) ||
+        (literal && (origin || !json_is_true(json_object_get(pending, "literal")) ||
+            (!broadcast && (queued || !text || (strcmp(text, "/receive") &&
+                strcmp(text, "/receive -d") && !app_action(text)))))) ||
         !snag_json_arg_keys(pending,
             literal  ? "id instance text literal"
             : queued ? origin ? "id instance text origin queued" : "id instance text queued"
             : origin ? "id instance text origin"
-                     : "id instance text", "verbosity echoed local capture", NULL, 0u) ||
+                     : "id instance text", "verbosity echoed local capture broadcast queued",
+            NULL, 0u) ||
         !id || !instance || !text || !snag_hex_is_lower(id, SNAG_ID_HEX_LEN) ||
         !snag_hex_is_lower(instance, SNAG_ID_HEX_LEN))
         return -1;
@@ -1661,7 +1701,7 @@ load_buffer(struct snag_vm_connection *connection, const json_t *row, bool legac
         (literal || !json_is_true(json_object_get(pending, "echoed")))) return -1;
     if (json_object_get(pending, "verbosity")) {
         uint64_t level;
-        if (queued || literal || origin || !snag_verbosity_input(text, strlen(text)) ||
+        if (queued || (literal && !broadcast) || origin || !snag_verbosity_input(text, strlen(text)) ||
             snag_json_integer_u64(pending, "verbosity", &level) < 0 ||
             level > SNAG_VERBOSITY_MAX) return -1;
     }

@@ -489,8 +489,8 @@ snag_app_irc_command(struct app_state *app, const char *line, bool *handled)
     if (verb == 5u && !strncmp(line, "/nick", verb) &&
         app->ui.input_view == SNAG_RENDER_CHAT && app->ui.input_conversation.conversation[0])
         return connection_action(app, false, text);
-    if ((chat && !*text && !app->ui.input_interface &&
-        !app->ui.input_conversation.conversation[0]) ||
+    if ((chat && !*text && (app->ui.input_view_applied ||
+            (!app->ui.input_interface && !app->ui.input_conversation.conversation[0]))) ||
         ((names || topic) && !app->ui.input_conversation.conversation[0])) {
         *handled = false;
         return 0;

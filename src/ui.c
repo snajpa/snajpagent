@@ -1606,7 +1606,8 @@ view_submit(void *opaque, const char *id, const char *text, const json_t *route,
     if (capture) {
         if (terminal || !generation || input_capture_read(capture, item) < 0) goto stale;
         item->verbosity = (int)item->snapshot.verbosity;
-        json_t *captured_route = item->snapshot.view == SNAG_RENDER_CHAT ?
+        json_t *captured_route = item->snapshot.view == SNAG_RENDER_CHAT &&
+                item->snapshot.conversation.connection[0] ?
             snag_irc_conversation_route(&item->snapshot.conversation) : json_null();
         bool equal = captured_route && (json_equal(captured_route, route) ||
             (json_is_null(captured_route) && json_is_string(route) &&
@@ -3176,6 +3177,10 @@ display_prompt(struct snag_ui_display *display, struct ui_message *message)
     prompt_free(&display->prompt);
     display->prompt = command->data.prompt;
     memset(&command->data.prompt, 0, sizeof(command->data.prompt));
+    /* A workspace pane selects its own view independently of its owner. */
+    if (display->frontend)
+        display->prompt.mode = display->render.view == SNAG_RENDER_CHAT ? 0u :
+            display->prompt.active ? 2u : 1u;
     /* A queued readiness prompt cannot acknowledge input received after
      * the engine sent it. The action queue owns this ordering. */
     if (message->input_tail == atomic_load(&display->runtime->actions.head))

@@ -9,6 +9,10 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Use `:all` in Vim workspaces to send a prompt or slash command once per
+  controlled session. Review per-session results without changing their drafts.
+- Restore the rollout prompt after leaving hosted IRC chat in a Vim pane.
+
 - Bind the browser terminal to an explicitly selected IPv4 address, and retain
   the address when resuming the session or workspace. Loopback remains the default.
 - Allow an explicit IPv4 bind address for configured SSH TCP forwards.

@@ -4393,11 +4393,11 @@ handle_common_command(
     if (!strcmp(line, "/chat") || !strcmp(line, "/rollout")) {
         enum snag_render_view view = !strcmp(line, "/chat") ? SNAG_RENDER_CHAT :
             SNAG_RENDER_ROLLOUT;
-        if (app->ui.input_view_applied &&
+        bool applied = app->ui.input_view_applied && !app->ui.input_interface;
+        if (applied &&
             snag_app_save_resume_options(app, error, sizeof(error)) < 0)
             return app_error(app, error);
-        int rc = app->ui.input_view_applied ? set_input_prompt(app, active) :
-            user_switch_view(app, view, active);
+        int rc = applied ? set_input_prompt(app, active) : user_switch_view(app, view, active);
         *prompt_ready = rc == 0;
         if (rc == 0 && view == SNAG_RENDER_CHAT && !app->networked)
             rc = app_textf(app, SNAG_UI_HOST, "chat is offline; use /connect or /server start");
@@ -4708,7 +4708,7 @@ view_single_command_native(const char *line, bool chained)
     verb[length] = '\0';
     if (snag_string_in(verb,
             "/help /? /status /history /model /fallback /fast /ultrafast /effort /context /retry "
-            "/state /goal /steering /banner /configure /compact /yield /verbose /cat "
+            "/state /goal /steering /banner /configure /compact /yield /verbose /cat /chat /rollout "
             "/attachments /detach /skills /voice "
             "/query /msg /notice /me /chat /join /part /names /topic /connections /whois /nick"))
         return true;

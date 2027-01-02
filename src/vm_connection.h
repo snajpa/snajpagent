@@ -20,6 +20,7 @@ struct snag_vm_buffer {
     json_t *native_history;
     json_t *report_open, *selection, *origin, *inline_reports;
     char message[256];
+    const char *broadcast_result; /* Static receipt status for the current batch. */
     char endpoint[SNAG_CONFIG_IRC_ENDPOINT_MAX + 1u];
     uint64_t receipt_at, request_window, report_seq;
     uint64_t read_seq, read_received, read_after;
@@ -86,6 +87,8 @@ int snag_vm_connection_input_control(struct snag_vm_connection *, enum snag_term
 /* Prepare has no wire effects. Save the workspace before calling send. */
 int snag_vm_buffer_prepare(struct snag_vm_buffer *, struct snag_vm_buffer *source,
     uint64_t window, bool queued, unsigned int verbosity, bool echoed, bool local);
+int snag_vm_buffer_broadcast(struct snag_vm_buffer *, const char *text, bool queued,
+    unsigned int verbosity);
 /* A workstation drop uses the existing terminal command receipt and keeps the draft. */
 int snag_vm_buffer_upload(struct snag_vm_buffer *, uint64_t window, bool directory);
 int snag_vm_buffer_action(struct snag_vm_buffer *, uint64_t window, const char *text);
