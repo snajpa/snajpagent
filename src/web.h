@@ -23,6 +23,7 @@ void snag_web_close(struct snag_web *);
 const char *snag_web_audio(const struct snag_web *);
 const char *snag_web_link(const struct snag_web *);
 bool snag_web_connected(const struct snag_web *);
+int snag_web_font(struct snag_web *, unsigned int);
 int snag_web_wait(struct snag_web *, int *signal_number);
 void snag_web_size(const struct snag_web *, size_t *, size_t *);
 /* Share the workspace poll, decoder and composed frame. HTTP never calls

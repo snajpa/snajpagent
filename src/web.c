@@ -736,6 +736,14 @@ snag_web_connected(const struct snag_web *s)
     return s && s->display;
 }
 
+/* Zero opens the current tab's size picker. Keep this out of grid text:
+ * a transcript or terminal escape sequence must never change preferences. */
+int
+snag_web_font(struct snag_web *s, unsigned int size)
+{
+    return snag_buf_printf(&s->display->out, "{\"fontsize\":%u}\n", size);
+}
+
 void
 snag_web_size(const struct snag_web *s, size_t *rows, size_t *columns)
 {

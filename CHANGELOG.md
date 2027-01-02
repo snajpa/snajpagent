@@ -9,9 +9,10 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
-- Press F7 in the browser to set the terminal font size. Large workspaces
-  redraw faster during streaming output and send fewer full screens over
-  slow connections.
+- In a browser workspace, use `:set fontsize` to choose a size or
+  `:set fontsize=11` to set it directly. In a single browser session,
+  press Ctrl-Shift-Space. Large workspaces redraw faster during streaming
+  output and send fewer full screens over slow connections.
 
 - Run /status in a Vim pane while an IRC connection has no default room.
   In both standalone sessions and Vim, pasting /status with a line break

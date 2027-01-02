@@ -187,6 +187,24 @@ class WebTests(Terminal):
         self.request('/input', b':wqa!\r')
         self.assertEqual(self.process.wait(timeout=8), 0)
 
+    def test_font_size_is_a_browser_display_control(self):
+        self.start('vm', '-w')
+        self.connect(True)
+        self.wait('New session')
+        for command, size in [('fontsize', 0), ('fontsize=11', 11), ('fontsize 15', 15)]:
+            self.request('/input', f':set {command}\r'.encode())
+            for _ in range(10):
+                frame = json.loads(self.stream.readline())
+                if isinstance(frame, dict):
+                    break
+            self.assertEqual(frame, {'fontsize': size})
+        self.request('/input', b':set fontsize=49; split\r')
+        self.wait('Use :set fontsize')
+        self.assertNotIn('─', ''.join(self.screen))
+        self.assertFalse(self.provider.requests)
+        self.request('/input', b':qa\r')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+
     def test_slow_workspace_display_keeps_the_delta_base(self):
         self.start('vm', '-w')
         # A dense grid of horizontal rules makes one large display write.
@@ -371,6 +389,8 @@ class WebTests(Terminal):
         self.link(url)
         self.connect(True)
         self.wait('New session')
+        child.command('set fontsize=11')
+        child.painted_until(b'Use :set fontsize in the browser')
         self.request('/input', b':vsplit\r')
         self.wait('│')
         child.painted_until('│'.encode())

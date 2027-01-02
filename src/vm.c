@@ -93,6 +93,7 @@ static const char *const help_rows[] = {
     "Mouse: click an attached pane to INSERT; drag to select and copy; wheel hovered pane",
     "Drag separators to resize. Read-only history/report clicks place the source cursor.",
     ":set mouse/nomouse: enable/disable terminal mouse reporting",
+    ":set fontsize: browser font dialog    :set fontsize=11: set pixels (8-48)",
     "",
     "History and reports",
     "/: filter picker or search text    ?: backward search    n/N: repeat/reverse",
@@ -3192,6 +3193,28 @@ web_command(struct vm *vm, const char *args)
 }
 
 static void
+font_command(struct vm *vm, const char *args)
+{
+#ifndef _WIN32
+    if (vm->web_input && snag_web_connected(vm->web)) {
+        uint64_t size = 0u;
+        if (*args && (snag_parse_count(*args == '=' ? args + 1 : args, &size) < 0 ||
+            size < 8u || size > 48u)) {
+            command_error(vm, "Use :set fontsize or :set fontsize=8..48");
+            return;
+        }
+        if (snag_web_font(vm->web, (unsigned int)size) < 0)
+            command_error(vm, "Cannot send font size to browser");
+        else notice(vm, "");
+        return;
+    }
+#else
+    (void)args;
+#endif
+    command_error(vm, "Use :set fontsize in the browser");
+}
+
+static void
 command_single(struct vm *vm, const char *text, bool remote)
 {
     char *word = NULL, error[256];
@@ -3359,7 +3382,11 @@ command_single(struct vm *vm, const char *text, bool remote)
             vm->mouse_down = false;
             notice(vm, vm->mouse ? "mouse: click, drag, scroll and resize" :
                 "nomouse: terminal selection enabled");
-        } else command_error(vm, "Use :set ignorecase/noignorecase or :set mouse/nomouse");
+        } else if (!strncmp(rest, "fontsize", 8u) &&
+            (!rest[8] || strchr("= \t", rest[8]))) {
+            if (remote) command_error(vm, "This command requires the operator keyboard");
+            else font_command(vm, rest + 8u);
+        } else command_error(vm, "Use :set [no]ignorecase, [no]mouse or fontsize");
     } else if (!strcmp(word, "classic")) classic_request(vm, rest);
     else if (!strcmp(word, "buffer") || !strcmp(word, "b")) buffer_select(vm, rest);
     else if (!strcmp(word, "split") || !strcmp(word, "sp") ||
@@ -3763,7 +3790,7 @@ complete_command(struct vm *vm, bool previous)
         "web", "web on", "web off", "web link", "web status",
         "wincmd", "workspace", "workspaces", "draft local", "draft owner", "session detach",
         "session quit", "session quit!", "sessions quit", "sessions quit!",
-        "set ignorecase", "set mouse", "set noignorecase", "set nomouse",
+        "set ignorecase", "set mouse", "set noignorecase", "set nomouse", "set fontsize",
         "verbosity 0", "verbosity 1", "verbosity 2", "verbosity 3", "verbosity 4",
         "verbosity 5", "verbosity 6", "workspace detach", "workspace name", "workspace save"
     };

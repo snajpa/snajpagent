@@ -305,13 +305,14 @@ class BrowserTests(Terminal):
         page.keyboard.type('draft-kept')
         self.until(page, "display.innerText.includes('draft-kept')")
         before = page.evaluate('gridColumns')
-        page.keyboard.press('F7')
-        size = page.get_by_role('spinbutton')
-        size.fill('11')
-        size.press('Enter')
+        page.keyboard.press('Escape')
+        self.enter(page, ':set fontsize=11')
         self.until(page, '''cols => gridColumns > cols && document.activeElement === keys &&
             gridColumns === viewport.cols && painted.length === viewport.rows''', before)
-        page.keyboard.press('F7')
+        self.enter(page, ':set fontsize')
+        size = page.get_by_role('spinbutton')
+        size.wait_for()
+        self.assertEqual(size.input_value(), '11')
         size.fill('0')
         size.press('Enter')
         self.assertTrue(size.is_visible())
@@ -323,6 +324,23 @@ class BrowserTests(Terminal):
         self.assertFalse(self.provider.requests)
         page.keyboard.press('Escape')
         self.enter(page, ':wqa!')
+        self.assertEqual(self.process.wait(timeout=8), 0)
+
+    def test_single_font_dialog_preserves_input(self):
+        page = self.open('-w')
+        self.until(page, "display.innerText.includes('›')")
+        page.keyboard.type('draft')
+        page.keyboard.press('Control+Shift+Space')
+        size = page.get_by_role('spinbutton')
+        size.fill('12')
+        size.press('Enter')
+        self.until(page, "getComputedStyle(display).fontSize === '12px' && "
+                   "document.activeElement === keys")
+        page.keyboard.type('-kept')
+        self.until(page, "display.innerText.includes('draft-kept')")
+        self.assertFalse(self.provider.requests)
+        page.keyboard.press('Control+u')
+        self.enter(page, '/exit')
         self.assertEqual(self.process.wait(timeout=8), 0)
 
     def test_repaint_reuses_runs_and_keeps_copy_snapshot(self):

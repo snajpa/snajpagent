@@ -51,6 +51,9 @@ A terminal sharing its display still paints locally. The browser keeps
 one pending update per row, reuses styled runs and expands cells for copy
 from the rows captured on mouse-down. A font change uses the same measured
 geometry as a viewport resize. Only the pixel size goes into site storage.
+The workspace sends `:set fontsize` from browser input to the active tab
+as a display control. A standalone PTY has no Ex line, so the browser
+opens the same dialog locally on Ctrl-Shift-Space.
 
 ### iOS terminal
 

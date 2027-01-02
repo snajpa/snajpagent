@@ -1771,6 +1771,11 @@ displayed sessions; :sessions loads the session catalogue.
 shares this workspace, stops sharing, displays the private link locally or
 checks the listener. The default action is status. See Browser terminal.
 .PP
+.B :set fontsize
+opens the browser font dialog. Use
+.B :set fontsize=11
+to set 11 pixels directly. See Adjust the browser font.
+.PP
 .B :sessions
 opens the agent picker;
 .B :workspaces
@@ -2643,9 +2648,17 @@ Use a port number, :PORT, localhost:PORT or IPV4:PORT after -w.
 For example, -w 10.77.245.1:8080 listens on that local WireGuard address.
 A bare port binds to 127.0.0.1. Use -- before a numeric initial prompt.
 .SS "Adjust the browser font"
-Press F7 in a single session or Vim workspace. Enter a size from 8 to 48
-pixels and press Enter or choose Apply. Choose Reset and Apply to return to
-15 pixels. Escape cancels. The browser remembers the size for the same
+In a browser workspace, press Escape to enter NORMAL mode. Type
+.B :set fontsize=11
+or
+.B :set fontsize 11
+and press Enter to set the size directly. Use whole pixels from 8 to 48.
+.PP
+To see or change the current size, use
+.B :set fontsize
+in a workspace or press Ctrl-Shift-Space in a single browser session.
+Enter a size and press Enter or choose Apply. Choose Reset and Apply to
+return to 15 pixels. Escape cancels. The browser remembers the size for the same
 protocol, host and port when site storage is available.
 .PP
 Smaller text fits more rows, columns and panes. A browser opened with

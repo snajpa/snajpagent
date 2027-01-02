@@ -181,12 +181,24 @@ try {
     if (pixels.validity.valid) document.body.style.fontSize = `${pixels.valueAsNumber}px`;
 } catch { /* Storage can be disabled. */ }
 
-font.addEventListener('close', () => {
-    if (font.returnValue === 'apply') {
-        document.body.style.fontSize = `${pixels.valueAsNumber}px`;
-        try { localStorage.setItem(fontKey, pixels.value); } catch { /* This tab only. */ }
-        fit();
+function setFont(size) {
+    drag = null;
+    if (!size) {
+        font.returnValue = 'cancel';
+        pixels.value = parseFloat(getComputedStyle(document.body).fontSize);
+        font.showModal();
+        pixels.select();
+        return;
     }
+    pixels.value = size;
+    if (!pixels.validity.valid) return;
+    document.body.style.fontSize = `${size}px`;
+    try { localStorage.setItem(fontKey, pixels.value); } catch { /* This tab only. */ }
+    fit();
+}
+
+font.addEventListener('close', () => {
+    if (font.returnValue === 'apply') setFont(pixels.valueAsNumber);
     if (!closed) keys.focus({preventScroll:true});
 });
 document.querySelector('#reset').addEventListener('click', () => {
@@ -382,12 +394,10 @@ function key(e) {
 window.addEventListener('keydown', e => {
     if (!view || closed || font.open || e.defaultPrevented) return;
     drag = null;
-    if (e.key === 'F7' && !e.isComposing) {
+    // A standalone session has no Ex command line.
+    if (!vim && e.ctrlKey && e.shiftKey && e.key === ' ' && !e.isComposing) {
         e.preventDefault();
-        font.returnValue = 'cancel';
-        pixels.value = parseFloat(getComputedStyle(document.body).fontSize);
-        font.showModal();
-        pixels.select();
+        setFont(0);
         return;
     }
     if (device && e.key === 'F8') { e.preventDefault(); audioButton.click(); return; }
@@ -537,6 +547,7 @@ async function readDisplay(response) {
         while ((at = buffer.indexOf('\n')) >= 0) {
             const frame = JSON.parse(buffer.slice(0, at));
             if (Array.isArray(frame)) draw(frame);
+            else if (Object.hasOwn(frame, 'fontsize')) setFont(frame.fontsize);
             else audioRequest(frame);
             buffer = buffer.slice(at + 1);
         }
