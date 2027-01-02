@@ -9,6 +9,8 @@ For a specific build, check its [release notes](RELEASE-NOTES.md) and
 
 ## Unreleased
 
+- Stop the session instead of detaching it when you press Ctrl-D at an empty
+  Vim pane prompt. Other sessions stay open.
 - Batch browser scrolling so a burst of wheel events no longer holds up
   typing for one round trip per tick. Browse one pane while typing in another.
 

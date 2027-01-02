@@ -4155,8 +4155,16 @@ native_broker_step(struct vm *vm, struct vm_native *native)
                     json_object_get(message, "capture"));
             } else if (action == SNAG_TERM_INTERRUPT)
                 rc = snag_vm_connection_control(c, "cancel");
-            else if (action == SNAG_TERM_EXIT) snag_vm_connection_detach(c);
-            else rc = snag_errno(ENOTSUP);
+            else if (action == SNAG_TERM_EXIT) {
+                /* The pane editor already distinguished empty Ctrl-D from
+                 * forward delete. Address the issuing session even if focus
+                 * changed while the action was on its way here. */
+                if (controlled(c) && snag_vm_connection_control(c, "quit") == 0) {
+                    if (!vm->quit_all && !vm->quit_window) vm->quit_window = native->window;
+                    notice(vm, "Waiting for session shutdown");
+                    changed(vm);
+                }
+            } else rc = snag_errno(ENOTSUP);
         } else rc = snag_errno(EPROTO);
         json_decref(message);
         if (rc < 0) return -1;

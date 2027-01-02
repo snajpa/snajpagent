@@ -1696,6 +1696,10 @@ Splits share this agent and can also display other stored histories. Closing its
 last window keeps the agent and drafts hidden; :buffers reopens them. Closing the
 last workspace window returns to the picker while the agent remains live.
 .PP
+In Insert mode, Ctrl-D deletes the character under the cursor. On an empty
+prompt it interrupts active work and stops that session, just as in a single
+session. Other sessions keep running. In Normal mode Ctrl-D still scrolls.
+.PP
 Use :session quit to stop the agent, or :wqa to save the workspace and stop
 it before exiting. On this backend :qa, :qa! and :workspace detach require
 the agent to stop first.
