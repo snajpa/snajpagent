@@ -12,7 +12,7 @@ from test_irc_queries import QueryFixture
 from test_upload_client import FixtureChildren
 import test_vm_frontend as frontend
 from test_vm_frontend import Terminal
-from tmux_terminal import read_events
+from tmux_terminal import free_loopback_port, read_events
 
 
 class QueryWorkspaceTests(QueryFixture):
@@ -439,6 +439,45 @@ class QueryWorkspaceTests(QueryFixture):
         self.assertNotIn('private reply', json.dumps(self.seen))
         self.normal()
         child.finish('qa')
+
+
+class StatusTests(QueryFixture):
+    workspace_start = QueryWorkspaceTests.workspace_start
+
+    def test_status_with_an_irc_connection_waiting_for_a_room(self):
+        endpoint = f'127.0.0.1:{free_loopback_port()}'
+        self.term.write(f'/connect {endpoint}\r'.encode())
+        self.term.until(b'outgoing connection added')
+        before = len(self.seen)
+        self.term.write(b'/s d\r')
+        self.term.wait_exit()
+        directory = read_events(self.root / 'state')[0].parent
+        child = self.workspace_start('-N', 'status')
+        child.command('attach ' + directory.name)
+        child.attached()
+        catalogue = directory / '.view-reports.jsonl'
+
+        def reports():
+            if not catalogue.exists():
+                return []
+            return [json.loads(row)['command'] for row in catalogue.read_text().splitlines()]
+
+        child.write(b'i/status\r')
+        self.wait(lambda: reports() == ['/status'])
+        child.repaint_until(b'destination[2]: ' + endpoint.encode())
+        child.write(b'\x1b[200~\n /status \n\x1b[201~\r')
+        self.wait(lambda: reports() == ['/status', '/status'])
+        # Other commands still carry both endpoints, including the empty room.
+        child.write(b'/query query-peer ambiguous-message\r')
+        child.repaint_until(b'select an explicit endpoint/nick')
+        self.peer.drain(.1)
+        self.assertNotIn(b'ambiguous-message', self.peer.buf)
+        self.assertEqual(len(self.seen), before)
+        self.assertFalse(any(e['type'] in ('input_received', 'steering_added') and
+                             '/status' in e['data'].get('text', '') for e in self.events()))
+        child.write(b'\x1b')
+        child.painted_until(b'NORMAL')
+        child.finish('workspace detach')
 
 
 if __name__ == '__main__':

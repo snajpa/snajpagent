@@ -187,6 +187,19 @@ class ConnectionTests(ChannelFixture):
 
 
 class HostedConnectionTests(QueryFixture):
+    def test_pasted_status_and_literal_prompts(self):
+        before = len(self.seen)
+        self.term.output.clear()
+        self.term.write(b'\x1b[200~/status\r\n\x1b[201~\r')
+        self.term.until(b'room totals:')
+        self.assertEqual(len(self.seen), before)
+        for text, expected in (('//status', '/status'), ('/status\nexplain', '/status\nexplain')):
+            self.term.write(b'\x1b[200~' + text.encode() + b'\x1b[201~\r')
+            self.wait(lambda: len(self.seen) > before)
+            self.wait_idle()
+            self.assertEqual(self.provider.latest_user(self.seen[-1]), expected)
+            before = len(self.seen)
+
     def test_whois_uses_hosted_peer_without_extra_connection(self):
         self.term.write(b'/connections 1\r')
         self.term.until(b'connection ')

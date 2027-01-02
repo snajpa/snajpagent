@@ -908,6 +908,15 @@ test_frontend_capture_preserves_the_actual_action(void)
     snag_term_close(&display.term);
     snag_wakeup_close(runtime.actions.wake);
     snag_wakeup_close(runtime.commands);
+    json_t *row = json_array_get(json_object_get(capture, "scopes"), 0u);
+    assert(json_object_set_new(row, "room", json_string("")) == 0);
+    assert(input_capture_read(capture, &action) == 0);
+    assert(action.snapshot.scopes.count == 1u && !action.snapshot.scopes.items[0].room[0]);
+    assert(json_object_set_new(row, "room", json_stringn("#a\0b", 4u)) == 0);
+    assert(input_capture_read(capture, &action) < 0);
+    assert(json_object_del(row, "room") == 0);
+    assert(input_capture_read(capture, &action) < 0);
+    assert(json_object_set_new(row, "room", json_string("#captured")) == 0);
     assert(json_object_set_new(capture, "active", json_string("true")) == 0);
     assert(input_capture_read(capture, &action) < 0);
     json_decref(capture);
