@@ -161,6 +161,30 @@ input()
         self.owner.status('detached')
         return request, reference
 
+    def test_resume_after_missed_terminal_handoff(self):
+        child = self.attached('handoff')
+        child.finish('q')
+        request, reference = self.terminal_requirement()
+        path, = (self.root / 'state' / 'workspaces').glob('*/workspace.json')
+        saved = json.loads(path.read_text())
+        rollout(saved['state']['buffers'][0])['pending'] = {
+            'id': request, 'instance': reference[:32].decode(), 'text': '/config'}
+        path.write_text(json.dumps(saved))
+        resumed = self.start('--resume', 'handoff', expect=b'Workspace restored')
+        resumed.attached()
+        resumed.write(b'i')
+        resumed.repaint_until(b'/config')
+        resumed.write(b'\x15/verbose 2\r')
+        self.wait_snapshot(lambda rows: next(iter(rows.values()))[
+            'state']['windows'][0]['history']['verbosity'] == 2)
+        resumed.write(b'ready-for-next-prompt')
+        resumed.repaint_until(b'ready-for-next-prompt')
+        resumed.write(b'\x1b')
+        self.assertFalse((self.root / 'editor-runs').exists())
+        self.assertEqual(self.inputs(), [])
+        self.assertEqual(self.owner.identity(), self.owner.owner_identity)
+        resumed.finish('q')
+
     def test_reference_checks_owner_and_duplicate_does_not_repeat_effect(self):
         request, reference = self.terminal_requirement()
         native = Native(self.owner)

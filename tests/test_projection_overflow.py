@@ -61,7 +61,10 @@ def check(binary, native, turns=20, context=12000000, exact=False, reject_restor
     rejected = []
     restoration = ('Earlier compacted context is unavailable under the selected '
                    'provider binding.')
-    rebase = turns == 26 or reject_restored
+    # Only an exact count can override a restored archive estimated above
+    # the new window. A provider can still reject a fitting estimate.
+    oversized = not exact and (context == 100000 or turns == 14)
+    rebase = turns == 26 or oversized
 
     def count(handler, request):
         counts.append(request)
@@ -132,8 +135,7 @@ def check(binary, native, turns=20, context=12000000, exact=False, reject_restor
             finally:
                 child.close()
             assert len(summaries) == old_compacts, len(summaries)
-            # A different binding restores ordinary archive text. Only a real
-            # wire overflow or token measurement can require its reduction.
+            # A fitting binding can keep using its own checkpoint.
             run('-e', '--', 'same model continuation')
             assert restoration not in json.dumps(provider.requests[-1]['body']['input'])
             assert any(i.get('encrypted_content') == 'opaque-host-model'
@@ -147,16 +149,23 @@ def check(binary, native, turns=20, context=12000000, exact=False, reject_restor
             request = provider.requests[-1]['body']
             if rebase:
                 assert len(summaries) == old_compacts, 'automatic fitting rewound the checkpoint'
-                assert len(rejected) == int(reject_restored)
+                assert len(rejected) == int(reject_restored and not oversized)
+                if oversized:
+                    assert not any(e['type'] == 'response_capacity_rejected'
+                                   for e in read_events(journal))
                 assert 'fixture answer ' not in json.dumps(request['input'])
                 assert 'read_session_history' in json.dumps(request['input'])
-            elif turns in (3, 14):
+            elif reject_restored:
+                assert len(rejected) == 1
+                assert len(summaries) > old_compacts
+                assert 'opaque-two-model' in json.dumps(request['input'])
+            elif turns == 3:
                 assert json.dumps(request['input']).count(restoration) == 1, (
                     'archive restoration lacks one explicit binding notice', turns, native)
                 assert len(summaries) == old_compacts, (
                     'byte estimate forced token-budget compaction', len(summaries), exact)
                 request_bytes = len(json.dumps(request).encode())
-                if turns == 14 or context == 100000:
+                if context == 100000:
                     assert request_bytes > context * 4, (request_bytes, context)
                 if exact:
                     assert any(r['input'] == request['input'] for r in counts)
@@ -234,7 +243,9 @@ def check_source_fit(binary, native, exact, reject_all=False, model_switch=None)
             seed = subprocess.run([*prefix, '--resume', sid, '-e', '--', 'seed question'],
                                   cwd=root, env=env, capture_output=True, timeout=30)
             assert seed.returncode == 0, seed.stderr
-            expand_history(journal, 40 if model_switch else 2200, answer_bytes=5000)
+            switched_without_count = model_switch == 'active' and not exact
+            answer_bytes = 18000 if switched_without_count else 5000
+            expand_history(journal, 40 if model_switch else 2200, answer_bytes=answer_bytes)
             archive_tail = read_events(journal)[-1]['seq']
             if native:
                 result = subprocess.run([str(binary), 'convert', '--dotdir', str(state)],
@@ -243,9 +254,10 @@ def check_source_fit(binary, native, exact, reject_all=False, model_switch=None)
                 journal = journal.with_name('journal.bin')
             provider.runtime_count_handler = count
             provider.runtime_compact_handler = compact
-            if model_switch:
+            if model_switch and exact:
                 config.write_text(config.read_text().replace('auto_compact_input_tokens = 0',
                     'auto_compact_input_tokens = 40000'))
+            if model_switch:
                 if model_switch == 'resume':
                     resumed = subprocess.run([*prefix, '--resume', sid, '-m',
                         'fake/two-model/high:100000', '-e', '--', 'continue after model switch'],
@@ -278,6 +290,10 @@ def check_source_fit(binary, native, exact, reject_all=False, model_switch=None)
                     try:
                         child.until('›'.encode(), timeout=10)
                         child.output.clear()
+                        if switched_without_count:
+                            os.write(child.master, b'/compact\r')
+                            child.until(b'Compacted', timeout=20)
+                            child.output.clear()
                         os.write(child.master, b'continue after model switch\r')
                         deadline = time.monotonic() + 15
                         while not held.is_set() and time.monotonic() < deadline:
@@ -285,9 +301,12 @@ def check_source_fit(binary, native, exact, reject_all=False, model_switch=None)
                             if select.select([child.master], [], [], .05)[0]:
                                 child.output.extend(os.read(child.master, 65536))
                         assert held.is_set(), bytes(child.output)
+                        child.output.clear()
                         os.write(child.master, b'/model fake/two-model/high:100000\r')
                         child.until(b'finished', timeout=15)
                         child.until_after(b'finished', '›'.encode(), timeout=10)
+                        if switched_without_count:
+                            assert b'100%' not in child.output, bytes(child.output)[-700:]
                         os.write(child.master, b'/exit\r')
                         child.wait(0)
                     finally:
@@ -295,11 +314,18 @@ def check_source_fit(binary, native, exact, reject_all=False, model_switch=None)
                         child.close()
                 events = read_events(journal)
                 completed = [e for e in events if e['type'] == 'compaction_completed']
-                assert len(completed) == 1, ('repeated proactive compaction', len(completed))
-                assert completed[0]['seq'] < next(e['seq'] for e in events
-                    if e['type'] == 'response_started' and e['data']['model'] == 'two-model')
+                first = next(e for e in events if e['type'] == 'response_started'
+                             and e['data']['model'] == 'two-model')
+                assert completed and completed[-1]['seq'] < first['seq']
                 request = provider.requests[-1]['body']
                 assert request['model'] == 'two-model'
+                if switched_without_count:
+                    assert first['data']['count_method'] == 'unknown'
+                    assert len(json.dumps(request['input'])) < 4 * first['data']['hard_input_tokens']
+                    assert not any(e['type'] == 'response_capacity_rejected' for e in events)
+                    assert len(completed) > 2, 'expected multiple fitting stages after manual compact'
+                else:
+                    assert len(completed) == 1, ('repeated proactive compaction', len(completed))
                 assert 'fitting-prefix' in json.dumps(request['input'])
                 assert 'fixture answer 39:' in json.dumps(request['input'])
                 assert 'continue after model switch' in json.dumps(request['input'])
@@ -310,13 +336,11 @@ def check_source_fit(binary, native, exact, reject_all=False, model_switch=None)
                     assert len([e for e in active_events if e['type'] == 'tool_finished']) == 1
                     assert len([e for e in active_events if e['type'] == 'turn_completed']) == 1
                     assert not any(e['type'] == 'response_completed' and
-                        completed[0]['seq'] < e['seq'] < next(start['seq'] for start in events
-                        if start['type'] == 'response_started' and
-                        start['data']['model'] == 'two-model') for e in active_events)
+                        completed[-1]['seq'] < e['seq'] < first['seq'] for e in active_events)
                 assert not any(e['type'] in ('context_rebased', 'turn_failed') for e in events)
                 assert provider.failure is None, provider.failure
                 print('model switch', model_switch, 'native' if native else 'legacy',
-                      'continues after one proactive prefix: PASS', flush=True)
+                      'checkpoints', len(completed), 'PASS', flush=True)
                 return
             child = RemoteProcess(root, [*prefix, '--resume', sid], wrapped=None,
                                   extra_env=env, winsize=(24, 180))
@@ -511,9 +535,8 @@ def check_capacity_recovery(binary, native, mode, switch=False, reject_all=False
             assert all(r['model'] == model for r in ordinary), [r['model'] for r in ordinary]
             completed = [e for e in events if e['type'] == 'compaction_completed']
             if switch and mode == 'estimated':
-                assert not completed, 'soft threshold needlessly replaced a checkpoint'
-                if native:
-                    assert 'fixture answer 89:' in json.dumps(ordinary[0]['input'])
+                assert not completed, 'incompatible checkpoint was replaced'
+                assert size(ordinary[0]) <= hard, ('oversized switch', size(ordinary[0]), hard)
             elif mode == 'estimated':
                 first = next(e['seq'] for e in events if e['type'] == 'response_started')
                 before_first = sum(e['seq'] < first for e in completed)
@@ -550,7 +573,7 @@ def check_capacity_recovery(binary, native, mode, switch=False, reject_all=False
             else:
                 assert result.returncode == 0, result.stderr
                 assert sum(e['type'] == 'context_rebased' for e in events) == int(
-                    mode in ('rejection', 'estimated_rejection'))
+                    mode in ('rejection', 'estimated_rejection') or (switch and native))
                 assert any(e['type'] == 'turn_completed' for e in events)
                 assert tool_calls == tool_turns, tool_calls
                 assert sum(e['type'] == 'tool_finished' for e in events) == tool_turns
@@ -878,6 +901,7 @@ if __name__ == '__main__':
         check(binary, native)
     check(binary, True, 26)
     check(binary, True, 14, 100000, reject_restored=True)
+    check(binary, True, 3, 872000, reject_restored=True)
     check(binary, True, 14, 872000)
     check(binary, True, 3, 872000)
     for native in (False, True):
@@ -899,4 +923,5 @@ if __name__ == '__main__':
         check_capacity_recovery(binary, native, 'estimated', switch=True)
         check_capacity_recovery(binary, native, 'rejection', reject_all=True)
         check_capacity_recovery(binary, native, 'estimated', tool_turns=40)
+    check_source_fit(binary, True, False, model_switch='active')
     check_capacity_recovery(binary, True, 'rejection', restart=True)

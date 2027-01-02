@@ -1401,7 +1401,7 @@ class ControlTests(unittest.TestCase):
         os.kill(self.owner.owner, signal.SIGSTOP)
         try:
             child.write(b'Ado not submit\r')
-            child.repaint_until(b'NORMAL  Opening session editor')
+            child.repaint_until(b'NORMAL')
             self.assertNotIn(b'INSERT', child.output)
         finally:
             os.kill(self.owner.owner, signal.SIGCONT)

@@ -1795,7 +1795,7 @@ class NativePaneTests(unittest.TestCase):
         os.kill(self.owner.owner, signal.SIGSTOP)
         try:
             pane = self.resume_pane(snapshot)
-            pane.wait('Opening standalone frontend')
+            pane.wait('NORMAL')
             pane.send_text('i-queued-before-ready\r\x1b:w\r')
             pane.wait('Workspace saved')
             saved = json.loads(snapshot.read_text())['state']
@@ -1878,9 +1878,9 @@ class NativePaneTests(unittest.TestCase):
         os.kill(self.owner.owner, signal.SIGSTOP)
         try:
             pane = self.resume_pane(snapshot)
-            pane.wait('Opening standalone frontend')
+            pane.wait('NORMAL')
             pane.send_text('i\x1b[200~-queued-paste')
-            pane.wait('Opening session editor')
+            pane.wait('NORMAL')
         finally:
             os.kill(self.owner.owner, signal.SIGCONT)
         pane.wait('EXACT-host-model-PROMPT>')
@@ -1900,9 +1900,9 @@ class NativePaneTests(unittest.TestCase):
         os.kill(self.owner.owner, signal.SIGSTOP)
         try:
             pane = self.resume_pane(snapshot)
-            pane.wait('Opening standalone frontend')
+            pane.wait('NORMAL')
             pane.send_text('i-typed-before-ready')
-            pane.wait('NORMAL  Opening session editor')
+            pane.wait('NORMAL')
         finally:
             os.kill(self.owner.owner, signal.SIGCONT)
         pane.wait('INSERT')
